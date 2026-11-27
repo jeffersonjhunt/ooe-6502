@@ -57,7 +57,8 @@
  *   $17 RTCREG   $18 RTCDATA   $19-$1B RNGST RNGCNT RNGDATA
  *   $1C/$1D MSSL/MSSH   $20-$23 WIN0H-WIN3H
  *   $24 VECH   $25 MAP   $26 HOLE   $28 TBCTL   $29-$2C MS0-MS3   $2D/$2E TBSUBL/H
- *   $7F ID
+ *   $2F MIRCTL   $30/$31 TBDIVL/H   $32 SHCTL   $33 SHBLK   $34 SHW0   $35 SHW1H
+ *   $36 SHEXIT   $7F ID
  *
  * At reset W0-W2 map RAM blocks 0-2 and W3 and VEC map the top block of
  * ROM A read-only ($DF); with /BOOTSEL held they map RAM block 63 ($3F).

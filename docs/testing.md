@@ -417,6 +417,55 @@ chip passes, and the case must fail.
 **Expectation changes (need approval):** NB_ID `$D2` to `$D3` in goldens; the version pins; SYSINFO's new line.
 Anything else that changes output is a finding to bring back.
 
+## North bridge revision 4's tests ##
+
+Status: **built** (2026-11-27, feat/nb-rev4). Each must-fail case was seen failing under its mutant, on its own
+case, and put back; the commits name them. The bridge is [design.md, "The north bridge, revision
+4"](design.md#the-north-bridge-revision-4).
+
+**The bridge and the DMA controller** (`test_nb_timebase`, `test_dma`, `test_backplane`):
+
+| Case | The real failure it guards | Must fail under |
+|---|---|---|
+| `the_divider_sets_msf_at_every_nth_tick` | a hook called at the wrong period; a half-written period taking effect | the reload at n + 1; TBDIVL's write loading the period |
+| `the_mirror_writes_ms_each_tick_in_five_cycles` | a mirror that takes the bus over and over | TC not taking the request |
+| `a_4096_cycle_piece_holds_the_mirror_back` | the mirror starving a driver's channel | channel 7 granted ahead of 0-6 |
+| `the_mirror_takes_no_cpu_latch` | the mirror tearing the CPU's MS0 latch (the plan's risk 5) | the mirror taking MS0's latch |
+| `a_carry_at_00ffffff_is_written_whole` | a torn count in the area | the bytes read live |
+| `an_8192_cycle_piece_sets_mlate_and_the_mirror_writes_the_latest_count` | a stale count after a long piece | (MLATE's record) |
+| `resets_and_apple_ii_mode` (extended) | a mirror left on across a reset or in Apple II mode | (the resets) |
+| `channel_7_starts_only_on_the_internal_line` (test_dma) | channel 7 granted for another card's /DREQ | channel 7 waiting on /DREQ |
+| `an_irq_saves_and_switches_the_windows_and_shexit_gives_them_back` | the windows lost at an interrupt | the fetch of `$FFFF` acting too |
+| `brk_sets_the_brk_bit_and_an_irq_clears_it` | a BRK taken as an IRQ, or the reverse | BRK set whatever the pushed P |
+| `an_nmi_inside_a_held_shadow_leaves_it_alone` | Break inside a handler losing its windows | any vector pull acting |
+| `the_shadow_resets_and_sleeps_in_apple_ii_mode` | a shadow left on across a reset | (the resets) |
+| `a_bus_master_s_write_at_the_vector_fetch_leaves_the_brk_bit_right` | a DMA cycle taken as the pushed P (the plan's risk 7) | a bus master's writes captured |
+
+**The ROM** (`test_bios`, `test_bios_diag`): `break_turns_the_mirror_off_and_the_divider_to_1` (mutant: QUIET without
+the writes), `break_turns_the_window_shadow_off` (QUIET without SHCTL's), `nb13_passes` (the emulator's divider
+reloading at n + 1), `nb14_passes` (SHEXIT leaving WIN1H). golden/romdiag.txt has NB13 and NB14.
+
+**OODOS** (`test_oodos_clock`, `test_oodos_clock_disk2`, `test_oodos_input`, `test_oodos_sys`):
+
+| Case | The real failure it guards | Must fail under |
+|---|---|---|
+| `ev_ms_follows_ms_through_a_masked_hold_across_a_carry` | the area's counter wrong or torn | MIRON's address without EV_MS |
+| `a_closed_area_is_written_no_more` | DMA writing a program's memory after it closed the area (risk 4) | FT_CLOSEX without MIROFF |
+| `the_tick_costs_its_measured_cycles` | a tick interrupt every ms in every program | WBDMA leaving TBDIV as layout 2 had it (CLKINIT's TBDIV 0 can't be seen: cold boot goes through the warm boot) |
+| `a_tick_hook_every_5_ms_runs_every_5_ms` | a hook at the wrong period | TICK's no-area path counting the hook down |
+| `ft_delay_returns_on_time_with_no_video_card` | FT_DELAY hanging (the trap) | the WAI kept |
+| `a_disk_ii_read_with_an_event_area_open_reads_right` | the Disk II's read loops broken by the steal (risk 1) | (it held: no master-off for reads was needed) |
+| `break_and_brk_reach_the_roms_monitor...` | BRK lost to the dispatcher | IRQ without the BRK test |
+| `full_budget_hooks_lose_no_tick_and_no_frame` | a nested tick overwriting the shadow (risk 3) | FHOOK without its restore |
+| `a_warm_boot_puts_the_window_shadow_back` | IRQ code running with the shadow off (risk 2) | DEAFEN's SHON removed |
+
+**Retired:** `the_area_s_counter_is_whole_after_ticks_run_together` and `a_late_tick_is_neither_lost_nor_left_flagged`
+(the area path they tested is gone). **Test-method changes:** the_tick_and_another_card_together (a hook),
+ft_count_is_never_torn (layout 2), the_tick_is_the_bridge_s (TBDIV and MIRCTL), the serial tick case (no tick),
+an_irq_that_isnt_brk_returns (IRQRTI), test_oodos_gfx's frame-hook W1 case (the interrupted WIN1H read from SHW1H,
+the RTI by IRQRTI) and gw_timing.h's interrupt span (the interrupted stack read through SHW0). The pins are in
+[hw/oodos.md, "OODOS 0.20"](oodos.md#oodos-020-north-bridge-revision-4).
+
 ## Sound card revision 3's tests ##
 
 Status: **built** (2026-11-24, the sound device's branches A, B and C; [hw/oodos.md, "Sound card revision 3, as
