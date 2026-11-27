@@ -7,7 +7,7 @@
  * through the ROM BIOS's C80CR on backplane.machine, as the monitor's user
  * types it: OOLDR reads /OODOS/DRIVES.TXT, mounts A: and B:, finds OODOS.SYS
  * on A: with the CP/M reader (oodos/sys/cpmread.s) and puts its segments in
- * block 31 and blocks 60-62. The card's A: holds OODOS itself as OODOS.SYS
+ * blocks 30-31 and 58-62. The card's A: holds OODOS itself as OODOS.SYS
  * and OOLDR's test system (oodos/ldr/testsys.s) as TESTSYS.SYS; here the
  * test system is OODOS.SYS (parts() swaps the names in its copy of A:), so
  * its cold boot records the windows and P it found at $7FF00 and stops.
@@ -268,17 +268,20 @@ namespace
     {
         std::unique_ptr<Session> s;
         std::string out; ///< from C80CR on
-        Bytes before;    ///< blocks 31 and 60-62, before C80CR (block 31 first)
+        Bytes before;    ///< blocks 29-31 and 57-62, before C80CR (29-31 first)
     };
 
-    constexpr uint32_t BLOCK31 = 31u << 14, BLOCK60 = 60u << 14, BLOCK_SIZE = 1u << 14;
+    // What a segment may go in, blocks 30-31 and 58-62 (system.inc's SYS_LOAD_*), and the block below each
+    // range, so that the bytes either side of a segment at a range's first byte are looked at too.
+    constexpr uint32_t BLOCK_SIZE = 1u << 14, LOW = 29u << 14, LOW_LEN = 3 * BLOCK_SIZE, HIGH = 57u << 14,
+                       HIGH_LEN = 6 * BLOCK_SIZE;
     bool saved(uint32_t phys)
     {
-        return (phys >= BLOCK31 && phys < BLOCK31 + BLOCK_SIZE) || (phys >= BLOCK60 && phys < BLOCK60 + 3 * BLOCK_SIZE);
+        return (phys >= LOW && phys < LOW + LOW_LEN) || (phys >= HIGH && phys < HIGH + HIGH_LEN);
     }
     uint8_t peek_saved(const Bytes &before, uint32_t phys)
     {
-        return phys < BLOCK60 ? before[phys - BLOCK31] : before[BLOCK_SIZE + phys - BLOCK60];
+        return phys < HIGH ? before[phys - LOW] : before[LOW_LEN + phys - HIGH];
     }
 
     /// Called once, when OOLDR gets to a label: to change the card under it.
@@ -292,9 +295,9 @@ namespace
     void c80c(Boot &b, const Hook &hook = {})
     {
         b.before.clear();
-        for (uint32_t a = BLOCK31; a < BLOCK31 + BLOCK_SIZE; ++a)
+        for (uint32_t a = LOW; a < LOW + LOW_LEN; ++a)
             b.before.push_back(b.s->peek_physical(a));
-        for (uint32_t a = BLOCK60; a < BLOCK60 + 3 * BLOCK_SIZE; ++a)
+        for (uint32_t a = HIGH; a < HIGH + HIGH_LEN; ++a)
             b.before.push_back(b.s->peek_physical(a));
         b.s->send("C80CR\r");
         b.out.clear();
@@ -394,9 +397,12 @@ namespace
         REQUIRE(b.s->stopped());
         CHECK(b.out.find("\rOOLDR 0.18\r") != std::string::npos);
         const std::vector<Segment> segs = segments_of(sys);
-        CHECK_EQ(segs.size(), size_t{6});
+        CHECK_EQ(segs.size(), size_t{8});
         // One runs from block 60 into 61, so OOLDR's W2 must be the next block.
         CHECK(std::any_of(segs.begin(), segs.end(), [](const Segment &s) { return s.at < 0xF4000 && s.at + s.length > 0xF4000; }));
+        // And one starts at each range's first byte: blocks 30 and 58 (system.inc's SYS_LOAD_*_FIRST).
+        for (uint32_t first : {30u << 14, 58u << 14})
+            CHECK(std::any_of(segs.begin(), segs.end(), [&](const Segment &s) { return s.at == first; }));
         auto inside = [&](uint32_t a) {
             return std::any_of(segs.begin(), segs.end(), [&](const Segment &s) { return a >= s.at && a < s.at + s.length; });
         };
@@ -474,13 +480,13 @@ TEST(the_committed_card_holds_what_make_card_sh_says)
     // In parts(), the test system is OODOS.SYS
     Drive a = Drive::of(p.a);
     const std::vector<unsigned> e = a.entries_of(0, SYS_NAME);
-    CHECK_EQ(e.size(), size_t{2}); // over a directory entry: 260 records, 256 to an entry
+    CHECK_EQ(e.size(), size_t{2}); // over a directory entry: 262 records, 256 to an entry
     const Bytes sys = a.file(SYS_NAME);
-    REQUIRE(sys.size() == 260 * RECORD);
+    REQUIRE(sys.size() == 262 * RECORD);
     CHECK(std::equal(sys.begin(), sys.begin() + 4, "OOSY"));
     // Segment 6 crosses record 256, the second entry's start; segment 5 record 128, a logical extent's.
     const std::vector<Segment> segs = segments_of(sys);
-    REQUIRE(segs.size() == 6u);
+    REQUIRE(segs.size() == 8u);
     CHECK(segs[5].record < 256 && segs[5].record + segs[5].length / RECORD > 256);
     CHECK(segs[4].record < 128 && segs[4].record + segs[4].length / RECORD > 128);
     for (unsigned i = 0; i < segs[5].length; ++i) // and the data segments are testsys.s's patterns
@@ -837,8 +843,12 @@ TEST(oodos_sys_headers_it_refuses)
     refused(with_header([&](uint8_t *h) { set16(h, 6, 0xC7FF); }), S + "ENTRY NOT IN $C800-$FFFF");
     refused(with_header([&](uint8_t *h) { set16(h, 16 + 8 * 5 + 3, 0x4001); }), S + "SEGMENT 6 IS OVER 16 KB");
     refused(with_header([&](uint8_t *h) { set16(h, 16 + 3, 0xFFFF); }), S + "SEGMENT 1 IS OVER 16 KB");
-    const std::string OUT = " IS NOT IN BLOCK 31 OR BLOCKS 60-62";
-    refused(with_header([&](uint8_t *h) { seg_at(h, 1, 0x7BF00); }), S + "SEGMENT 1" + OUT);  // starts below 31
+    const std::string OUT = " IS NOT IN BLOCKS 30-31 OR 58-62";
+    refused(with_header([&](uint8_t *h) { seg_at(h, 1, 0x77F00); }), S + "SEGMENT 1" + OUT);  // starts below 30
+    refused(with_header([&](uint8_t *h) { seg_at(h, 7, 0x77FFF); }), S + "SEGMENT 7" + OUT);  // block 29's last byte
+    refused(with_header([&](uint8_t *h) { seg_at(h, 8, 0xE7FFF); }), S + "SEGMENT 8" + OUT);  // block 57's last byte
+    refused(with_header([&](uint8_t *h) { seg_at(h, 8, 0xE4000); }), S + "SEGMENT 8" + OUT);  // block 57
+    refused(with_header([&](uint8_t *h) { seg_at(h, 8, 0xFC000); }), S + "SEGMENT 8" + OUT);  // block 63, the ROM's
     refused(with_header([&](uint8_t *h) { seg_at(h, 1, 0x7FE00); }), S + "SEGMENT 1" + OUT);  // runs past it
     refused(with_header([&](uint8_t *h) { seg_at(h, 1, 0x01000); }), S + "SEGMENT 1" + OUT);  // block 0
     refused(with_header([&](uint8_t *h) { seg_at(h, 1, 0xC0000); }), S + "SEGMENT 1" + OUT);  // between
@@ -847,7 +857,7 @@ TEST(oodos_sys_headers_it_refuses)
     refused(with_header([&](uint8_t *h) { seg_at(h, 2, 0xF4064); }), S + "SEGMENTS 2 AND 5 OVERLAP");
     refused(with_header([&](uint8_t *h) { seg_at(h, 6, 0xF0001); }), S + "SEGMENTS 5 AND 6 OVERLAP"); // by a byte
     refused(with_header([&](uint8_t *h) { seg_at(h, 4, 0xF8800); }), S + "SEGMENTS 3 AND 4 OVERLAP"); // the same start
-    refused(with_header([&](uint8_t *h) { set16(h, 16 + 8 * 5 + 5, 141); }), S + "SEGMENT 6 RUNS PAST THE FILE'S END");
+    refused(with_header([&](uint8_t *h) { set16(h, 16 + 8 * 5 + 5, 143); }), S + "SEGMENT 6 RUNS PAST THE FILE'S END");
     refused(with_header([&](uint8_t *h) { set16(h, 16 + 8 * 1 + 3, 0); }), S + "SEGMENT 2 IS EMPTY");
     refused(with_header([&](uint8_t *h) { set16(h, 16 + 8 * 0 + 5, 0); }), S + "SEGMENT 1 STARTS IN THE HEADER");
     refused(with_header([&](uint8_t *h) { set16(h, 6, 0xD000); }), S + "THE ENTRY IS IN NO SEGMENT"); // block 62, unloaded
