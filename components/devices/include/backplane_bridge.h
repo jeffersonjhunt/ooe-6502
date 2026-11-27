@@ -4,8 +4,8 @@
  * @file backplane_bridge.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's north bridge: windows, VEC, ROM space, I/O hole.
- * @version 0.6.0
- * @date 2026-11-17
+ * @version 0.7.0
+ * @date 2026-11-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -114,14 +114,32 @@
  * count. At each tick MS (32 bits) gains 1 and MSF is set, OVR too if MSF
  * already was; MSF && MSIE is the interrupt, IRQH bit 5. TBCTL: a read clears
  * nothing, a 1 written to MSF or OVR clears it, MSIE takes the value written.
- * Reading MS0 latches MS1-MS3 and TBSUB (OSC clocks since the last tick,
- * halved); reading SEC latches MSS too. MSS is min(999, the whole
+ * Reading MS0 latches MS1-MS3 and TBSUB (native cycles since the tick:
+ * native_since_tick()); reading SEC latches MSS too. MSS is min(999, the whole
  * milliseconds since R), counted by its own 2-in-11 divider from R, the
  * SQW edge whose Refresh last landed (SET's end, after a SET; the host's
  * clock's fraction after set_rtc_time()). SYNC: set when an edge's read lands,
  * clear from power-on until then and 1.1 s after the last edge. A hard reset
  * clears MS and the divider (they start at the release); a /RESET pulse
  * leaves them; any reset clears MSF, OVR and MSIE. peek() takes no latch.
+ *
+ * Revision 4's tick hook divider and millisecond mirror (hw/design.md, "The
+ * north bridge, revision 4"):
+ *
+ * - TBDIVL/TBDIVH ($30/$31), the divider's period n: MSF (and OVR, as
+ *   above) is set at every n-th tick only, never with n = 0. A TBDIVL write
+ *   is held; the TBDIVH write loads n and restarts the count at n. Both read
+ *   the period back. Any reset: n = 1, each tick sets MSF (revision 3's way).
+ * - MIRCTL ($2F): MIRE (bit 7) set, each tick raises the mirror request,
+ *   DMA channel 7's internal line (MirrorSource, dma_controller.h); a tick
+ *   while the request still waits sets MLATE (bit 6; a 1 written clears it).
+ *   The channel's fly-by reads (dack_read()) give MS0-MS3 from the mirror's
+ *   own latch, taken at the first byte (never MS0's, the CPU's); the byte
+ *   with TC takes the request, and a tick that came after the latch raises
+ *   it again. MIRE written 0 drops a request. Bits 5-0 read 0.
+ *
+ * Any reset (the /RESET pulse too) puts MIRCTL to 0, the request down and
+ * TBDIV to 1; in Apple II mode there is no request.
  *
  * The random source (hw/design.md, "The random source"): an ATECC608B
  * (atecc608.h) on the same I²C bus, driven by the bridge alone, which keeps
@@ -167,11 +185,12 @@
 #include "atecc608.h"
 #include "decoder.h"
 #include "device.h"
+#include "dma_controller.h"
 #include "ds3231.h"
 
 namespace ooe::emu
 {
-    class BackplaneBridge : public NorthBridge, public Device
+    class BackplaneBridge : public NorthBridge, public Device, public MirrorSource
     {
     public:
         static constexpr uint8_t MODULE = 0xD;                     ///< the ID its registers use
@@ -210,6 +229,9 @@ namespace ooe::emu
             MS0 = 0x29,   ///< MS0-MS3: $29-$2C; reading MS0 latches the rest and TBSUB
             TBSUBL = 0x2D,
             TBSUBH = 0x2E,
+            MIRCTL = 0x2F, ///< revision 4: the millisecond mirror
+            TBDIVL = 0x30, ///< the tick hook's divider: TBDIVL/TBDIVH
+            TBDIVH = 0x31,
             ID_REG = 0x7F,
         };
         static constexpr uint8_t HIGH = 0x0F;    ///< WINnH and VECH: A20-A23
@@ -227,6 +249,10 @@ namespace ooe::emu
         static constexpr uint64_t OSC_11MS = 157'500;         ///< OSC clocks in 11 ms: 9 ticks of 14,318, 2 of 14,319
         static constexpr uint64_t SYNC_OSC = 1100 * OSC_11MS / 11; ///< SYNC's timeout, 1.1 s of OSC
         static constexpr unsigned MSS_MAX = 999;
+        // MIRCTL
+        static constexpr uint8_t MIR_MIRE = 0x80, MIR_MLATE = 0x40;
+        static constexpr uint16_t TBDIV_RESET = 1; ///< MSF at every tick, as revision 3
+        static constexpr unsigned MIRROR_BYTES = 4; ///< MS0-MS3
         // RNGST
         static constexpr uint8_t RNG_READY = 0x80, RNG_CHIP = 0x40, RNG_LOCKED = 0x20, RNG_FAULT = 0x10,
                                  RNG_BUSY = 0x01, RNG_DRAW = 0x01;
@@ -298,6 +324,11 @@ namespace ooe::emu
         bool irq() const override { return msf_ && msie_; }
         bool timed() const override { return true; }
         void tick(uint64_t cycles) override;
+        /// DMA channel 7's fly-by: the mirror's next byte of MS0-MS3, its latch taken at the first.
+        uint8_t dack_read(bool tc) override;
+
+        // MirrorSource: channel 7's internal request line
+        bool mirror_request() const override { return mirror_req_ && mire_ && !apple(); }
 
         uint8_t window(unsigned n) const { return win_[n & 3]; }
         uint8_t vec() const { return vec_; }
@@ -330,14 +361,13 @@ namespace ooe::emu
         /// Test hook: put the counter at `value` (just before a carry, say); the divider runs on.
         void set_ms(uint32_t value) { ms_ = value; }
         /// Test hook: a tick now, out of the divider's turn, as one lands (MS one on, MSF set, OVR if MSF was).
-        void inject_tick()
-        {
-            ++ms_;
-            if (msf_)
-                ovr_ = true;
-            msf_ = true;
-        }
+        void inject_tick() { on_tick(); }
         uint8_t tbctl() const;
+        uint8_t mirctl() const { return static_cast<uint8_t>((mire_ ? MIR_MIRE : 0) | (mlate_ ? MIR_MLATE : 0)); }
+        uint16_t tbdiv() const { return tbdiv_; } ///< the divider's period
+        /// TBSUB's count: native cycles since the tick. At 7.16 MHz it is OSC / 2 (step 6, at 8.18 MHz from the
+        /// 57.27 MHz master, makes it OSC x 4 / 7).
+        uint64_t native_since_tick() const { return (osc_ - tick_at(ticks_)) / 2; }
         /// MSS live: the whole milliseconds since R, at most 999 (not SEC's latch).
         unsigned mss() const;
         /// OSC clocks since power-on.
@@ -419,6 +449,8 @@ namespace ooe::emu
         uint64_t until_tick() const;
         /// `cycles` of OSC counted, and any tick they reach.
         void count_osc(uint64_t cycles);
+        /// A tick: MS one on, the divider (MSF, OVR) and the mirror's request.
+        void on_tick();
         /// IRQL (high = false) or IRQH: 0 bits for interrupting modules.
         uint8_t poll(bool high) const;
 
@@ -458,6 +490,14 @@ namespace ooe::emu
         uint16_t tbsub_latch_{0}, mss_latch_{0};
         bool msf_{false}, ovr_{false}, msie_{false};
         bool synced_{false};             ///< an edge's read has landed since power-on
+        uint16_t tbdiv_{TBDIV_RESET};    ///< TBDIV: the divider's period (0: never)
+        uint16_t tbcnt_{TBDIV_RESET};    ///< ticks to its next MSF
+        uint8_t tbdivl_{0};              ///< TBDIVL as written, held for TBDIVH's write
+        bool mire_{false}, mlate_{false}; ///< MIRCTL
+        bool mirror_req_{false};          ///< the request to channel 7
+        bool mirror_again_{false};        ///< a tick after the latch, before TC: the request again at TC
+        unsigned mirror_byte_{0};         ///< the next byte of the mirror's latch
+        uint32_t mirror_latch_{0};        ///< MS at the mirror's first byte
         int64_t r_osc_{0};               ///< R: where MSS counts from
         uint64_t edge_osc_{0};           ///< the last SQW edge
 

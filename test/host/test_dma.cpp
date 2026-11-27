@@ -685,6 +685,58 @@ TEST(priority_runs_from_channel_0_to_7)
     CHECK(writes.addrs == (std::vector<uint16_t>{0x2780, 0x2480, 0x2481, 0x2781, 0x2782, 0x2783}));
 }
 
+TEST(channel_7_starts_only_on_the_internal_line)
+{
+    // North bridge revision 4's mirror: channel 7 never samples /DREQ and takes no poll. Armed for module 7's card
+    // (requesting on /DREQ), it is never granted. With CARD $0D (the bridge's module) and the bridge's request up it
+    // starts after the takeover alone: 1 + 4 cycles for a 4-byte block, the bytes the source's, TC with the last,
+    // AUTO reloading ADDR and COUNT; with the request down nothing. Must fail with channel 7 waiting on /DREQ as
+    // channels 0-6 do.
+    struct Source : Device, MirrorSource
+    {
+        size_t size() const override { return 0x80; }
+        uint8_t read(uint32_t) override { return 0xFF; }
+        uint8_t peek(uint32_t) const override { return 0xFF; }
+        void write(uint32_t, uint8_t) override {}
+        bool mirror_request() const override { return up; }
+        uint8_t dack_read(bool tc) override
+        {
+            tcs.push_back(tc);
+            if (tc)
+                up = false;
+            return static_cast<uint8_t>(0x40 + tcs.size());
+        }
+        bool up{false};
+        std::vector<bool> tcs;
+    };
+    Rig r;
+    Source source;
+    r.bus.map({0x0D680, 0x0D6FF, &source, 0xD});
+    r.on();
+    r.card_of(0, DmaController::CARD_NONE);
+    r.card.fifo = {0x11, 0x12, 0x13};          // module 7 requesting on /DREQ
+    r.channel(7, 0x7000, 4, DmaController::BLOCK | DmaController::AUTO | DmaController::TO_MEMORY);
+    r.card_of(7, 0x07);
+    r.arm(7);
+    for (int i = 0; i < 3; ++i)
+        CHECK_EQ(r.cpu_cycle(), 0u);           // no poll, no grant
+    CHECK(r.card.tcs.empty());
+    CHECK_EQ(r.bus.peek(REQUESTS), 0x00);
+    r.card_of(7, 0x0D);
+    CHECK_EQ(r.cpu_cycle(), 0u);               // the request down
+    source.up = true;
+    CHECK_EQ(r.cpu_cycle(), 1u + 4);           // the takeover, four fly-by bytes
+    CHECK(source.tcs == (std::vector<bool>{false, false, false, true}));
+    for (unsigned i = 0; i < 4; ++i)
+        CHECK_EQ(r.ram.read(0x7000 + i), 0x41 + i);
+    CHECK_EQ(r.at(7, DmaController::ADDR), 0x00); // AUTO: ADDR and COUNT back
+    CHECK_EQ(r.at(7, DmaController::COUNT), 4);
+    CHECK_EQ(r.at(7, DmaController::CTRL), DmaController::ENABLE);
+    CHECK_EQ(r.bus.peek(STATUS), 0x80);
+    CHECK_EQ(r.cpu_cycle(), 0u);               // TC took the request
+    CHECK(r.card.tcs.empty());
+}
+
 TEST(a_stray_request_costs_2_cycles_in_64)
 {
     // A card requesting with no channel for it, beside an armed channel whose card is quiet. Must fail on a

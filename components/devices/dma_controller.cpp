@@ -1,6 +1,6 @@
 /**
  * @file dma_controller.cpp
- * @brief The backplane's DMA controller, revision 2.
+ * @brief The backplane's DMA controller, revision 2, with channel 7's internal line.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  */
 
@@ -47,10 +47,28 @@ namespace ooe::emu
         return (mode & DEC ? addr - 1 : addr + width) & ADDR_MASK; // DEC never moves a word
     }
 
+    void DmaController::find_mirror(const Decoder &bus)
+    {
+        mirror_looked_ = true;
+        for (const Mapping &m : bus.mappings())
+        {
+            if (m.module != MIRROR_MODULE || !m.device)
+                continue;
+            if (auto *source = dynamic_cast<MirrorSource *>(m.device))
+            {
+                mirror_ = source;
+                mirror_device_ = m.device;
+                return;
+            }
+        }
+    }
+
     unsigned DmaController::take_bus(Decoder &bus)
     {
         if (!(control_ & MASTER_ENABLE))
             return 0; // nothing sampled, nothing taken: Apple II mode relies on it
+        if (!mirror_looked_)
+            find_mirror(bus);
 
         // Which armed channels software started, and which wait on a card's request.
         uint8_t started = 0, waiting = 0;
@@ -73,6 +91,12 @@ namespace ooe::emu
                 continue;
             if (xfer == BLOCK && (c.running || (c.ctrl & REQ)))
                 started = static_cast<uint8_t>(started | bit(n));
+            else if (n == MIRROR_CHANNEL)
+            {
+                // The internal line: never /DREQ, never the poll; the bridge's request starts it.
+                if (mirror_ && (c.card & CARD_MODULE) == MIRROR_MODULE && mirror_->mirror_request())
+                    started = static_cast<uint8_t>(started | bit(n));
+            }
             else if ((c.card & CARD_MODULE) != CARD_NONE)
                 waiting = static_cast<uint8_t>(waiting | bit(n)); // serves a card: only its request starts it
         }
@@ -138,10 +162,13 @@ namespace ooe::emu
             c.running = true;
         // The card the channel's MODULE names, on PS0-PS3 for the grant; none: a floating bus.
         const uint8_t module = c.card & CARD_MODULE;
-        const Mapping *card = mem_to_mem || module == CARD_NONE ? nullptr : bus.dreq_card(module);
+        // Channel 7 on the internal line: the bridge, fly-by, a byte at a time.
+        Device *bridge = !mem_to_mem && n == MIRROR_CHANNEL && module == MIRROR_MODULE ? mirror_device_ : nullptr;
+        const Mapping *card = mem_to_mem || module == CARD_NONE || bridge ? nullptr : bus.dreq_card(module);
         // WIDE (16-bit transfers): never with DEC or HOLD, and memory to memory only with ADDR and DEST of one
         // parity, so the latch keeps each byte on its lane. Decided each take: software may rewrite them between.
-        const bool wide = (c.card & WIDE) && !(c.mode & (DEC | HOLD)) && (!mem_to_mem || !((c.addr ^ c.dest) & 1));
+        const bool wide = (c.card & WIDE) && !(c.mode & (DEC | HOLD)) && (!mem_to_mem || !((c.addr ^ c.dest) & 1)) &&
+                          !bridge;
 
         unsigned cycles = 0;
         for (uint32_t moved = 0; moved < limit; ++moved) // BURST counts transfers, a byte or a word
@@ -172,7 +199,9 @@ namespace ooe::emu
             else
             {
                 const bool to_memory = (c.mode & DIR) == TO_MEMORY;
-                if (card)
+                if (bridge)
+                    cycles += bus.dma_fly_by(c.addr, *bridge, to_memory, tc);
+                else if (card)
                     cycles += word ? bus.dma_fly_by_word(c.addr, *card, module, to_memory, tc)
                                    : bus.dma_fly_by(c.addr, *card, module, to_memory, tc);
                 else if (to_memory) // no card: a floating bus

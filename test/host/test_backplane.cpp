@@ -612,7 +612,7 @@ TEST(the_bridge_resets_winh_vech_and_map_and_reads_d4)
     {
         if ((o >= BackplaneBridge::RNGST && o <= BackplaneBridge::MSSH) ||
             (o >= BackplaneBridge::WIN0H && o <= BackplaneBridge::HOLE) ||
-            (o >= BackplaneBridge::TBCTL && o <= BackplaneBridge::TBSUBH))
+            (o >= BackplaneBridge::TBCTL && o <= BackplaneBridge::TBDIVH)) // revision 4: MIRCTL, TBDIVL/H
             continue;
         r.bus.write(static_cast<uint16_t>(NB + o), 0x00);
         answered += r.bus.read(static_cast<uint16_t>(NB + o)) != 0xFF;

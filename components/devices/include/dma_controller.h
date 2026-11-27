@@ -4,8 +4,8 @@
  * @file dma_controller.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's DMA controller (module ID 8), revision 2.
- * @version 0.4.0
- * @date 2026-11-16
+ * @version 0.4.1
+ * @date 2026-11-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -74,6 +74,17 @@
  * raises the interrupt (IRQH bit 0), REQ clears, and ENABLE clears unless
  * AUTO reloads the start values. Addresses wrap within 24 bits, A0-A23.
  *
+ * Channel 7's internal request line (north bridge revision 4; hw/design.md,
+ * "The north bridge, revision 4"): channel 7 never samples /DREQ and takes
+ * no poll cycle. Armed on a card direction with CARD's MODULE $D, it starts
+ * when the bridge's mirror request is up (MirrorSource, below), after the
+ * takeover alone, below channels 0-6 in the fixed priority; its transfers
+ * are fly-by with the bridge (Device::dack_read()), a byte each, WIDE
+ * ignored. The source is found at the first take: the device whose
+ * mapping carries module D and which is a MirrorSource. With CARD naming
+ * another module, channel 7 serves no card's request (a block started by
+ * REQ, and memory to memory, run as on any channel).
+ *
  * 16-bit transfers (CARD's WIDE, step B4; hw/design.md "16-bit transfers"):
  * a transfer is a byte, or with WIDE a word cycle on D0-D15 (Decoder's
  * dma_*_word()) where the rules allow: WIDE set, neither DEC nor HOLD (they
@@ -96,6 +107,15 @@
 
 namespace ooe::emu
 {
+    /// The other end of channel 7's internal request line: the north bridge's millisecond mirror (revision 4).
+    class MirrorSource
+    {
+    public:
+        virtual ~MirrorSource() = default;
+        /// The request: up from a tick (with MIRE set) until the transfer with TC takes it.
+        virtual bool mirror_request() const = 0;
+    };
+
     class DmaController : public Device, public BusMaster
     {
     public:
@@ -131,6 +151,8 @@ namespace ooe::emu
         static constexpr uint8_t CARD_NONE = MODULE; ///< CARD's MODULE for "serves no card"
         /// CARD after /RESET, by channel: mass storage, video, sound, then none.
         static constexpr std::array<uint8_t, CHANNELS> CARD_RESET{0x07, 0x09, 0x0A, 0x08, 0x08, 0x08, 0x08, 0x08};
+        static constexpr unsigned MIRROR_CHANNEL = 7;  ///< the channel on the bridge's internal line
+        static constexpr uint8_t MIRROR_MODULE = 0xD;  ///< CARD's MODULE for it: the north bridge
 
         DmaController() { reset(); }
 
@@ -187,5 +209,10 @@ namespace ooe::emu
         bool holdoff_{false};          ///< a poll granted nothing: no poll until it ends
         uint64_t holdoff_end_{0};      ///< the bus cycle it ends at
         bool dreq_went_high_{false};   ///< /DREQ seen high since it began
+        /// Channel 7's source, found at the first take (find_mirror()): the bridge, or none.
+        void find_mirror(const Decoder &bus);
+        bool mirror_looked_{false};
+        MirrorSource *mirror_{nullptr};
+        Device *mirror_device_{nullptr};
     };
 } // namespace ooe::emu

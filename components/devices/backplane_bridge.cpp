@@ -49,6 +49,12 @@ namespace ooe::emu
         hole_ = 0;      // the common hole off: every reset, and the /RESET pulse
         mode_ = 0;
         wait_ = {};
+        // Revision 4's: the divider back to every tick, the mirror off with no request.
+        tbdiv_ = tbcnt_ = TBDIV_RESET;
+        tbdivl_ = 0;
+        mire_ = mlate_ = mirror_req_ = mirror_again_ = false;
+        mirror_byte_ = 0;
+        mirror_latch_ = 0;
     }
 
     void BackplaneBridge::reset()
@@ -181,7 +187,7 @@ namespace ooe::emu
         if (offset == MS0)
         {
             ms_latch_ = ms_;
-            tbsub_latch_ = static_cast<uint16_t>((osc_ - tick_at(ticks_)) / 2);
+            tbsub_latch_ = static_cast<uint16_t>(native_since_tick());
         }
         if (offset == RNGDATA)
         {
@@ -269,6 +275,12 @@ namespace ooe::emu
             return static_cast<uint8_t>(tbsub_latch_);
         case TBSUBH:
             return static_cast<uint8_t>(tbsub_latch_ >> 8);
+        case MIRCTL:
+            return mirctl();
+        case TBDIVL:
+            return static_cast<uint8_t>(tbdiv_);
+        case TBDIVH:
+            return static_cast<uint8_t>(tbdiv_ >> 8);
         case ID_REG:
             return id();
         default:
@@ -366,6 +378,20 @@ namespace ooe::emu
                 ovr_ = false;
             msie_ = (data & TB_MSIE) != 0;
             break;
+        case MIRCTL:
+            mire_ = (data & MIR_MIRE) != 0;
+            if (data & MIR_MLATE)
+                mlate_ = false;
+            if (!mire_)
+                mirror_req_ = mirror_again_ = false; // off: no request left to write after
+            break;
+        case TBDIVL:
+            tbdivl_ = data; // held until TBDIVH
+            break;
+        case TBDIVH:
+            tbdiv_ = static_cast<uint16_t>(data << 8 | tbdivl_);
+            tbcnt_ = tbdiv_; // the count restarts
+            break;
         default:
             break; // read-only or unused
         }
@@ -428,11 +454,44 @@ namespace ooe::emu
         while (osc_ > tick_at(ticks_ + 1))
         {
             ++ticks_;
-            ++ms_;
+            on_tick();
+        }
+    }
+
+    void BackplaneBridge::on_tick()
+    {
+        ++ms_;
+        if (tbdiv_ && --tbcnt_ == 0)
+        {
+            tbcnt_ = tbdiv_; // the hook due: MSF, every n-th tick
             if (msf_)
-                ovr_ = true; // one interrupt for two ticks: the counter has both
+                ovr_ = true; // one interrupt for two: the counter has both
             msf_ = true;
         }
+        if (mire_ && !apple())
+        {
+            if (mirror_req_ && mirror_byte_ == 0)
+                mlate_ = true; // the last request still waits: this tick's is the same one
+            else if (mirror_req_)
+                mirror_again_ = true; // a take under way, latched before this tick: once more after it
+            mirror_req_ = true;
+        }
+    }
+
+    uint8_t BackplaneBridge::dack_read(bool tc)
+    {
+        const unsigned i = mirror_byte_ % MIRROR_BYTES;
+        if (i == 0)
+            mirror_latch_ = ms_; // its own latch: MS0's, the CPU's, is left alone
+        const uint8_t v = static_cast<uint8_t>(mirror_latch_ >> 8 * i);
+        mirror_byte_ = i + 1;
+        if (tc)
+        {
+            mirror_byte_ = 0;
+            mirror_req_ = mirror_again_; // TC takes the request
+            mirror_again_ = false;
+        }
+        return v;
     }
 
     unsigned BackplaneBridge::mss() const
@@ -831,9 +890,20 @@ namespace ooe::emu
                                         {TB_MSIE, " MSIE"}, {TB_SYNC, " SYNC"}})
             if (ctl & bit)
                 flags += name;
-        char buf[256];
-        std::snprintf(buf, sizeof buf, "MS       %u ($%08X)  %u.%03u s\nTBCTL    $%02X%s\nMSS      %u%s\n", ms_, ms_,
-                      ms_ / 1000, ms_ % 1000, ctl, flags.c_str(), mss(),
+        const uint8_t mir = mirctl();
+        std::string mflags;
+        if (mir & MIR_MIRE)
+            mflags += " MIRE";
+        if (mir & MIR_MLATE)
+            mflags += " MLATE";
+        if (mirror_request())
+            mflags += " (request up)";
+        char buf[384];
+        std::snprintf(buf, sizeof buf,
+                      "MS       %u ($%08X)  %u.%03u s\nTBCTL    $%02X%s\nTBDIV    %u%s\nMIRCTL   $%02X%s\n"
+                      "MSS      %u%s\n",
+                      ms_, ms_, ms_ / 1000, ms_ % 1000, ctl, flags.c_str(), tbdiv_,
+                      tbdiv_ ? "" : "  (no MSF)", mir, mflags.c_str(), mss(),
                       ctl & TB_SYNC ? "" : "  (not in step with the DS3231)");
         return buf;
     }
