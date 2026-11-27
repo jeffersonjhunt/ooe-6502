@@ -255,15 +255,20 @@ either; for now it is a known limit (review finding H1).
 suites and the others, and give `emu` to a non-`emu` suite that alone reaches emulator lines; run it with the
 coverage check, when a device or a suite is added.
 
-**Known fragility (found 2026-11-21; to fix later as its own item, the owner's answer 12):** `test_bios.cpp`'s
-`Board::run` services the console only when `cpu->cycles() % 64 <= 7` after an instruction. With DMA channel 2
-holding the bus under a burst limit, a monitor loop whose period, stolen cycles included, keeps clear of that window
-never gets its keys: moving the code after ROMCALL by 86 bytes or more (so GETKEY's poll loop, `input.s`, crosses a
-page and takes 24 cycles, not 23) made `c806_stops_a_programs_dma_before_its_fills` and
+**Fixed 2026-11-27 (fix/key-sampling; found 2026-11-21, the owner's answer 12):** the five harnesses that run the
+console from their own loop (`test_bios.cpp`'s `Board::run`, `test_bios_diag.cpp`'s, `oodos_rig.h`'s,
+`test_eater.cpp`'s and `test_oodos_model.cpp`'s) served it only when `cpu->cycles() % 64 <= 7` after an instruction.
+With DMA channel 2 holding the bus under a burst limit, a monitor loop whose period, stolen cycles included, kept
+clear of that window never got its keys: moving the code after ROMCALL by 86 bytes or more (so GETKEY's poll loop,
+`input.s`, crossed a page and took 24 cycles, not 23) made `c806_stops_a_programs_dma_before_its_fills` and
 `apple_ii_mode_starts_with_the_dma_controller_as_reset_and_losing_no_cycle_to_it` stall ("only 3 of 6 keys were
-taken"). The harness's sampling, not the ROM: real keys arrive whenever they come. Code added to the ROM goes at its
-end, so that nothing moves that far, until the fix (sampling the console by elapsed cycles, not by a phase of the
-count).
+taken"). Each loop now keeps `last_service`, the cycle count at its last service, and serves the console once 64
+cycles or more have passed since, whatever the count's phase: still about once every 64 cycles, the first service at
+the first instruction. Each loop keeps its own copy (no shared helper, the owner's word). Shown in a scratch build
+of 80a70aa6 (the tree of 2026-11-21) with 86 bytes after ROMCALL: the old sampling stalled both cases in GETKEY, the
+new passed them (and all 73 of test_bios's cases). Today's ROM (1dfa8461) no longer locks: with 0 to 300 filler
+bytes there, the old sampling passed both cases too. The rule that code added to the ROM goes at its end, so that
+nothing after ROMCALL moves, is retired: ROM code goes where it reads best.
 
 pinled (the firmware this harness was copied from) has its own `harness.h`, without the case selection; the
 two now differ there.
