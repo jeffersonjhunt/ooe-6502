@@ -2642,7 +2642,7 @@ TEST(with_ap8_clear_bank_8_is_ram_and_the_card_is_at_e00000_and_win1h_0e)
     VideoCard *card = m->video_card();
     REQUIRE(card != nullptr);
     Decoder &bus = m->bus();
-    CHECK_EQ(bus.peek(0xC6FF), 0xD3);
+    CHECK_EQ(bus.peek(0xC6FF), 0xD4);
     CHECK_EQ(bus.peek(0xC6A5), 0x01);                  // AP8 set at reset: old software's bank 8
     card->card_poke(0x4123, 0xC1);                     // slot 1
     CHECK_EQ(bus.peek_physical(0x084123), 0xC1);

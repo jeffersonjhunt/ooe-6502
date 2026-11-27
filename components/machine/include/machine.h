@@ -59,7 +59,7 @@
  *
  * Without a `northbridge` line every CPU address is memory with A16-A23
  * low. `northbridge backplane [bootsel] [rng_chip=locked|unlocked|none]` fits
- * the backplane's north bridge, revision 3, ID $D3 (backplane_bridge.h): the
+ * the backplane's north bridge, revision 4, ID $D4 (backplane_bridge.h): the
  * windows with WIN0H-WIN3H, VEC and VECH, MAP, ROM space, the I/O hole, the
  * common hole, the DS3231 real-time clock, the timebase and the random source
  * (`rng_chip=`, default locked: the ATECC608B fitted). Its registers are at

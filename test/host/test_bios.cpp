@@ -371,7 +371,7 @@ TEST(bootsel_boots_the_same_image_from_ram)
     CHECK_EQ(b.bridge().window(3), 0x3F);
     CHECK_EQ(b.run(BOOT), GREETING);
     CHECK_EQ(b.bridge().window(3), 0x7F);
-    CHECK(has(b.run(BOOT, "C686\r"), "C686: 33")); // revision 3, power-on, BOOTSEL
+    CHECK(has(b.run(BOOT, "C686\r"), "C686: 43")); // revision 4, power-on, BOOTSEL
 }
 
 TEST(the_monitor_is_on_the_vga_screen_in_the_vga_font)
@@ -2516,7 +2516,7 @@ TEST(the_boot_clears_ap8_with_no_video_card_and_keeps_it_with_one)
         Board b(false, false);
         REQUIRE(b.ok());
         b.reset();
-        CHECK_EQ(b.bridge().id(), 0xD3);
+        CHECK_EQ(b.bridge().id(), 0xD4);
         CHECK_EQ(b.bridge().map(), 0x01);
         CHECK_EQ(b.run(BOOT), GREETING);
         CHECK_EQ(b.bridge().map(), 0x00);

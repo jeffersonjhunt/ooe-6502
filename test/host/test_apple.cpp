@@ -421,7 +421,7 @@ TEST(winh_and_map_never_reach_the_iies_map_and_the_pulse_puts_them_back)
 {
     Apple a;
     REQUIRE(a.ok());
-    CHECK_EQ(a.bus().read(0xC6FF), 0xD3);
+    CHECK_EQ(a.bus().read(0xC6FF), 0xD4);
     for (uint16_t r = 0xC6A0; r < 0xC6A5; ++r)          // WIN0H-WIN3H and VECH
         a.bus().write(r, 0x0E);
     a.bus().write(0xC6A5, 0x00);                        // MAP: AP8 clear

@@ -87,7 +87,7 @@ TEST(reset_maps_ram_blocks_0_to_2_and_the_top_of_rom_a)
     CHECK_EQ(top.where, bus_address(Space::Flash, 0x7FFFC));
     CHECK(!top.writable);
     CHECK_EQ(r.bus.module_at(0xE000), BackplaneBridge::MODULE); // memory by address: PS0-PS3 carry the bridge's D
-    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD3); // revision 3
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD4); // revision 4
 }
 
 TEST(bootsel_starts_with_w3_and_vec_on_ram_block_63)
@@ -105,7 +105,7 @@ TEST(status_reports_power_on_until_the_next_reset)
     const uint8_t first = r.bus.read(NB + BackplaneBridge::STATUS);
     CHECK(first & BackplaneBridge::STATUS_POWER_ON);
     CHECK(!(first & BackplaneBridge::STATUS_BOOTSEL));
-    CHECK_EQ(first >> 4, 3);
+    CHECK_EQ(first >> 4, 4);
     r.bus.reset();
     CHECK(!(r.bus.read(NB + BackplaneBridge::STATUS) & BackplaneBridge::STATUS_POWER_ON));
 }
@@ -584,13 +584,13 @@ TEST(ids_0_to_5_and_f_are_empty_slots_on_the_machine)
 
 // --- WIN0H-WIN3H, VECH and MAP's AP8 (step B7) ----------------------------
 
-TEST(the_bridge_resets_winh_vech_and_map_and_reads_d3)
+TEST(the_bridge_resets_winh_vech_and_map_and_reads_d4)
 {
     Rig r;
-    CHECK_EQ(r.bridge.revision(), 3u);
-    CHECK_EQ(r.bridge.id(), 0xD3);
-    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD3);
-    CHECK_EQ(r.bus.read(NB + BackplaneBridge::STATUS) >> 4, 3);
+    CHECK_EQ(r.bridge.revision(), 4u);
+    CHECK_EQ(r.bridge.id(), 0xD4);
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD4);
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::STATUS) >> 4, 4);
     const uint8_t reset[6] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x01}; // WIN0H-WIN3H, VECH, MAP
     for (unsigned i = 0; i < 6; ++i)
         CHECK_EQ(r.bus.read(static_cast<uint16_t>(NB + BackplaneBridge::WIN0H + i)), reset[i]);

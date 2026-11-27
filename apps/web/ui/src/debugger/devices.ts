@@ -137,12 +137,12 @@ export function rtcctlText(v: number, setPending = false): string {
   return bits(v, [[0x80, "TICK"], [0x20, "ALARM"], [0x04, "LOST"], [0x01, setPending ? "BUSY (SET)" : "BUSY"]]);
 }
 
-/** Revision 3's TBCTL in words. */
+/** The bridge's TBCTL in words. */
 export function tbctlText(v: number): string {
   return bits(v, [[0x80, "MSF"], [0x40, "OVR"], [0x20, "MSIE"], [0x10, "SYNC"]]);
 }
 
-/** Revision 3's RNGST in words. */
+/** The bridge's RNGST in words. */
 export function rngstText(v: number): string {
   return bits(v, [[0x80, "READY"], [0x40, "CHIP"], [0x20, "LOCKED"], [0x10, "FAULT"], [0x01, "BUSY"]]);
 }
@@ -334,7 +334,7 @@ export function devicesView(port: MachinePort) {
     h(
       "p",
       { class: "hint" },
-      "The north bridge's DS3231 (ID D): RTCCTL at $C687, SEC-YEAR at $C690-$C696 (reading SEC latches all seven), RTCREG and RTCDATA at $C697-$C698. Set from this computer's clock when the page opened. On revision 3, the timebase: TBCTL at $C6A8, MS0-MS3 at $C6A9-$C6AC, MSS at $C69C-$C69D; and the random source: RNGST, RNGCNT and RNGDATA at $C699-$C69B.",
+      "The north bridge's DS3231 (ID D): RTCCTL at $C687, SEC-YEAR at $C690-$C696 (reading SEC latches all seven), RTCREG and RTCDATA at $C697-$C698. Set from this computer's clock when the page opened. The timebase: TBCTL at $C6A8, MS0-MS3 at $C6A9-$C6AC, MSS at $C69C-$C69D; and the random source: RNGST, RNGCNT and RNGDATA at $C699-$C69B.",
     ),
   );
 

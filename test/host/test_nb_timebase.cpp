@@ -294,7 +294,7 @@ TEST(the_tick_needs_no_clock_chip)
     CHECK_EQ(uint64_t{r.bridge->ms()}, k); // every tick since the release
 }
 
-TEST(tie_is_gone_on_revision_3)
+TEST(tie_is_gone)
 {
     // B7. TICK is still set by each second's read and cleared by a 1, but TIE written 1 reads 0 and nothing
     // interrupts. Must fail with TIE kept, or TICK interrupting.

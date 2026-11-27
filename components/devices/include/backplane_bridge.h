@@ -22,9 +22,10 @@
  * bridge's own ID, D, on PS0-PS3 (memory_select()), and the DMA
  * controller's memory to memory cycles its 8.
  *
- * Revision 3, ID $D3 (hw/design.md, "The north bridge, revision 3"), the
- * only one: WIN0H-WIN3H ($20-$23) and VECH ($24) give A20-A23 for a window's
- * block, or VEC's on a vector pull, while its ROM bit is clear (bits 3-0;
+ * Revision 4, ID $D4 (hw/design.md, "The north bridge, revision 4"), the
+ * only one (it replaced revision 3, $D3, whose support is gone):
+ * WIN0H-WIN3H ($20-$23) and VECH ($24) give A20-A23 for a window's block,
+ * or VEC's on a vector pull, while its ROM bit is clear (bits 3-0;
  * 7-4 read 0), so a window reaches any 16 KB of the 16 MB. MAP ($25) holds
  * AP8 in bit 0 (bits 7-1 read 0): set, the CPU card sends every memory
  * cycle for bank 8, $080000-$08FFFF, to the video card's aperture at
@@ -175,7 +176,7 @@ namespace ooe::emu
     public:
         static constexpr uint8_t MODULE = 0xD;                     ///< the ID its registers use
         static constexpr uint32_t REGISTERS = MODULE * 0x80;      ///< offset in the I/O hole: $C680
-        static constexpr uint8_t ID = MODULE << 4 | 3;            ///< +$7F: type and revision, $D3 (id())
+        static constexpr uint8_t ID = MODULE << 4 | 4;            ///< +$7F: type and revision, $D4 (id())
 
         static constexpr uint8_t ROM = 0x80;
         static constexpr uint8_t RO = 0x40;

@@ -261,9 +261,9 @@ TEST(the_northbridge_line_takes_bootsel_and_rng_chip)
     };
     const BackplaneBridge *b = bridge_of("northbridge backplane");
     REQUIRE(b != nullptr);
-    CHECK_EQ(b->revision(), 3u);
+    CHECK_EQ(b->revision(), 4u);
     CHECK_EQ(b->id(), BackplaneBridge::ID);
-    CHECK_EQ(b->peek(BackplaneBridge::ID_REG), 0xD3);
+    CHECK_EQ(b->peek(BackplaneBridge::ID_REG), 0xD4);
     CHECK_EQ(b->peek(BackplaneBridge::MAP), BackplaneBridge::MAP_AP8);
     CHECK_EQ(b->window(3), BackplaneBridge::RESET_TOP);
     CHECK_EQ(b->rngst() & (BackplaneBridge::RNG_CHIP | BackplaneBridge::RNG_LOCKED),
@@ -277,9 +277,9 @@ TEST(the_northbridge_line_takes_bootsel_and_rng_chip)
     CHECK_EQ(b->window(3), 0x3F);
     CHECK_EQ(b->rngst() & BackplaneBridge::RNG_CHIP, 0);
 
-    const std::string word = error_of("northbridge backplane revision=3\n"); // no such option: one revision
+    const std::string word = error_of("northbridge backplane revision=4\n"); // no such option: one revision
     CHECK(starts_with(word, "test.machine:1: northbridge: want"));
-    CHECK(word.find("'revision=3'") != std::string::npos); // the token named
+    CHECK(word.find("'revision=4'") != std::string::npos); // the token named
     CHECK(starts_with(error_of("northbridge backplane bootsel bootsel\n"), "test.machine:1: northbridge: want"));
     CHECK(starts_with(error_of("northbridge backplane rng_chip=none rng_chip=locked\n"),
                       "test.machine:1: northbridge: want"));

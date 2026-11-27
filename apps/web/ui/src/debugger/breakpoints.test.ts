@@ -148,7 +148,7 @@ describe("Breakpoints", () => {
 
   test("a typed 84123 is refused while AP8 is set, bank 8 being the aperture; kept with it clear", async () => {
     const p = port();
-    p.io.set(0xc6ff, 0xd3); // NB_ID: the bridge
+    p.io.set(0xc6ff, 0xd4); // NB_ID: the bridge
     p.io.set(0xc6a5, 0x01); // MAP: AP8 set
     const bps = new Breakpoints(p);
     const r = await bps.add("84123");
@@ -175,14 +175,14 @@ describe("Breakpoints", () => {
     const bank8 = { ...good, id: "5", text: "84123", cpu: null, physical: 0x84123 };
     localStorage.setItem("oo1.breakpoints", JSON.stringify([good, bank8]));
     const set = port();
-    set.io.set(0xc6ff, 0xd3); // NB_ID: the bridge
+    set.io.set(0xc6ff, 0xd4); // NB_ID: the bridge
     set.io.set(0xc6a5, 0x01); // MAP: AP8 set
     const bps = new Breakpoints(set);
     await bps.recheck();
     expect(bps.list).toEqual([good]);
     expect(bps.notRestored).toEqual(["84123"]);
     const clear = port();
-    clear.io.set(0xc6ff, 0xd3);
+    clear.io.set(0xc6ff, 0xd4);
     clear.io.set(0xc6a5, 0x00); // AP8 clear: bank 8 is RAM, it can fire
     const kept = new Breakpoints(clear);
     await kept.recheck();
@@ -193,7 +193,7 @@ describe("Breakpoints", () => {
   // B7 (question 12, C12): with the bridge MAP's AP8 decides; with nothing answering at NB_ID, VIDEO_ID does.
   test("with AP8 clear, a bank 8 breakpoint is kept though the video card is fitted", async () => {
     const p = port();
-    p.io.set(0xc6ff, 0xd3); // NB_ID: the bridge
+    p.io.set(0xc6ff, 0xd4); // NB_ID: the bridge
     p.io.set(0xc6a5, 0x00); // MAP: AP8 clear
     p.io.set(0xc4ff, 0x92); // VIDEO_ID: the video card
     const bps = new Breakpoints(p);
@@ -223,10 +223,10 @@ describe("Breakpoints", () => {
     expect(bps.notRestored).toEqual([]);
   });
 
-  test("a bank 8 breakpoint follows MAP's AP8 on a $D3 bridge", async () => {
+  test("a bank 8 breakpoint follows MAP's AP8 on a $D4 bridge", async () => {
     // Whatever card is fitted: AP8 clear with the video card keeps it; AP8 set with none answering refuses it.
     const p = port();
-    p.io.set(0xc6ff, 0xd3); // NB_ID: the bridge, revision 3
+    p.io.set(0xc6ff, 0xd4); // NB_ID: the bridge, revision 4
     p.io.set(0xc6a5, 0x00); // MAP: AP8 clear
     p.io.set(0xc4ff, 0x92); // VIDEO_ID: the video card
     const bps = new Breakpoints(p);
