@@ -10,9 +10,9 @@ demo=$1 gw=$2 bas=$3 sec=$4 label=$5 out=$6
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 case "$demo" in *.gz) gunzip -c "$demo" > "$work/card.img";; *) cp "$demo" "$work/card.img";; esac
 cp "$gw/GWBASIC.COM" "$gw/GWBASIC.OVL" "$work/"; cp "$sec" "$work/gwbasic-readme-section.txt"; mkdir "$work/bas"
-# SKIP: names left off (upper case, space-separated); by default LIFEGFX, which needs
-# GW-BASIC's graphics (phase 7e). Set SKIP= to put every program on.
-skip=${SKIP-LIFEGFX}
+# SKIP: names left off (upper case, space-separated); by default none, so every
+# program in BASICDIR goes on (LIFEGFX was left off before GW-BASIC had graphics).
+skip=${SKIP-}
 for f in "$bas"/*.bas; do
   n=$(basename "$f" .bas | tr a-z A-Z)
   case " $skip " in *" $n "*) echo "left off: $n" >&2; continue;; esac
