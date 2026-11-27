@@ -141,6 +141,17 @@
  * Any reset (the /RESET pulse too) puts MIRCTL to 0, the request down and
  * TBDIV to 1; in Apple II mode there is no request.
  *
+ * Revision 4's window shadow (stage 2): with SHCTL's SHE (bit 7) set, the
+ * CPU's fetch of $FFFE under VPB (an IRQ's or a BRK's vector:
+ * vector_fetch()) saves W0 in SHW0 and WIN1H in SHW1H, puts SHBLK in W0 and
+ * 0 in WIN1H, and catches B (bit 4) of the P the entry pushed, the CPU's
+ * last write, in SHCTL's BRK (bit 4, read-only). A write to SHEXIT ($36,
+ * reads $FF) puts W0 and WIN1H back from SHW0 and SHW1H. $FFFA and $FFFC
+ * never act, so an NMI inside a handler leaves a held shadow alone; there
+ * is no depth. SHCTL, SHBLK, SHW0 and SHW1H ($32-$35) read back (SHW1H bits
+ * 3-0; SHCTL's other bits read 0). Any reset puts all of them to 0; in Apple
+ * II mode a fetch does nothing.
+ *
  * The random source (hw/design.md, "The random source"): an ATECC608B
  * (atecc608.h) on the same I²C bus, driven by the bridge alone, which keeps
  * a pool of 32 bytes. A draw is a run of short transactions with the bus free
@@ -232,6 +243,11 @@ namespace ooe::emu
             MIRCTL = 0x2F, ///< revision 4: the millisecond mirror
             TBDIVL = 0x30, ///< the tick hook's divider: TBDIVL/TBDIVH
             TBDIVH = 0x31,
+            SHCTL = 0x32, ///< the window shadow: SHCTL, SHBLK, SHW0, SHW1H, SHEXIT
+            SHBLK = 0x33,
+            SHW0 = 0x34,
+            SHW1H = 0x35,
+            SHEXIT = 0x36,
             ID_REG = 0x7F,
         };
         static constexpr uint8_t HIGH = 0x0F;    ///< WINnH and VECH: A20-A23
@@ -253,6 +269,10 @@ namespace ooe::emu
         static constexpr uint8_t MIR_MIRE = 0x80, MIR_MLATE = 0x40;
         static constexpr uint16_t TBDIV_RESET = 1; ///< MSF at every tick, as revision 3
         static constexpr unsigned MIRROR_BYTES = 4; ///< MS0-MS3
+        // SHCTL
+        static constexpr uint8_t SH_SHE = 0x80, SH_BRK = 0x10;
+        static constexpr uint16_t SHADOW_VECTOR = 0xFFFE; ///< the IRQ/BRK vector's low byte: the fetch that acts
+        static constexpr uint8_t P_B = 0x10;              ///< B in a pushed P
         // RNGST
         static constexpr uint8_t RNG_READY = 0x80, RNG_CHIP = 0x40, RNG_LOCKED = 0x20, RNG_FAULT = 0x10,
                                  RNG_BUSY = 0x01, RNG_DRAW = 0x01;
@@ -305,6 +325,7 @@ namespace ooe::emu
         void reset() override;
         void reset_pulse() override;
         bool take_reset() override;
+        void vector_fetch(uint16_t addr, uint8_t last_write) override;
         /// Apple II mode's clock: 14.31818 MHz / 14, with the long cycle every 65th: 65 cycles in 912 master clocks.
         static constexpr uint32_t APPLE_HZ = 1'020'484;
         uint32_t clock_hz() const override { return apple() ? APPLE_HZ : 0; }
@@ -337,6 +358,11 @@ namespace ooe::emu
         uint8_t vech() const { return vech_; }
         uint8_t map() const { return map_; }
         uint8_t hole() const { return hole_; } ///< HOLE
+        /// The window shadow: SHCTL (SHE, BRK), SHBLK, SHW0, SHW1H.
+        uint8_t shctl() const { return static_cast<uint8_t>((she_ ? SH_SHE : 0) | (shbrk_ ? SH_BRK : 0)); }
+        uint8_t shblk() const { return shblk_; }
+        uint8_t shw0() const { return shw0_; }
+        uint8_t shw1h() const { return shw1h_; }
         static constexpr uint8_t HOLE_EN = 0x80, HOLE_RO = 0x40, HOLE_BLOCK = 0x3F;
         static constexpr uint16_t HOLE_BASE = 0xF800; ///< the hole: $F800-$FFFF
 
@@ -498,6 +524,8 @@ namespace ooe::emu
         bool mirror_again_{false};        ///< a tick after the latch, before TC: the request again at TC
         unsigned mirror_byte_{0};         ///< the next byte of the mirror's latch
         uint32_t mirror_latch_{0};        ///< MS at the mirror's first byte
+        bool she_{false}, shbrk_{false};  ///< SHCTL
+        uint8_t shblk_{0}, shw0_{0}, shw1h_{0};
         int64_t r_osc_{0};               ///< R: where MSS counts from
         uint64_t edge_osc_{0};           ///< the last SQW edge
 

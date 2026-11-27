@@ -398,6 +398,8 @@ namespace ooe::emu
         granting_ = 0;
         const unsigned stolen = master_ ? master_->take_bus(*this) : 0; // RDY: the master goes first
         last_granted_ = granting_;
+        if (vector_pull_ && !write)
+            bridge_->vector_fetch(addr, last_cpu_write_); // VPB: the bridge sees the fetch before it routes it
         r = route(addr, vector_pull_, write);
         const Mapping *m = find(r.where);
         const unsigned waits = m ? m->wait : 0u; // /WAIT, which the north bridge turns into RDY
@@ -428,6 +430,7 @@ namespace ooe::emu
 
     void Decoder::write(uint16_t addr, uint8_t data)
     {
+        last_cpu_write_ = data; // the CPU's own (a bus master's cycles go through dma_*())
         Route r;
         const Mapping *m = access(addr, r, true);
         EMU_LOGV(TAG, "%04X <- %02X%s", addr, data, !m ? " (unmapped)" : r.writable ? "" : " (read-only)");

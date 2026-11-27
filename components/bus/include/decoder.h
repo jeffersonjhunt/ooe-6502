@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.15.0
- * @date 2026-11-17
+ * @version 0.16.0
+ * @date 2026-11-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -215,6 +215,15 @@ namespace ooe::emu
             Cpu, ///< through a window
             Dma, ///< the DMA controller's memory to memory cycle
         };
+        /// The CPU's vector fetch (VPB low): `addr` the vector byte about to be read, `last_write` the data of
+        /// the CPU's last write (the P an interrupt or BRK pushed, just before). Called after a bus master's take
+        /// and before the read is routed; a bus master's cycles never set `last_write`. Default: nothing (the
+        /// backplane's shadow, revision 4).
+        virtual void vector_fetch(uint16_t addr, uint8_t last_write)
+        {
+            (void)addr;
+            (void)last_write;
+        }
         /// PS0-PS3 on a memory cycle `master` drives, or NO_MODULE for a bus with no /MEM,
         /// where the mapping's own module shows (the default).
         virtual uint8_t memory_select(Master master) const
@@ -446,6 +455,7 @@ namespace ooe::emu
         unsigned last_granted_{0};
         unsigned granting_{0}; ///< dma_idle() cycles of the take_bus() under way
         bool vector_pull_{false};
+        uint8_t last_cpu_write_{0}; ///< the data of the CPU's last write (NorthBridge::vector_fetch())
         unsigned last_wait_{0};
         Access last_;
         std::vector<Mapping> mappings_;

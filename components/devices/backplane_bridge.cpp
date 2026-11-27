@@ -55,6 +55,8 @@ namespace ooe::emu
         mire_ = mlate_ = mirror_req_ = mirror_again_ = false;
         mirror_byte_ = 0;
         mirror_latch_ = 0;
+        she_ = shbrk_ = false; // the shadow off
+        shblk_ = shw0_ = shw1h_ = 0;
     }
 
     void BackplaneBridge::reset()
@@ -120,6 +122,17 @@ namespace ooe::emu
         const bool r = reset_wanted_;
         reset_wanted_ = false;
         return r;
+    }
+
+    void BackplaneBridge::vector_fetch(uint16_t addr, uint8_t last_write)
+    {
+        if (addr != SHADOW_VECTOR || !she_ || apple())
+            return; // $FFFA, $FFFC and $FFFF never act
+        shw0_ = win_[0];
+        shw1h_ = winh_[1];
+        win_[0] = shblk_;
+        winh_[1] = 0;
+        shbrk_ = (last_write & P_B) != 0; // B in the P the entry pushed: a BRK
     }
 
     Route BackplaneBridge::route(uint16_t cpu_addr, bool vector_pull, bool write) const
@@ -281,6 +294,14 @@ namespace ooe::emu
             return static_cast<uint8_t>(tbdiv_);
         case TBDIVH:
             return static_cast<uint8_t>(tbdiv_ >> 8);
+        case SHCTL:
+            return shctl();
+        case SHBLK:
+            return shblk_;
+        case SHW0:
+            return shw0_;
+        case SHW1H:
+            return shw1h_;
         case ID_REG:
             return id();
         default:
@@ -391,6 +412,22 @@ namespace ooe::emu
         case TBDIVH:
             tbdiv_ = static_cast<uint16_t>(data << 8 | tbdivl_);
             tbcnt_ = tbdiv_; // the count restarts
+            break;
+        case SHCTL:
+            she_ = (data & SH_SHE) != 0; // BRK is read-only
+            break;
+        case SHBLK:
+            shblk_ = data;
+            break;
+        case SHW0:
+            shw0_ = data;
+            break;
+        case SHW1H:
+            shw1h_ = static_cast<uint8_t>(data & HIGH);
+            break;
+        case SHEXIT:
+            win_[0] = shw0_; // any value: the windows back
+            winh_[1] = shw1h_;
             break;
         default:
             break; // read-only or unused
