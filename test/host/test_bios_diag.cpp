@@ -138,6 +138,9 @@ namespace
         std::unique_ptr<Machine> machine;
         std::unique_ptr<Console> console;
         std::unique_ptr<Cpu6502> cpu;
+        /// The cycle count at the console's last service: run() serves it once 64 cycles have passed since,
+        /// whatever the count's phase. 64 back from 0 (modulo 2^64), so the first instruction serves it.
+        uint64_t last_service{~uint64_t{63}};
         std::shared_ptr<MemoryMedia> media;
         std::string out;
         std::function<void(uint16_t)> watch; ///< before each instruction
@@ -203,8 +206,9 @@ namespace
                     cpu->irq();
                 if (UsbCard *usb = machine->usb_card(); usb && usb->take_nmi())
                     cpu->nmi();
-                if (cpu->cycles() % 64 > 7)
-                    continue;
+                if (cpu->cycles() - last_service < 64)
+                    continue; // service the console about once every 64 cycles, by elapsed cycles
+                last_service = cpu->cycles();
                 console->service();
                 uint8_t ch = 0;
                 while (console->output(ch))
