@@ -2063,6 +2063,20 @@ TEST(nb13_passes)
     CHECK_EQ(bridge_of(r).tbdiv(), 1);
 }
 
+TEST(nb14_passes)
+{
+    // NB14 (revision 4): SHCTL, SHBLK, SHW0 and SHW1H read back; SHEXIT puts SHW0 in W0 (a moment) and SHW1H in
+    // WIN1H; all of them 0 after. Must fail with the bridge's SHEXIT leaving WIN1H alone.
+    Rig r(0, EMU_BIOS_ROM);
+    REQUIRE(r.ok());
+    faulted_run(r);
+    std::printf("  %s / %s\n", test_line(r, "NB14").c_str(), after_test(r, "NB14").substr(0, 120).c_str());
+    CHECK(ends(test_line(r, "NB14"), "PASS"));
+    CHECK(ends(stage_line(r, 7), "PASS"));
+    CHECK_EQ(bridge_of(r).shctl(), 0);
+    CHECK_EQ(bridge_of(r).winh(1), 0);
+}
+
 TEST(nb10_fails_when_mss_isnt_restarted)
 {
     // A bridge whose MSS is the free-running count modulo 1,000, never restarted by the DS3231's second: NB10

@@ -2120,6 +2120,26 @@ TEST(break_turns_the_mirror_off_and_the_divider_to_1)
     CHECK(!b.bridge().mirror_request());
 }
 
+TEST(break_turns_the_window_shadow_off)
+{
+    // North bridge revision 4's shadow: a program sets SHCTL's SHE and spins with interrupts off; Break (the ROM's
+    // QUIET) puts SHCTL to 0, so the monitor's IRQ (BRK) switches no window. Must fail with QUIET's SHCTL write
+    // removed.
+    Board b;
+    REQUIRE(b.ok());
+    b.reset();
+    b.run(BOOT);
+    put_program(b, {0x78,                         // SEI
+                    0xA9, 0x80, 0x8D, 0xB2, 0xC6, // LDA #SHE; STA NB_SHCTL
+                    0x4C, 0x06, 0x03});           // JMP *
+    b.run(BOOT, "300R\r");
+    REQUIRE(b.bridge().shctl() & BackplaneBridge::SH_SHE);
+    b.cpu->nmi();
+    CHECK(has(b.run(BOOT), "\\"));
+    CHECK_EQ(b.bridge().shctl() & BackplaneBridge::SH_SHE, 0);
+    CHECK(cli_runs(b));
+}
+
 TEST(break_finds_the_screen_whatever_its_zero_page_says)
 {
     Board b;
