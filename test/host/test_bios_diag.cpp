@@ -276,7 +276,7 @@ namespace
     };
 
     const std::string PROMPT = "DIAGNOSTICS: PRESS CONT OR Y WITHIN 5 S";
-    const std::string GREETING = "BACKPLANE BIOS 0.22\r";
+    const std::string GREETING = "BACKPLANE BIOS 0.23\r";
     const std::string RESULT = "RESULT: ";
 
     /// Switch 19 up, the reset, the prompt, CONT: the core runs. @return whether the prompt came
@@ -1989,7 +1989,7 @@ TEST(break_in_v6_with_win1h_on_0e_boots_with_w1_on_ram_block_1)
     CHECK_EQ(bridge_of(r).winh(1), 0x00);
     CHECK_EQ(bridge_of(r).window(1), 0x01);
     CHECK_EQ(bridge_of(r).map(), 0x01); // the card: AP8 set again
-    CHECK(r.screen_has("BACKPLANE BIOS 0.22"));
+    CHECK(r.screen_has("BACKPLANE BIOS 0.23"));
     r.machine->bus().write_bus(0x04123, 0x5C); // RAM block 1
     const size_t from = r.out.size();
     r.type("4123\r");
@@ -2045,6 +2045,22 @@ TEST(nb10_passes)
     faulted_run(r);
     CHECK(ends(test_line(r, "NB10"), "PASS"));
     CHECK(ends(stage_line(r, 7), "PASS"));
+}
+
+TEST(nb13_passes)
+{
+    // NB13 (revision 4): TBDIV reads 1; at n = 3, 10 +/- 1 MSF in 30 ms; none in 5 ms at 0; DMA channel 7 by SELECT
+    // writes MS0-MS3 into a tested block within 1, MLATE clear, and no more with MIRE off; everything put back
+    // (MIRCTL 0, TBDIV 1, channel 7 stopped and its CARD none). Must fail with the bridge's divider reloading at
+    // n + 1 (7 or 8 MSF in 30 ms).
+    Rig r(0, EMU_BIOS_ROM);
+    REQUIRE(r.ok());
+    faulted_run(r);
+    std::printf("  %s / %s\n", test_line(r, "NB13").c_str(), after_test(r, "NB13").substr(0, 120).c_str());
+    CHECK(ends(test_line(r, "NB13"), "PASS"));
+    CHECK(ends(stage_line(r, 7), "PASS"));
+    CHECK_EQ(bridge_of(r).mirctl(), 0);
+    CHECK_EQ(bridge_of(r).tbdiv(), 1);
 }
 
 TEST(nb10_fails_when_mss_isnt_restarted)

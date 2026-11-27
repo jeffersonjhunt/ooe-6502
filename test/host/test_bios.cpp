@@ -252,7 +252,7 @@ namespace
 
     constexpr uint64_t BOOT = 2'000'000; // cycles: the copy, the splash, then the banner at ~3,840 a character
     constexpr uint64_t SPLASH_TIME = 36'500'000; // cycles: the boot splash's 5 s (300 frames), and a little
-    const std::string GREETING = "\rBACKPLANE BIOS 0.22\r\\\r";
+    const std::string GREETING = "\rBACKPLANE BIOS 0.23\r\\\r";
 
     /// A label's address from the ld65 -Ln file ("al 00C862 .WOZMON"), or 0.
     unsigned label(const std::string &lbl, const std::string &name)
@@ -388,7 +388,7 @@ TEST(the_monitor_is_on_the_vga_screen_in_the_vga_font)
     CHECK_EQ(reg16(*card, l0 + VideoCard::Rev2::MAPBASE), 0x0020); // card $2000
     CHECK_EQ(reg16(*card, l0 + VideoCard::Rev2::TILEBASE), 0x0004); // card $0400
     CHECK_EQ(b.row(0), std::string(""));
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.22"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.23"));
     CHECK_EQ(b.row(2), std::string("\\"));
     CHECK_EQ(b.row(3), std::string("_"));  // the cursor...
     CHECK_EQ(b.attr(3, 0), 0x87);          // ...blinking
@@ -448,7 +448,7 @@ TEST(the_screen_scrolls_by_dma_and_keeps_its_colours)
     }
     b.run(keys.size() * 25'000 + BOOT, keys);
     CHECK(b.find_row(full) >= 0);          // scrolled up many times, still whole
-    CHECK_EQ(b.find_row("BACKPLANE BIOS 0.22"), -1); // scrolled off the top
+    CHECK_EQ(b.find_row("BACKPLANE BIOS 0.23"), -1); // scrolled off the top
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("FFFC: 00 C8"));
     CHECK_EQ(b.row(27), std::string(""));
@@ -752,7 +752,7 @@ TEST(the_splash_sends_bootsound_at_frame_0_s_blank)
     b.run(SPLASH_TIME);
     CHECK_EQ(card->splash_frame(), -1); // and both over: the monitor's screen
     CHECK(!fw(b).boot_sound_playing());
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.22"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.23"));
 }
 
 TEST(c800_stops_a_program_s_sound_before_the_splash_plays)
@@ -2095,6 +2095,31 @@ TEST(break_turns_the_bridge_s_tick_off)
     CHECK(cli_runs(b));
 }
 
+TEST(break_turns_the_mirror_off_and_the_divider_to_1)
+{
+    // North bridge revision 4: a program turns the millisecond mirror on (MIRCTL's MIRE) and sets the tick hook's
+    // divider to 5, and spins with interrupts off; Break (the ROM's QUIET) puts MIRCTL to 0 and TBDIV to 1, as any
+    // reset leaves them, so the monitor runs with no mirror request and MSF at every tick. Must fail with QUIET's
+    // two writes removed.
+    Board b;
+    REQUIRE(b.ok());
+    b.reset();
+    b.run(BOOT);
+    put_program(b, {0x78,                         // SEI
+                    0xA9, 0x80, 0x8D, 0xAF, 0xC6, // LDA #MIRE; STA NB_MIRCTL
+                    0xA9, 0x05, 0x8D, 0xB0, 0xC6, // LDA #5; STA NB_TBDIVL
+                    0x9C, 0xB1, 0xC6,             // STZ NB_TBDIVH
+                    0x4C, 0x0E, 0x03});           // JMP *
+    b.run(BOOT, "300R\r");
+    REQUIRE(b.bridge().mirctl() & BackplaneBridge::MIR_MIRE); // (MLATE too: no channel takes the request)
+    REQUIRE(b.bridge().tbdiv() == 5);
+    b.cpu->nmi();
+    CHECK(has(b.run(BOOT), "\\"));
+    CHECK_EQ(b.bridge().mirctl(), 0);
+    CHECK_EQ(b.bridge().tbdiv(), 1);
+    CHECK(!b.bridge().mirror_request());
+}
+
 TEST(break_finds_the_screen_whatever_its_zero_page_says)
 {
     Board b;
@@ -2408,7 +2433,7 @@ TEST(golden_frame_the_monitors_text_screen)
     REQUIRE(card->splash_frame() == -1);
     REQUIRE(card->frames() < MONITOR_FRAME);
     run_to_frame(b, MONITOR_FRAME);
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.22"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.23"));
     CHECK(golden(*card, "monitor", MONITOR_HASH, BELOW_BANNER)); // rows 2-29: the prompt, the cursor, the rest
 }
 
@@ -2534,7 +2559,7 @@ TEST(the_boot_clears_ap8_with_no_video_card_and_keeps_it_with_one)
         b.run(BOOT);
         CHECK_EQ(b.bridge().map(), 0x01);
         CHECK(winh_clear(b.bridge()));
-        CHECK(b.find_row("BACKPLANE BIOS 0.22") >= 0); // the screen through the aperture's old address, as before
+        CHECK(b.find_row("BACKPLANE BIOS 0.23") >= 0); // the screen through the aperture's old address, as before
     }
 }
 
