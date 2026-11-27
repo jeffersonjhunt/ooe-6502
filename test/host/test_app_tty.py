@@ -105,7 +105,7 @@ def check_quit(name, binary, args, cwd, quit_action):
 # process group; on its stop, report the terminal's mode, put the "shell's"
 # cooked mode back as bash would, then continue it in the foreground.
 JOB_SHELL = r"""
-import os, signal, sys, termios
+import errno, os, signal, sys, termios
 binary, args = sys.argv[1], sys.argv[2:]
 signal.signal(signal.SIGTTOU, signal.SIG_IGN)
 cooked = termios.tcgetattr(0)
@@ -115,7 +115,11 @@ if pid == 0:
     os.tcsetpgrp(0, os.getpid())
     signal.signal(signal.SIGTTOU, signal.SIG_DFL)
     os.execv(binary, [binary, *args])
-os.setpgid(pid, pid)
+try:
+    os.setpgid(pid, pid)
+except OSError as e:  # the child has exec'd already, its own group set: EACCES (or EPERM), and nothing to do
+    if e.errno not in (errno.EACCES, errno.EPERM):
+        raise
 os.tcsetpgrp(0, pid)
 _, st = os.waitpid(pid, os.WUNTRACED)
 if not os.WIFSTOPPED(st):

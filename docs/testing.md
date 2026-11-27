@@ -73,6 +73,16 @@ change affects: that has to be written down, and checked against coverage.
 `quick` already runs every suite in the fast build, so nothing goes untested. What goes is the sanitizers on
 suites where they find nothing.
 
+**A branch of several units (the owner, 2026-11-27).** It replaces one `changed` gate per commit:
+- **Per unit:** only the suites the unit's paths choose (`tools/test_map.py select`, as `changed` calls it), run
+  by ctest on the `fast` build, with the unit's new cases and their mutants. Still one commit a unit.
+- **Per branch:** `tools/check.sh changed main` and `make -C docs check`, once, at the branch's end, after
+  `origin/main` is merged in (a merge, never a rebase).
+- **One gate on the host at a time:** nothing else heavy (no other ctest or e2e run) while it runs.
+- **A brittle case that bites,** one that stops the CPU at a moment and reads a half-finished state, is
+  rewritten to wait for the state it means, and named in its commit as a test-method change.
+- **Anything else that fails,** or a pin past its ceiling, still stops the work for the owner.
+
 
 ## What was built (2026-11-11) ##
 
