@@ -1,6 +1,7 @@
 /**
  * @file test_dma.cpp
- * @brief The DMA controller, revision 2 (hw/design.md, "The DMA controller, revision 2"), and cycle stealing.
+ * @brief The DMA controller, revisions 2 and 3 (hw/design.md, "The DMA controller, revision 2";
+ *        hw/future/dma-rev3.md), and cycle stealing.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  * The controller takes the bus before a CPU cycle, so these mostly watch
@@ -92,11 +93,12 @@ namespace
         bool words{true}; ///< the card's register takes words
     };
 
-    /// 64 KB of RAM, the controller at $C400, and a card on module 7 (channel 0's CARD at reset), wired to
-    /// /DREQ.
+    /// 64 KB of RAM, the controller at $C400 (revision `rev`, 2 by default), and a card on module 7 (channel 0's
+    /// CARD at reset), wired to /DREQ. On revision 3 the helpers reach channel n's block at $C400 + $10 n and
+    /// select() does nothing.
     struct Rig
     {
-        Rig()
+        explicit Rig(unsigned rev = 2) : dma(rev)
         {
             dma.attach(&bus);
             bus.set_master(&dma);
@@ -105,9 +107,19 @@ namespace
             bus.map({0x0D000, 0x0D003, &card, 0x7, false, 0, Dreq::Wired});
         }
 
-        /// CONTROL's SELECT to channel `n`, the rest kept.
+        bool v3() const { return dma.revision() == 3; }
+        /// Where channel `n`'s registers are: revision 2's window (after select(n)), or revision 3's block.
+        uint16_t base(unsigned n) const { return static_cast<uint16_t>(DMA + (v3() ? DmaController::BLOCK_SIZE * n : 0)); }
+        /// The shared registers, by revision.
+        uint16_t status() const { return v3() ? DMA + DmaController::V3_STATUS : STATUS; }
+        uint16_t abort_reg() const { return v3() ? DMA + DmaController::V3_ABORT : ABORT; }
+        uint16_t requests() const { return v3() ? DMA + DmaController::V3_REQ : REQUESTS; }
+
+        /// CONTROL's SELECT to channel `n`, the rest kept (revision 2 only).
         void select(unsigned n)
         {
+            if (v3())
+                return;
             const uint8_t c = bus.peek(CONTROL);
             bus.poke(CONTROL,
                      static_cast<uint8_t>((c & ~DmaController::SELECT_MASK) | n << DmaController::SELECT_SHIFT));
@@ -115,24 +127,25 @@ namespace
         void channel(unsigned n, uint32_t addr, uint32_t count, uint8_t mode, uint32_t dest = 0)
         {
             select(n);
+            const uint16_t b = base(n);
             for (unsigned i = 0; i < 3; ++i)
             {
-                bus.poke(static_cast<uint16_t>(DMA + DmaController::ADDR + i), static_cast<uint8_t>(addr >> (8 * i)));
-                bus.poke(static_cast<uint16_t>(DMA + DmaController::DEST + i), static_cast<uint8_t>(dest >> (8 * i)));
+                bus.poke(static_cast<uint16_t>(b + DmaController::ADDR + i), static_cast<uint8_t>(addr >> (8 * i)));
+                bus.poke(static_cast<uint16_t>(b + DmaController::DEST + i), static_cast<uint8_t>(dest >> (8 * i)));
             }
-            bus.poke(DMA + DmaController::COUNT, static_cast<uint8_t>(count));
-            bus.poke(DMA + DmaController::COUNT + 1, static_cast<uint8_t>(count >> 8));
-            bus.poke(DMA + DmaController::MODE, mode);
+            bus.poke(static_cast<uint16_t>(b + DmaController::COUNT), static_cast<uint8_t>(count));
+            bus.poke(static_cast<uint16_t>(b + DmaController::COUNT + 1), static_cast<uint8_t>(count >> 8));
+            bus.poke(static_cast<uint16_t>(b + DmaController::MODE), mode);
         }
         void card_of(unsigned n, uint8_t module)
         {
             select(n);
-            bus.poke(DMA + DmaController::CARD, module);
+            bus.poke(static_cast<uint16_t>(base(n) + DmaController::CARD), module);
         }
         void arm(unsigned n, uint8_t ctrl = DmaController::ENABLE)
         {
             select(n);
-            bus.poke(DMA + DmaController::CTRL, ctrl);
+            bus.poke(static_cast<uint16_t>(base(n) + DmaController::CTRL), ctrl);
         }
         /// CONTROL written whole but for SELECT.
         void on(uint8_t control = DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE)
@@ -140,11 +153,11 @@ namespace
             const uint8_t sel = bus.peek(CONTROL) & DmaController::SELECT_MASK;
             bus.poke(CONTROL, static_cast<uint8_t>((control & ~DmaController::SELECT_MASK) | sel));
         }
-        /// Channel `n`'s register `reg`, through the window.
+        /// Channel `n`'s register `reg`, through the window (revision 3: its block).
         uint8_t at(unsigned n, uint8_t reg)
         {
             select(n);
-            return bus.peek(static_cast<uint16_t>(DMA + reg));
+            return bus.peek(static_cast<uint16_t>(base(n) + reg));
         }
         /// One CPU read cycle; @return the cycles the DMA held it for.
         unsigned cpu_cycle()
@@ -685,7 +698,8 @@ TEST(priority_runs_from_channel_0_to_7)
     CHECK(writes.addrs == (std::vector<uint16_t>{0x2780, 0x2480, 0x2481, 0x2781, 0x2782, 0x2783}));
 }
 
-TEST(channel_7_starts_only_on_the_internal_line)
+/// channel_7_starts_only_on_the_internal_line, on revision `rev`.
+static void channel_7_on_the_internal_line(unsigned rev)
 {
     // North bridge revision 4's mirror: channel 7 never samples /DREQ and takes no poll. Armed for module 7's card
     // (requesting on /DREQ), it is never granted. With CARD $0D (the bridge's module) and the bridge's request up it
@@ -709,7 +723,7 @@ TEST(channel_7_starts_only_on_the_internal_line)
         bool up{false};
         std::vector<bool> tcs;
     };
-    Rig r;
+    Rig r(rev);
     Source source;
     r.bus.map({0x0D680, 0x0D6FF, &source, 0xD});
     r.on();
@@ -721,7 +735,7 @@ TEST(channel_7_starts_only_on_the_internal_line)
     for (int i = 0; i < 3; ++i)
         CHECK_EQ(r.cpu_cycle(), 0u);           // no poll, no grant
     CHECK(r.card.tcs.empty());
-    CHECK_EQ(r.bus.peek(REQUESTS), 0x00);
+    CHECK_EQ(r.bus.peek(r.requests()), 0x00);
     r.card_of(7, 0x0D);
     CHECK_EQ(r.cpu_cycle(), 0u);               // the request down
     source.up = true;
@@ -732,9 +746,20 @@ TEST(channel_7_starts_only_on_the_internal_line)
     CHECK_EQ(r.at(7, DmaController::ADDR), 0x00); // AUTO: ADDR and COUNT back
     CHECK_EQ(r.at(7, DmaController::COUNT), 4);
     CHECK_EQ(r.at(7, DmaController::CTRL), DmaController::ENABLE);
-    CHECK_EQ(r.bus.peek(STATUS), 0x80);
+    CHECK_EQ(r.bus.peek(r.status()), 0x80);
     CHECK_EQ(r.cpu_cycle(), 0u);               // TC took the request
     CHECK(r.card.tcs.empty());
+}
+
+TEST(channel_7_starts_only_on_the_internal_line)
+{
+    channel_7_on_the_internal_line(2);
+}
+
+TEST(channel_7_starts_only_on_the_internal_line_on_revision_3)
+{
+    // The same on revision 3's map: channel 7's internal line is unchanged (hw/future/dma-rev3.md).
+    channel_7_on_the_internal_line(3);
 }
 
 TEST(a_stray_request_costs_2_cycles_in_64)
@@ -915,6 +940,319 @@ TEST(timers_and_the_cpu_clock_run_through_dma_cycles)
     const uint64_t before = r.bus.now();
     CHECK_EQ(r.bus.read(0xE000), static_cast<uint8_t>(before + 21)); // ticked through the DMA too
     CHECK_EQ(r.bus.now(), before + 22);
+}
+
+// Revision 3 (hw/future/dma-rev3.md, option A): a block per channel at $n0-$nC, the shared registers in the spare
+// bytes ($0D STATUS, $0E ABORT, $0F REQ, $1D IEN, $1E ACTIVE), CONTROL at $7E without SELECT, the ID $83, and IEN
+// in place of MODE's IRQ bit.
+
+namespace
+{
+    constexpr uint16_t IEN = DMA + DmaController::IEN;
+    constexpr uint16_t ACTIVE = DMA + DmaController::ACTIVE;
+    /// The registers of a channel's block, each with a value for channel n (the CTRL write arms the even ones).
+    constexpr uint8_t BLOCK_REGS[] = {0x0, 0x1, 0x2, 0x4, 0x5, 0x6, 0x8, 0x9, 0xA, 0xC};
+    uint8_t block_value(unsigned n, uint8_t reg)
+    {
+        if (reg == DmaController::MODE)
+            return static_cast<uint8_t>(0x40 | n);                 // bit 7 left clear: it reads 0 on revision 3
+        if (reg == DmaController::CARD)
+            return static_cast<uint8_t>(0x10 | ((n + 1) & 0x0F)); // WIDE and a module
+        return static_cast<uint8_t>(n << 4 | reg);
+    }
+    /// Every register of every channel's block written through its own block, the CTRL of the even ones ENABLE.
+    void program_blocks(Rig &r)
+    {
+        for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+        {
+            for (const uint8_t reg : BLOCK_REGS)
+                r.bus.write(static_cast<uint16_t>(r.base(n) + reg), block_value(n, reg));
+            r.bus.write(static_cast<uint16_t>(r.base(n) + DmaController::CTRL), n % 2 ? 0 : DmaController::ENABLE);
+        }
+    }
+    /// Whether every channel's block holds what program_blocks() wrote, read by peek_channel() and by the bus.
+    bool blocks_as_programmed(Rig &r)
+    {
+        bool ok = true;
+        for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+        {
+            for (const uint8_t reg : BLOCK_REGS)
+            {
+                ok = ok && r.dma.peek_channel(n, reg) == block_value(n, reg);
+                ok = ok && r.bus.peek(static_cast<uint16_t>(r.base(n) + reg)) == block_value(n, reg);
+            }
+            ok = ok && r.dma.peek_channel(n, DmaController::CTRL) == (n % 2 ? 0 : DmaController::ENABLE);
+        }
+        return ok;
+    }
+} // namespace
+
+TEST(revision_3_s_registers_read_back)
+{
+    Rig r(3);
+    CHECK_EQ(r.bus.peek(DMA + DmaController::ID_REG), 0x83);
+    CHECK_EQ(r.bus.peek(CONTROL), 0x70);
+    r.bus.write(CONTROL, 0xFF);               // no SELECT: bits 1-3 and 7 read 0
+    CHECK_EQ(r.bus.peek(CONTROL), 0x71);
+    r.bus.write(CONTROL, 0x70);
+    CHECK_EQ(r.bus.peek(IEN), 0x00);
+    r.bus.write(IEN, 0xA5);
+    CHECK_EQ(r.bus.peek(IEN), 0xA5);
+    CHECK_EQ(r.bus.peek(DMA + DmaController::V3_ABORT), 0xFF); // write only
+    for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+        CHECK_EQ(r.bus.peek(static_cast<uint16_t>(r.base(n) + DmaController::CARD)), DmaController::CARD_RESET[n]);
+    r.channel(1, 0xABCDEF, 0x1234, 0xDA, 0xF12345);
+    CHECK_EQ(r.bus.peek(DMA + 0x10), 0xEF);
+    CHECK_EQ(r.bus.peek(DMA + 0x12), 0xAB);   // 24 bits
+    CHECK_EQ(r.bus.peek(DMA + 0x15), 0x12);
+    CHECK_EQ(r.bus.peek(DMA + 0x16), 0x5A);   // MODE: bit 7 (revision 2's IRQ) reads 0
+    CHECK_EQ(r.bus.peek(DMA + 0x1A), 0xF1);
+    CHECK_EQ(r.bus.peek(DMA + 0x00), 0x00);   // channel 0's block untouched
+}
+
+TEST(each_channel_s_block_reaches_only_its_channel)
+{
+    // Must fail with the channel decoded from A4-A5 only (a CPLD with A6 miswired: a driver on channel 4-7
+    // reprogramming channel 0-3, the SD card's among them).
+    Rig r(3);
+    program_blocks(r);
+    CHECK(blocks_as_programmed(r));
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x55);       // the even channels armed (the master is off: nothing moves)
+    // One channel rewritten: only it changes.
+    for (const uint8_t reg : BLOCK_REGS)
+        r.bus.write(static_cast<uint16_t>(r.base(5) + reg), 0x03);
+    for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+        for (const uint8_t reg : BLOCK_REGS)
+            CHECK_EQ(r.dma.peek_channel(n, reg), n == 5 ? 0x03 : block_value(n, reg));
+    r.bus.write(static_cast<uint16_t>(r.base(1) + DmaController::CTRL), DmaController::ENABLE);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x57);
+}
+
+TEST(the_spare_bytes_alias_nothing)
+{
+    // $n3, $nB, and the $nD-$nF of each block but the shared registers', read $FF and ignore writes, $00 and
+    // $FF alike. Must fail with the shared registers decoded in every block (a CPLD decoding A0-A3 alone for
+    // them: a write to channel 2's spare byte clearing STATUS, stopping channels, or setting IEN).
+    Rig r(3);
+    for (uint32_t i = 0; i < 4; ++i)
+        r.ram.write(0x1000 + i, static_cast<uint8_t>(0x10 + i));
+    r.on();
+    r.channel(3, 0x1000, 4, DmaController::MEM_TO_MEM, 0x2000);
+    r.arm(3, DmaController::ENABLE | DmaController::REQ);
+    r.cpu_cycle();                            // a terminal count in STATUS
+    r.on(DmaController::CONTROL_RESET);       // the master off, so the blocks below stay as written
+    program_blocks(r);
+    r.bus.write(IEN, 0x5A);
+    const uint8_t status = r.bus.peek(r.status());
+    REQUIRE(status == 0x08);
+    const auto shared = [](uint32_t off) {
+        return off == DmaController::V3_STATUS || off == DmaController::V3_ABORT || off == DmaController::V3_REQ ||
+               off == DmaController::IEN || off == DmaController::ACTIVE || off == DmaController::CONTROL ||
+               off == DmaController::ID_REG;
+    };
+    unsigned spare = 0;
+    for (uint32_t off = 0; off < 0x80; ++off)
+    {
+        const uint32_t reg = off & 0x0F;
+        const bool in_block = reg <= 0x0C && reg != 0x03 && reg != 0x0B;
+        if (in_block || shared(off))
+            continue;
+        ++spare;
+        CHECK_EQ(r.bus.peek(static_cast<uint16_t>(DMA + off)), 0xFF);
+        r.bus.write(static_cast<uint16_t>(DMA + off), 0xFF);
+        r.bus.write(static_cast<uint16_t>(DMA + off), 0x00);
+    }
+    CHECK_EQ(spare, 8u * 5 - 7);              // five spare bytes a block, less the seven shared registers
+    CHECK(blocks_as_programmed(r));
+    CHECK_EQ(r.bus.peek(r.status()), status);
+    CHECK_EQ(r.bus.peek(IEN), 0x5A);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x55);
+    CHECK_EQ(r.bus.peek(CONTROL), 0x70);
+}
+
+TEST(an_interrupt_between_two_register_writes_disturbs_nothing)
+{
+    // Main code starts setting channel 0, an interrupt handler programs and runs channel 1, then main code
+    // finishes channel 0 and runs it: both copies land. The failure SELECT made possible (a handler that moved
+    // the window); must fail with a shared "last channel written" window.
+    Rig r(3);
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        r.ram.write(0x1000 + i, static_cast<uint8_t>(0xA0 + i));
+        r.ram.write(0x1100 + i, static_cast<uint8_t>(0xB0 + i));
+    }
+    r.on();
+    r.bus.write(DMA + DmaController::ADDR, 0x00);             // main: channel 0's ADDR, its low byte
+    r.channel(1, 0x1100, 8, DmaController::MEM_TO_MEM, 0x3000); // the handler: channel 1, whole
+    r.arm(1, DmaController::ENABLE | DmaController::REQ);
+    r.cpu_cycle();
+    r.bus.write(DMA + DmaController::ADDR + 1, 0x10);         // main again: the rest of channel 0
+    r.bus.write(DMA + DmaController::ADDR + 2, 0x00);
+    r.bus.write(DMA + DmaController::DEST, 0x00);
+    r.bus.write(DMA + DmaController::DEST + 1, 0x20);
+    r.bus.write(DMA + DmaController::DEST + 2, 0x00);
+    r.bus.write(DMA + DmaController::COUNT, 8);
+    r.bus.write(DMA + DmaController::COUNT + 1, 0);
+    r.bus.write(DMA + DmaController::MODE, DmaController::MEM_TO_MEM);
+    r.bus.write(DMA + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ);
+    r.cpu_cycle();
+    for (uint32_t i = 0; i < 8; ++i)
+    {
+        CHECK_EQ(r.ram.peek(0x3000 + i), 0xB0 + i);
+        CHECK_EQ(r.ram.peek(0x2000 + i), 0xA0 + i);
+    }
+    CHECK_EQ(r.bus.peek(r.status()), 0x03);
+}
+
+TEST(ien_gates_the_interrupt_and_status_records_it_either_way)
+{
+    // Must fail with the interrupt raised from STATUS alone (every terminal count interrupting: the mirror's
+    // every millisecond, below, and each port piece's).
+    Rig r(3);
+    r.on();
+    r.channel(2, 0x1000, 4, DmaController::MEM_TO_MEM | 0x80, 0x2000); // MODE bit 7 set: it does nothing now
+    r.arm(2, DmaController::ENABLE | DmaController::REQ);
+    r.cpu_cycle();
+    CHECK_EQ(r.bus.peek(r.status()), 0x04);   // recorded
+    CHECK(!r.bus.irq());                      // IEN 0: no interrupt
+    r.bus.write(IEN, 0xFB);                   // every bit but channel 2's
+    CHECK(!r.bus.irq());
+    r.bus.write(IEN, 0x04);                   // channel 2's: STATUS AND IEN, so it pulls the line now
+    CHECK(r.bus.irq());
+    r.bus.write(r.status(), 0x01);            // another channel's bit: no change
+    CHECK(r.bus.irq());
+    r.bus.write(r.status(), 0x04);            // cleared: the interrupt ends
+    CHECK_EQ(r.bus.peek(r.status()), 0x00);
+    CHECK(!r.bus.irq());
+    r.channel(2, 0x1000, 4, DmaController::MEM_TO_MEM, 0x2000); // again, IEN set: it interrupts at terminal count
+    r.arm(2, DmaController::ENABLE | DmaController::REQ);
+    r.cpu_cycle();
+    CHECK(r.bus.irq());
+    r.bus.write(IEN, 0x00);                   // and IEN cleared ends it, STATUS kept
+    CHECK(!r.bus.irq());
+    CHECK_EQ(r.bus.peek(r.status()), 0x04);
+}
+
+TEST(the_mirror_s_terminal_count_each_ms_raises_no_interrupt)
+{
+    // OODOS programs channel 7 as the bridge's mirror (AUTO, a terminal count each millisecond) and enables only
+    // the stream's channel 2 in IEN. Must fail with the interrupt raised from STATUS alone: an interrupt a
+    // millisecond that no handler clears.
+    struct Source : Device, MirrorSource
+    {
+        size_t size() const override { return 0x80; }
+        uint8_t read(uint32_t) override { return 0xFF; }
+        uint8_t peek(uint32_t) const override { return 0xFF; }
+        void write(uint32_t, uint8_t) override {}
+        bool mirror_request() const override { return up; }
+        uint8_t dack_read(bool tc) override
+        {
+            if (tc)
+                up = false;
+            return 0x42;
+        }
+        bool up{false};
+    };
+    Rig r(3);
+    Source source;
+    r.bus.map({0x0D680, 0x0D6FF, &source, 0xD});
+    r.on();
+    r.bus.write(IEN, 0x04);
+    r.channel(7, 0x7000, 4, DmaController::BLOCK | DmaController::AUTO | DmaController::TO_MEMORY);
+    r.card_of(7, 0x0D);
+    r.arm(7);
+    for (int ms = 0; ms < 3; ++ms)
+    {
+        source.up = true;
+        CHECK_EQ(r.cpu_cycle(), 1u + 4);
+        CHECK_EQ(r.bus.peek(r.status()) & 0x80, 0x80);
+        CHECK(!r.bus.irq());
+    }
+    CHECK_EQ(r.ram.peek(0x7003), 0x42);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x80);       // AUTO: still armed
+}
+
+TEST(active_follows_each_channel_s_enable)
+{
+    // ACTIVE bit n is channel n's ENABLE: set by CTRL, cleared at terminal count (without AUTO), by ABORT and by
+    // CTRL. Must fail with ACTIVE not cleared at terminal count (a busy test that never sees the copy end).
+    Rig r(3);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x00);
+    r.channel(0, 0x5000, 100, DmaController::DEMAND | DmaController::TO_MEMORY);
+    r.arm(0);
+    r.channel(3, 0x1000, 4, DmaController::MEM_TO_MEM, 0x2000);
+    r.arm(3, DmaController::ENABLE | DmaController::REQ);
+    r.channel(5, 0x1000, 4, DmaController::MEM_TO_MEM, 0x2100);
+    r.arm(5, DmaController::ENABLE);          // armed, never started
+    r.channel(6, 0x1000, 2, DmaController::MEM_TO_MEM | DmaController::AUTO, 0x2200);
+    r.arm(6, DmaController::ENABLE | DmaController::REQ);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x69);
+    r.bus.write(ACTIVE, 0x00);                // read only
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x69);
+    r.card.want = 0;
+    r.on();
+    r.cpu_cycle();                            // channel 3 runs to its count, then (a take each) channel 6, AUTO
+    r.cpu_cycle();
+    CHECK_EQ(r.bus.peek(r.status()), 0x48);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x61);       // 3 done; 6 still armed (AUTO)
+    r.bus.write(r.abort_reg(), 0x20);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x41);
+    r.arm(0, 0);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x40);
+}
+
+TEST(reset_clears_ien_and_wide_control_70)
+{
+    // /RESET (Break, Apple II mode's entry): IEN 0, CONTROL $70, every CARD at its reset value with WIDE 0, ACTIVE
+    // 0. Must fail with IEN kept through /RESET (a stale enable interrupting the ROM at its first terminal count).
+    Rig r(3);
+    for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+    {
+        r.card_of(n, static_cast<uint8_t>(DmaController::WIDE | 0x05));
+        r.arm(n);
+    }
+    r.bus.write(IEN, 0xFF);
+    r.bus.write(CONTROL, 0x01);
+    REQUIRE(r.bus.peek(IEN) == 0xFF);
+    r.bus.pulse_reset();
+    CHECK_EQ(r.bus.peek(IEN), 0x00);
+    CHECK_EQ(r.bus.peek(CONTROL), 0x70);
+    CHECK_EQ(r.bus.peek(ACTIVE), 0x00);
+    CHECK_EQ(r.bus.peek(r.status()), 0x00);
+    for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+        CHECK_EQ(r.bus.peek(static_cast<uint16_t>(r.base(n) + DmaController::CARD)), DmaController::CARD_RESET[n]);
+    r.bus.write(IEN, 0x10);
+    r.dma.reset();
+    CHECK_EQ(r.bus.peek(IEN), 0x00);
+}
+
+TEST(overlapping_wide_copies_by_2_repeat_the_word_and_by_1_the_byte)
+{
+    // crt.s's FILL copies forward by 2 and DM_FILL by 1, under WIDE (CARD $18): by 2 the parities match, so it
+    // moves words and must repeat the first word through the destination; by 1 they differ, so it moves bytes and
+    // repeats the first byte. Must fail with a controller that reads ahead of its writes (a read-ahead latch).
+    Rig r(3);
+    r.on();
+    r.card_of(3, static_cast<uint8_t>(DmaController::WIDE | DmaController::CARD_NONE));
+    r.ram.write(0x1000, 0xA1);
+    r.ram.write(0x1001, 0xB2);
+    r.channel(3, 0x1000, 30, DmaController::MEM_TO_MEM, 0x1002);
+    r.arm(3, DmaController::ENABLE | DmaController::REQ);
+    CHECK_EQ(r.cpu_cycle(), 1u + 2 * 15);     // 15 words
+    for (uint32_t i = 0; i < 32; i += 2)
+    {
+        CHECK_EQ(r.ram.peek(0x1000 + i), 0xA1);
+        CHECK_EQ(r.ram.peek(0x1001 + i), 0xB2);
+    }
+    CHECK_EQ(r.ram.peek(0x1020), 0x00);
+
+    r.ram.write(0x1100, 0x5C);
+    r.channel(3, 0x1100, 31, DmaController::MEM_TO_MEM, 0x1101);
+    r.arm(3, DmaController::ENABLE | DmaController::REQ);
+    CHECK_EQ(r.cpu_cycle(), 1u + 2 * 31);     // 31 bytes: the parities differ
+    for (uint32_t i = 0; i < 32; ++i)
+        CHECK_EQ(r.ram.peek(0x1100 + i), 0x5C);
+    CHECK_EQ(r.ram.peek(0x1120), 0x00);
 }
 
 // 16-bit transfers (step B4, hw/design.md "16-bit transfers"): CARD's WIDE moves a word a transfer where the rules

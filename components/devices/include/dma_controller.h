@@ -3,14 +3,16 @@
 /**
  * @file dma_controller.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The backplane's DMA controller (module ID 8), revision 2.
- * @version 0.4.1
+ * @brief The backplane's DMA controller (module ID 8), revisions 2 and 3.
+ * @version 0.5.0
  * @date 2026-11-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  * hw/design.md ("The DMA controller, revision 2") is the spec; revision 1's
- * layout is gone (step B2). Registers at $C400:
+ * layout is gone (step B2). The constructor takes the revision: 2 (the
+ * default, what the machine builds) or 3 (hw/future/dma-rev3.md, below).
+ * Revision 2's registers at $C400:
  *
  *   the window, on the channel CONTROL's SELECT names:
  *     $00-$02 ADDR  $04-$05 COUNT  $06 MODE  $07 CTRL  $08-$0A DEST  $0C CARD
@@ -85,6 +87,23 @@
  * another module, channel 7 serves no card's request (a block started by
  * REQ, and memory to memory, run as on any channel).
  *
+ * Revision 3 (hw/future/dma-rev3.md, option A): no SELECT and no window. Each
+ * channel n has its own block at $n0-$nC (A4-A6 choose the channel), at the
+ * window's offsets, and the shared registers sit in the blocks' spare bytes:
+ *
+ *   $n0-$n2 ADDR  $n4-$n5 COUNT  $n6 MODE  $n7 CTRL  $n8-$nA DEST  $nC CARD
+ *   $0D STATUS  $0E ABORT  $0F REQ  $1D IEN  $1E ACTIVE  $7E CONTROL
+ *   $7F ID ($83)
+ *   ($n3, $nB and the other $nD-$nF read $FF and ignore writes)
+ *
+ * MODE's bit 7 is gone (it reads 0): IEN bit n enables channel n's terminal
+ * count interrupt, and the controller pulls /IRQ while STATUS AND IEN isn't
+ * 0, so STATUS records a terminal count either way. ACTIVE bit n is channel
+ * n's CTRL.ENABLE (read only). CONTROL keeps the master enable (bit 0) and
+ * BURST (bits 4-6); bits 1-3 and 7 read 0. /RESET clears IEN besides what it
+ * clears on revision 2. Transfers, modes, the poll, the grants, TC, BURST,
+ * WIDE and channel 7's internal line are revision 2's.
+ *
  * 16-bit transfers (CARD's WIDE, step B4; hw/design.md "16-bit transfers"):
  * a transfer is a byte, or with WIDE a word cycle on D0-D15 (Decoder's
  * dma_*_word()) where the rules allow: WIDE set, neither DEC nor HOLD (they
@@ -121,7 +140,8 @@ namespace ooe::emu
     public:
         static constexpr unsigned CHANNELS = 8; ///< the channels SELECT can name, all live (step B3)
         static constexpr uint8_t MODULE = 0x8;
-        static constexpr uint8_t ID = MODULE << 4 | 2; ///< +$7F: type (module ID) and revision
+        static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< +$7F: type (module ID) and revision
+        static constexpr uint8_t ID_V3 = MODULE << 4 | 3;
         static constexpr unsigned HOLD_OFF = 64; ///< cycles with no poll after a poll that granted nothing
 
         enum Reg : uint8_t
@@ -139,7 +159,14 @@ namespace ooe::emu
             REQ_REG = 0x12,
             CONTROL = 0x7E,
             ID_REG = 0x7F,
+            // revision 3: a block per channel at $n0 (n = 0-7), the shared registers in its spare bytes
+            V3_STATUS = 0x0D,
+            V3_ABORT = 0x0E,
+            V3_REQ = 0x0F,
+            IEN = 0x1D,
+            ACTIVE = 0x1E,
         };
+        static constexpr uint8_t BLOCK_SIZE = 0x10; ///< revision 3: channel n's block at BLOCK_SIZE * n
         static constexpr uint8_t SINGLE = 0x0, DEMAND = 0x1, BLOCK = 0x2;
         static constexpr uint8_t TO_MEMORY = 0x0 << 2, TO_CARD = 0x1 << 2, MEM_TO_MEM = 0x2 << 2;
         static constexpr uint8_t DEC = 0x10, HOLD = 0x20, AUTO = 0x40, IRQ = 0x80;
@@ -154,7 +181,9 @@ namespace ooe::emu
         static constexpr unsigned MIRROR_CHANNEL = 7;  ///< the channel on the bridge's internal line
         static constexpr uint8_t MIRROR_MODULE = 0xD;  ///< CARD's MODULE for it: the north bridge
 
-        DmaController() { reset(); }
+        /// `revision` 2 or 3 (anything else is taken as 2).
+        explicit DmaController(unsigned revision = 2) : rev3_(revision == 3) { reset(); }
+        unsigned revision() const { return rev3_ ? 3 : 2; }
 
         /// Kept for the machine's wiring: the controller reaches the bus, and the cards on /DREQ
         /// (Decoder::dreq()), through the decoder take_bus() is given.
@@ -173,9 +202,9 @@ namespace ooe::emu
         /// its reset value, STATUS, REQ, CONTROL $70 and the hold-off.
         void reset() override;
 
-        /// Channel `n`'s register `reg` (the window's offsets: ADDR $0-$2, COUNT $4-$5, MODE $6,
-        /// CTRL $7, DEST $8-$A, CARD $C), read with no effect on the controller, whatever SELECT
-        /// is: for tests and tools, which must never reach a channel by changing what the running
+        /// Channel `n`'s register `reg` (the window's offsets, revision 3's block's: ADDR $0-$2,
+        /// COUNT $4-$5, MODE $6, CTRL $7, DEST $8-$A, CARD $C), read with no effect on the
+        /// controller, whatever SELECT is: for tests and tools, which must never reach a channel by changing what the running
         /// software has set up. $FF for `n` of CHANNELS or more (no such channel) or a reserved
         /// register, as the window reads.
         uint8_t peek_channel(unsigned n, uint8_t reg) const;
@@ -195,6 +224,13 @@ namespace ooe::emu
         unsigned selected() const { return static_cast<unsigned>((control_ & SELECT_MASK) >> SELECT_SHIFT); }
         /// Register `reg` ($0-$F) of channel `c`'s window.
         static uint8_t window(const Channel &c, unsigned reg);
+        /// Write register `reg` ($0-$F) of channel `c`'s window (revision 3: its block).
+        void write_channel(Channel &c, unsigned reg, uint8_t data);
+        uint8_t peek_v3(uint32_t offset) const;
+        void write_v3(uint32_t offset, uint8_t data);
+        /// ABORT's write: the channels whose bits are set stop.
+        void abort(uint8_t channels);
+        uint8_t active() const; ///< revision 3's ACTIVE: each channel's ENABLE
         /// Move bytes or words on channel `n`; @return cycles used.
         unsigned transfer(Decoder &bus, unsigned n);
         /// `addr` after a transfer of `width` bytes (1 or 2): held by HOLD, down 1 by DEC (always bytes).
@@ -202,8 +238,10 @@ namespace ooe::emu
         static uint8_t byte_of(uint32_t v, unsigned i) { return static_cast<uint8_t>(v >> (8 * i)); }
         static void set_byte(uint32_t &v, unsigned i, uint8_t b);
 
+        bool rev3_{false};   ///< revision 3's map and IEN (else revision 2's SELECT window and MODE.IRQ)
         std::array<Channel, CHANNELS> ch_{};
         uint8_t tc_{0};      ///< STATUS: terminal count, by channel
+        uint8_t ien_{0};     ///< revision 3's IEN: terminal count interrupts, by channel
         uint8_t req_{0};     ///< REQ: the last poll, by channel
         uint8_t control_{CONTROL_RESET};
         bool holdoff_{false};          ///< a poll granted nothing: no poll until it ends
