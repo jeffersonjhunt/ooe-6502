@@ -806,9 +806,13 @@ describe("WasmPort", () => {
     m.port.sendSerial(ascii("1000: A9 01 8D 8A C3 9C 8B C3 9C 84 C3 9C 86 C3 A9 30 8D 83 C3\r"));
     m.port.sendSerial(ascii(`1013: A0 00 A9 AA 8D 8C C3 C8 D0 FA 8D 8C C3 C8 D0 FA 4C ${hex2(woz & 0xff)} ${hex2(woz >> 8)}\r1000R\r`));
     let lit = false;
-    // The command's light, though it's done within a frame; until the monitor's prompt is back (a test-method change,
-    // OODOS 0.23's serial card: the echo waits on COM1's THRE, so the lines take a few frames more than 30).
-    for (let i = 0; i < 90 && !(lit && m.output().endsWith("\\\r")); ++i) lit ||= m.step().sd!.busy;
+    // The command's light, though it's done within a frame, and the monitor's prompt after it. Every frame is stepped:
+    // `lit ||= m.step()...` stopped stepping at the light, and with the serial card pacing the echo the prompt comes a
+    // frame after the light (a test-method change).
+    for (let i = 0; i < 30 && !(lit && m.output().endsWith("\\\r")); ++i) {
+      const busy = m.step().sd!.busy;
+      lit ||= busy;
+    }
     expect(m.output()).toContain("1000R");
     expect(m.output().endsWith("\\\r")).toBe(true); // the monitor's prompt...
     expect(m.output()).not.toContain(GREETING); // ...not a second start-up
