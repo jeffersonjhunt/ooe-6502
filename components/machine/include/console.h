@@ -15,7 +15,8 @@
  *   terminal  a pia6821 (the Apple-1's keyboard and display, apple1::Io)
  *             or an acia6551 (a serial terminal: bytes both ways)
  *   serial    with no terminal, the serial card's COM1 (serial_card.h),
- *             a serial terminal the same way (serial_line.h)
+ *             a serial terminal the same way (serial_line.h), listening
+ *             unless in loopback: its keys wait on RTS, not on DTR
  *   lcd       an hd44780, shown as its rows
  *   keyboard  a ps2kbd
  *

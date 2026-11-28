@@ -383,7 +383,8 @@ describe("WasmPort", () => {
     expect(f.regs!.pc).toBeGreaterThanOrEqual(0xc800);
     const rows = await m.port.readTrace(64);
     expect(rows.length).toBe(64);
-    for (let i = 1; i < rows.length; ++i) expect(rows[i].cycle).toBe(rows[i - 1].cycle + 1);
+    // A cycle a row, but for the serial card's (module 6: its /WAIT holds each access a cycle more, OODOS 0.23's card)
+    for (let i = 1; i < rows.length; ++i) expect(rows[i].cycle).toBe(rows[i - 1].cycle + (rows[i].module === 6 ? 2 : 1));
     const fetch = rows.find((r) => r.sync)!;
     expect(fetch.physical).toBe(0xf0000 | fetch.cpu);
     expect(fetch.module).toBe(0xd); // memory by address: the north bridge's ID on PS0-PS3
@@ -669,7 +670,7 @@ describe("WasmPort", () => {
 
   test("the owner's BIOS: opened instead of the built-in one, its version read from it", async () => {
     const builtIn = await open();
-    expect(builtIn.connected.bios).toBe("0.24");
+    expect(builtIn.connected.bios).toBe("0.25");
     const core = await load();
     const rom = core.FS!.readFile("/roms/bios.rom").slice();
     const at = biosVersionAt(rom);
@@ -805,7 +806,9 @@ describe("WasmPort", () => {
     m.port.sendSerial(ascii("1000: A9 01 8D 8A C3 9C 8B C3 9C 84 C3 9C 86 C3 A9 30 8D 83 C3\r"));
     m.port.sendSerial(ascii(`1013: A0 00 A9 AA 8D 8C C3 C8 D0 FA 8D 8C C3 C8 D0 FA 4C ${hex2(woz & 0xff)} ${hex2(woz >> 8)}\r1000R\r`));
     let lit = false;
-    for (let i = 0; i < 30; ++i) lit ||= m.step().sd!.busy; // the command's light, though it's done within a frame
+    // The command's light, though it's done within a frame; until the monitor's prompt is back (a test-method change,
+    // OODOS 0.23's serial card: the echo waits on COM1's THRE, so the lines take a few frames more than 30).
+    for (let i = 0; i < 90 && !(lit && m.output().endsWith("\\\r")); ++i) lit ||= m.step().sd!.busy;
     expect(m.output()).toContain("1000R");
     expect(m.output().endsWith("\\\r")).toBe(true); // the monitor's prompt...
     expect(m.output()).not.toContain(GREETING); // ...not a second start-up
