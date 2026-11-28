@@ -1815,8 +1815,11 @@ TEST(break_during_d1_puts_back_every_card_and_the_boot_reaches_a_prompt)
     CHECK(r.until("BREAK", ms(500), at));
     CHECK(r.until(GREETING, ms(8000), at));
     CHECK(r.until("A>", ms(20'000), at));
+    // At A>, OODOS's warm boot has put its own CARDs (DMAWARM's table: WIDE on channels 1-3 since OODOS 0.21);
+    // channel 7's is Break's (no event area opened).
+    constexpr uint8_t OODOS_CARD[] = {0x07, 0x19, 0x1A, 0x18, 0x08, 0x08, 0x08, 0x08};
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
-        CHECK_EQ(dma.peek_channel(n, DmaController::CARD), DmaController::CARD_RESET[n]);
+        CHECK_EQ(dma.peek_channel(n, DmaController::CARD), OODOS_CARD[n]);
 }
 
 namespace

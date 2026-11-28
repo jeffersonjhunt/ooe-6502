@@ -281,9 +281,18 @@ namespace ooe::emu
     {
         (void)tc;
         catch_up();
-        for (const uint8_t b : {static_cast<uint8_t>(data), static_cast<uint8_t>(data >> 8)})
+        for (uint8_t b : {static_cast<uint8_t>(data), static_cast<uint8_t>(data >> 8)})
+        {
+#ifdef EMU_FAULT_HOOKS
+            // The faults count DMA's bytes, a word grant's two as a byte grant's one (WIDE in use, OODOS 0.21).
+            if (dma_drop_ && --dma_drop_ == 0)
+                continue; // set_dma_drop()'s byte: lost
+            if (dma_corrupt_ && --dma_corrupt_ == 0)
+                b = static_cast<uint8_t>(~b); // set_dma_corrupt()'s byte: every bit flipped
+#endif
             if (!fw_.data_write(b))
                 ++dropped_;
+        }
         take_edges();
     }
 
