@@ -2424,6 +2424,17 @@ namespace ooe::emu
         evt_.insert(evt_.end(), results.begin(), results.end());
     }
 
+#ifdef EMU_FAULT_HOOKS
+    void SoundFw::inject_need(uint8_t s, uint32_t room)
+    {
+        std::vector<uint8_t> v;
+        put32(v, room);
+        put32(v, 0);
+        v.push_back(1);
+        event(EV_NEED, s, v);
+    }
+#endif
+
     void SoundFw::event(uint8_t kind, uint8_t object, const std::vector<uint8_t> &payload)
     {
         if (!(mask_ & (1u << (kind >> 4))))

@@ -151,6 +151,9 @@ namespace ooe::emu
         void set_dma_drop(uint64_t n) { dma_drop_ = n; }
         /// Test-only: the `n`th byte DMA brings to DATA from now arrives with every bit flipped.
         void set_dma_corrupt(uint64_t n) { dma_corrupt_ = n; }
+        /// Test-only: a NEED event for stream `s` delivered now, with no stream behind it (SoundFw::inject_need):
+        /// the event a warm boot's reset of the streams can leave to be read after it. The card is otherwise as it was.
+        void inject_need(uint8_t s, uint32_t room = 0x10000) { fw_.inject_need(s, room); }
 #endif
 
     private:

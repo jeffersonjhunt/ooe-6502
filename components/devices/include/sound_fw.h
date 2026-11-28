@@ -389,6 +389,12 @@ namespace ooe::emu
         /// Tests: the STREAM_DATA records for stream `s` the card has had since it opened, taken or refused (each
         /// should answer one of its NEEDs, last_need().count).
         uint32_t stream_data_records(unsigned s) const { return streams_[s % STREAMS].data_records; }
+#ifdef EMU_FAULT_HOOKS
+        /// Test-only (SoundCard3::inject_need): a NEED for stream `s` put on the event FIFO now, whether or not the
+        /// stream is open, as one the firmware sent just before a reset closed it would be read after the reset:
+        /// `room` bytes free, nothing buffered, urgent. Stamped and masked as any event; nothing else changes.
+        void inject_need(uint8_t s, uint32_t room);
+#endif
         /// Tests: every stream's underruns since power-on (STREAM_STATUS's +19-20 are one stream's,
         /// from its open).
         uint64_t underruns_total() const { return underruns_total_; }
