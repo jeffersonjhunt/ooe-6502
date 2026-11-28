@@ -1,6 +1,6 @@
 /**
  * @file dma_controller.cpp
- * @brief The backplane's DMA controller, revisions 2 and 3, with channel 7's internal line.
+ * @brief The backplane's DMA controller, revision 3, with channel 7's internal line.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  */
 
@@ -17,7 +17,7 @@ namespace ooe::emu
         constexpr uint8_t XFER_RESERVED = 0x03;
         constexpr uint8_t DIR = 0x0C;
         constexpr uint32_t FULL_COUNT = 0x10000; ///< COUNT = 0
-        constexpr uint8_t WINDOW = 0x10;         ///< the window's size, $00-$0F
+        constexpr uint8_t WINDOW = 0x10;         ///< a channel's block, $n0-$nF
 
         constexpr uint8_t bit(unsigned n) { return static_cast<uint8_t>(1u << n); }
     } // namespace
@@ -272,33 +272,10 @@ namespace ooe::emu
 
     uint8_t DmaController::peek(uint32_t offset) const
     {
-        if (rev3_)
-            return peek_v3(offset);
-        if (offset < WINDOW)
-        {
-            return window(ch_[selected()], offset);
-        }
-        switch (offset)
-        {
-        case V2_STATUS:
-            return tc_;
-        case V2_REQ:
-            return req_;
-        case CONTROL:
-            return control_;
-        case ID_REG:
-            return ID_V2;
-        default:
-            return 0xFF; // ABORT is write-only; the rest is reserved
-        }
-    }
-
-    uint8_t DmaController::peek_v3(uint32_t offset) const
-    {
         offset &= 0x7F;
         const unsigned reg = offset & 0x0F;
         if (reg <= CARD)
-            return window(ch_[(offset >> 4) & (a6_stuck_ ? 3u : 7u)], reg); // A4-A6 choose the channel
+            return window(ch_[channel_of(offset)], reg);
         switch (offset)
         {
         case STATUS:
@@ -312,7 +289,7 @@ namespace ooe::emu
         case CONTROL:
             return control_;
         case ID_REG:
-            return ID_V3;
+            return ID;
         default:
             return 0xFF; // ABORT is write-only; the other spare bytes are reserved
         }
@@ -349,7 +326,7 @@ namespace ooe::emu
             break;
         }
         case MODE:
-            c.mode = rev3_ ? static_cast<uint8_t>(data & ~IRQ) : data; // revision 3: bit 7 is gone, IEN has it
+            c.mode = static_cast<uint8_t>(data & MODE_BITS); // bit 7 is gone: IEN has the interrupt
             break;
         case CTRL:
             c.ctrl = static_cast<uint8_t>(data & (ENABLE | REQ));
@@ -387,39 +364,11 @@ namespace ooe::emu
 
     void DmaController::write(uint32_t offset, uint8_t data)
     {
-        if (rev3_)
-        {
-            write_v3(offset, data);
-            return;
-        }
-        if (offset < WINDOW)
-        {
-            write_channel(ch_[selected()], offset, data);
-            return;
-        }
-        switch (offset)
-        {
-        case V2_STATUS:
-            tc_ = static_cast<uint8_t>(tc_ & ~data);
-            break;
-        case CONTROL:
-            control_ = static_cast<uint8_t>(data & 0x7F); // bit 7 is free: reads 0
-            break;
-        case V2_ABORT:
-            abort(data);
-            break;
-        default:
-            break; // REQ and the ID are read-only; the rest is reserved
-        }
-    }
-
-    void DmaController::write_v3(uint32_t offset, uint8_t data)
-    {
         offset &= 0x7F;
         const unsigned reg = offset & 0x0F;
         if (reg <= CARD)
         {
-            write_channel(ch_[(offset >> 4) & (a6_stuck_ ? 3u : 7u)], reg, data); // A4-A6 choose the channel
+            write_channel(ch_[channel_of(offset)], reg, data);
             return;
         }
         switch (offset)
@@ -445,18 +394,11 @@ namespace ooe::emu
     {
         if (n >= CHANNELS || reg >= WINDOW)
             return 0xFF;
-        return window(ch_[n], reg); // whatever SELECT is, and with no effect
+        return window(ch_[n], reg); // with no effect
     }
 
     bool DmaController::irq() const
     {
-        if (rev3_)
-            return (tc_ & ien_) != 0; // STATUS AND IEN
-        for (unsigned n = 0; n < CHANNELS; ++n)
-        {
-            if ((tc_ & bit(n)) && (ch_[n].mode & IRQ))
-                return true;
-        }
-        return false;
+        return (tc_ & ien_) != 0; // STATUS AND IEN
     }
 } // namespace ooe::emu

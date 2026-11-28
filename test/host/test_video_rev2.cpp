@@ -2606,7 +2606,7 @@ namespace
     /// The DMA controller's memory to memory copy of 16 bytes, channel 0, run to its end.
     void copy16(Decoder &bus, uint32_t src, uint32_t dest)
     {
-        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE); // SELECT 0
+        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE); // channel 0's block, $C400
         bus.poke(0xC400, static_cast<uint8_t>(src));
         bus.poke(0xC401, static_cast<uint8_t>(src >> 8));
         bus.poke(0xC402, static_cast<uint8_t>(src >> 16));

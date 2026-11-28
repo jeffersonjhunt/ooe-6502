@@ -502,7 +502,7 @@ TEST(the_lights_count_the_cycle_taking_the_bus)
     p.boot(LOOP);
     // channel 0: single, card (module 5) to $F0000, the whole 64K
     const uint8_t regs[] = {0x00, 0x00, 0x0F, 0x00, 0x00, 0x00, DmaController::SINGLE | DmaController::TO_MEMORY};
-    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE); // SELECT 0
+    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE); // channel 0's block, $C400
     for (uint16_t i = 0; i < sizeof regs; ++i)
         bus.poke(static_cast<uint16_t>(0xC400 + i), regs[i]);
     bus.poke(0xC40C, 0x05); // CARD: the requester's module

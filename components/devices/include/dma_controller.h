@@ -3,38 +3,41 @@
 /**
  * @file dma_controller.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The backplane's DMA controller (module ID 8), revisions 2 and 3.
- * @version 0.5.0
+ * @brief The backplane's DMA controller (module ID 8), revision 3.
+ * @version 0.6.0
  * @date 2026-11-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
- * hw/design.md ("The DMA controller, revision 2") is the spec; revision 1's
- * layout is gone (step B2). The constructor takes the revision: 2 (the
- * default, what the machine builds) or 3 (hw/future/dma-rev3.md, below).
- * Revision 2's registers at $C400:
+ * hw/design.md ("The DMA controller, revision 3") is the spec, from
+ * hw/future/dma-rev3.md's option A; revision 2's SELECT window is gone (OODOS
+ * 0.21, dma_controller 0.6.0), as revision 1's layout went in step B2. Each
+ * channel n has its own block of registers at $C400 + $10 n (A4-A6 choose the
+ * channel), and the shared registers sit in the blocks' spare bytes:
  *
- *   the window, on the channel CONTROL's SELECT names:
- *     $00-$02 ADDR  $04-$05 COUNT  $06 MODE  $07 CTRL  $08-$0A DEST  $0C CARD
- *     ($03, $0B, $0D-$0F read $FF)
- *   $10 STATUS  $11 ABORT  $12 REQ  $7E CONTROL  $7F ID ($82)
- *   (everything else reads $FF and ignores writes)
+ *   $n0-$n2 ADDR  $n4-$n5 COUNT  $n6 MODE  $n7 CTRL  $n8-$nA DEST  $nC CARD
+ *   $0D STATUS  $0E ABORT  $0F REQ  $1D IEN  $1E ACTIVE  $7E CONTROL
+ *   $7F ID ($83)
+ *   ($n3, $nB and the other $nD-$nF read $FF and ignore writes)
  *
  * MODE: bits 1-0 single/demand/block, bits 3-2 card->memory/memory->card/
- * memory->memory, bit 4 DEC, 5 HOLD, 6 AUTO, 7 IRQ. CTRL: bit 0 ENABLE,
- * bit 1 REQ. CARD: bits 3-0 MODULE, the module ID the channel serves ($8,
- * the controller's own, is none), bit 4 WIDE (16-bit transfers, below;
- * since step B4). CONTROL: bit 0 master enable, bits 1-3 SELECT, bits 4-6
- * BURST (2^BURST transfers, a byte or a word, before the CPU gets a cycle;
- * 7 = no limit), bit 7 reads 0. It resets to $70: no limit,
- * DMA off, SELECT 0. STATUS bit n: channel n reached terminal count (write
- * 1 to clear). ABORT bit n stops channel n (it reads $FF). REQ bit n:
- * channel n's MODULE was requesting at the last poll (read only).
+ * memory->memory, bit 4 DEC, 5 HOLD, 6 AUTO; bit 7 reads 0 (revision 2's
+ * IRQ: IEN has it). CTRL: bit 0 ENABLE, bit 1 REQ. CARD: bits 3-0 MODULE, the
+ * module ID the channel serves ($8, the controller's own, is none), bit 4
+ * WIDE (16-bit transfers, below; since step B4). CONTROL: bit 0 master
+ * enable, bits 4-6 BURST (2^BURST transfers, a byte or a word, before the CPU
+ * gets a cycle; 7 = no limit); bits 1-3 and 7 read 0. It resets to $70: no
+ * limit, DMA off. STATUS bit n: channel n reached terminal count (write 1 to
+ * clear), its interrupt enabled or not. ABORT bit n stops channel n (it reads
+ * $FF). REQ bit n: channel n's MODULE was requesting at the last poll (read
+ * only). IEN bit n: channel n's terminal count interrupts; the controller pulls
+ * /IRQ while STATUS AND IEN isn't 0. ACTIVE bit n: channel n's ENABLE (read
+ * only).
  *
- * All eight channels are live (since step B3; B2 had four), each behind
- * its SELECT, with its bit in STATUS, ABORT and REQ. Each channel's CARD
- * resets to today's wiring: $07 (mass storage), $09 (video), $0A (sound),
- * then $08 (none).
+ * All eight channels are live (since step B3; B2 had four), each in its block,
+ * with its bit in STATUS, ABORT, REQ, IEN and ACTIVE. /RESET clears every
+ * channel and IEN, and puts each channel's CARD at today's wiring: $07 (mass
+ * storage), $09 (video), $0A (sound), then $08 (none), WIDE 0.
  *
  * It is a BusMaster: before each CPU cycle the decoder offers it the bus.
  * A take, when there is something to do:
@@ -72,8 +75,8 @@
  * card wired to /DREQ moves a floating bus ($FF) to memory, or reads memory
  * for nothing. Writing ADDR, COUNT or DEST sets both the start value (for
  * AUTO) and the current one; reads return the current one. At terminal
- * count the card sees TC with its last transfer, STATUS records it, MODE.IRQ
- * raises the interrupt (IRQH bit 0), REQ clears, and ENABLE clears unless
+ * count the card sees TC with its last transfer, STATUS records it, its IEN
+ * bit raises the interrupt (IRQH bit 0), REQ clears, and ENABLE clears unless
  * AUTO reloads the start values. Addresses wrap within 24 bits, A0-A23.
  *
  * Channel 7's internal request line (north bridge revision 4; hw/design.md,
@@ -86,23 +89,6 @@
  * mapping carries module D and which is a MirrorSource. With CARD naming
  * another module, channel 7 serves no card's request (a block started by
  * REQ, and memory to memory, run as on any channel).
- *
- * Revision 3 (hw/future/dma-rev3.md, option A): no SELECT and no window. Each
- * channel n has its own block at $n0-$nC (A4-A6 choose the channel), at the
- * window's offsets, and the shared registers sit in the blocks' spare bytes:
- *
- *   $n0-$n2 ADDR  $n4-$n5 COUNT  $n6 MODE  $n7 CTRL  $n8-$nA DEST  $nC CARD
- *   $0D STATUS  $0E ABORT  $0F REQ  $1D IEN  $1E ACTIVE  $7E CONTROL
- *   $7F ID ($83)
- *   ($n3, $nB and the other $nD-$nF read $FF and ignore writes)
- *
- * MODE's bit 7 is gone (it reads 0): IEN bit n enables channel n's terminal
- * count interrupt, and the controller pulls /IRQ while STATUS AND IEN isn't
- * 0, so STATUS records a terminal count either way. ACTIVE bit n is channel
- * n's CTRL.ENABLE (read only). CONTROL keeps the master enable (bit 0) and
- * BURST (bits 4-6); bits 1-3 and 7 read 0. /RESET clears IEN besides what it
- * clears on revision 2. Transfers, modes, the poll, the grants, TC, BURST,
- * WIDE and channel 7's internal line are revision 2's.
  *
  * 16-bit transfers (CARD's WIDE, step B4; hw/design.md "16-bit transfers"):
  * a transfer is a byte, or with WIDE a word cycle on D0-D15 (Decoder's
@@ -138,22 +124,21 @@ namespace ooe::emu
     class DmaController : public Device, public BusMaster
     {
     public:
-        static constexpr unsigned CHANNELS = 8; ///< the channels SELECT can name, all live (step B3)
+        static constexpr unsigned CHANNELS = 8; ///< a block each, all live (step B3)
         static constexpr uint8_t MODULE = 0x8;
-        static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< +$7F: type (module ID) and revision
-        static constexpr uint8_t ID_V3 = MODULE << 4 | 3;
+        static constexpr uint8_t ID = MODULE << 4 | 3; ///< +$7F: type (module ID) and revision
         static constexpr unsigned HOLD_OFF = 64; ///< cycles with no poll after a poll that granted nothing
 
         enum Reg : uint8_t
         {
-            // the window, on channel SELECT
+            // a channel's block, at BLOCK_SIZE * n
             ADDR = 0x0,
             COUNT = 0x4,
             MODE = 0x6,
             CTRL = 0x7,
             DEST = 0x8,
             CARD = 0xC,
-            // shared: revision 3's, in the channels' blocks' spare bytes (channel n's block at $n0, n = 0-7)
+            // shared, in the blocks' spare bytes
             STATUS = 0x0D,
             ABORT = 0x0E,
             REQ_REG = 0x0F,
@@ -161,18 +146,14 @@ namespace ooe::emu
             ACTIVE = 0x1E,
             CONTROL = 0x7E,
             ID_REG = 0x7F,
-            // revision 2's, beside its window
-            V2_STATUS = 0x10,
-            V2_ABORT = 0x11,
-            V2_REQ = 0x12,
         };
-        static constexpr uint8_t BLOCK_SIZE = 0x10; ///< revision 3: channel n's block at BLOCK_SIZE * n
+        static constexpr uint8_t BLOCK_SIZE = 0x10; ///< channel n's block at BLOCK_SIZE * n
         static constexpr uint8_t SINGLE = 0x0, DEMAND = 0x1, BLOCK = 0x2;
         static constexpr uint8_t TO_MEMORY = 0x0 << 2, TO_CARD = 0x1 << 2, MEM_TO_MEM = 0x2 << 2;
-        static constexpr uint8_t DEC = 0x10, HOLD = 0x20, AUTO = 0x40, IRQ = 0x80;
+        static constexpr uint8_t DEC = 0x10, HOLD = 0x20, AUTO = 0x40;
+        static constexpr uint8_t MODE_BITS = 0x7F; ///< bit 7 reads 0
         static constexpr uint8_t ENABLE = 0x01, REQ = 0x02;
         static constexpr uint8_t MASTER_ENABLE = 0x01;
-        static constexpr uint8_t SELECT_SHIFT = 1, SELECT_MASK = 0x0E;
         static constexpr uint8_t CONTROL_RESET = 0x70;
         static constexpr uint8_t CARD_MODULE = 0x0F, WIDE = 0x10, CARD_BITS = 0x1F;
         static constexpr uint8_t CARD_NONE = MODULE; ///< CARD's MODULE for "serves no card"
@@ -181,9 +162,7 @@ namespace ooe::emu
         static constexpr unsigned MIRROR_CHANNEL = 7;  ///< the channel on the bridge's internal line
         static constexpr uint8_t MIRROR_MODULE = 0xD;  ///< CARD's MODULE for it: the north bridge
 
-        /// `revision` 2 or 3 (anything else is taken as 2).
-        explicit DmaController(unsigned revision = 2) : rev3_(revision == 3) { reset(); }
-        unsigned revision() const { return rev3_ ? 3 : 2; }
+        DmaController() { reset(); }
 
         /// Kept for the machine's wiring: the controller reaches the bus, and the cards on /DREQ
         /// (Decoder::dreq()), through the decoder take_bus() is given.
@@ -202,14 +181,13 @@ namespace ooe::emu
         /// its reset value, STATUS, REQ, CONTROL $70 and the hold-off.
         void reset() override;
 
-        /// Channel `n`'s register `reg` (the window's offsets, revision 3's block's: ADDR $0-$2,
-        /// COUNT $4-$5, MODE $6, CTRL $7, DEST $8-$A, CARD $C), read with no effect on the
-        /// controller, whatever SELECT is: for tests and tools, which must never reach a channel by changing what the running
-        /// software has set up. $FF for `n` of CHANNELS or more (no such channel) or a reserved
-        /// register, as the window reads.
+        /// Channel `n`'s register `reg` (its block's offsets: ADDR $0-$2, COUNT $4-$5, MODE $6,
+        /// CTRL $7, DEST $8-$A, CARD $C), read with no effect on the controller: for tests and
+        /// tools. $FF for `n` of CHANNELS or more (no such channel) or a reserved register, as the
+        /// block reads.
         uint8_t peek_channel(unsigned n, uint8_t reg) const;
 
-        /// A test's fault (revision 3): the channel's block decoded with A6 stuck low, so channels 4-7's blocks
+        /// A test's fault: the channel's block decoded with A6 stuck low, so channels 4-7's blocks
         /// answer as 0-3's (the shared registers, CONTROL and the ID decoded apart, as a CPLD's would be).
         void set_fault_a6_stuck(bool on) { a6_stuck_ = on; }
 
@@ -225,16 +203,15 @@ namespace ooe::emu
             bool running{false};              ///< a block or memory-to-memory transfer under way
         };
 
-        unsigned selected() const { return static_cast<unsigned>((control_ & SELECT_MASK) >> SELECT_SHIFT); }
-        /// Register `reg` ($0-$F) of channel `c`'s window.
+        /// Register `reg` ($0-$F) of channel `c`'s block.
         static uint8_t window(const Channel &c, unsigned reg);
-        /// Write register `reg` ($0-$F) of channel `c`'s window (revision 3: its block).
+        /// Write register `reg` ($0-$F) of channel `c`'s block.
         void write_channel(Channel &c, unsigned reg, uint8_t data);
-        uint8_t peek_v3(uint32_t offset) const;
-        void write_v3(uint32_t offset, uint8_t data);
+        /// The channel whose block holds `offset` (A4-A6).
+        unsigned channel_of(uint32_t offset) const { return (offset >> 4) & (a6_stuck_ ? 3u : 7u); }
         /// ABORT's write: the channels whose bits are set stop.
         void abort(uint8_t channels);
-        uint8_t active() const; ///< revision 3's ACTIVE: each channel's ENABLE
+        uint8_t active() const; ///< ACTIVE: each channel's ENABLE
         /// Move bytes or words on channel `n`; @return cycles used.
         unsigned transfer(Decoder &bus, unsigned n);
         /// `addr` after a transfer of `width` bytes (1 or 2): held by HOLD, down 1 by DEC (always bytes).
@@ -242,11 +219,10 @@ namespace ooe::emu
         static uint8_t byte_of(uint32_t v, unsigned i) { return static_cast<uint8_t>(v >> (8 * i)); }
         static void set_byte(uint32_t &v, unsigned i, uint8_t b);
 
-        bool rev3_{false};   ///< revision 3's map and IEN (else revision 2's SELECT window and MODE.IRQ)
         bool a6_stuck_{false}; ///< set_fault_a6_stuck()
         std::array<Channel, CHANNELS> ch_{};
         uint8_t tc_{0};      ///< STATUS: terminal count, by channel
-        uint8_t ien_{0};     ///< revision 3's IEN: terminal count interrupts, by channel
+        uint8_t ien_{0};     ///< IEN: terminal count interrupts, by channel
         uint8_t req_{0};     ///< REQ: the last poll, by channel
         uint8_t control_{CONTROL_RESET};
         bool holdoff_{false};          ///< a poll granted nothing: no poll until it ends
