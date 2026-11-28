@@ -9,8 +9,8 @@
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
- * hw/design.md ("The DMA controller, revision 3") is the spec, from
- * hw/future/dma-rev3.md's option A; revision 2's SELECT window is gone (OODOS
+ * hw/design.md ("The DMA controller, revision 3") is the spec, the DMA
+ * campaign's option A; revision 2's SELECT window is gone (OODOS
  * 0.21, dma_controller 0.6.0), as revision 1's layout went in step B2. Each
  * channel n has its own block of registers at $C400 + $10 n (A4-A6 choose the
  * channel), and the shared registers sit in the blocks' spare bytes:
