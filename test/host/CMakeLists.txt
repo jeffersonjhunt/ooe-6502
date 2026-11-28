@@ -229,6 +229,7 @@ emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
 emu_add_test(test_tl16c552a) # the serial card's chip: its UARTs and parallel port (phase 2, step 5)
+emu_add_test(test_serial_card) # the card: its block, INTSTAT, DMA streams, AUTOSTROBE, /WAIT
 emu_add_test(test_lcd)
 emu_add_test(test_decoder)
 emu_add_test(test_machine)
@@ -897,6 +898,7 @@ set(EMU_TEST_LABELS
     test_via                    "emu via"
     test_acia                   "emu acia"
     test_tl16c552a              "emu serial"
+    test_serial_card            "emu serial dma bridge via"
     test_lcd                    "emu lcd via"
     test_decoder                "emu bus pia via"
     test_machine                "emu machine apple1 acia bridge console dma flash lcd pia via"

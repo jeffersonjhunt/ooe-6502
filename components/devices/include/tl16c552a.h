@@ -97,10 +97,12 @@
 #include <string>
 #include <utility>
 
+#include "serial_line.h"
+
 namespace ooe::emu
 {
     /// One of the TL16C552A's two 16550-class UARTs.
-    class UartChannel
+    class UartChannel : public SerialLine
     {
     public:
         static constexpr uint32_t CPU_HZ = 7'159'090; ///< the backplane's clock: the line's periods
@@ -140,7 +142,10 @@ namespace ooe::emu
         // --- the line side -------------------------------------------------------
         /// A byte from the waiting sender, with its line errors (LSR_PE, LSR_FE, LSR_BI) if any.
         /// @return false, not taken, while the FIFO is full, RTS is low or loopback is on
-        bool receive(uint8_t byte, uint8_t errors = 0);
+        bool receive(uint8_t byte, uint8_t errors);
+        bool receive(uint8_t byte) override { return receive(byte, 0); }
+        /// DTR, as the host sees it: the console's terminal listens to the port while it is asserted.
+        bool listening() const override { return dtr(); }
         /// Bytes on the paced line, after any still waiting there: one a period (`cycles_per_byte`, or 0
         /// for the chip's own character time at each byte). `honour_rts`: the sender waits while RTS is low
         /// before starting each byte; a byte begun arrives whatever RTS does.
@@ -149,7 +154,7 @@ namespace ooe::emu
         /// Bytes lost to an overrun (from either sender, or the loopback).
         uint64_t overruns() const { return overruns_; }
         /// Called with each byte the CPU transmits (not in loopback).
-        void on_transmit(std::function<void(uint8_t)> f) { transmit_ = std::move(f); }
+        void on_transmit(std::function<void(uint8_t)> f) override { transmit_ = std::move(f); }
         /// RTS and DTR as the host sees them (asserted); never in loopback.
         bool rts() const { return (mcr_ & (MCR_RTS | MCR_LOOP)) == MCR_RTS; }
         bool dtr() const { return (mcr_ & (MCR_DTR | MCR_LOOP)) == MCR_DTR; }

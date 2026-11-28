@@ -4,8 +4,8 @@
  * @file acia6551.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief W65C51N ACIA: a serial port, as Eater's board and Woz Monitor use it.
- * @version 0.7.0
- * @date 2026-11-21
+ * @version 0.8.0
+ * @date 2026-11-28
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -53,10 +53,11 @@
 #include <string>
 
 #include "device.h"
+#include "serial_line.h"
 
 namespace ooe::emu
 {
-    class Acia6551 : public Device
+    class Acia6551 : public Device, public SerialLine
     {
     public:
         static constexpr uint8_t STATUS_OVRN = 0x04;
@@ -79,7 +80,9 @@ namespace ooe::emu
         // --- the line side --------------------------------------------------
         /// A byte arriving from the host.
         /// @return false if the last one is unread or the receiver is off
-        bool receive(uint8_t byte);
+        bool receive(uint8_t byte) override;
+        /// DTR (command bit 0): the receiver on.
+        bool listening() const override { return command_ & CMD_DTR; }
         /// Bytes on the paced line, after any still waiting there: one a period whatever RDRF says.
         /// `cycles_per_byte` 0: the period CONTROL's rate and word give at each byte (period()).
         void send_paced(const std::string &bytes, uint32_t cycles_per_byte = 0);
@@ -93,7 +96,7 @@ namespace ooe::emu
         /// RTS low (asserted): command bits 3-2 not 00.
         bool rts() const { return command_ & CMD_TX_ON; }
         /// Called with each byte the CPU transmits.
-        void on_transmit(std::function<void(uint8_t)> f) { transmit_ = std::move(f); }
+        void on_transmit(std::function<void(uint8_t)> f) override { transmit_ = std::move(f); }
 
         uint8_t command() const { return command_; }
         uint8_t control() const { return control_; }

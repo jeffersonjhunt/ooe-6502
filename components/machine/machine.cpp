@@ -25,6 +25,7 @@
 #include "memory_devices.h"
 #include "pia6821.h"
 #include "ps2_keyboard.h"
+#include "serial_card.h"
 #include "usb_card.h"
 #include "via6522.h"
 #include "video_card.h"
@@ -340,10 +341,10 @@ namespace ooe::emu
             }
             if (type != "ram" && type != "rom" && type != "flash" && type != "pia6821" && type != "via6522" && type != "acia6551" &&
                 type != "dma" && type != "console" && type != "video" && type != "usb" && type != "disk2" &&
-                type != "sound" && type != "sd" && type != "aperture")
+                type != "sound" && type != "sd" && type != "aperture" && type != "serial")
                 return fail("unknown type '" + type +
                             "' (want cpu, northbridge, ram, rom, flash, pia6821, via6522, acia6551, dma, console, video, "
-                            "aperture, usb, disk2, sound, sd, hd44780, ps2kbd or joyports)");
+                            "aperture, usb, disk2, sound, sd, serial, hd44780, ps2kbd or joyports)");
 
             Mapping map;
             if (w.size() < 2 || !parse_range(w[1], map.first, map.last))
@@ -353,6 +354,7 @@ namespace ooe::emu
 
             std::string name, image;
             unsigned memsize = 0; // the sound card's, in MB (revision 3)
+            bool waited = false;  // wait= given (the serial card holds one /WAIT cycle unless told)
             Space space = Space::Memory;
             for (size_t i = 2; i < w.size(); ++i)
             {
@@ -369,6 +371,7 @@ namespace ooe::emu
                         std::stoul(n) > 15)
                         return fail("wait: want 0-15 wait states");
                     map.wait = static_cast<uint8_t>(std::stoul(n));
+                    waited = true;
                 }
                 else if (eq != std::string::npos && arg.compare(0, eq, "space") == 0)
                 {
@@ -507,6 +510,17 @@ namespace ooe::emu
                     m->sound_device_ = card.get();
                     dev = std::move(card);
                 }
+                else if (type == "serial")
+                {
+                    if (m->serial_card_)
+                        return fail("serial: only one per machine");
+                    auto card = std::make_unique<SerialCard>();
+                    if (!waited)
+                        map.wait = SerialCard::WAIT; // the TL16C552A's strobes need one (hw/design.md, "Bus timing")
+                    m->serial_card_ = card.get();
+                    m->serial_module_ = map.module;
+                    dev = std::move(card);
+                }
                 else if (type == "sd")
                 {
                     if (m->sd_card_)
@@ -563,6 +577,11 @@ namespace ooe::emu
             error = origin + ": describes no devices";
             return nullptr;
         }
+        // The serial card's VIA, for its INTSTAT: a via6522 on the card's module.
+        if (m->serial_card_)
+            for (const Mapping &map : m->bus_.mappings())
+                if (dynamic_cast<const Via6522 *>(map.device) && map.module == m->serial_module_)
+                    m->serial_card_->set_via(map.device);
         if (auto *bp = dynamic_cast<BackplaneBridge *>(m->bridge_); bp && m->usb_card_)
             bp->apple_io().attach(m->usb_card_); // the IIe's keyboard, speaker and game port
         if (m->disk2_card_)
