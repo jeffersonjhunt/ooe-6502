@@ -11,7 +11,7 @@
  *            [--load FILE[@ADDR]]... [--symbols FILE]... [--trace FILE]
  *            [--break ADDR]... [--halt] [--screen FILE]
  *            [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...
- *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [rom]
+ *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE] [rom]
  *
  * The machine defaults to the built-in Apple-1 (machines/apple1.machine);
  * `rom` replaces its first ROM image (default ./ibasic.rom). The terminal
@@ -52,6 +52,9 @@
  *   card's slot. Unlike a disk, it is written through: the machine's writes
  *   change the file, as they would a real card. A file that can't be
  *   written is a write-protected card.
+ * - --lpt puts a printer on the serial card's parallel port (OODOS's LST:),
+ *   each byte it takes appended to FILE as it comes; without it the port
+ *   has none (SLCT low).
  */
 
 #include <algorithm>
@@ -128,7 +131,8 @@ namespace
                              "                [--load FILE[@ADDR]]... [--symbols FILE]... [--trace FILE]\n"
                              "                [--break ADDR]... [--halt] [--screen FILE]\n"
                              "                [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...\n"
-                             "                [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [rom]\n");
+                             "                [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]\n"
+                             "                [rom]\n");
         return 2;
     }
 
@@ -293,6 +297,7 @@ int main(int argc, char *argv[])
     }
     const char *disk_path = nullptr;
     const char *sd_path = nullptr;
+    const char *lpt_path = nullptr;
     const char *machine_path = nullptr;
     const char *log_path = nullptr;
     Settings settings;
@@ -308,7 +313,7 @@ int main(int argc, char *argv[])
         static const char *const WITH_VALUE[] = {"--log",       "--machine",     "--clock",     "--load",
                                                  "--symbols",   "--trace",       "--break",     "--screen",
                                                  "--apple-rom", "--apple-chars", "--disk2-rom", "--disk",
-                                                 "--sd"};
+                                                 "--sd",        "--lpt"};
         const bool takes_value = std::any_of(std::begin(WITH_VALUE), std::end(WITH_VALUE),
                                              [&](const char *o) { return opt == o; });
         if (opt[0] != '-' || takes_value)
@@ -384,6 +389,8 @@ int main(int argc, char *argv[])
             disk_path = argv[++i];
         else if (opt == "--sd")
             sd_path = argv[++i];
+        else if (opt == "--lpt")
+            lpt_path = argv[++i];
         else if (opt == "-v")
             verbose = true;
         else if (opt[0] == '-')
@@ -439,6 +446,24 @@ int main(int argc, char *argv[])
             if (card && machine->sd_card())
                 machine->sd_card()->insert(std::move(card), false);
             else
+                machine.reset();
+        }
+        std::shared_ptr<std::FILE> printer; // the printer's paper: closed with the machine
+        if (machine && lpt_path)
+        {
+            if (!machine->serial_card())
+                error = std::string(lpt_path) + ": the machine has no serial card (a serial line)";
+            else if (std::FILE *f = std::fopen(lpt_path, "ab"))
+            {
+                printer.reset(f, std::fclose);
+                machine->serial_card()->lpt().attach([printer](uint8_t b) {
+                    std::fputc(b, printer.get());
+                    std::fflush(printer.get());
+                });
+            }
+            else
+                error = std::string(lpt_path) + ": cannot open it to print to";
+            if (!printer)
                 machine.reset();
         }
         std::unique_ptr<Console> console = machine ? make_console(*machine, error) : nullptr;
