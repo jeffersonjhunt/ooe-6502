@@ -252,7 +252,7 @@ namespace
 
     constexpr uint64_t BOOT = 2'000'000; // cycles: the copy, the splash, then the banner at ~3,840 a character
     constexpr uint64_t SPLASH_TIME = 36'500'000; // cycles: the boot splash's 5 s (300 frames), and a little
-    const std::string GREETING = "\rBACKPLANE BIOS 0.23\r\\\r";
+    const std::string GREETING = "\rBACKPLANE BIOS 0.24\r\\\r";
 
     /// A label's address from the ld65 -Ln file ("al 00C862 .WOZMON"), or 0.
     unsigned label(const std::string &lbl, const std::string &name)
@@ -388,7 +388,7 @@ TEST(the_monitor_is_on_the_vga_screen_in_the_vga_font)
     CHECK_EQ(reg16(*card, l0 + VideoCard::Rev2::MAPBASE), 0x0020); // card $2000
     CHECK_EQ(reg16(*card, l0 + VideoCard::Rev2::TILEBASE), 0x0004); // card $0400
     CHECK_EQ(b.row(0), std::string(""));
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.23"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.24"));
     CHECK_EQ(b.row(2), std::string("\\"));
     CHECK_EQ(b.row(3), std::string("_"));  // the cursor...
     CHECK_EQ(b.attr(3, 0), 0x87);          // ...blinking
@@ -448,7 +448,7 @@ TEST(the_screen_scrolls_by_dma_and_keeps_its_colours)
     }
     b.run(keys.size() * 25'000 + BOOT, keys);
     CHECK(b.find_row(full) >= 0);          // scrolled up many times, still whole
-    CHECK_EQ(b.find_row("BACKPLANE BIOS 0.23"), -1); // scrolled off the top
+    CHECK_EQ(b.find_row("BACKPLANE BIOS 0.24"), -1); // scrolled off the top
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("FFFC: 00 C8"));
     CHECK_EQ(b.row(27), std::string(""));
@@ -752,7 +752,7 @@ TEST(the_splash_sends_bootsound_at_frame_0_s_blank)
     b.run(SPLASH_TIME);
     CHECK_EQ(card->splash_frame(), -1); // and both over: the monitor's screen
     CHECK(!fw(b).boot_sound_playing());
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.23"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.24"));
 }
 
 TEST(c800_stops_a_program_s_sound_before_the_splash_plays)
@@ -1960,11 +1960,11 @@ TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
     Decoder &bus = b.machine->bus();
     b.machine->usb_card()->key(0xE1, true);      // Shift: a USB key event, but no character
     b.machine->usb_card()->key(0xE1, false);
-    const std::string keys = "C47E: 73\r"        // SELECT 1 (the master on)...
-                             "C408: 00 10 00\r"  // ...channel 1: a byte to $01000...
-                             "C400: 00 00 00 00 01 00 8A 03\r" // ...interrupting at terminal count
-                             "C47E: 71\r"        // SELECT 0...
-                             "C406: 01 01\r"     // ...channel 0 armed, as for the SD card
+    const std::string keys = "C47E: 71\r"        // the master on
+                             "C41D: 02\r"        // IEN: channel 1's terminal count interrupts...
+                             "C418: 00 10 00\r"  // ...channel 1's block: a byte to $01000...
+                             "C410: 00 00 00 00 01 00 0A 03\r" // ...memory to memory, at once
+                             "C406: 01 01\r"     // channel 0's block: armed, as for the SD card
                              "C5B0: 01\r";       // USB: the key event interrupts
     b.run(keys.size() * 25'000 + BOOT / 2, keys);
     record(b, SoundFw::NOP, 1);                  // the sound card: a REPLY waiting, its event interrupt on
@@ -1976,9 +1976,9 @@ TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
     b.cpu->nmi();
     CHECK(has(b.run(BOOT), "\\"));
     CHECK(!bus.irq());
-    CHECK_EQ(bus.peek(0xC410), 0);               // no terminal count left (STATUS)
+    CHECK_EQ(bus.peek(0xC40D), 0);               // no terminal count left (STATUS)
     CHECK_EQ(b.machine->dma()->peek_channel(0, DmaController::CTRL) & 1, 0);    // channel 0 stopped
-    CHECK_EQ(b.machine->dma()->peek_channel(1, DmaController::MODE) & 0x80, 0); // and channel 1's interrupt off
+    CHECK_EQ(bus.peek(0xC41D), 0);               // and channel 1's interrupt off (IEN)
     CHECK_EQ(bus.peek(0xC5B0), 0);
     CHECK_EQ(bus.peek(0xC50C), 0);               // the sound card's interrupt off (its RESET: IEN 0)
     // CLI; LDA #'Z'; JSR ECHO; SEI; JMP WOZMON: runs, rather than living in IRQ and RTI.
@@ -2223,8 +2223,8 @@ TEST(c806_stops_a_programs_dma_before_its_fills)
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    b.run(BOOT, "C47E: 05\r");                   // a burst limit, so the monitor still runs, and SELECT 2...
-    b.run(BOOT, "C400: 00 00 02 00 00 00 45 01\r"); // ...beside channel 2 feeding the sound card for ever
+    b.run(BOOT, "C47E: 01\r");                   // a burst limit, so the monitor still runs...
+    b.run(BOOT, "C420: 00 00 02 00 00 00 45 01\r"); // ...beside channel 2 feeding the sound card for ever
     REQUIRE(b.machine->dma()->peek_channel(2, DmaController::CTRL) & 1);
     b.run(4 * BOOT, "C806R\r");
     CHECK(b.bridge().apple());
@@ -2247,9 +2247,9 @@ TEST(c806_stops_a_programs_channel_5_copy_before_its_fills)
     Decoder &bus = b.machine->bus();
     for (uint32_t i = 0; i < 16; ++i)
         bus.write_physical(0x60000 + i, 0xA5);  // the program's data, in bank 6 (the clear leaves it)
-    b.run(BOOT, "C47E: 0A\r");                   // SELECT 5, BURST 0, the master off
-    b.run(BOOT, "C408: F0 BF 0E\r");             // DEST $0EBFF0: 16 bytes up to the fill's zero byte
-    b.run(BOOT, "C400: 00 00 06 00 10 00 48 03\r"); // ADDR $060000, COUNT 16, AUTO memory to memory, REQ
+    b.run(BOOT, "C47E: 00\r");                   // BURST 0, the master off
+    b.run(BOOT, "C458: F0 BF 0E\r");             // channel 5's DEST $0EBFF0: 16 bytes up to the fill's zero byte
+    b.run(BOOT, "C450: 00 00 06 00 10 00 48 03\r"); // ADDR $060000, COUNT 16, AUTO memory to memory, REQ
     DmaController &dma = *b.machine->dma();
     REQUIRE(dma.peek_channel(5, DmaController::CTRL) == (DmaController::ENABLE | DmaController::REQ));
     const unsigned apple = label(bios_labels(), "APPLE");
@@ -2272,63 +2272,96 @@ TEST(c806_stops_a_programs_channel_5_copy_before_its_fills)
     CHECK_EQ(bus.peek_physical(0xEBFFF), 0x00);  // the fill's zero byte, untouched
 }
 
-TEST(a_scroll_and_break_leave_a_programs_select_as_they_found_it)
+TEST(a_scroll_and_break_leave_a_programs_control_as_they_found_it)
 {
-    // The SELECT rule (b2-plan.md §4 item 10): the scroll's port DMA (PORTJOB, channel 1) and Break's QUIET
-    // (its SELECT 7-0 loop) each put CONTROL back whole. Must fail if either restore is dropped: a program's
-    // CONTROL changed under it.
+    // The scroll's port DMA (PORTJOB, channel 1: CONTROL saved for its master enable) and Break's QUIET (revision
+    // 3: CONTROL not written) each leave CONTROL whole. Must fail if PORTJOB's restore is dropped, or QUIET writes
+    // CONTROL: a program's BURST and master enable changed under it.
     Board b;
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    b.run(BOOT, "C47E: 76\r");                   // BURST 7, SELECT 3, the master off: a program's
+    b.run(BOOT, "C47E: 50\r");                   // BURST 5, the master off: a program's
     b.run(BOOT, "E3: 1D\r");                     // the cursor on the bottom row
     b.run(BOOT, "C680\r");                       // so this scrolls the screen
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("C680: 00"));
-    CHECK_EQ(b.machine->bus().peek(0xC47E), 0x76);
+    CHECK_EQ(b.machine->bus().peek(0xC47E), 0x50);
     b.cpu->nmi();                                // Break
     CHECK(has(b.run(BOOT), "\\"));
-    CHECK_EQ(b.machine->bus().peek(0xC47E), 0x76);
+    CHECK_EQ(b.machine->bus().peek(0xC47E), 0x50);
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
         CHECK_EQ(b.machine->dma()->peek_channel(n, DmaController::CARD), DmaController::CARD_RESET[n]);
 }
 
 TEST(break_stops_and_clears_channels_4_to_7)
 {
-    // B3: Break's QUIET ("B2's loops already cover 0-7"), seen to hold for channels 4-7. Channel 6 given a real
-    // terminal count (a 1-byte copy, no IRQ: STATUS bit 6), channel 5 armed as a card channel with MODE.IRQ
-    // (single, CARD $05, which no card answers: it waits). Break: channel 5 stopped (CTRL 0), every MODE 0,
-    // every CARD at reset, STATUS 0, CONTROL as it was. Must fail with QUIET's loop from SELECT 3, its ABORT
-    // cut to $0F, or its STATUS write cut to $0F.
+    // B3: Break's QUIET, seen to hold for channels 4-7. Channel 6 given a real terminal count (a 1-byte copy:
+    // STATUS bit 6), channel 5 armed as a card channel with its IEN bit (single, CARD $05, which no card answers:
+    // it waits). Break: channel 5 stopped (CTRL 0), IEN 0, every CARD at reset, STATUS 0, CONTROL as it was.
+    // Must fail with QUIET's CARD loop from channel 3, its ABORT cut to $0F, or its STATUS write cut to $0F.
     Board b;
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
     DmaController &dma = *b.machine->dma();
-    b.run(BOOT, "C47E: 0D\r");                   // SELECT 6, BURST 0, the master on
-    b.run(BOOT, "C408: 00 30 00\r");             // DEST $003000
-    b.run(BOOT, "C400: 00 31 00 00 01 00 08 03\r"); // ADDR $003100, COUNT 1, memory to memory, REQ: it runs
+    b.run(BOOT, "C47E: 01\r");                   // BURST 0, the master on
+    b.run(BOOT, "C468: 00 30 00\r");             // channel 6's DEST $003000
+    b.run(BOOT, "C460: 00 31 00 00 01 00 08 03\r"); // ADDR $003100, COUNT 1, memory to memory, REQ: it runs
     REQUIRE(dma.peek(DmaController::STATUS) & 0x40); // (bit 1 too, by now: the scroll's port DMA, channel 1)
     REQUIRE(dma.peek_channel(6, DmaController::MODE) == DmaController::MEM_TO_MEM);
-    b.run(BOOT, "C47E: 0B\r");                   // SELECT 5
-    b.run(BOOT, "C40C: 05\r");                   // CARD: module 5, which no card answers
-    b.run(BOOT, "C400: 00 40 00 00 10 00 80 01\r"); // ADDR $4000, COUNT 16, single, card to memory, IRQ; armed
+    b.run(BOOT, "C45C: 05\r");                   // channel 5's CARD: module 5, which no card answers
+    b.run(BOOT, "C41D: 20\r");                   // IEN: channel 5's terminal count interrupts
+    b.run(BOOT, "C450: 00 40 00 00 10 00 00 01\r"); // ADDR $4000, COUNT 16, single, card to memory; armed
     REQUIRE(dma.peek_channel(5, DmaController::CTRL) == DmaController::ENABLE);
-    REQUIRE(dma.peek_channel(5, DmaController::MODE) == 0x80);
+    REQUIRE(dma.peek(DmaController::IEN) == 0x20);
     REQUIRE(dma.peek_channel(5, DmaController::CARD) == 0x05);
     REQUIRE(dma.peek(DmaController::STATUS) & 0x40);
     const uint8_t control = dma.peek(DmaController::CONTROL);
     b.cpu->nmi();                                // Break
     CHECK(has(b.run(BOOT), "\\"));
     CHECK_EQ(dma.peek_channel(5, DmaController::CTRL), 0x00);
+    CHECK_EQ(dma.peek(DmaController::IEN), 0x00);
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
-    {
-        CHECK_EQ(dma.peek_channel(n, DmaController::MODE), 0x00);
         CHECK_EQ(dma.peek_channel(n, DmaController::CARD), DmaController::CARD_RESET[n]);
-    }
     CHECK_EQ(dma.peek(DmaController::STATUS), 0x00);
     CHECK_EQ(dma.peek(DmaController::CONTROL), control);
+}
+
+TEST(break_leaves_the_controller_idle)
+{
+    // DMA revision 3 (hw/future/dma-rev3.md: Break as revision 2's, the controller idle). Every channel armed,
+    // IEN set for all eight and the millisecond mirror on before Break; after it ACTIVE 0, IEN 0, every CARD at its
+    // reset module, MIRCTL reading 0 (QUIET's write of $40: the mirror off, MLATE cleared). Must fail with QUIET's
+    // IEN write dropped (an enable a program left interrupting the monitor at the next terminal count).
+    Board b;
+    REQUIRE(b.ok());
+    b.reset();
+    b.run(BOOT);
+    DmaController &dma = *b.machine->dma();
+    Decoder &bus = b.machine->bus();
+    // Between instructions, as a program would (the monitor's own scrolls use channel 1): the master off, so nothing
+    // armed runs; every channel demand mode, card to memory, CARD module 5, ENABLE.
+    bus.write(0xC47E, 0x70);
+    for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+    {
+        const uint16_t at = static_cast<uint16_t>(0xC400 + DmaController::BLOCK_SIZE * n);
+        bus.write(static_cast<uint16_t>(at + DmaController::MODE), DmaController::DEMAND | DmaController::TO_MEMORY);
+        bus.write(static_cast<uint16_t>(at + DmaController::CARD), 0x05);
+        bus.write(static_cast<uint16_t>(at + DmaController::CTRL), DmaController::ENABLE);
+    }
+    bus.write(0xC41D, 0xFF);                     // IEN: every channel
+    bus.write(0xC6AF, 0x80);                     // MIRCTL: MIRE, the mirror on
+    REQUIRE(dma.peek(DmaController::ACTIVE) == 0xFF);
+    REQUIRE(dma.peek(DmaController::IEN) == 0xFF);
+    REQUIRE(bus.peek(0xC6AF) & 0x80);
+    b.cpu->nmi();                                // Break
+    CHECK(has(b.run(BOOT), "\\"));
+    CHECK_EQ(dma.peek(DmaController::ACTIVE), 0x00);
+    CHECK_EQ(dma.peek(DmaController::IEN), 0x00);
+    for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
+        CHECK_EQ(dma.peek_channel(n, DmaController::CARD), DmaController::CARD_RESET[n]);
+    CHECK_EQ(bus.peek(0xC6AF), 0x00);
 }
 
 namespace
@@ -2362,10 +2395,10 @@ TEST(apple_ii_mode_starts_with_the_dma_controller_as_reset_and_losing_no_cycle_t
     b.reset();
     b.run(BOOT);
     DmaController &dma = *b.machine->dma();
-    b.run(BOOT, "C47E: 01\r");                   // SELECT 0, a burst limit, so the monitor still runs:
+    b.run(BOOT, "C47E: 01\r");                   // a burst limit, so the monitor still runs:
     b.run(BOOT, "C40C: 05\r");                   // channel 0's CARD moved to module 5, which no card answers
-    b.run(BOOT, "C47E: 05\r");                   // SELECT 2...
-    b.run(BOOT, "C400: 00 00 02 00 00 00 45 01\r"); // ...channel 2 feeding the sound card for ever
+    b.run(BOOT, "C420: 00 00 02 00 00 00 45 01\r"); // channel 2 feeding the sound card for ever
+
     REQUIRE(dma.peek_channel(2, DmaController::CTRL) & 1);
     REQUIRE(dma.peek_channel(0, DmaController::CARD) == 0x05);
     b.run(4 * BOOT, "C806R\r");
@@ -2453,7 +2486,7 @@ TEST(golden_frame_the_monitors_text_screen)
     REQUIRE(card->splash_frame() == -1);
     REQUIRE(card->frames() < MONITOR_FRAME);
     run_to_frame(b, MONITOR_FRAME);
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.23"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.24"));
     CHECK(golden(*card, "monitor", MONITOR_HASH, BELOW_BANNER)); // rows 2-29: the prompt, the cursor, the rest
 }
 
@@ -2579,7 +2612,7 @@ TEST(the_boot_clears_ap8_with_no_video_card_and_keeps_it_with_one)
         b.run(BOOT);
         CHECK_EQ(b.bridge().map(), 0x01);
         CHECK(winh_clear(b.bridge()));
-        CHECK(b.find_row("BACKPLANE BIOS 0.23") >= 0); // the screen through the aperture's old address, as before
+        CHECK(b.find_row("BACKPLANE BIOS 0.24") >= 0); // the screen through the aperture's old address, as before
     }
 }
 

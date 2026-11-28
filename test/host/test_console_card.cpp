@@ -449,10 +449,10 @@ TEST(the_breakpoint_and_the_lights_see_dma_cycles)
     Decoder &bus = m->bus();
     auto copy = [&bus] { // channel 3: 16 bytes, $01000 to $02000, then a CPU cycle lets it run
         const uint8_t regs[] = {0x00, 0x10, 0x00, 0x00, 16, 0, DmaController::MEM_TO_MEM, 0, 0x00, 0x20, 0x00};
-        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | 3 << 1); // SELECT 3
+        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE); // channel 3's block, $C430
         for (uint16_t i = 0; i < sizeof regs; ++i)
-            bus.poke(static_cast<uint16_t>(0xC400 + i), regs[i]);
-        bus.poke(0xC407, DmaController::ENABLE | DmaController::REQ);
+            bus.poke(static_cast<uint16_t>(0xC430 + i), regs[i]);
+        bus.poke(0xC437, DmaController::ENABLE | DmaController::REQ);
         bus.read(0x0000);
     };
     bus.reset();
@@ -502,7 +502,7 @@ TEST(the_lights_count_the_cycle_taking_the_bus)
     p.boot(LOOP);
     // channel 0: single, card (module 5) to $F0000, the whole 64K
     const uint8_t regs[] = {0x00, 0x00, 0x0F, 0x00, 0x00, 0x00, DmaController::SINGLE | DmaController::TO_MEMORY};
-    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE); // SELECT 0
+    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE); // channel 0's block, $C400
     for (uint16_t i = 0; i < sizeof regs; ++i)
         bus.poke(static_cast<uint16_t>(0xC400 + i), regs[i]);
     bus.poke(0xC40C, 0x05); // CARD: the requester's module

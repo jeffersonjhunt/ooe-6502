@@ -1,6 +1,6 @@
 /**
  * @file dma_controller.cpp
- * @brief The backplane's DMA controller, revision 2, with channel 7's internal line.
+ * @brief The backplane's DMA controller, revision 3, with channel 7's internal line.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  */
 
@@ -17,7 +17,7 @@ namespace ooe::emu
         constexpr uint8_t XFER_RESERVED = 0x03;
         constexpr uint8_t DIR = 0x0C;
         constexpr uint32_t FULL_COUNT = 0x10000; ///< COUNT = 0
-        constexpr uint8_t WINDOW = 0x10;         ///< the window's size, $00-$0F
+        constexpr uint8_t WINDOW = 0x10;         ///< a channel's block, $n0-$nF
 
         constexpr uint8_t bit(unsigned n) { return static_cast<uint8_t>(1u << n); }
     } // namespace
@@ -28,6 +28,7 @@ namespace ooe::emu
         for (unsigned n = 0; n < CHANNELS; ++n)
             ch_[n].card = CARD_RESET[n];
         tc_ = 0;
+        ien_ = 0;
         req_ = 0;
         control_ = CONTROL_RESET;
         holdoff_ = false;
@@ -271,72 +272,103 @@ namespace ooe::emu
 
     uint8_t DmaController::peek(uint32_t offset) const
     {
-        if (offset < WINDOW)
-        {
-            return window(ch_[selected()], offset);
-        }
+        offset &= 0x7F;
+        const unsigned reg = offset & 0x0F;
+        if (reg <= CARD)
+            return window(ch_[channel_of(offset)], reg);
         switch (offset)
         {
         case STATUS:
             return tc_;
         case REQ_REG:
             return req_;
+        case IEN:
+            return ien_;
+        case ACTIVE:
+            return active();
         case CONTROL:
             return control_;
         case ID_REG:
             return ID;
         default:
-            return 0xFF; // ABORT is write-only; the rest is reserved
+            return 0xFF; // ABORT is write-only; the other spare bytes are reserved
+        }
+    }
+
+    uint8_t DmaController::active() const
+    {
+        uint8_t a = 0;
+        for (unsigned n = 0; n < CHANNELS; ++n)
+            if (ch_[n].ctrl & ENABLE)
+                a = static_cast<uint8_t>(a | bit(n));
+        return a;
+    }
+
+    void DmaController::write_channel(Channel &c, unsigned reg, uint8_t data)
+    {
+        switch (reg)
+        {
+        case ADDR:
+        case ADDR + 1:
+        case ADDR + 2:
+            set_byte(c.base_addr, reg - ADDR, data);
+            c.base_addr &= ADDR_MASK;
+            set_byte(c.addr, reg - ADDR, data);
+            c.addr &= ADDR_MASK;
+            break;
+        case COUNT:
+        case COUNT + 1:
+        {
+            uint32_t raw = c.base_count & 0xFFFF;
+            set_byte(raw, reg - COUNT, data);
+            c.base_count = raw ? raw : FULL_COUNT;
+            c.count = c.base_count;
+            break;
+        }
+        case MODE:
+            c.mode = static_cast<uint8_t>(data & MODE_BITS); // bit 7 is gone: IEN has the interrupt
+            break;
+        case CTRL:
+            c.ctrl = static_cast<uint8_t>(data & (ENABLE | REQ));
+            if (!(c.ctrl & ENABLE))
+                c.running = false;
+            holdoff_ = false; // a channel newly armed (or changed) is polled for at once
+            break;
+        case DEST:
+        case DEST + 1:
+        case DEST + 2:
+            set_byte(c.base_dest, reg - DEST, data);
+            c.base_dest &= ADDR_MASK;
+            set_byte(c.dest, reg - DEST, data);
+            c.dest &= ADDR_MASK;
+            break;
+        case CARD:
+            c.card = static_cast<uint8_t>(data & CARD_BITS);
+            break;
+        default:
+            break; // reserved
+        }
+    }
+
+    void DmaController::abort(uint8_t channels)
+    {
+        for (unsigned n = 0; n < CHANNELS; ++n)
+        {
+            if (channels & bit(n))
+            {
+                ch_[n].ctrl = static_cast<uint8_t>(ch_[n].ctrl & ~(ENABLE | REQ));
+                ch_[n].running = false;
+            }
         }
     }
 
     void DmaController::write(uint32_t offset, uint8_t data)
     {
-        if (offset < WINDOW)
+        offset &= 0x7F;
+        const unsigned reg = offset & 0x0F;
+        if (reg <= CARD)
         {
-            Channel &c = ch_[selected()];
-            switch (offset)
-            {
-            case ADDR:
-            case ADDR + 1:
-            case ADDR + 2:
-                set_byte(c.base_addr, offset - ADDR, data);
-                c.base_addr &= ADDR_MASK;
-                set_byte(c.addr, offset - ADDR, data);
-                c.addr &= ADDR_MASK;
-                break;
-            case COUNT:
-            case COUNT + 1:
-            {
-                uint32_t raw = c.base_count & 0xFFFF;
-                set_byte(raw, offset - COUNT, data);
-                c.base_count = raw ? raw : FULL_COUNT;
-                c.count = c.base_count;
-                break;
-            }
-            case MODE:
-                c.mode = data;
-                break;
-            case CTRL:
-                c.ctrl = static_cast<uint8_t>(data & (ENABLE | REQ));
-                if (!(c.ctrl & ENABLE))
-                    c.running = false;
-                holdoff_ = false; // a channel newly armed (or changed) is polled for at once
-                break;
-            case DEST:
-            case DEST + 1:
-            case DEST + 2:
-                set_byte(c.base_dest, offset - DEST, data);
-                c.base_dest &= ADDR_MASK;
-                set_byte(c.dest, offset - DEST, data);
-                c.dest &= ADDR_MASK;
-                break;
-            case CARD:
-                c.card = static_cast<uint8_t>(data & CARD_BITS);
-                break;
-            default:
-                break; // reserved
-            }
+            write_channel(ch_[channel_of(offset)], reg, data);
             return;
         }
         switch (offset)
@@ -344,21 +376,17 @@ namespace ooe::emu
         case STATUS:
             tc_ = static_cast<uint8_t>(tc_ & ~data);
             break;
-        case CONTROL:
-            control_ = static_cast<uint8_t>(data & 0x7F); // bit 7 is free: reads 0
-            break;
         case ABORT:
-            for (unsigned n = 0; n < CHANNELS; ++n)
-            {
-                if (data & bit(n))
-                {
-                    ch_[n].ctrl = static_cast<uint8_t>(ch_[n].ctrl & ~(ENABLE | REQ));
-                    ch_[n].running = false;
-                }
-            }
+            abort(data);
+            break;
+        case IEN:
+            ien_ = data;
+            break;
+        case CONTROL:
+            control_ = static_cast<uint8_t>(data & (MASTER_ENABLE | 0x70)); // no SELECT: bits 1-3 and 7 read 0
             break;
         default:
-            break; // REQ and the ID are read-only; the rest is reserved
+            break; // REQ, ACTIVE and the ID are read-only; the other spare bytes are reserved
         }
     }
 
@@ -366,16 +394,11 @@ namespace ooe::emu
     {
         if (n >= CHANNELS || reg >= WINDOW)
             return 0xFF;
-        return window(ch_[n], reg); // whatever SELECT is, and with no effect
+        return window(ch_[n], reg); // with no effect
     }
 
     bool DmaController::irq() const
     {
-        for (unsigned n = 0; n < CHANNELS; ++n)
-        {
-            if ((tc_ & bit(n)) && (ch_[n].mode & IRQ))
-                return true;
-        }
-        return false;
+        return (tc_ & ien_) != 0; // STATUS AND IEN
     }
 } // namespace ooe::emu

@@ -898,6 +898,19 @@ cards stay bytes. A WIDE 64 KB copy holds the bus 65,537 cycles (9.15 ms)
 against 131,073; a 4 KB port load takes 2,050 against 4,098. No ROM or
 OODOS byte changed, and nothing there sets WIDE yet.
 
+**DMA revision 3 (2026-11-27), the DMA campaign's branch (a).**
+hw/design.md's "The DMA controller, revision 3" (from hw/future/dma-rev3.md,
+option A). `dma_controller.h` 0.6.0: a block of registers per channel at
+$n0-$nC (A4-A6 choose the channel), STATUS, ABORT and REQ at $0D-$0F, IEN
+($1D: the interrupt while STATUS AND IEN isn't 0) and ACTIVE ($1E: each
+ENABLE) in the blocks' spare bytes, CONTROL at $7E without SELECT, ID $83;
+MODE's bit 7 reads 0. Revision 2's SELECT window was beside it for two
+commits (D1-D2) and is gone (D3), never released. `set_fault_a6_stuck()` is a
+test's fault: the channel decode with A6 stuck low. The sound card's
+`dack_write_word` takes the DMA faults (`set_dma_drop`, `set_dma_corrupt`) a
+byte at a time, as `dack_write` does. OODOS 0.21 sets WIDE on channels 1-3
+($19, $1A, $18).
+
 ## Backlog
 
 Decided to come later, not forgotten:

@@ -95,7 +95,7 @@ namespace
             return nullptr;
         }
         std::string out;
-        if (!run_until(*s, out, "BACKPLANE BIOS 0.23\r\\\r"))
+        if (!run_until(*s, out, "BACKPLANE BIOS 0.24\r\\\r"))
             return nullptr;
         if (!image.empty() && !s->insert_sd(sd_image(image), image, error))
         {
@@ -115,7 +115,7 @@ namespace
             std::printf("  %s\n", error.c_str());
             return nullptr;
         }
-        if (!run_until(*s, out, "BACKPLANE BIOS 0.23\r"))
+        if (!run_until(*s, out, "BACKPLANE BIOS 0.24\r"))
             return nullptr;
         return s;
     }
@@ -179,7 +179,7 @@ TEST(at_power_on_a_card_without_boot_bin_is_the_monitor_saying_nothing)
     auto s = powered_on_with("fat16.sparse", out);
     REQUIRE(s != nullptr);
     REQUIRE(run_until(*s, out, "\\\r"));
-    CHECK_EQ(out.substr(out.find("BACKPLANE")), std::string("BACKPLANE BIOS 0.23\r\\\r")); // no error, no wait
+    CHECK_EQ(out.substr(out.find("BACKPLANE")), std::string("BACKPLANE BIOS 0.24\r\\\r")); // no error, no wait
     s->send("C809R\r");                                // and C809R still says what it finds
     REQUIRE(run_until(*s, out, "\\\r"));
 }
@@ -255,7 +255,7 @@ TEST(c80c_boots_boot_bin_from_the_card_by_dma)
     REQUIRE(run_until(*s, out, "\rBOOTED FROM SD\r"));
     REQUIRE(run_until(*s, out, "\\\r")); // it returned to the monitor
     CHECK_EQ(s->peek_physical(0x01000), 0xA2);   // LDX #0, where it was loaded
-    CHECK_EQ(s->peek(0xC410) & 0x01, 0x01);       // channel 0 reached terminal count
+    CHECK_EQ(s->peek(0xC40D) & 0x01, 0x01);       // channel 0 reached terminal count (STATUS)
     CHECK(s->sd()->unit(1).mounted);
     CHECK_EQ(s->sd()->unit(1).name, std::string("BOOT.BIN"));
 }
@@ -410,7 +410,7 @@ TEST(break_puts_back_a_card_the_monitor_moved_so_c80c_still_boots)
     auto s = booted("fat12.sparse");
     REQUIRE(s != nullptr);
     std::string out;
-    s->send("C47E: 71\r");                       // SELECT 0, the master on
+    s->send("C47E: 71\r");                       // the master on
     REQUIRE(run_until(*s, out, "\rC47E: 71"));   // (the monitor says what the byte reads)
     s->send("C40C: 08\r");                       // channel 0's CARD: no module
     REQUIRE(run_until(*s, out, "\rC40C: 08"));
@@ -434,7 +434,7 @@ TEST(a_wide_left_on_channel_0_by_the_monitor_is_cleared_by_break)
     auto s = booted("fat12.sparse");
     REQUIRE(s != nullptr);
     std::string out;
-    s->send("C47E: 71\r");                       // SELECT 0, the master on
+    s->send("C47E: 71\r");                       // the master on
     REQUIRE(run_until(*s, out, "\rC47E: 71"));
     s->send("C40C: 17\r");                       // channel 0's CARD: mass storage, WIDE
     REQUIRE(run_until(*s, out, "\rC40C: 17"));
