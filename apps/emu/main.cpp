@@ -16,7 +16,7 @@
  * The machine defaults to the built-in Apple-1 (machines/apple1.machine);
  * `rom` replaces its first ROM image (default ./ibasic.rom). The terminal
  * talks to what the description names `terminal` (a 6821 keyboard and
- * display, or a 6551 serial line), `lcd` and `keyboard` (console.h). The
+ * display, or a 6551 serial line; else a serial card's COM1), `lcd` and `keyboard` (console.h). The
  * CPU model is
  * the description's `cpu` line. --clock sets the emulated clock (default
  * 1 MHz, real time for an Apple-1); --clock 0 runs as fast as the host can.

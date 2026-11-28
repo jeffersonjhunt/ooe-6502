@@ -7,7 +7,7 @@ async function booted(page: Page) {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await powerOn(page);
-  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.24", { timeout: 15_000 });
+  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.25", { timeout: 15_000 });
   await loadBiosLabels(page);
   await openDebugger(page);
 }
@@ -86,7 +86,7 @@ test("a breakpoint in bank 8 is refused on revision 2, whose bank 8 is the apert
   await expect(page.getByTestId("bp-row")).toHaveCount(0);
 });
 
-test("Bus trace: the monitor's loop, fetches in GETKEY's (bank F), the 6551 and the USB card in the I/O hole", async ({ page }) => {
+test("Bus trace: the monitor's loop, fetches in GETKEY's (bank F), the serial card's COM1 and the USB card in the I/O hole", async ({ page }) => {
   await booted(page);
   await page.locator('[data-tab="trace"]').click();
   const rows = page.getByTestId("trace-rows").locator("tr");
@@ -96,7 +96,7 @@ test("Bus trace: the monitor's loop, fetches in GETKEY's (bank F), the 6551 and 
   expect(physical >> 16).toBe(0xf); // the RAM copy, in bank F
   expect(inKeyLoop(physical & 0xffff)).toBe(true);
   const io = page.getByTestId("trace-rows").locator("tr.io");
-  await expect(io.filter({ hasText: "0C301" }).first().locator("td").nth(5)).toHaveText("I/O m6"); // ACIA status
+  await expect(io.filter({ hasText: "0C305" }).first().locator("td").nth(5)).toHaveText("I/O m6"); // COM1's LSR
   await expect(io.filter({ hasText: "0C5FF" }).first().locator("td").nth(5)).toHaveText("I/O mB"); // USB card's ID
   await page.screenshot({ path: `test-results/debugger-trace-${test.info().project.name}.png` });
 });
@@ -113,13 +113,13 @@ test("the drawer closes, the CRT grows, and whether the debugger was open is rem
   await expect.poll(width).toBeGreaterThan(open);
   await page.reload();
   await powerOn(page);
-  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.24", { timeout: 15_000 });
+  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.25", { timeout: 15_000 });
   await expect(page.getByTestId("debugger")).toBeHidden(); // closed, as it was left
   await page.getByTestId("tb-debugger").click();
   await expect(page.getByTestId("debugger")).toBeVisible();
   await page.reload();
   await powerOn(page);
-  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.24", { timeout: 15_000 });
+  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.25", { timeout: 15_000 });
   await expect(page.getByTestId("debugger")).toBeVisible(); // open, as it was left
   await expect(page.getByTestId("crt")).toBeFocused(); // and the keyboard still the screen's
 });

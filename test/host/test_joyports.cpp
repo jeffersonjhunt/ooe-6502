@@ -6,8 +6,8 @@
  * hw/design.md, "The VIA and the joystick ports", is the spec: the VIA at
  * $C340-$C34F in module 6's block, its IRQ on IRQL bit 6, joystick 1 on
  * PA0-PA4 and joystick 2 on PB0-PB4, 0 while pressed, the rest pulled up.
- * The stand-in 6551 keeps the rest of the block ($C300-$C303 and its
- * mirrors), which the BIOS and OODOS use. Then 6502 code on the real
+ * The serial card keeps the rest of the block (its TL16C552A at
+ * $C300-$C312, its CPLD's registers and ID), which the BIOS and OODOS use. Then 6502 code on the real
  * machine file reads both sticks and takes T1's interrupts at the 1 kHz
  * tick's rate through the north bridge's IRQL; the session holds the
  * sticks through a power cycle; and the terminal debugger's `joy` sets them.
@@ -15,12 +15,12 @@
 
 #include "harness.h"
 
-#include "acia6551.h"
 #include "backplane_bridge.h"
 #include "cpu6502.h"
 #include "debugger.h"
 #include "joystick_ports.h"
 #include "machine.h"
+#include "serial_card.h"
 #include "session.h"
 #include "symbols.h"
 #include "via6522.h"
@@ -74,33 +74,31 @@ namespace
     }
 } // namespace
 
-TEST(the_via_answers_c340_and_the_6551_keeps_the_rest_of_the_block)
+TEST(the_via_answers_c340_and_the_serial_card_the_rest_of_the_block)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
     Decoder &bus = m->bus();
     bus.reset();
     auto *via = m->find_as<Via6522>("via");
-    auto *acia = m->find_as<Acia6551>("terminal");
+    SerialCard *card = m->serial_card();
     REQUIRE(via != nullptr);
-    REQUIRE(acia != nullptr);
-    // The 6551 where the BIOS and OODOS have it, and in its mirrors either side of the VIA.
-    bus.write(0xC302, 0x0B); // command: DTR, no receive IRQ, transmitter on
-    CHECK_EQ(acia->command(), 0x0B);
-    CHECK_EQ(bus.peek(0xC322), 0x0B);
-    CHECK_EQ(bus.peek(0xC33E), 0x0B);
-    CHECK_EQ(bus.peek(0xC352), 0x0B);
-    CHECK_EQ(bus.peek(0xC37E), 0x0B);
-    bus.write(0xC303, 0x1F);
-    CHECK_EQ(acia->control(), 0x1F);
+    REQUIRE(card != nullptr);
+    // The card where the BIOS and OODOS have it: COM1's registers, the CPLD's, its ID.
+    bus.write(0xC307, 0x5A); // COM1's SCR
+    CHECK_EQ(card->com(0).peek(UartChannel::SCR), 0x5A);
+    bus.write(0xC30F, 0xA5); // COM2's
+    CHECK_EQ(card->com(1).peek(UartChannel::SCR), 0xA5);
+    CHECK_EQ(bus.peek(0xC37F), SerialCard::ID);
+    CHECK_EQ(bus.peek(0xC33E), 0xFF); // nothing the card decodes, either side of the VIA
+    CHECK_EQ(bus.peek(0xC352), 0xFF);
     // The VIA in $C340-$C34F: 16 registers, WDC's order.
     bus.write(DDRB, 0x5A);
     CHECK_EQ(via->ddr(Via6522::Port::B), 0x5A);
-    CHECK_EQ(acia->command(), 0x0B); // $C342 is DDRB, not the 6551's command
     bus.write(0xC34E, 0x80 | Via6522::IRQ_T2);
     CHECK_EQ(bus.peek(IER), 0x80 | Via6522::IRQ_T2);
-    CHECK_EQ(acia->command(), 0x0B); // $C34E is IER, not the 6551's command mirror
-    CHECK_EQ(acia->control(), 0x1F);
+    CHECK_EQ(card->com(0).peek(UartChannel::SCR), 0x5A); // the VIA's writes reach no UART
+    CHECK_EQ(card->com(1).peek(UartChannel::SCR), 0xA5);
     // Module 6, wired: the VIA is in the I/O hole's block for ID 6.
     const Mapping *map = nullptr; // the later mapping answers, as the decoder looks
     for (const Mapping &each : bus.mappings())

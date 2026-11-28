@@ -276,7 +276,7 @@ namespace
     };
 
     const std::string PROMPT = "DIAGNOSTICS: PRESS CONT OR Y WITHIN 5 S";
-    const std::string GREETING = "BACKPLANE BIOS 0.24\r";
+    const std::string GREETING = "BACKPLANE BIOS 0.25\r";
     const std::string RESULT = "RESULT: ";
 
     /// Switch 19 up, the reset, the prompt, CONT: the core runs. @return whether the prompt came
@@ -2009,7 +2009,7 @@ TEST(break_in_v6_with_win1h_on_0e_boots_with_w1_on_ram_block_1)
     CHECK_EQ(bridge_of(r).winh(1), 0x00);
     CHECK_EQ(bridge_of(r).window(1), 0x01);
     CHECK_EQ(bridge_of(r).map(), 0x01); // the card: AP8 set again
-    CHECK(r.screen_has("BACKPLANE BIOS 0.24"));
+    CHECK(r.screen_has("BACKPLANE BIOS 0.25"));
     r.machine->bus().write_bus(0x04123, 0x5C); // RAM block 1
     const size_t from = r.out.size();
     r.type("4123\r");
@@ -2110,6 +2110,22 @@ TEST(nb10_fails_when_mss_isnt_restarted)
     CHECK(ends(test_line(r, "NB10"), "FAIL"));
     CHECK(after_test(r, "NB10").find("MSS: NOT 0 OR 1 AT A NEW SECOND") != std::string::npos);
     CHECK(ends(stage_line(r, 7), "FAIL"));
+}
+
+TEST(sr4_fails_when_com2_drops_a_bit)
+{
+    // The serial card's COM2 losing bit 3 of each byte it receives: SR4's loopback sees $08 come back as $00 and
+    // FAILs, naming both, and stage 12 with it. Must fail with an SR4 that only sends (no compare: the fault
+    // would pass).
+    Rig r(0, EMU_BIOS_ROM);
+    REQUIRE(r.ok());
+    SerialFault f;
+    REQUIRE(serial_fault(*r.machine, f));
+    faulted_run(r);
+    CHECK(ends(test_line(r, "SR4"), "FAIL"));
+    CHECK(after_test(r, "SR4").find("SENT $08, CAME BACK $00") != std::string::npos);
+    CHECK(ends(stage_line(r, 12), "FAIL"));
+    CHECK(ends(test_line(r, "SR1"), "PASS")); // COM2's fault is SR4's alone
 }
 
 TEST(nb10_fails_when_msf_isnt_cleared)

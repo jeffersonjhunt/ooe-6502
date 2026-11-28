@@ -13,7 +13,7 @@ import { fakeSid } from "./fake-sid";
 import { biosVersion, coreUrl, MAX_BIOS, MAX_FRAME_BUDGET_MS, MAX_SLICE, WasmPort, wallClock, type CoreModule, type Scheduler } from "./wasm-port";
 
 const core = fileURLToPath(new URL("../../public/core/oo1.mjs", import.meta.url));
-const GREETING = "\rBACKPLANE BIOS 0.24\r\\\r";
+const GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
 const FRAME_MS = 1000 / 60;
 const NATIVE_HZ = 7_159_090;
 /** Frames at 7.16 MHz to wait out the boot splash's 5 s (300 frames) and its tune, and a little: test_bios's SPLASH_TIME. */
@@ -43,10 +43,10 @@ beforeAll(() => {
   load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
 });
 
-/** Where "0.24" is in "BACKPLANE BIOS 0.24" in a ROM. */
+/** Where "0.25" is in "BACKPLANE BIOS 0.25" in a ROM. */
 function biosVersionAt(rom: Uint8Array): number {
   const text = Array.from(rom, (b) => String.fromCharCode(b)).join("");
-  const at = text.indexOf("BACKPLANE BIOS 0.24");
+  const at = text.indexOf("BACKPLANE BIOS 0.25");
   expect(at).toBeGreaterThanOrEqual(0);
   return at + "BACKPLANE BIOS ".length;
 }
@@ -374,7 +374,7 @@ describe("WasmPort", () => {
     f = m.step();
     expect(f.lights!.addr.length).toBe(20);
     expect(f.lights!.data.length).toBe(8);
-    // The monitor's loop: code at $FCBxx, the 6551 at $0C301 and the USB card at $0C5xx, all reads.
+    // The monitor's loop: code at $FCBxx, COM1's LSR at $0C305 and the USB card at $0C5xx, all reads.
     expect(f.lights!.addr[19]).toBeGreaterThan(0.5);
     expect(f.lights!.addr[14]).toBe(1); // high in all three
     expect(f.lights!.addr[13]).toBe(0); // low in all three

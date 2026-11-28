@@ -19,6 +19,7 @@
 #include "decoder.h"
 #include "cpu6502.h"
 #include "machine.h"
+#include "serial_card.h"
 #include "sound_card3.h"
 #include "video_card.h"
 
@@ -205,6 +206,44 @@ namespace ooe::test
         m.bus().map(ooe::emu::Mapping{ooe::emu::bus_address(ooe::emu::Space::Io, ooe::emu::BackplaneBridge::REGISTERS),
                                       ooe::emu::bus_address(ooe::emu::Space::Io, ooe::emu::BackplaneBridge::REGISTERS + 0x7F),
                                       &f, ooe::emu::BackplaneBridge::MODULE});
+        return true;
+    }
+
+    /// The serial card's fault, for stage 12's SR4: COM2's receiver loses bit 3, every byte RBR gives reading with
+    /// it clear (the divisor latch, under DLAB, as it is). Over COM2's eight registers, the card's /WAIT kept;
+    /// everything else of the card's is its own.
+    struct SerialFault : ooe::emu::Device
+    {
+        ooe::emu::SerialCard *card{nullptr};
+        ooe::emu::Decoder *bus{nullptr};
+
+        size_t size() const override { return 8; }
+        uint8_t read(uint32_t offset) override
+        {
+            bus->sync();
+            uint8_t v = card->read(ooe::emu::SerialCard::COM2 + offset);
+            if (offset == ooe::emu::UartChannel::RBR && !(card->com(1).lcr() & ooe::emu::UartChannel::LCR_DLAB))
+                v = static_cast<uint8_t>(v & ~0x08);
+            return v;
+        }
+        uint8_t peek(uint32_t offset) const override { return card->peek(ooe::emu::SerialCard::COM2 + offset); }
+        void write(uint32_t offset, uint8_t data) override
+        {
+            bus->sync();
+            card->write(ooe::emu::SerialCard::COM2 + offset, data);
+        }
+    };
+
+    /// `f` over machine `m`'s serial card's COM2. @return whether there is a card
+    inline bool serial_fault(ooe::emu::Machine &m, SerialFault &f)
+    {
+        f.card = m.serial_card();
+        f.bus = &m.bus();
+        if (!f.card)
+            return false;
+        m.bus().map(ooe::emu::Mapping{ooe::emu::bus_address(ooe::emu::Space::Io, 0x308),
+                                      ooe::emu::bus_address(ooe::emu::Space::Io, 0x30F), &f,
+                                      ooe::emu::SerialCard::MODULE, false, ooe::emu::SerialCard::WAIT});
         return true;
     }
 
