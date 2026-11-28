@@ -76,9 +76,10 @@ channel 1: text, bitmaps, tiles and sprites; `vram` at the
 ($C580: keyboard, mouse, game port; the WebUI types on it), the mass storage
 card ($C380: an SD card behind an RP2350; `--sd FILE` puts a card image in its
 slot, written through) and the Console card (the front
-panel at $C700: its breakpoint and HALT stop at the debugger as "panel"), with a
-6551 at $C300 standing in for the serial card's UARTs. The serial card's W65C22S
-VIA is modelled, at $C340 (IRQL bit 6), with its two digital joysticks:
+panel at $C700: its breakpoint and HALT stop at the debugger as "panel"), and
+the serial card ($C300: a TL16C552A, COM1 the terminal, COM2 and the LPT;
+`--lpt FILE` puts a printer on the LPT, its bytes appended to the file). The
+serial card's W65C22S VIA is at $C340 (IRQL bit 6), with its two digital joysticks:
 `LDA $C341` reads joystick 1, `LDA $C340` joystick 2, bits 0-4 up, down, left,
 right and fire, 0 while pressed. The terminal app has no joystick of its own:
 `joy 1 uf` at the `debug>` prompt holds joystick 1 up with fire pressed, `joy 1 -`
@@ -93,7 +94,7 @@ make -C ../backplane/bios
 
 The BIOS (`../backplane/bios`) copies itself into RAM block 63, switches W3
 to the copy, turns on the video card's 80x30 text screen (IBM VGA font,
-CGA colours) and starts the Woz Monitor on the 6551; everything the monitor
+CGA colours) and starts the Woz Monitor on COM1; everything the monitor
 prints goes to the screen as well (`--screen FILE` to see it). Its font is
 CC BY-SA 4.0, not MIT: `../backplane/bios/font/README.md`.
 `--apple-rom [N=]FILE` writes your own Apple IIe ROM into ROM A's image N (0-3,
@@ -168,7 +169,7 @@ components/
   emu_log/     TAG-scoped printf logging (EMU_LOGE/W/I/D; EMU_LOGV with EMU_TRACE)
   bus/         Bus (read/write for the CPU, poke for devices); Device; Decoder + NorthBridge
   cpu6502/     Cpu6502: NMOS 6502 / W65C02S, bus-cycle accurate
-  devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N), BackplaneBridge and its Ds3231, the cards; Hd44780 and Ps2Keyboard on a 6522's pins
+  devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the cards; Hd44780 and Ps2Keyboard on a 6522's pins
   machine/     Machine (built from a description), Console, apple1::Io, load_image, load_hex
   debug/       Debugger, disassembler, ld65 symbols, BusTrace
   session/     Session: a machine run a budget of cycles at a time (the WebUI's core)

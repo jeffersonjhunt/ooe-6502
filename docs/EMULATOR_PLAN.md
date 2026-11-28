@@ -69,7 +69,7 @@ emulator/
   components/
     cpu6502/      6502/65C02 core: registers, decode table, cycle counts
     bus/          Device interface + address decoder (ranges / module IDs)
-    devices/      ram, rom, pia6821, via6522, acia6551, console
+    devices/      ram, rom, pia6821, via6522, acia6551, tl16c552a, serial_card, console
     machine/      machine descriptions: apple1, eater, ooe-backplane
     debug/        debugger, disassembler, ld65 symbols, bus trace (Phase 5)
     session/      a machine run a budget of cycles at a time: the WebUI's core
@@ -184,7 +184,7 @@ settled the rule, and its emulator plan's first step is in:
   and the debugger's `reset`).
 - **`machines/backplane.machine`:** RAM A-D, the 512 KB flash, and a 6551
   in the serial card's block ($C300) as a stand-in terminal until the
-  TL16C552A is modelled. The flash image is the whole ROM A, BIOS in its
+  TL16C552A is modelled (it is since 2026-11-28, below). The flash image is the whole ROM A, BIOS in its
   top 16 KB.
 - **test_backplane** checks each register and route, and runs the design's
   boot as 6502 code: the BIOS copies itself from flash into RAM block 63
@@ -805,7 +805,7 @@ later line answers, so it sits over the stand-in 6551's mirror (`acia6551
 300-37F`), which keeps $C300-$C303, all the BIOS and OODOS use. Its IRQ is
 IRQL bit 6. INTSTAT ($C322) isn't modelled: it is still the 6551's mirror,
 so a handler tells the VIA by its IFR until the TL16C552A and the CPLD's
-registers are. `Via6522` already had the W65C22S's timers (T1 one-shot
+registers are (they are since 2026-11-28, below). `Via6522` already had the W65C22S's timers (T1 one-shot
 N+1.5, free-running N+2, PB7; T2 one-shot and PB6 counting) and IFR/IER; it
 gains /RESET (bus_reset()): every register but the counters, latches and SR
 cleared, both timers disarmed, so the lines are inputs, the timers stopped
@@ -950,3 +950,14 @@ Decided to come later, not forgotten:
     PROM, both in the owner's ROM folder);
   - `.2mg` (a header around a `.po` or `.dsk` image, with a write-protect flag).
 
+**The serial card (2026-11-28), phase 2 step 5.** `tl16c552a.h`: two
+16550-class UARTs (16-byte FIFOs, the trigger and the character timeout,
+IIR's priority, a byte's errors at the FIFO's top, loopback, /RESET's
+values, no automatic flow control) timed exactly at CPU_HZ, and the LPT with
+a printer host; `serial_card.h`: the card, its CPLD's DMASEL1/3, INTSTAT
+(the VIA's bit by a link Machine::build makes), LPTCTL, DMASTREAM and ID
+`$61`, one /WAIT an access. `backplane.machine`'s 6551 is replaced by
+`serial 300-37F ... irq drq wait=1`; the console's terminal is its COM1
+through `serial_line.h` (which Eater's 6551 implements too). The 6551's paced
+line went with it. `--lpt FILE` in the terminal app. test_tl16c552a and
+test_serial_card; the OODOS side is hw/oodos.md's "OODOS 0.23".
