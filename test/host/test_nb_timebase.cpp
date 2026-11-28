@@ -1,6 +1,7 @@
 /**
  * @file test_nb_timebase.cpp
- * @brief The north bridge's timebase: the 1 kHz tick, the millisecond counter and MSS.
+ * @brief The north bridge's timebase: the 1 kHz tick, the millisecond counter and MSS; revision 4's divider and
+ * millisecond mirror (DMA channel 7's internal line).
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  * hw/design.md ("The timebase"; its tests B1-B9 in hw/testing.md) is the
@@ -38,6 +39,12 @@ namespace
     constexpr uint16_t TBSUBL = NB + BackplaneBridge::TBSUBL;
     constexpr uint16_t TBSUBH = NB + BackplaneBridge::TBSUBH;
     constexpr uint16_t IRQH = NB + BackplaneBridge::IRQH;
+    constexpr uint16_t MIRCTL = NB + BackplaneBridge::MIRCTL;
+    constexpr uint16_t TBDIVL = NB + BackplaneBridge::TBDIVL;
+    constexpr uint16_t TBDIVH = NB + BackplaneBridge::TBDIVH;
+    constexpr uint8_t MIRE = BackplaneBridge::MIR_MIRE, MLATE = BackplaneBridge::MIR_MLATE;
+    constexpr uint16_t DMA = 0xC400;
+    constexpr uint32_t MIRROR_AT = 0x0F000; ///< where the tests' channel 7 writes MS0-MS3
     constexpr uint8_t MSF = BackplaneBridge::TB_MSF, OVR = BackplaneBridge::TB_OVR, MSIE = BackplaneBridge::TB_MSIE,
                       SYNC = BackplaneBridge::TB_SYNC;
     constexpr uint64_t HZ = BackplaneBridge::NATIVE_HZ;
@@ -86,6 +93,56 @@ namespace
         {
             for (bus().sync(); bridge->rtcctl() & BackplaneBridge::RTC_BUSY; bus().sync())
                 bus().idle();
+        }
+        /// `n` idle bus cycles, each one caught up after, as the run loop samples /IRQ after each instruction:
+        /// the mirror's request is seen at the next. @return the cycles a bus master took.
+        uint64_t step(uint64_t n)
+        {
+            uint64_t stolen = 0;
+            for (uint64_t i = 0; i < n; ++i)
+            {
+                bus().idle();
+                stolen += bus().stolen();
+                bus().sync();
+            }
+            return stolen;
+        }
+        /// Step to cycle `c` from the release. @return the cycles a bus master took.
+        uint64_t step_to(uint64_t c) { return bus().now() < c ? step(c - bus().now()) : 0; }
+        /// Channel `n`'s window, through SELECT, as software reaches it; the master enable on, BURST 7 (no limit).
+        void channel(unsigned n, uint32_t addr, uint32_t count, uint8_t mode, uint8_t card, uint32_t dest = 0)
+        {
+            bus().poke(DMA + DmaController::CONTROL,
+                       static_cast<uint8_t>(0x71 | n << DmaController::SELECT_SHIFT));
+            for (unsigned i = 0; i < 3; ++i)
+            {
+                bus().poke(static_cast<uint16_t>(DMA + DmaController::ADDR + i), static_cast<uint8_t>(addr >> 8 * i));
+                bus().poke(static_cast<uint16_t>(DMA + DmaController::DEST + i), static_cast<uint8_t>(dest >> 8 * i));
+            }
+            bus().poke(DMA + DmaController::COUNT, static_cast<uint8_t>(count));
+            bus().poke(DMA + DmaController::COUNT + 1, static_cast<uint8_t>(count >> 8));
+            bus().poke(DMA + DmaController::MODE, mode);
+            bus().poke(DMA + DmaController::CARD, card);
+        }
+        void arm(unsigned n, uint8_t ctrl)
+        {
+            bus().poke(DMA + DmaController::CONTROL, static_cast<uint8_t>(0x71 | n << DmaController::SELECT_SHIFT));
+            bus().poke(DMA + DmaController::CTRL, ctrl);
+        }
+        /// Channel 7 as OODOS programs it (MODE $42: to memory, block, AUTO; COUNT 4; CARD $0D) at `at`, MIRE on.
+        void mirror(uint32_t at = MIRROR_AT)
+        {
+            channel(7, at, 4, DmaController::BLOCK | DmaController::AUTO | DmaController::TO_MEMORY, 0x0D);
+            arm(7, DmaController::ENABLE);
+            bus().poke(MIRCTL, MIRE);
+        }
+        /// The four bytes the mirror wrote at `at`.
+        uint32_t mirrored(uint32_t at = MIRROR_AT) const
+        {
+            uint32_t v = 0;
+            for (unsigned i = 0; i < 4; ++i)
+                v |= static_cast<uint32_t>(m->bus().peek_physical(at + i)) << 8 * i;
+            return v;
         }
 
         std::unique_ptr<Machine> m;
@@ -294,7 +351,7 @@ TEST(the_tick_needs_no_clock_chip)
     CHECK_EQ(uint64_t{r.bridge->ms()}, k); // every tick since the release
 }
 
-TEST(tie_is_gone_on_revision_3)
+TEST(tie_is_gone)
 {
     // B7. TICK is still set by each second's read and cleared by a 1, but TIE written 1 reads 0 and nothing
     // interrupts. Must fail with TIE kept, or TICK interrupting.
@@ -337,6 +394,32 @@ TEST(resets_and_apple_ii_mode)
     const uint32_t gained = r.bridge->ms() - from;
     std::printf("  a second in Apple II mode: MS gained %u\n", gained);
     CHECK(gained >= 999 && gained <= 1001);
+    // Revision 4's: no mirror request in Apple II mode, MIRE or not; the /RESET pulse and a hard reset put MIRCTL
+    // to 0 and TBDIV to 1.
+    r.bridge->write(BackplaneBridge::MIRCTL, MIRE);
+    r.idle(10'000);
+    CHECK(!r.bridge->mirror_request());
+    r.bus().pulse_reset();
+    CHECK_EQ(r.bridge->mirctl(), 0);
+    r.bus().reset();
+    CHECK(!r.bridge->apple());
+    r.bus().write(MIRCTL, MIRE);
+    r.bus().write(TBDIVL, 5);
+    r.bus().write(TBDIVH, 0);
+    r.idle(20'000); // two ticks or more, no DMA controller to take the request
+    CHECK(r.bridge->mirror_request());
+    CHECK_EQ(r.bus().read(MIRCTL), MIRE | MLATE);
+    r.bus().pulse_reset(); // native mode's /RESET pulse
+    CHECK_EQ(r.bus().read(MIRCTL), 0);
+    CHECK(!r.bridge->mirror_request());
+    CHECK_EQ(r.bus().read(TBDIVL), 1);
+    r.bus().write(MIRCTL, MIRE);
+    r.bus().write(TBDIVH, 0); // TBDIVL's held 0 with it: n = 0
+    CHECK_EQ(r.bus().read(TBDIVL), 0);
+    r.bus().reset();
+    CHECK_EQ(r.bus().read(MIRCTL), 0);
+    CHECK_EQ(r.bus().read(TBDIVL), 1);
+    CHECK_EQ(r.bus().read(TBDIVH), 0);
 }
 
 TEST(a_peek_latches_nothing)
@@ -355,6 +438,220 @@ TEST(a_peek_latches_nothing)
     r.bus().peek(SEC);
     CHECK_EQ(r.bus().read(NB + BackplaneBridge::MS0 + 1), 0x56);
     CHECK_EQ(r.bus().read(MSSL), mss);
+}
+
+// --- Revision 4: the tick hook's divider and the millisecond mirror (hw/design.md, "The north bridge, revision 4") --
+
+TEST(the_divider_sets_msf_at_every_nth_tick)
+{
+    // TBDIV reads 1 after reset (MSF at every tick). TBDIVL's write is held: the period stays 1, MSF at each tick,
+    // until TBDIVH's write loads n = 3 and restarts the count, so MSF comes at the 3rd, 6th and 9th tick after it,
+    // OVR at the 6th with MSF left set; at 0 no MSF in 10 ticks; a TBDIVH write part way through a count starts it
+    // again at n. Must fail with the reload at n + 1, or TBDIVL's write loading the period.
+    Rig r;
+    CHECK_EQ(r.bus().read(TBDIVL), 1);
+    CHECK_EQ(r.bus().read(TBDIVH), 0);
+    uint64_t k = 2;
+    r.to(tick_cycle(k) + 100);
+    r.bus().write(TBCTL, MSF | OVR);
+    r.bus().write(TBDIVL, 3); // held
+    CHECK_EQ(r.bus().read(TBDIVL), 1);
+    r.to(tick_cycle(++k) + 100);
+    CHECK(r.bus().read(TBCTL) & MSF); // still every tick
+    r.bus().write(TBCTL, MSF | OVR);
+    r.bus().write(TBDIVH, 0); // n = 3, the count from here
+    CHECK_EQ(r.bus().read(TBDIVL), 3);
+    CHECK_EQ(r.bus().read(TBDIVH), 0);
+    unsigned seen[10] = {};
+    for (unsigned i = 1; i <= 9; ++i)
+    {
+        r.to(tick_cycle(++k) + 100);
+        const uint8_t t = r.bus().read(TBCTL);
+        seen[i] = t & (MSF | OVR);
+        if (i == 3 || i == 9)
+            r.bus().write(TBCTL, MSF | OVR); // acknowledged at 3 and 9; left at 6, so OVR comes with it there
+    }
+    for (unsigned i = 1; i <= 9; ++i)
+        std::printf("  tick %u after TBDIVH: TBCTL MSF/OVR $%02X\n", i, seen[i]);
+    for (unsigned i : {1u, 2u, 4u, 5u})
+        CHECK_EQ(seen[i], 0u);
+    CHECK_EQ(seen[3], unsigned{MSF});
+    CHECK_EQ(seen[6], unsigned{MSF});
+    CHECK_EQ(seen[7], unsigned{MSF});      // left set: no new one
+    CHECK_EQ(seen[9], unsigned{MSF | OVR}); // the 9th, MSF still set from the 6th
+    // A restart part way: two ticks into a count, TBDIVH again: three more ticks to the next MSF.
+    r.to(tick_cycle(k += 2) + 100);
+    CHECK_EQ(r.bus().read(TBCTL) & MSF, 0);
+    r.bus().write(TBDIVH, 0);
+    r.to(tick_cycle(k += 2) + 100);
+    CHECK_EQ(r.bus().read(TBCTL) & MSF, 0); // the old count would have ended here
+    r.to(tick_cycle(++k) + 100);
+    CHECK(r.bus().read(TBCTL) & MSF);
+    // n = 0: never.
+    r.bus().write(TBDIVL, 0);
+    r.bus().write(TBDIVH, 0);
+    r.bus().write(TBCTL, MSF | OVR | MSIE);
+    const uint32_t from = r.bridge->ms();
+    r.to(tick_cycle(k + 10) + 100);
+    CHECK_EQ(r.bridge->ms(), from + 10); // the counter runs on
+    CHECK_EQ(r.bus().read(TBCTL) & (MSF | OVR), 0);
+    CHECK(!r.bus().irq());
+}
+
+TEST(the_mirror_writes_ms_each_tick_in_five_cycles)
+{
+    // Channel 7 programmed as OODOS does it and MIRE on: each tick, one take of 5 cycles (the takeover and four
+    // fly-by bytes, no poll), and MS0-MS3 in memory equal to MS from the cycle after it to the next tick. 50 ticks,
+    // 250 cycles stolen; MLATE clear. MIRE off: no more writes, nothing stolen. Must fail with TC not taking the
+    // request (the channel taken again at every cycle).
+    Rig r(true);
+    r.step_to(tick_cycle(3) + 50);
+    r.mirror();
+    uint64_t stolen = 0;
+    unsigned wrong = 0;
+    for (uint64_t k = 4; k < 54; ++k)
+    {
+        stolen += r.step_to(tick_cycle(k) + 1);
+        stolen += r.step(10);
+        if (r.mirrored() != r.bridge->ms() && wrong++ < 5)
+            std::printf("  tick %llu: the area has %u, MS %u\n", static_cast<unsigned long long>(k), r.mirrored(),
+                        r.bridge->ms());
+    }
+    stolen += r.step_to(tick_cycle(54) - 10);
+    std::printf("  50 ticks: %llu cycles stolen\n", static_cast<unsigned long long>(stolen));
+    CHECK_EQ(wrong, 0u);
+    CHECK_EQ(stolen, 250u);
+    CHECK_EQ(r.mirrored(), 53u);
+    CHECK_EQ(r.bus().read(MIRCTL), MIRE); // MLATE clear
+    CHECK_EQ(r.bus().read(DMA + DmaController::STATUS) & 0x80, 0x80); // channel 7's terminal count, each time
+    r.bus().write(MIRCTL, 0);
+    CHECK_EQ(r.step_to(tick_cycle(60)), 0u);
+    CHECK_EQ(r.mirrored(), 53u);
+}
+
+TEST(a_4096_cycle_piece_holds_the_mirror_back)
+{
+    // A tick raises the request; in the same cycle channel 3 is started on a 2,048-byte copy, memory to memory
+    // (4,096 cycles, one take at BURST 7). Channel 3 goes first, the mirror writes when the piece ends, inside the
+    // millisecond, with the count of that tick. Must fail with channel 7 granted ahead of channels 0-6.
+    struct Writes : CycleObserver
+    {
+        void on_cycle(const BusCycle &c) override
+        {
+            if (c.dma && c.write)
+                addrs.push_back(c.addr);
+        }
+        std::vector<uint16_t> addrs;
+    } writes;
+    Rig r(true);
+    r.bus().set_dma_observer(&writes);
+    r.step_to(tick_cycle(3) + 50);
+    r.mirror();
+    r.step_to(tick_cycle(5) - 50);
+    r.bus().poke(DMA + DmaController::CONTROL, 0x70 | 7 << DmaController::SELECT_SHIFT); // the master off a moment
+    r.step_to(tick_cycle(5) + 1); // tick 5's request up, as of this cycle
+    REQUIRE(r.bridge->mirror_request());
+    r.channel(3, 0x20000, 2048, DmaController::MEM_TO_MEM, DmaController::CARD_NONE, 0x30000);
+    r.arm(3, DmaController::ENABLE | DmaController::REQ);
+    r.bus().poke(DMA + DmaController::CONTROL, 0x71 | 7 << DmaController::SELECT_SHIFT); // on again, as OODOS leaves it
+    writes.addrs.clear();
+    const uint64_t start = r.bus().now();
+    r.step(1); // channel 3's piece
+    const uint64_t piece = r.bus().now() - start;
+    r.step(10); // the mirror's take
+    std::printf("  the piece: %llu cycles; then %zu writes\n", static_cast<unsigned long long>(piece),
+                writes.addrs.size());
+    CHECK(piece >= 4096 && piece < 4100);
+    REQUIRE(writes.addrs.size() == size_t{2048 + 4});
+    CHECK_EQ(writes.addrs.front(), 0x0000); // channel 3's dest first ($30000)
+    CHECK_EQ(writes.addrs[2047], 0x07FF);
+    CHECK_EQ(writes.addrs[2048], static_cast<uint16_t>(MIRROR_AT)); // then the mirror's
+    CHECK(r.bus().now() < tick_cycle(6)); // inside the millisecond
+    CHECK_EQ(r.mirrored(), 5u);
+    CHECK_EQ(r.bus().read(MIRCTL), MIRE); // not late
+}
+
+TEST(an_8192_cycle_piece_sets_mlate_and_the_mirror_writes_the_latest_count)
+{
+    // As above with a 4,096-byte copy (8,192 cycles): tick 6 comes while tick 5's request still waits, so MLATE is
+    // set, and the one take after the piece writes 6, the latest count; a 1 written clears MLATE.
+    Rig r(true);
+    r.step_to(tick_cycle(3) + 50);
+    r.mirror();
+    r.step_to(tick_cycle(5) - 50);
+    r.bus().poke(DMA + DmaController::CONTROL, 0x70 | 7 << DmaController::SELECT_SHIFT); // the master off a moment
+    r.step_to(tick_cycle(5) + 1);
+    REQUIRE(r.bridge->mirror_request());
+    r.channel(3, 0x20000, 4096, DmaController::MEM_TO_MEM, DmaController::CARD_NONE, 0x30000);
+    r.arm(3, DmaController::ENABLE | DmaController::REQ); // (the master on again with it)
+    const uint64_t stolen = r.step(20);
+    std::printf("  %llu cycles stolen\n", static_cast<unsigned long long>(stolen));
+    CHECK_EQ(stolen, 8192u + 1 + 5); // the piece and its takeover, then one mirror take
+    CHECK(r.bus().now() > tick_cycle(6));
+    CHECK_EQ(r.mirrored(), 6u);
+    CHECK_EQ(r.bus().read(MIRCTL), MIRE | MLATE);
+    r.bus().write(MIRCTL, MIRE | MLATE);
+    CHECK_EQ(r.bus().read(MIRCTL), MIRE);
+}
+
+TEST(the_mirror_takes_no_cpu_latch)
+{
+    // The CPU reads MS0 at $000000FF (latching MS1-MS3 at 0); the tick carries into MS1 and the mirror writes
+    // $00000100; the CPU's read of MS1 still gives its own latch's 0. Must fail with the mirror taking MS0's latch.
+    Rig r(true);
+    r.step_to(tick_cycle(3) + 50);
+    r.mirror();
+    r.bridge->set_ms(0xFF);
+    CHECK_EQ(r.bus().read(MS0), 0xFF);
+    r.step_to(tick_cycle(4) + 20);
+    REQUIRE(r.bridge->ms() == 0x100);
+    CHECK_EQ(r.mirrored(), 0x100u);
+    CHECK_EQ(r.bus().read(NB + BackplaneBridge::MS0 + 1), 0x00);
+    CHECK_EQ(r.bus().read(NB + BackplaneBridge::MS0 + 3), 0x00);
+}
+
+TEST(a_carry_at_00ffffff_is_written_whole)
+{
+    // The mirror's four bytes are one moment's, from its own latch at the first byte. Tick 4's request is held back
+    // (the master enable off) and let go at each of the cycles around tick 5, which carries MS from $00FFFFFF to
+    // $01000000: each take writes one count or the other whole, never a torn $0100FFFF or $00FF00FF, and the last
+    // write is the new count (a tick that fell in a take raises the request again). Must fail with the bytes read
+    // live.
+    struct Writes : CycleObserver
+    {
+        void on_cycle(const BusCycle &c) override
+        {
+            if (c.dma && c.write)
+                data.push_back(c.data);
+        }
+        std::vector<uint8_t> data;
+    };
+    unsigned torn = 0;
+    for (int d = -8; d <= 2; ++d)
+    {
+        Writes w;
+        Rig r(true);
+        r.step_to(tick_cycle(3) + 50);
+        r.mirror();
+        r.step_to(tick_cycle(4) - 50);
+        r.bus().poke(DMA + DmaController::CONTROL, 0x70 | 7 << DmaController::SELECT_SHIFT); // the master off
+        r.bridge->set_ms(0x00FFFFFE);
+        r.bus().set_dma_observer(&w);
+        r.step_to(static_cast<uint64_t>(static_cast<int64_t>(tick_cycle(5)) + d));
+        REQUIRE(w.data.empty());
+        r.bus().poke(DMA + DmaController::CONTROL, 0x71 | 7 << DmaController::SELECT_SHIFT);
+        r.step(30);
+        REQUIRE(w.data.size() % 4 == 0);
+        std::printf("  released at tick 5 %+d: %zu take(s)\n", d, w.data.size() / 4);
+        for (size_t i = 0; i < w.data.size(); i += 4)
+        {
+            const uint32_t v = w.data[i] | w.data[i + 1] << 8 | w.data[i + 2] << 16 | uint32_t{w.data[i + 3]} << 24;
+            if (v != 0x00FFFFFF && v != 0x01000000 && torn++ < 5)
+                std::printf("    a take wrote $%08X\n", v);
+        }
+        CHECK_EQ(r.mirrored(), 0x01000000u);
+    }
+    CHECK_EQ(torn, 0u);
 }
 
 int main()

@@ -87,7 +87,7 @@ TEST(reset_maps_ram_blocks_0_to_2_and_the_top_of_rom_a)
     CHECK_EQ(top.where, bus_address(Space::Flash, 0x7FFFC));
     CHECK(!top.writable);
     CHECK_EQ(r.bus.module_at(0xE000), BackplaneBridge::MODULE); // memory by address: PS0-PS3 carry the bridge's D
-    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD3); // revision 3
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD4); // revision 4
 }
 
 TEST(bootsel_starts_with_w3_and_vec_on_ram_block_63)
@@ -105,7 +105,7 @@ TEST(status_reports_power_on_until_the_next_reset)
     const uint8_t first = r.bus.read(NB + BackplaneBridge::STATUS);
     CHECK(first & BackplaneBridge::STATUS_POWER_ON);
     CHECK(!(first & BackplaneBridge::STATUS_BOOTSEL));
-    CHECK_EQ(first >> 4, 3);
+    CHECK_EQ(first >> 4, 4);
     r.bus.reset();
     CHECK(!(r.bus.read(NB + BackplaneBridge::STATUS) & BackplaneBridge::STATUS_POWER_ON));
 }
@@ -584,13 +584,13 @@ TEST(ids_0_to_5_and_f_are_empty_slots_on_the_machine)
 
 // --- WIN0H-WIN3H, VECH and MAP's AP8 (step B7) ----------------------------
 
-TEST(the_bridge_resets_winh_vech_and_map_and_reads_d3)
+TEST(the_bridge_resets_winh_vech_and_map_and_reads_d4)
 {
     Rig r;
-    CHECK_EQ(r.bridge.revision(), 3u);
-    CHECK_EQ(r.bridge.id(), 0xD3);
-    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD3);
-    CHECK_EQ(r.bus.read(NB + BackplaneBridge::STATUS) >> 4, 3);
+    CHECK_EQ(r.bridge.revision(), 4u);
+    CHECK_EQ(r.bridge.id(), 0xD4);
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::ID_REG), 0xD4);
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::STATUS) >> 4, 4);
     const uint8_t reset[6] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x01}; // WIN0H-WIN3H, VECH, MAP
     for (unsigned i = 0; i < 6; ++i)
         CHECK_EQ(r.bus.read(static_cast<uint16_t>(NB + BackplaneBridge::WIN0H + i)), reset[i]);
@@ -612,12 +612,228 @@ TEST(the_bridge_resets_winh_vech_and_map_and_reads_d3)
     {
         if ((o >= BackplaneBridge::RNGST && o <= BackplaneBridge::MSSH) ||
             (o >= BackplaneBridge::WIN0H && o <= BackplaneBridge::HOLE) ||
-            (o >= BackplaneBridge::TBCTL && o <= BackplaneBridge::TBSUBH))
+            (o >= BackplaneBridge::TBCTL && o <= BackplaneBridge::SHW1H)) // revision 4: MIRCTL, TBDIVL/H, the shadow
             continue;
         r.bus.write(static_cast<uint16_t>(NB + o), 0x00);
         answered += r.bus.read(static_cast<uint16_t>(NB + o)) != 0xFF;
     }
     CHECK_EQ(answered, 0u);
+}
+
+// --- Revision 4's window shadow (stage 2; hw/design.md, "The north bridge, revision 4") ---------------------------
+
+namespace
+{
+    constexpr uint16_t SHCTL = NB + BackplaneBridge::SHCTL, SHBLK = NB + BackplaneBridge::SHBLK,
+                       SHEXIT = NB + BackplaneBridge::SHEXIT;
+    constexpr uint8_t SHE = BackplaneBridge::SH_SHE, SHBRK = BackplaneBridge::SH_BRK;
+
+    /// The bridge with /BOOTSEL (W3 and VEC on RAM block 63, so the vectors are RAM) and a W65C02S. A handler at
+    /// $8000 (W2, block 2) keeps W0, WIN1H and SHCTL as it found them at $8100-$8102, writes SHEXIT and returns; an
+    /// NMI's at $8400 returns. Main code loops at $8200 (with interrupts on) and at $8300 is a BRK. W0 on block 5,
+    /// WIN1H 3, SHBLK $1F.
+    struct ShadowRig : Rig
+    {
+        explicit ShadowRig(bool she = true) : Rig(true), cpu(bus, Cpu6502::Model::W65C02S)
+        {
+            auto put = [this](uint32_t at, std::vector<uint8_t> bytes) {
+                for (uint8_t b : bytes)
+                    ram.write(at++, b);
+            };
+            put(0x8000, {0xAD, 0x80, 0xC6, 0x8D, 0x00, 0x81,  // LDA NB_WIN0; STA $8100
+                         0xAD, 0xA1, 0xC6, 0x8D, 0x01, 0x81,  // LDA NB_WIN1H; STA $8101
+                         0xAD, 0xB2, 0xC6, 0x8D, 0x02, 0x81,  // LDA NB_SHCTL; STA $8102
+                         0x9C, 0xB6, 0xC6, 0x40});            // STZ NB_SHEXIT; RTI
+            put(0x8200, {0x58, 0xEA, 0x4C, 0x01, 0x82});    // CLI; NOP; JMP $8201
+            put(0x8300, {0x58, 0x00, 0xEA, 0xEA, 0x4C, 0x04, 0x83}); // CLI; BRK (and its byte); NOP; JMP $8304
+            put(0x8400, {0x40});                            // RTI
+            put(0xFFFFA, {0x00, 0x84, 0x00, 0x80, 0x00, 0x80}); // NMI $8400, RESET and IRQ/BRK $8000
+            bus.write(NB + BackplaneBridge::WIN0, 5);
+            bus.write(NB + BackplaneBridge::WIN0H + 1, 3);
+            bus.write(SHBLK, 0x1F);
+            bus.write(SHCTL, she ? SHE : 0);
+        }
+        void at(uint16_t pc)
+        {
+            Registers regs;
+            regs.pc = pc;
+            regs.p = 0x24;
+            regs.s = 0xFF;
+            cpu.set_regs(regs);
+        }
+        /// Steps until PC is `pc` (at most `n` instructions).
+        bool until(uint16_t pc, int n = 64)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                if (cpu.regs().pc == pc)
+                    return true;
+                cpu.step();
+            }
+            return cpu.regs().pc == pc;
+        }
+        uint8_t kept(unsigned i) { return static_cast<uint8_t>(ram.read(0x8100 + i)); }
+
+        Cpu6502 cpu;
+    };
+} // namespace
+
+TEST(an_irq_saves_and_switches_the_windows_and_shexit_gives_them_back)
+{
+    // SHE set: the IRQ's fetch of $FFFE saves W0 (5) and WIN1H (3) in SHW0 and SHW1H and puts SHBLK ($1F) in W0 and
+    // 0 in WIN1H, so the handler runs on the system's block; its SHEXIT write puts them back before its RTI. With SHE
+    // clear nothing moves. Must fail with the fetch of $FFFF acting too (SHW0 overwritten with SHBLK).
+    {
+        ShadowRig r;
+        r.at(0x8200);
+        r.cpu.step(); // CLI
+        r.cpu.step();
+        r.cpu.irq();
+        CHECK_EQ(r.cpu.regs().pc, 0x8000);
+        CHECK_EQ(r.bridge.window(0), 0x1F);
+        CHECK_EQ(r.bridge.winh(1), 0);
+        CHECK_EQ(r.bus.read(NB + BackplaneBridge::SHW0), 5);
+        CHECK_EQ(r.bus.read(NB + BackplaneBridge::SHW1H), 3);
+        REQUIRE(r.until(0x8015)); // the RTI
+        CHECK_EQ(r.kept(0), 0x1F);
+        CHECK_EQ(r.kept(1), 0);
+        CHECK_EQ(r.kept(2), SHE); // BRK clear: an IRQ
+        CHECK_EQ(r.bridge.window(0), 5);
+        CHECK_EQ(r.bridge.winh(1), 3);
+        r.cpu.step();
+        CHECK(r.cpu.regs().pc >= 0x8201 && r.cpu.regs().pc <= 0x8204); // back in the loop, on W0's own stack
+    }
+    {
+        ShadowRig r(false);
+        r.at(0x8200);
+        r.cpu.step();
+        r.cpu.irq();
+        CHECK_EQ(r.bridge.window(0), 5);
+        CHECK_EQ(r.bridge.winh(1), 3);
+        REQUIRE(r.until(0x8015));
+        CHECK_EQ(r.kept(0), 5);
+        CHECK_EQ(r.kept(2), 0);
+    }
+}
+
+TEST(brk_sets_the_brk_bit_and_an_irq_clears_it)
+{
+    // BRK shares $FFFE: it gets the shadow, and SHCTL's BRK bit says it was one (B in the P it pushed); a later IRQ's
+    // entry clears it. Must fail with the bit taken from anything but the pushed P (an IRQ's B is 0).
+    ShadowRig r;
+    r.at(0x8300);
+    r.cpu.step(); // CLI
+    r.cpu.step(); // BRK
+    CHECK_EQ(r.cpu.regs().pc, 0x8000);
+    CHECK_EQ(r.bus.read(SHCTL), SHE | SHBRK);
+    REQUIRE(r.until(0x8015));
+    CHECK_EQ(r.kept(2), SHE | SHBRK);
+    r.cpu.step();
+    REQUIRE(r.until(0x8304));
+    r.cpu.irq();
+    CHECK_EQ(r.bus.read(SHCTL), SHE);
+    CHECK_EQ(r.bus.read(SHCTL + 0) & 0x6F, 0); // the other bits read 0
+}
+
+TEST(an_nmi_inside_a_held_shadow_leaves_it_alone)
+{
+    // An NMI in the handler, after the IRQ's switch: its vector ($FFFA) doesn't act, so SHW0 and SHW1H still hold
+    // what the IRQ found, and the handler's SHEXIT puts W0 back on block 5. Must fail with any vector pull acting.
+    ShadowRig r;
+    r.at(0x8200);
+    r.cpu.step();
+    r.cpu.irq();
+    r.cpu.step(); // LDA NB_WIN0
+    r.cpu.nmi();
+    CHECK_EQ(r.cpu.regs().pc, 0x8400);
+    CHECK_EQ(r.bridge.shw0(), 5);
+    CHECK_EQ(r.bridge.shw1h(), 3);
+    CHECK_EQ(r.bridge.window(0), 0x1F);
+    r.cpu.step(); // its RTI
+    REQUIRE(r.until(0x8015));
+    r.cpu.step();
+    CHECK_EQ(r.bridge.window(0), 5);
+    CHECK_EQ(r.bridge.winh(1), 3);
+}
+
+TEST(the_shadow_resets_and_sleeps_in_apple_ii_mode)
+{
+    // SHCTL, SHBLK, SHW0 and SHW1H read back (SHW1H bits 3-0, SHCTL's SHE; SHEXIT reads $FF) and are 0 after a
+    // hard reset and after the /RESET pulse; in Apple II mode a fetch of $FFFE does nothing, SHE or not.
+    ShadowRig r;
+    r.bus.write(NB + BackplaneBridge::SHW0, 0x22);
+    r.bus.write(NB + BackplaneBridge::SHW1H, 0xF7);
+    r.bus.write(SHCTL, 0xFF);
+    CHECK_EQ(r.bus.read(SHCTL), SHE);
+    CHECK_EQ(r.bus.read(SHBLK), 0x1F);
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::SHW0), 0x22);
+    CHECK_EQ(r.bus.read(NB + BackplaneBridge::SHW1H), 0x07);
+    CHECK_EQ(r.bus.read(SHEXIT), 0xFF);
+    r.bus.pulse_reset();
+    for (uint16_t a = SHCTL; a < SHEXIT; ++a)
+        CHECK_EQ(r.bus.read(a), 0);
+    r.bus.write(SHCTL, SHE);
+    r.bus.write(SHBLK, 0x1F);
+    r.bus.reset();
+    for (uint16_t a = SHCTL; a < SHEXIT; ++a)
+        CHECK_EQ(r.bus.read(a), 0);
+    r.bus.write(NB + BackplaneBridge::MODE, BackplaneBridge::MODE_APPLE);
+    REQUIRE(r.bridge.take_reset());
+    r.bus.pulse_reset();
+    REQUIRE(r.bridge.apple());
+    r.bridge.write(BackplaneBridge::SHCTL, SHE);
+    r.bridge.write(BackplaneBridge::SHBLK, 0x1F);
+    const uint8_t w0 = r.bridge.window(0);
+    r.bridge.vector_fetch(0xFFFE, 0x00);
+    CHECK_EQ(r.bridge.window(0), w0);
+    CHECK_EQ(r.bridge.shw0(), 0);
+}
+
+TEST(a_bus_master_s_write_at_the_vector_fetch_leaves_the_brk_bit_right)
+{
+    // The bridge catches B from the CPU's last write, the P pushed: a bus master's write in the take just before the
+    // fetch (the mirror's fly-by, say) never counts. A master that writes $10 at the IRQ's vector fetch leaves BRK
+    // clear; one that writes $00 at the BRK's leaves it set. Must fail with a bus master's writes captured as the CPU's.
+    struct Writer : BusMaster
+    {
+        unsigned take_bus(Decoder &bus) override
+        {
+            if (++takes != at)
+                return 0;
+            return bus.dma_write(0x09000, value);
+        }
+        unsigned takes{0}, at{0};
+        uint8_t value{0};
+    };
+    {
+        ShadowRig r;
+        Writer w;
+        r.at(0x8200);
+        r.cpu.step();
+        r.cpu.step();
+        r.bus.set_master(&w);
+        w.at = 6; // the IRQ's two reads of PC, three pushes, then the vector's low byte
+        w.value = 0x10;
+        r.cpu.irq();
+        r.bus.set_master(nullptr);
+        CHECK_EQ(r.ram.read(0x09000), 0x10); // it wrote, in that take
+        CHECK_EQ(r.bridge.window(0), 0x1F);
+        CHECK_EQ(r.bus.read(SHCTL), SHE);
+    }
+    {
+        ShadowRig r;
+        Writer w;
+        r.at(0x8300);
+        r.cpu.step(); // CLI
+        r.bus.set_master(&w);
+        w.at = 6; // BRK: its opcode and byte, three pushes, then the vector
+        w.value = 0x00;
+        r.ram.write(0x09000, 0xEE);
+        r.cpu.step();
+        r.bus.set_master(nullptr);
+        CHECK_EQ(r.ram.read(0x09000), 0x00);
+        CHECK_EQ(r.bus.read(SHCTL), SHE | SHBRK);
+    }
 }
 
 TEST(winh_gives_a20_to_a23_while_the_rom_bit_is_clear)

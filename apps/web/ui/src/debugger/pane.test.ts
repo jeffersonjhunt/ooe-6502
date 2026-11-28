@@ -134,7 +134,7 @@ describe("debugger pane", () => {
     const bank8 = { id: "5", text: "84123", cpu: null, physical: 0x84123, fetch: true, read: false, write: false, nmi: false };
     localStorage.setItem("oo1.breakpoints", JSON.stringify([bank8]));
     const port = new FakePort();
-    port.io.set(0xc6ff, 0xd3); // NB_ID: the bridge
+    port.io.set(0xc6ff, 0xd4); // NB_ID: the bridge
     port.io.set(0xc6a5, 0x01); // MAP: AP8 set
     const pane = debuggerPane(port);
     document.body.replaceChildren(pane.element);
@@ -149,7 +149,7 @@ describe("debugger pane", () => {
     const bank8 = { id: "5", text: "84123", cpu: null, physical: 0x84123, fetch: true, read: false, write: false, nmi: false };
     localStorage.setItem("oo1.breakpoints", JSON.stringify([bank8]));
     const port = new FakePort();
-    port.io.set(0xc6ff, 0xd3); // NB_ID: the bridge
+    port.io.set(0xc6ff, 0xd4); // NB_ID: the bridge
     port.io.set(0xc6a5, 0x00); // MAP: AP8 clear
     port.io.set(0xc4ff, 0x92); // the video card, whose bank 8 a program has taken back as RAM
     const pane = debuggerPane(port);

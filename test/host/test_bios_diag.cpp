@@ -276,7 +276,7 @@ namespace
     };
 
     const std::string PROMPT = "DIAGNOSTICS: PRESS CONT OR Y WITHIN 5 S";
-    const std::string GREETING = "BACKPLANE BIOS 0.22\r";
+    const std::string GREETING = "BACKPLANE BIOS 0.23\r";
     const std::string RESULT = "RESULT: ";
 
     /// Switch 19 up, the reset, the prompt, CONT: the core runs. @return whether the prompt came
@@ -1910,7 +1910,7 @@ TEST(with_no_video_card_the_prompts_run_tests_bank_8_and_passes)
     // would go to the empty aperture and bank 8's RAM keep the mark).
     Rig r(SW19, EMU_BIOS_ROM, machine_without({"video", "aperture"}));
     REQUIRE(r.ok());
-    REQUIRE(bridge_of(r).id() == 0xD3);
+    REQUIRE(bridge_of(r).id() == 0xD4);
     fill_bank8(r);
     REQUIRE(enter(r));
     CHECK_EQ(bridge_of(r).map(), 0x00);
@@ -1989,44 +1989,44 @@ TEST(break_in_v6_with_win1h_on_0e_boots_with_w1_on_ram_block_1)
     CHECK_EQ(bridge_of(r).winh(1), 0x00);
     CHECK_EQ(bridge_of(r).window(1), 0x01);
     CHECK_EQ(bridge_of(r).map(), 0x01); // the card: AP8 set again
-    CHECK(r.screen_has("BACKPLANE BIOS 0.22"));
+    CHECK(r.screen_has("BACKPLANE BIOS 0.23"));
     r.machine->bus().write_bus(0x04123, 0x5C); // RAM block 1
     const size_t from = r.out.size();
     r.type("4123\r");
     CHECK(r.until("4123: 5C", ms(500), from));
 }
 
-TEST(stage_7_takes_d3)
+TEST(stage_7_takes_d4)
 {
-    // N1, the sweep: NB1 names the ID it read. On the $D3 bridge the stage runs and passes, NB1 says $D3, and the
+    // N1, the sweep: NB1 names the ID it read. On the $D4 bridge the stage runs and passes, NB1 says $D4, and the
     // run passes. Must fail if CARDIS is asked for another revision (the stage would SKIP).
     Rig r(SW19, EMU_BIOS_ROM);
     REQUIRE(r.ok());
-    REQUIRE(bridge_of(r).id() == 0xD3);
+    REQUIRE(bridge_of(r).id() == 0xD4);
     REQUIRE(enter(r));
     REQUIRE(to_result(r));
     CHECK(ends(stage_line(r, 7), "PASS"));
-    CHECK(test_line(r, "NB1").find("ID $D3; STATUS'S REVISION 3") != std::string::npos);
+    CHECK(test_line(r, "NB1").find("ID $D4; STATUS'S REVISION 4") != std::string::npos);
     CHECK(report(r).find("RESULT: ALL PASSED") != std::string::npos);
 }
 
 TEST(on_a_bridge_at_a_future_revision_stage_7_skips_not_known_to_this_build)
 {
-    // Stage 7 takes the bridge at revision 3, ID $D3 exactly. A bridge whose NB_ID says revision 4 ($D4, a fake ID
+    // Stage 7 takes the bridge at revision 4, ID $D4 exactly. A bridge whose NB_ID says revision 5 ($D5, a fake ID
     // register over the bridge's own; one no build knows yet) has registers this build can't assume, so NB1-NB12
-    // never run and the stage SKIPs, its reason "REVISION 4: NOT KNOWN TO THIS BUILD". The rest of the run is
+    // never run and the stage SKIPs, its reason "REVISION 5: NOT KNOWN TO THIS BUILD". The rest of the run is
     // unchanged: the other stages pass. Must fail if CARDIS's revision compare takes another revision than the one
-    // asked for (stage 7 would run, and NB1 fail on STATUS's revision 3), or if CSKIPREV's reason isn't said.
+    // asked for (stage 7 would run, and NB1 fail on STATUS's revision 4), or if CSKIPREV's reason isn't said.
     Rig r(SW19, EMU_BIOS_ROM);
     REQUIRE(r.ok());
     FutureId id;
-    REQUIRE(map_id(r, id, 0x6FF, 0xD4, 0xD));
+    REQUIRE(map_id(r, id, 0x6FF, 0xD5, 0xD));
     REQUIRE(enter(r));
     REQUIRE(to_result(r));
     CHECK(ends(stage_line(r, 7), "SKIP"));
     const std::string reason = stage_reason(r, 7);
     std::printf("  stage 7: '%s' / '%s'\n", stage_line(r, 7).c_str(), reason.c_str());
-    CHECK(reason.find("REVISION 4: NOT KNOWN TO THIS BUILD") != std::string::npos);
+    CHECK(reason.find("REVISION 5: NOT KNOWN TO THIS BUILD") != std::string::npos);
     const std::string text = report(r);
     CHECK(text.find("NB1  ID") == std::string::npos); // NB1-NB12 never run
     for (unsigned n : {2u, 3u, 4u, 5u, 6u, 8u, 9u, 10u})
@@ -2041,10 +2041,40 @@ TEST(nb10_passes)
     // NB10 on the bridge: MSF, IRQH bit 5, MS across a second, MSS at three second changes and SYNC all pass.
     Rig r(0, EMU_BIOS_ROM);
     REQUIRE(r.ok());
-    REQUIRE(bridge_of(r).id() == 0xD3);
+    REQUIRE(bridge_of(r).id() == 0xD4);
     faulted_run(r);
     CHECK(ends(test_line(r, "NB10"), "PASS"));
     CHECK(ends(stage_line(r, 7), "PASS"));
+}
+
+TEST(nb13_passes)
+{
+    // NB13 (revision 4): TBDIV reads 1; at n = 3, 10 +/- 1 MSF in 30 ms; none in 5 ms at 0; DMA channel 7 by SELECT
+    // writes MS0-MS3 into a tested block within 1, MLATE clear, and no more with MIRE off; everything put back
+    // (MIRCTL 0, TBDIV 1, channel 7 stopped and its CARD none). Must fail with the bridge's divider reloading at
+    // n + 1 (7 or 8 MSF in 30 ms).
+    Rig r(0, EMU_BIOS_ROM);
+    REQUIRE(r.ok());
+    faulted_run(r);
+    std::printf("  %s / %s\n", test_line(r, "NB13").c_str(), after_test(r, "NB13").substr(0, 120).c_str());
+    CHECK(ends(test_line(r, "NB13"), "PASS"));
+    CHECK(ends(stage_line(r, 7), "PASS"));
+    CHECK_EQ(bridge_of(r).mirctl(), 0);
+    CHECK_EQ(bridge_of(r).tbdiv(), 1);
+}
+
+TEST(nb14_passes)
+{
+    // NB14 (revision 4): SHCTL, SHBLK, SHW0 and SHW1H read back; SHEXIT puts SHW0 in W0 (a moment) and SHW1H in
+    // WIN1H; all of them 0 after. Must fail with the bridge's SHEXIT leaving WIN1H alone.
+    Rig r(0, EMU_BIOS_ROM);
+    REQUIRE(r.ok());
+    faulted_run(r);
+    std::printf("  %s / %s\n", test_line(r, "NB14").c_str(), after_test(r, "NB14").substr(0, 120).c_str());
+    CHECK(ends(test_line(r, "NB14"), "PASS"));
+    CHECK(ends(stage_line(r, 7), "PASS"));
+    CHECK_EQ(bridge_of(r).shctl(), 0);
+    CHECK_EQ(bridge_of(r).winh(1), 0);
 }
 
 TEST(nb10_fails_when_mss_isnt_restarted)
