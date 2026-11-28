@@ -899,8 +899,8 @@ against 131,073; a 4 KB port load takes 2,050 against 4,098. No ROM or
 OODOS byte changed, and nothing there sets WIDE yet.
 
 **DMA revision 3 (2026-11-27), the DMA campaign's branch (a).**
-hw/design.md's "The DMA controller, revision 3" (from hw/future/dma-rev3.md,
-option A). `dma_controller.h` 0.6.0: a block of registers per channel at
+hw/design.md's "The DMA controller, revision 3" (the DMA campaign's option
+A). `dma_controller.h` 0.6.0: a block of registers per channel at
 $n0-$nC (A4-A6 choose the channel), STATUS, ABORT and REQ at $0D-$0F, IEN
 ($1D: the interrupt while STATUS AND IEN isn't 0) and ACTIVE ($1E: each
 ENABLE) in the blocks' spare bytes, CONTROL at $7E without SELECT, ID $83;

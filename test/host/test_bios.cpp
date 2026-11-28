@@ -2330,7 +2330,7 @@ TEST(break_stops_and_clears_channels_4_to_7)
 
 TEST(break_leaves_the_controller_idle)
 {
-    // DMA revision 3 (hw/future/dma-rev3.md: Break as revision 2's, the controller idle). Every channel armed,
+    // DMA revision 3 (hw/design.md, "The DMA controller, revision 3": Break as revision 2's, the controller idle). Every channel armed,
     // IEN set for all eight and the millisecond mirror on before Break; after it ACTIVE 0, IEN 0, every CARD at its
     // reset module, MIRCTL reading 0 (QUIET's write of $40: the mirror off, MLATE cleared). Must fail with QUIET's
     // IEN write dropped (an enable a program left interrupting the monitor at the next terminal count).

@@ -847,7 +847,7 @@ TEST(timers_and_the_cpu_clock_run_through_dma_cycles)
     CHECK_EQ(r.bus.now(), before + 22);
 }
 
-// Revision 3's map (hw/future/dma-rev3.md, option A): a block per channel at $n0-$nC, the shared registers in the
+// Revision 3's map (hw/design.md, "The DMA controller, revision 3", option A): a block per channel at $n0-$nC, the shared registers in the
 // spare bytes ($0D STATUS, $0E ABORT, $0F REQ, $1D IEN, $1E ACTIVE), CONTROL at $7E without SELECT, the ID $83, and
 // IEN in place of revision 2's MODE IRQ bit.
 

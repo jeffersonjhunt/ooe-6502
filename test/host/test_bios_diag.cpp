@@ -1790,7 +1790,7 @@ TEST(d2_marks_every_block_it_finds_bad_not_only_the_first_eight)
     CHECK(ends(test_line(r, "D3"), "PASS"));
 }
 
-// --- DMA (b2-plan.md §4, items 12, 13 and 15; revision 3, hw/future/dma-rev3.md) ---------------------------
+// --- DMA (b2-plan.md §4, items 12, 13 and 15; revision 3, hw/design.md) ---------------------------
 
 TEST(break_during_d1_puts_back_every_card_and_the_boot_reaches_a_prompt)
 {
