@@ -109,25 +109,26 @@ namespace
         }
         /// Step to cycle `c` from the release. @return the cycles a bus master took.
         uint64_t step_to(uint64_t c) { return bus().now() < c ? step(c - bus().now()) : 0; }
-        /// Channel `n`'s window, through SELECT, as software reaches it; the master enable on, BURST 7 (no limit).
+        /// Channel `n`'s block ($C400 + $10 n, revision 3), as software reaches it; the master enable on, BURST 7
+        /// (no limit).
         void channel(unsigned n, uint32_t addr, uint32_t count, uint8_t mode, uint8_t card, uint32_t dest = 0)
         {
-            bus().poke(DMA + DmaController::CONTROL,
-                       static_cast<uint8_t>(0x71 | n << DmaController::SELECT_SHIFT));
+            const uint16_t b = static_cast<uint16_t>(DMA + DmaController::BLOCK_SIZE * n);
+            bus().poke(DMA + DmaController::CONTROL, 0x71);
             for (unsigned i = 0; i < 3; ++i)
             {
-                bus().poke(static_cast<uint16_t>(DMA + DmaController::ADDR + i), static_cast<uint8_t>(addr >> 8 * i));
-                bus().poke(static_cast<uint16_t>(DMA + DmaController::DEST + i), static_cast<uint8_t>(dest >> 8 * i));
+                bus().poke(static_cast<uint16_t>(b + DmaController::ADDR + i), static_cast<uint8_t>(addr >> 8 * i));
+                bus().poke(static_cast<uint16_t>(b + DmaController::DEST + i), static_cast<uint8_t>(dest >> 8 * i));
             }
-            bus().poke(DMA + DmaController::COUNT, static_cast<uint8_t>(count));
-            bus().poke(DMA + DmaController::COUNT + 1, static_cast<uint8_t>(count >> 8));
-            bus().poke(DMA + DmaController::MODE, mode);
-            bus().poke(DMA + DmaController::CARD, card);
+            bus().poke(static_cast<uint16_t>(b + DmaController::COUNT), static_cast<uint8_t>(count));
+            bus().poke(static_cast<uint16_t>(b + DmaController::COUNT + 1), static_cast<uint8_t>(count >> 8));
+            bus().poke(static_cast<uint16_t>(b + DmaController::MODE), mode);
+            bus().poke(static_cast<uint16_t>(b + DmaController::CARD), card);
         }
         void arm(unsigned n, uint8_t ctrl)
         {
-            bus().poke(DMA + DmaController::CONTROL, static_cast<uint8_t>(0x71 | n << DmaController::SELECT_SHIFT));
-            bus().poke(DMA + DmaController::CTRL, ctrl);
+            bus().poke(DMA + DmaController::CONTROL, 0x71);
+            bus().poke(static_cast<uint16_t>(DMA + DmaController::BLOCK_SIZE * n + DmaController::CTRL), ctrl);
         }
         /// Channel 7 as OODOS programs it (MODE $42: to memory, block, AUTO; COUNT 4; CARD $0D) at `at`, MIRE on.
         void mirror(uint32_t at = MIRROR_AT)
@@ -231,14 +232,14 @@ TEST(a_tick_under_dma_is_counted)
     // every tick it covered (18, exactly), MSF and OVR are set, and with MSIE it is one interrupt, gone at one
     // acknowledge. Must fail if OVR is never set, or the counter misses ticks the CPU didn't see.
     Rig r(true);
-    const uint8_t sel3 = static_cast<uint8_t>(0x71 | 3 << DmaController::SELECT_SHIFT);
     const std::vector<uint8_t> prog = {
-        0xA9, sel3, 0x8D, 0x7E, 0xC4, // LDA #$71|SELECT 3; STA CONTROL
-        0xA9, 0x00, 0x8D, 0x00, 0xC4, 0x8D, 0x01, 0xC4, 0xA9, 0x02, 0x8D, 0x02, 0xC4, // source $20000
-        0xA9, 0x00, 0x8D, 0x08, 0xC4, 0x8D, 0x09, 0xC4, 0xA9, 0x03, 0x8D, 0x0A, 0xC4, // dest $30000
-        0xA9, 0x00, 0x8D, 0x04, 0xC4, 0x8D, 0x05, 0xC4,                               // COUNT 0: 64 KB
-        0xA9, 0x08, 0x8D, 0x06, 0xC4,                                                 // MODE memory to memory
-        0xA9, 0x03, 0x8D, 0x07, 0xC4,                                                 // CTRL ENABLE + REQ
+        0xA9, 0x71, 0x8D, 0x7E, 0xC4, // LDA #$71; STA CONTROL; then channel 3's block, $C430
+        0xA9, 0x00, 0x8D, 0x30, 0xC4, 0x8D, 0x31, 0xC4, 0xA9, 0x02, 0x8D, 0x32, 0xC4, // source $20000
+        0xA9, 0x00, 0x8D, 0x38, 0xC4, 0x8D, 0x39, 0xC4, 0xA9, 0x03, 0x8D, 0x3A, 0xC4, // dest $30000
+        0xA9, 0x00, 0x8D, 0x34, 0xC4, 0x8D, 0x35, 0xC4,                               // COUNT 0: 64 KB
+        0xA9, 0x08, 0x8D, 0x36, 0xC4,                                                 // MODE memory to memory
+        0xA9, 0x03, 0x8D, 0x37, 0xC4,                                                 // CTRL ENABLE + REQ
+
         0xEA,                                                                         // NOP: the copy runs here
         0xDB,                                                                         // STP
     };
@@ -548,12 +549,12 @@ TEST(a_4096_cycle_piece_holds_the_mirror_back)
     r.step_to(tick_cycle(3) + 50);
     r.mirror();
     r.step_to(tick_cycle(5) - 50);
-    r.bus().poke(DMA + DmaController::CONTROL, 0x70 | 7 << DmaController::SELECT_SHIFT); // the master off a moment
+    r.bus().poke(DMA + DmaController::CONTROL, 0x70); // the master off a moment
     r.step_to(tick_cycle(5) + 1); // tick 5's request up, as of this cycle
     REQUIRE(r.bridge->mirror_request());
     r.channel(3, 0x20000, 2048, DmaController::MEM_TO_MEM, DmaController::CARD_NONE, 0x30000);
     r.arm(3, DmaController::ENABLE | DmaController::REQ);
-    r.bus().poke(DMA + DmaController::CONTROL, 0x71 | 7 << DmaController::SELECT_SHIFT); // on again, as OODOS leaves it
+    r.bus().poke(DMA + DmaController::CONTROL, 0x71); // on again, as OODOS leaves it
     writes.addrs.clear();
     const uint64_t start = r.bus().now();
     r.step(1); // channel 3's piece
@@ -579,7 +580,7 @@ TEST(an_8192_cycle_piece_sets_mlate_and_the_mirror_writes_the_latest_count)
     r.step_to(tick_cycle(3) + 50);
     r.mirror();
     r.step_to(tick_cycle(5) - 50);
-    r.bus().poke(DMA + DmaController::CONTROL, 0x70 | 7 << DmaController::SELECT_SHIFT); // the master off a moment
+    r.bus().poke(DMA + DmaController::CONTROL, 0x70); // the master off a moment
     r.step_to(tick_cycle(5) + 1);
     REQUIRE(r.bridge->mirror_request());
     r.channel(3, 0x20000, 4096, DmaController::MEM_TO_MEM, DmaController::CARD_NONE, 0x30000);
@@ -634,12 +635,12 @@ TEST(a_carry_at_00ffffff_is_written_whole)
         r.step_to(tick_cycle(3) + 50);
         r.mirror();
         r.step_to(tick_cycle(4) - 50);
-        r.bus().poke(DMA + DmaController::CONTROL, 0x70 | 7 << DmaController::SELECT_SHIFT); // the master off
+        r.bus().poke(DMA + DmaController::CONTROL, 0x70); // the master off
         r.bridge->set_ms(0x00FFFFFE);
         r.bus().set_dma_observer(&w);
         r.step_to(static_cast<uint64_t>(static_cast<int64_t>(tick_cycle(5)) + d));
         REQUIRE(w.data.empty());
-        r.bus().poke(DMA + DmaController::CONTROL, 0x71 | 7 << DmaController::SELECT_SHIFT);
+        r.bus().poke(DMA + DmaController::CONTROL, 0x71);
         r.step(30);
         REQUIRE(w.data.size() % 4 == 0);
         std::printf("  released at tick 5 %+d: %zu take(s)\n", d, w.data.size() / 4);

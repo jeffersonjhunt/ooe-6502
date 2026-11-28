@@ -153,18 +153,18 @@ namespace ooe::emu
             CTRL = 0x7,
             DEST = 0x8,
             CARD = 0xC,
-            // shared
-            STATUS = 0x10,
-            ABORT = 0x11,
-            REQ_REG = 0x12,
-            CONTROL = 0x7E,
-            ID_REG = 0x7F,
-            // revision 3: a block per channel at $n0 (n = 0-7), the shared registers in its spare bytes
-            V3_STATUS = 0x0D,
-            V3_ABORT = 0x0E,
-            V3_REQ = 0x0F,
+            // shared: revision 3's, in the channels' blocks' spare bytes (channel n's block at $n0, n = 0-7)
+            STATUS = 0x0D,
+            ABORT = 0x0E,
+            REQ_REG = 0x0F,
             IEN = 0x1D,
             ACTIVE = 0x1E,
+            CONTROL = 0x7E,
+            ID_REG = 0x7F,
+            // revision 2's, beside its window
+            V2_STATUS = 0x10,
+            V2_ABORT = 0x11,
+            V2_REQ = 0x12,
         };
         static constexpr uint8_t BLOCK_SIZE = 0x10; ///< revision 3: channel n's block at BLOCK_SIZE * n
         static constexpr uint8_t SINGLE = 0x0, DEMAND = 0x1, BLOCK = 0x2;
@@ -209,6 +209,10 @@ namespace ooe::emu
         /// register, as the window reads.
         uint8_t peek_channel(unsigned n, uint8_t reg) const;
 
+        /// A test's fault (revision 3): the channel's block decoded with A6 stuck low, so channels 4-7's blocks
+        /// answer as 0-3's (the shared registers, CONTROL and the ID decoded apart, as a CPLD's would be).
+        void set_fault_a6_stuck(bool on) { a6_stuck_ = on; }
+
     private:
         struct Channel
         {
@@ -239,6 +243,7 @@ namespace ooe::emu
         static void set_byte(uint32_t &v, unsigned i, uint8_t b);
 
         bool rev3_{false};   ///< revision 3's map and IEN (else revision 2's SELECT window and MODE.IRQ)
+        bool a6_stuck_{false}; ///< set_fault_a6_stuck()
         std::array<Channel, CHANNELS> ch_{};
         uint8_t tc_{0};      ///< STATUS: terminal count, by channel
         uint8_t ien_{0};     ///< revision 3's IEN: terminal count interrupts, by channel

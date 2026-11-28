@@ -89,14 +89,14 @@ namespace
         /// Channel 2: `count` bytes (0: 65,536) from `from` to the card, demand mode.
         void channel(uint32_t from, uint32_t count)
         {
-            bus().poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | 2 << 1);
-            bus().poke(0xC400, static_cast<uint8_t>(from));
-            bus().poke(0xC401, static_cast<uint8_t>(from >> 8));
-            bus().poke(0xC402, static_cast<uint8_t>(from >> 16));
-            bus().poke(0xC404, static_cast<uint8_t>(count));
-            bus().poke(0xC405, static_cast<uint8_t>(count >> 8));
-            bus().poke(0xC406, DmaController::DEMAND | DmaController::TO_CARD);
-            bus().poke(0xC407, DmaController::ENABLE);
+            bus().poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE);
+            bus().poke(0xC420, static_cast<uint8_t>(from));
+            bus().poke(0xC421, static_cast<uint8_t>(from >> 8));
+            bus().poke(0xC422, static_cast<uint8_t>(from >> 16));
+            bus().poke(0xC424, static_cast<uint8_t>(count));
+            bus().poke(0xC425, static_cast<uint8_t>(count >> 8));
+            bus().poke(0xC426, DmaController::DEMAND | DmaController::TO_CARD);
+            bus().poke(0xC427, DmaController::ENABLE);
         }
         bool armed() { return m->dma()->peek_channel(2, DmaController::CTRL) & DmaController::ENABLE; }
     };
@@ -203,7 +203,7 @@ TEST(a_load_by_word_grants_takes_both_bytes_of_each)
     b.send(SoundFw::SAMPLE_LOAD, 1, sample_load(3, 10000));
     b.run(1000);
     b.channel(0x10000, 10000);
-    b.bus().poke(0xC40C, 0x1A);
+    b.bus().poke(0xC42C, 0x1A); // channel 2's CARD
     CHECK_EQ(b.m->dma()->peek_channel(2, DmaController::CARD), 0x1A);
     b.run(12000);
     CHECK(!b.armed());

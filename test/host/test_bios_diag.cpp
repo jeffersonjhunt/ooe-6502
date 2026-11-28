@@ -276,7 +276,7 @@ namespace
     };
 
     const std::string PROMPT = "DIAGNOSTICS: PRESS CONT OR Y WITHIN 5 S";
-    const std::string GREETING = "BACKPLANE BIOS 0.23\r";
+    const std::string GREETING = "BACKPLANE BIOS 0.24\r";
     const std::string RESULT = "RESULT: ";
 
     /// Switch 19 up, the reset, the prompt, CONT: the core runs. @return whether the prompt came
@@ -1685,11 +1685,12 @@ TEST(break_during_s10s_note_leaves_the_card_silent_at_the_boot)
 TEST(break_during_sd4s_read_leaves_no_channel_running_into_the_boot)
 {
     // Review P1: Break while channel 0 takes SD4's 64 KB: the channel is aborted, so the boot's DMA_ON can't
-    // resume it into memory, and the card's command abandoned, so the boot's own reaches A>.
+    // resume it into memory, and the card's command abandoned, so the boot's own reaches A>. (Revision 3: Break's
+    // way out clears IEN, not each MODE: MODE's interrupt bit is gone.)
     Rig r(SW19, EMU_BIOS_ROM, {}, sd_image("oodos.sparse"));
     REQUIRE(enter(r));
     bool hit = false, reached = false;
-    uint8_t ctrl = 0xFF, mode = 0xFF;
+    uint8_t ctrl = 0xFF, ien = 0xFF;
     const uint16_t boot = label("BOOT");
     const DmaController &dma = *r.machine->dma();
     r.watch = [&](uint16_t pc) {
@@ -1698,7 +1699,7 @@ TEST(break_during_sd4s_read_leaves_no_channel_running_into_the_boot)
             hit = true, r.cpu->nmi();
         else if (hit && !reached && pc == boot)
             reached = true, ctrl = dma.peek_channel(0, DmaController::CTRL),
-            mode = dma.peek_channel(0, DmaController::MODE); // as Break's way out left them
+            ien = dma.peek(DmaController::IEN); // as Break's way out left them
     };
     for (int i = 0; i < 4000 && !reached; ++i)
         r.run(ms(25));
@@ -1706,7 +1707,7 @@ TEST(break_during_sd4s_read_leaves_no_channel_running_into_the_boot)
     REQUIRE(hit);
     REQUIRE(reached);
     CHECK_EQ(ctrl & 0x01, 0); // channel 0's ENABLE
-    CHECK_EQ(mode, 0);
+    CHECK_EQ(ien, 0);
     CHECK(r.until("A>", ms(20'000)));
 }
 
@@ -1789,12 +1790,12 @@ TEST(d2_marks_every_block_it_finds_bad_not_only_the_first_eight)
     CHECK(ends(test_line(r, "D3"), "PASS"));
 }
 
-// --- DMA revision 2 (b2-plan.md §4, items 12, 13 and 15) ------------------------------------------------
+// --- DMA (b2-plan.md §4, items 12, 13 and 15; revision 3, hw/future/dma-rev3.md) ---------------------------
 
 TEST(break_during_d1_puts_back_every_card_and_the_boot_reaches_a_prompt)
 {
     // Item 12: D1 writes its patterns into each channel's CARD. A Break while channel 0's holds one: Break's
-    // way out (PUTBACKM, QUIETM's SELECT loop) puts every CARD back to its reset module, so the boot's load of
+    // way out (PUTBACKM, QUIETM's CARD loop) puts every CARD back to its reset module, so the boot's load of
     // OODOS (channel 0, the SD card's module) is granted. Must fail if PUTBACKM leaves CARD alone: LOADRUN's
     // wait has no timeout, so the boot hangs.
     Rig r(SW19, EMU_BIOS_ROM, {}, sd_image("oodos.sparse"));
@@ -1803,14 +1804,14 @@ TEST(break_during_d1_puts_back_every_card_and_the_boot_reaches_a_prompt)
     bool hit = false;
     uint8_t card = 0;
     r.watch = [&](uint16_t) {
-        if (!hit && r.out.find("D1   ID $82") != std::string::npos && dma.peek_channel(0, DmaController::CARD) != 0x07)
+        if (!hit && r.out.find("D1   ID $83") != std::string::npos && dma.peek_channel(0, DmaController::CARD) != 0x07)
             hit = true, card = dma.peek_channel(0, DmaController::CARD), r.cpu->nmi();
     };
     REQUIRE(r.until("D2   DMA FILL", ms(90'000)) || hit);
     r.watch = nullptr;
     REQUIRE(hit);
     std::printf("  Break with channel 0's CARD at $%02X\n", card);
-    const size_t at = r.out.find("D1   ID $82");
+    const size_t at = r.out.find("D1   ID $83");
     CHECK(r.until("BREAK", ms(500), at));
     CHECK(r.until(GREETING, ms(8000), at));
     CHECK(r.until("A>", ms(20'000), at));
@@ -1850,24 +1851,40 @@ namespace
     }
 } // namespace
 
+TEST(d1_names_a_channel_block_that_answers_for_another)
+{
+    // DMA revision 3: a controller whose channel decode has A6 stuck low (channels 4-7's blocks answer as 0-3's,
+    // each reading back what was just written to it, so every per-register test passes). D1's test of the blocks
+    // apart (every ADDR its channel's number before any is read) fails, naming channel 7's ADDR. Must fail with
+    // that compare dropped from D1.
+    Rig r;
+    REQUIRE(r.ok());
+    r.machine->dma()->set_fault_a6_stuck(true);
+    faulted_run(r);
+    std::printf("  %s / %s\n", test_line(r, "D1").c_str(), after_test(r, "D1").substr(0, 120).c_str());
+    CHECK(ends(test_line(r, "D1"), "FAIL"));
+    CHECK(after_test(r, "D1").find("CHANNEL 7, REGISTER $C470: READ 03, WROTE 07") != std::string::npos);
+    CHECK(ends(stage_line(r, 8), "FAIL"));
+}
+
 TEST(a_dma_controller_at_a_future_revision_is_listed_and_never_driven)
 {
-    // A DMA controller whose ID says revision 3 ($83, one no build knows yet: its registers may be others) is no
-    // controller this ROM drives. Stage 8 skips it, its reason "REVISION 3: NOT KNOWN TO THIS BUILD" (CARDIS,
+    // A DMA controller whose ID says revision 4 ($84, one no build knows yet: its registers may be others) is no
+    // controller this ROM drives. Stage 8 skips it, its reason "REVISION 4: NOT KNOWN TO THIS BUILD" (CARDIS,
     // CSKIPREV), D1-D5 never run, and NB3, V7, S4, SD3 and SD4 skip their DMA parts as with none fitted
-    // (HAVEDMA and the tests' own `cmp #2`). The run still passes. Must fail if HAVEDMA, a test's or CARDIS's
-    // revision compare takes more than revision 2 (the ROM would program a revision 3 controller with revision
-    // 2's registers), or if CSKIPREV's reason isn't said.
+    // (HAVEDMA and the tests' own `cmp #3`). The run still passes. Must fail if HAVEDMA, a test's or CARDIS's
+    // revision compare takes more than revision 3 (the ROM would program a revision 4 controller with revision
+    // 3's registers), or if CSKIPREV's reason isn't said.
     Rig r(SW19, EMU_BIOS_ROM, {}, sd_image("oodos.sparse"));
     REQUIRE(r.ok());
     FutureId id;
-    REQUIRE(map_id(r, id, 0x47F, 0x83, DmaController::MODULE));
+    REQUIRE(map_id(r, id, 0x47F, 0x84, DmaController::MODULE));
     REQUIRE(enter(r));
     REQUIRE(to_result(r));
     CHECK(ends(stage_line(r, 8), "SKIP"));
     const std::string reason = stage_reason(r, 8);
     std::printf("  stage 8: '%s' / '%s'\n", stage_line(r, 8).c_str(), reason.c_str());
-    CHECK(reason.find("REVISION 3: NOT KNOWN TO THIS BUILD") != std::string::npos);
+    CHECK(reason.find("REVISION 4: NOT KNOWN TO THIS BUILD") != std::string::npos);
     for (const char *t : {"V7", "S4", "SD3", "SD4"})
     {
         CHECK(ends(test_line(r, t), "SKIP"));
@@ -1989,7 +2006,7 @@ TEST(break_in_v6_with_win1h_on_0e_boots_with_w1_on_ram_block_1)
     CHECK_EQ(bridge_of(r).winh(1), 0x00);
     CHECK_EQ(bridge_of(r).window(1), 0x01);
     CHECK_EQ(bridge_of(r).map(), 0x01); // the card: AP8 set again
-    CHECK(r.screen_has("BACKPLANE BIOS 0.23"));
+    CHECK(r.screen_has("BACKPLANE BIOS 0.24"));
     r.machine->bus().write_bus(0x04123, 0x5C); // RAM block 1
     const size_t from = r.out.size();
     r.type("4123\r");
@@ -2049,7 +2066,8 @@ TEST(nb10_passes)
 
 TEST(nb13_passes)
 {
-    // NB13 (revision 4): TBDIV reads 1; at n = 3, 10 +/- 1 MSF in 30 ms; none in 5 ms at 0; DMA channel 7 by SELECT
+    // NB13 (revision 4): TBDIV reads 1; at n = 3, 10 +/- 1 MSF in 30 ms; none in 5 ms at 0; DMA channel 7 by its block
+
     // writes MS0-MS3 into a tested block within 1, MLATE clear, and no more with MIRE off; everything put back
     // (MIRCTL 0, TBDIV 1, channel 7 stopped and its CARD none). Must fail with the bridge's divider reloading at
     // n + 1 (7 or 8 MSF in 30 ms).

@@ -34,9 +34,10 @@ namespace
 {
     constexpr uint16_t DMA = 0xC400;
     constexpr uint16_t CONTROL = DMA + DmaController::CONTROL;
-    constexpr uint16_t STATUS = DMA + DmaController::STATUS;
-    constexpr uint16_t ABORT = DMA + DmaController::ABORT;
-    constexpr uint16_t REQUESTS = DMA + DmaController::REQ_REG;
+    // revision 2's shared registers (the Rig's status(), abort_reg() and requests() choose by revision)
+    constexpr uint16_t STATUS = DMA + DmaController::V2_STATUS;
+    constexpr uint16_t ABORT = DMA + DmaController::V2_ABORT;
+    constexpr uint16_t REQUESTS = DMA + DmaController::V2_REQ;
 
     /// A card with a receive FIFO (to memory) and a transmit log (from memory).
     struct Card : Device
@@ -111,9 +112,9 @@ namespace
         /// Where channel `n`'s registers are: revision 2's window (after select(n)), or revision 3's block.
         uint16_t base(unsigned n) const { return static_cast<uint16_t>(DMA + (v3() ? DmaController::BLOCK_SIZE * n : 0)); }
         /// The shared registers, by revision.
-        uint16_t status() const { return v3() ? DMA + DmaController::V3_STATUS : STATUS; }
-        uint16_t abort_reg() const { return v3() ? DMA + DmaController::V3_ABORT : ABORT; }
-        uint16_t requests() const { return v3() ? DMA + DmaController::V3_REQ : REQUESTS; }
+        uint16_t status() const { return v3() ? DMA + DmaController::STATUS : STATUS; }
+        uint16_t abort_reg() const { return v3() ? DMA + DmaController::ABORT : ABORT; }
+        uint16_t requests() const { return v3() ? DMA + DmaController::REQ_REG : REQUESTS; }
 
         /// CONTROL's SELECT to channel `n`, the rest kept (revision 2 only).
         void select(unsigned n)
@@ -998,7 +999,7 @@ TEST(revision_3_s_registers_read_back)
     CHECK_EQ(r.bus.peek(IEN), 0x00);
     r.bus.write(IEN, 0xA5);
     CHECK_EQ(r.bus.peek(IEN), 0xA5);
-    CHECK_EQ(r.bus.peek(DMA + DmaController::V3_ABORT), 0xFF); // write only
+    CHECK_EQ(r.bus.peek(DMA + DmaController::ABORT), 0xFF); // write only
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
         CHECK_EQ(r.bus.peek(static_cast<uint16_t>(r.base(n) + DmaController::CARD)), DmaController::CARD_RESET[n]);
     r.channel(1, 0xABCDEF, 0x1234, 0xDA, 0xF12345);
@@ -1046,7 +1047,7 @@ TEST(the_spare_bytes_alias_nothing)
     const uint8_t status = r.bus.peek(r.status());
     REQUIRE(status == 0x08);
     const auto shared = [](uint32_t off) {
-        return off == DmaController::V3_STATUS || off == DmaController::V3_ABORT || off == DmaController::V3_REQ ||
+        return off == DmaController::STATUS || off == DmaController::ABORT || off == DmaController::REQ_REG ||
                off == DmaController::IEN || off == DmaController::ACTIVE || off == DmaController::CONTROL ||
                off == DmaController::ID_REG;
     };
@@ -1596,10 +1597,10 @@ TEST(wide_with_no_card_floats_ffff_a_word)
 }
 
 /// 6502 code sets up channel 3 to copy 64 KB from physical $20000 to $30000
-/// with an interrupt at the end: it writes `control` to CONTROL with SELECT 3
-/// first, then `card` to CARD if it is given (the default writes nothing, so
-/// the program is byte for byte what it was before B4), then the window, then
-/// waits in WAI until the interrupt wakes it. `woke` = the cycle it woke on
+/// with an interrupt at the end, on the machine's controller (revision 3): it
+/// writes `control` to CONTROL, then `card` to CARD if it is given (the default
+/// writes nothing), then IEN (channel 3's bit), then channel 3's block at $C430,
+/// then waits in WAI until the interrupt wakes it. `woke` = the cycle it woke on
 /// (0: never).
 static void copy_64k_on_the_backplane(uint8_t control, uint64_t &woke, int card = -1)
 {
@@ -1617,23 +1618,24 @@ static void copy_64k_on_the_backplane(uint8_t control, uint64_t &woke, int card 
     REQUIRE(ram != nullptr);
     for (uint32_t i = 0; i < 0x10000; ++i)
         ram->write(0x20000 + i, static_cast<uint8_t>(i * 7));
-    const uint8_t sel3 = static_cast<uint8_t>(control | 3 << DmaController::SELECT_SHIFT);
     std::vector<uint8_t> prog = {
-        0xA9, sel3, 0x8D, 0x7E, 0xC4, // LDA #control|SELECT 3; STA CONTROL
+        0xA9, control, 0x8D, 0x7E, 0xC4, // LDA #control; STA CONTROL
     };
     if (card >= 0) // LDA #card; STA CARD
-        prog.insert(prog.end(), {0xA9, static_cast<uint8_t>(card), 0x8D, 0x0C, 0xC4});
+        prog.insert(prog.end(), {0xA9, static_cast<uint8_t>(card), 0x8D, 0x3C, 0xC4});
     prog.insert(prog.end(), {
-        0xA9, 0x00, 0x8D, 0x00, 0xC4, // LDA #$00; STA ADDR lo
-        0x8D, 0x01, 0xC4,             //           STA ADDR mid
-        0xA9, 0x02, 0x8D, 0x02, 0xC4, // LDA #$02; STA ADDR hi     source $20000
-        0xA9, 0x00, 0x8D, 0x08, 0xC4, // LDA #$00; STA DEST lo
-        0x8D, 0x09, 0xC4,             //           STA DEST mid
-        0xA9, 0x03, 0x8D, 0x0A, 0xC4, // LDA #$03; STA DEST hi     dest $30000
-        0xA9, 0x00, 0x8D, 0x04, 0xC4, // LDA #$00; STA COUNT lo
-        0x8D, 0x05, 0xC4,             //           STA COUNT hi    0 = 65,536
-        0xA9, 0x88, 0x8D, 0x06, 0xC4, // LDA #$88; STA MODE        memory to memory, IRQ
-        0xA9, 0x03, 0x8D, 0x07, 0xC4, // LDA #$03; STA CTRL        ENABLE + REQ
+        0xA9, 0x08, 0x8D, 0x1D, 0xC4, // LDA #$08; STA IEN         channel 3's terminal count interrupts
+        0xA9, 0x00, 0x8D, 0x30, 0xC4, // LDA #$00; STA ADDR lo
+        0x8D, 0x31, 0xC4,             //           STA ADDR mid
+        0xA9, 0x02, 0x8D, 0x32, 0xC4, // LDA #$02; STA ADDR hi     source $20000
+        0xA9, 0x00, 0x8D, 0x38, 0xC4, // LDA #$00; STA DEST lo
+        0x8D, 0x39, 0xC4,             //           STA DEST mid
+        0xA9, 0x03, 0x8D, 0x3A, 0xC4, // LDA #$03; STA DEST hi     dest $30000
+        0xA9, 0x00, 0x8D, 0x34, 0xC4, // LDA #$00; STA COUNT lo
+        0x8D, 0x35, 0xC4,             //           STA COUNT hi    0 = 65,536
+        0xA9, 0x08, 0x8D, 0x36, 0xC4, // LDA #$08; STA MODE        memory to memory
+        0xA9, 0x03, 0x8D, 0x37, 0xC4, // LDA #$03; STA CTRL        ENABLE + REQ
+
         0xCB,                         // WAI
         0xAD, 0x89, 0xC6,             // LDA IRQH: bit 0 low = the DMA (module 8)
         0x85, 0x10,                   // STA $10

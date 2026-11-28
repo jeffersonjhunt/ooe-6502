@@ -844,15 +844,15 @@ namespace
     /// DMA channel 1, `count` bytes between system RAM at `addr` and the card, block mode.
     void dma_channel_1(Decoder &bus, uint32_t addr, unsigned count, uint8_t dir)
     {
-        // SELECT 1 first: the window at $C400-$C40F then shows channel 1
-        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | 1 << 1);
-        bus.poke(0xC400, static_cast<uint8_t>(addr));
-        bus.poke(0xC401, static_cast<uint8_t>(addr >> 8));
-        bus.poke(0xC402, static_cast<uint8_t>(addr >> 16));
-        bus.poke(0xC404, static_cast<uint8_t>(count));
-        bus.poke(0xC405, static_cast<uint8_t>(count >> 8));
-        bus.poke(0xC406, DmaController::BLOCK | dir);
-        bus.poke(0xC407, DmaController::ENABLE);
+        // channel 1's own block, at $C410 (revision 3)
+        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE);
+        bus.poke(0xC410, static_cast<uint8_t>(addr));
+        bus.poke(0xC411, static_cast<uint8_t>(addr >> 8));
+        bus.poke(0xC412, static_cast<uint8_t>(addr >> 16));
+        bus.poke(0xC414, static_cast<uint8_t>(count));
+        bus.poke(0xC415, static_cast<uint8_t>(count >> 8));
+        bus.poke(0xC416, DmaController::BLOCK | dir);
+        bus.poke(0xC417, DmaController::ENABLE);
         for (unsigned i = 0; i < count + 100; ++i)
             bus.read(0x0000);
     }
@@ -1240,9 +1240,9 @@ namespace
     /// DMA channel `n`, `count` bytes between system RAM at `addr` and the channel's card, in `mode`.
     void dma_card(Decoder &bus, unsigned n, uint32_t addr, unsigned count, uint8_t mode)
     {
-        // SELECT n first: the window at $C400-$C40F then shows channel n
-        bus.poke(0xC47E, static_cast<uint8_t>(DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | n << 1));
-        const uint16_t c = 0xC400;
+        // channel n's own block, at $C400 + $10 n (revision 3)
+        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE);
+        const uint16_t c = static_cast<uint16_t>(0xC400 + DmaController::BLOCK_SIZE * n);
         bus.poke(c + 0u, static_cast<uint8_t>(addr));
         bus.poke(c + 1u, static_cast<uint8_t>(addr >> 8));
         bus.poke(c + 2u, static_cast<uint8_t>(addr >> 16));
@@ -1301,18 +1301,18 @@ TEST(a_memory_to_memory_copy_to_80000_lands_in_card_memory_through_the_aperture)
         bus.write_physical(0x21000 + i, static_cast<uint8_t>(i ^ 0xA5));
     bus.write(0xC4B2, 0x40); // SLOT1 = page $40: card $100000
     const uint32_t src = 0x21000, dest = 0x83F00; // across slot 0's end into slot 1
-    // SELECT 1 first: the window at $C400-$C40F then shows channel 1
-    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | 1 << 1);
-    bus.poke(0xC400, static_cast<uint8_t>(src));
-    bus.poke(0xC401, static_cast<uint8_t>(src >> 8));
-    bus.poke(0xC402, static_cast<uint8_t>(src >> 16));
-    bus.poke(0xC408, static_cast<uint8_t>(dest));
-    bus.poke(0xC409, static_cast<uint8_t>(dest >> 8));
-    bus.poke(0xC40A, static_cast<uint8_t>(dest >> 16));
-    bus.poke(0xC404, 0x00); // 512
-    bus.poke(0xC405, 0x02);
-    bus.poke(0xC406, DmaController::BLOCK | DmaController::MEM_TO_MEM);
-    bus.poke(0xC407, DmaController::ENABLE | DmaController::REQ);
+    // channel 1's own block, at $C410 (revision 3)
+    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE);
+    bus.poke(0xC410, static_cast<uint8_t>(src));
+    bus.poke(0xC411, static_cast<uint8_t>(src >> 8));
+    bus.poke(0xC412, static_cast<uint8_t>(src >> 16));
+    bus.poke(0xC418, static_cast<uint8_t>(dest));
+    bus.poke(0xC419, static_cast<uint8_t>(dest >> 8));
+    bus.poke(0xC41A, static_cast<uint8_t>(dest >> 16));
+    bus.poke(0xC414, 0x00); // 512
+    bus.poke(0xC415, 0x02);
+    bus.poke(0xC416, DmaController::BLOCK | DmaController::MEM_TO_MEM);
+    bus.poke(0xC417, DmaController::ENABLE | DmaController::REQ);
     for (int i = 0; i < 100; ++i)
         bus.read(0x0000);
     bool same = true;
@@ -1406,19 +1406,19 @@ TEST(word_cycles_reach_card_memory_through_the_aperture)
         Decoder &bus = m->bus();
         for (unsigned i = 0; i < 256; ++i)
             bus.write_physical(0x21000 + i, static_cast<uint8_t>(i * 7 + 3));
-        bus.poke(0xC47E, static_cast<uint8_t>(DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | 3 << 1));
+        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE);
         const uint32_t src = 0x21000;
-        bus.poke(0xC400, static_cast<uint8_t>(src));
-        bus.poke(0xC401, static_cast<uint8_t>(src >> 8));
-        bus.poke(0xC402, static_cast<uint8_t>(src >> 16));
-        bus.poke(0xC408, static_cast<uint8_t>(dest));
-        bus.poke(0xC409, static_cast<uint8_t>(dest >> 8));
-        bus.poke(0xC40A, static_cast<uint8_t>(dest >> 16));
-        bus.poke(0xC404, 0x00); // 256
-        bus.poke(0xC405, 0x01);
-        bus.poke(0xC40C, DmaController::WIDE | DmaController::CARD_NONE);
-        bus.poke(0xC406, DmaController::BLOCK | DmaController::MEM_TO_MEM);
-        bus.poke(0xC407, DmaController::ENABLE | DmaController::REQ);
+        bus.poke(0xC430, static_cast<uint8_t>(src));
+        bus.poke(0xC431, static_cast<uint8_t>(src >> 8));
+        bus.poke(0xC432, static_cast<uint8_t>(src >> 16));
+        bus.poke(0xC438, static_cast<uint8_t>(dest));
+        bus.poke(0xC439, static_cast<uint8_t>(dest >> 8));
+        bus.poke(0xC43A, static_cast<uint8_t>(dest >> 16));
+        bus.poke(0xC434, 0x00); // 256
+        bus.poke(0xC435, 0x01);
+        bus.poke(0xC43C, DmaController::WIDE | DmaController::CARD_NONE);
+        bus.poke(0xC436, DmaController::BLOCK | DmaController::MEM_TO_MEM);
+        bus.poke(0xC437, DmaController::ENABLE | DmaController::REQ);
         bus.read(0x0000);
         CHECK_EQ(bus.wait_states(), 1u + 256);
         const uint32_t at = (dest & 0xFFFF); // slot 0 = card page 0
@@ -1447,15 +1447,15 @@ TEST(a_wide_port_load_from_ram_takes_half_the_cycles)
         bus.write(0xC4B9, 0x04);
         bus.write(0xC4BA, 0x00);
         bus.write(0xC4BE, R2::PCTL_DRQ);
-        bus.poke(0xC47E, static_cast<uint8_t>(DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | 1 << 1));
-        bus.poke(0xC400, 0x00);
-        bus.poke(0xC401, 0x00);
-        bus.poke(0xC402, 0x02);
-        bus.poke(0xC404, 0x00); // 4,096
-        bus.poke(0xC405, 0x10);
-        bus.poke(0xC40C, static_cast<uint8_t>((wide ? DmaController::WIDE : 0) | 0x9));
-        bus.poke(0xC406, DmaController::DEMAND | DmaController::TO_CARD);
-        bus.poke(0xC407, DmaController::ENABLE);
+        bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE);
+        bus.poke(0xC410, 0x00);
+        bus.poke(0xC411, 0x00);
+        bus.poke(0xC412, 0x02);
+        bus.poke(0xC414, 0x00); // 4,096
+        bus.poke(0xC415, 0x10);
+        bus.poke(0xC41C, static_cast<uint8_t>((wide ? DmaController::WIDE : 0) | 0x9));
+        bus.poke(0xC416, DmaController::DEMAND | DmaController::TO_CARD);
+        bus.poke(0xC417, DmaController::ENABLE);
         bus.read(0x0000);
         const unsigned cycles = bus.wait_states();
         std::printf("  a 4 KB port load %s WIDE: %u cycles\n", wide ? "with" : "without", cycles);
@@ -1466,7 +1466,7 @@ TEST(a_wide_port_load_from_ram_takes_half_the_cycles)
         CHECK(same);
         CHECK_EQ(card->card_peek(0x400 + 4096), 0x00);
         CHECK_EQ(bus.peek(0xC4B9), 0x14);                    // PADDR $001400
-        CHECK_EQ(bus.peek(0xC40C) & DmaController::WIDE, wide ? DmaController::WIDE : 0);
+        CHECK_EQ(bus.peek(0xC41C) & DmaController::WIDE, wide ? DmaController::WIDE : 0);
     }
 }
 
@@ -2521,18 +2521,18 @@ TEST(dma_memory_cycles_carry_8_a_fly_by_the_cards_id_and_bank_8_goes_to_the_aper
         bus.write_physical(0x21000 + i, static_cast<uint8_t>(0x30 + i));
     // Memory to memory, $21000 to $84000: the reads at $21xxx, the writes at the aperture's slot 1.
     const uint32_t src = 0x21000, dest = 0x84000;
-    // SELECT 1 first: the window at $C400-$C40F then shows channel 1
-    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE | 1 << 1);
-    bus.poke(0xC400, static_cast<uint8_t>(src));
-    bus.poke(0xC401, static_cast<uint8_t>(src >> 8));
-    bus.poke(0xC402, static_cast<uint8_t>(src >> 16));
-    bus.poke(0xC408, static_cast<uint8_t>(dest));
-    bus.poke(0xC409, static_cast<uint8_t>(dest >> 8));
-    bus.poke(0xC40A, static_cast<uint8_t>(dest >> 16));
-    bus.poke(0xC404, 16);
-    bus.poke(0xC405, 0);
-    bus.poke(0xC406, DmaController::BLOCK | DmaController::MEM_TO_MEM);
-    bus.poke(0xC407, DmaController::ENABLE | DmaController::REQ);
+    // channel 1's own block, at $C410 (revision 3)
+    bus.poke(0xC47E, DmaController::CONTROL_RESET | DmaController::MASTER_ENABLE);
+    bus.poke(0xC410, static_cast<uint8_t>(src));
+    bus.poke(0xC411, static_cast<uint8_t>(src >> 8));
+    bus.poke(0xC412, static_cast<uint8_t>(src >> 16));
+    bus.poke(0xC418, static_cast<uint8_t>(dest));
+    bus.poke(0xC419, static_cast<uint8_t>(dest >> 8));
+    bus.poke(0xC41A, static_cast<uint8_t>(dest >> 16));
+    bus.poke(0xC414, 16);
+    bus.poke(0xC415, 0);
+    bus.poke(0xC416, DmaController::BLOCK | DmaController::MEM_TO_MEM);
+    bus.poke(0xC417, DmaController::ENABLE | DmaController::REQ);
     for (int i = 0; i < 50; ++i)
         bus.read(0x0000);
     CHECK_EQ(card->card_peek(0x4000 + 15), 0x3F);

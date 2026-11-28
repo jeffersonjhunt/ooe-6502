@@ -280,9 +280,9 @@ namespace ooe::emu
         }
         switch (offset)
         {
-        case STATUS:
+        case V2_STATUS:
             return tc_;
-        case REQ_REG:
+        case V2_REQ:
             return req_;
         case CONTROL:
             return control_;
@@ -298,12 +298,12 @@ namespace ooe::emu
         offset &= 0x7F;
         const unsigned reg = offset & 0x0F;
         if (reg <= CARD)
-            return window(ch_[offset >> 4], reg); // A4-A6 choose the channel
+            return window(ch_[(offset >> 4) & (a6_stuck_ ? 3u : 7u)], reg); // A4-A6 choose the channel
         switch (offset)
         {
-        case V3_STATUS:
+        case STATUS:
             return tc_;
-        case V3_REQ:
+        case REQ_REG:
             return req_;
         case IEN:
             return ien_;
@@ -399,13 +399,13 @@ namespace ooe::emu
         }
         switch (offset)
         {
-        case STATUS:
+        case V2_STATUS:
             tc_ = static_cast<uint8_t>(tc_ & ~data);
             break;
         case CONTROL:
             control_ = static_cast<uint8_t>(data & 0x7F); // bit 7 is free: reads 0
             break;
-        case ABORT:
+        case V2_ABORT:
             abort(data);
             break;
         default:
@@ -419,15 +419,15 @@ namespace ooe::emu
         const unsigned reg = offset & 0x0F;
         if (reg <= CARD)
         {
-            write_channel(ch_[offset >> 4], reg, data); // A4-A6 choose the channel
+            write_channel(ch_[(offset >> 4) & (a6_stuck_ ? 3u : 7u)], reg, data); // A4-A6 choose the channel
             return;
         }
         switch (offset)
         {
-        case V3_STATUS:
+        case STATUS:
             tc_ = static_cast<uint8_t>(tc_ & ~data);
             break;
-        case V3_ABORT:
+        case ABORT:
             abort(data);
             break;
         case IEN:

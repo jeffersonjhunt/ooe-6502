@@ -143,7 +143,7 @@ TEST(dma_line_and_drq_option)
     const std::string moduleless = error_of("pia6821 D000-D003 drq\n");
     CHECK(starts_with(moduleless, "test.machine:1: drq:"));
     CHECK(moduleless.find("module ID") != std::string::npos);
-    CHECK_EQ(m->bus().read(0xC47F), 0x82);
+    CHECK_EQ(m->bus().read(0xC47F), 0x83);
     CHECK(starts_with(error_of("dma C400-C47F\ndma C500-C57F\n"), "test.machine:2: dma: only one"));
     CHECK(starts_with(error_of("ram 0-F drq=2\n"), "test.machine:1: unknown option 'drq'"));
     CHECK(starts_with(error_of("dma C400-C47F x.bin\n"), "test.machine:1: dma takes no image"));

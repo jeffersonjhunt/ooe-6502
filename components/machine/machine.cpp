@@ -537,7 +537,7 @@ namespace ooe::emu
                 {
                     if (m->master_)
                         return fail("dma: only one per machine");
-                    auto dma = std::make_unique<DmaController>();
+                    auto dma = std::make_unique<DmaController>(3); // revision 3 (hw/future/dma-rev3.md)
                     dma->attach(&m->bus_);
                     m->bus_.set_master(dma.get());
                     m->master_ = dma.get();
