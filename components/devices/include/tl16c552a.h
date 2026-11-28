@@ -71,7 +71,16 @@
  * 2 INIT high, 3 SLIN, 4 the ACK interrupt's enable, 5 the direction:
  * data reads the port's input when set). Its host is a printer: STROBE
  * latches the byte, BUSY is held a while, then ACK pulses and BUSY clears.
- * With no printer, SLCT and the not-ERROR bit read 0.
+ * With no printer, SLCT and the not-ERROR bit read 0. The port's line
+ * (set_line()) can instead be a cable with nothing at its end, its status
+ * inputs pulled up (BUSY, PE, SLCT and not-ERROR high, so status reads $78
+ * and the IRQ latch), or a printer out of paper (BUSY, PE and SLCT high,
+ * ERROR asserted: $70); a STROBE then prints nothing. A printer told to
+ * honour SELECT IN (honour_select_in()) is deselected, SLCT low and its
+ * strobes ignored, while control's SLIN bit (nSelectIn asserted) is clear.
+ *
+ * A UART's cable (set_cable()): with none, CTS, DSR, DCD and RI read
+ * deasserted (an open RS-232 receiver reads as mark) and nothing sends.
  *
  * FOR THE BENCH (assumptions a real chip must confirm, hw/design.md):
  * 1. OUT2 (MCR bit 3) gates each channel's interrupt output, as on a PC's
@@ -147,7 +156,7 @@ namespace ooe::emu
         /// The console's terminal offers its keys whenever the line isn't in loopback: the UART receives
         /// whatever DTR says, and the waiting sender holds a key back while RTS is low (receive()), so keys
         /// typed while the machine starts (MCR 0 after /RESET) wait for the BIOS's set-up rather than go.
-        bool listening() const override { return !(mcr_ & MCR_LOOP); }
+        bool listening() const override { return cable_ && !(mcr_ & MCR_LOOP); }
         /// Bytes on the paced line, after any still waiting there: one a period (`cycles_per_byte`, or 0
         /// for the chip's own character time at each byte). `honour_rts`: the sender waits while RTS is low
         /// before starting each byte; a byte begun arrives whatever RTS does.
@@ -165,6 +174,10 @@ namespace ooe::emu
         void set_dsr(bool on) { set_line(dsr_, on); }
         void set_dcd(bool on) { set_line(dcd_, on); }
         void set_ri(bool on) { set_line(ri_, on); }
+        /// A cable to a far end (true, the default: a terminal, CTS, DSR and DCD asserted), or none: every modem
+        /// line deasserted and the terminal not listening (nothing typed reaches the UART).
+        void set_cable(bool connected);
+        bool cable() const { return cable_; }
 
         // --- for tests and the debugger -----------------------------------------
         /// A character's CPU cycles at the current format and divisor, rounded.
@@ -215,6 +228,7 @@ namespace ooe::emu
         uint64_t shift_left_{0}; ///< units to the shift register's last stop bit
         uint64_t idle_{0};       ///< units since the receive FIFO last took or gave a byte
         bool cts_{true}, dsr_{true}, dcd_{true}, ri_{false};
+        bool cable_{true};
         std::function<void(uint8_t)> transmit_;
         std::deque<uint8_t> paced_;
         uint32_t paced_period_{0}; ///< cycles; 0: the chip's character time
@@ -245,10 +259,26 @@ namespace ooe::emu
         bool irq() const { return irq_latch_ && (control_ & CTRL_IRQEN); }
 
         // --- the printer ------------------------------------------------------
+        /// What is at the port's connector: a printer (attach()'s, or none: SLCT low), a cable with nothing at
+        /// its end (the status inputs pulled up), or a printer out of paper.
+        enum class Line : uint8_t
+        {
+            Printer,
+            NoCable,
+            PaperOut,
+        };
+        void set_line(Line line) { line_ = line; }
+        Line line() const { return line_; }
+        /// The printer honours SELECT IN: deselected (SLCT low, strobes ignored) while SLIN is clear.
+        void honour_select_in(bool on) { honour_slin_ = on; }
         /// A printer on line, given each byte it takes; nullptr: none (SLCT low).
         void attach(std::function<void(uint8_t)> sink, uint32_t busy_cycles = BUSY_CYCLES,
                     uint32_t ack_cycles = ACK_CYCLES);
-        bool online() const { return static_cast<bool>(sink_); }
+        /// A printer attached, on line and selected.
+        bool online() const
+        {
+            return static_cast<bool>(sink_) && line_ == Line::Printer && (!honour_slin_ || (control_ & CTRL_SLIN));
+        }
         bool busy() const { return busy_left_ != 0 || ack_left_ != 0; }
         /// What the port reads with the direction bit set.
         void set_input(uint8_t v) { input_ = v; }
@@ -266,6 +296,8 @@ namespace ooe::emu
         uint32_t busy_cycles_{BUSY_CYCLES}, ack_cycles_{ACK_CYCLES};
         uint64_t busy_left_{0}, ack_left_{0};
         uint64_t ignored_{0};
+        Line line_{Line::Printer};
+        bool honour_slin_{false};
     };
 
     /// The chip: COM1, COM2 and the LPT, ticked and reset together.

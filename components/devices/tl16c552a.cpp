@@ -277,6 +277,15 @@ namespace ooe::emu
             tx_emptied();
     }
 
+    void UartChannel::set_cable(bool connected)
+    {
+        const uint8_t before = msr_lines();
+        cable_ = connected;
+        cts_ = dsr_ = dcd_ = connected;
+        ri_ = false;
+        lines_changed(before);
+    }
+
     void UartChannel::set_line(bool &line, bool on)
     {
         const uint8_t before = msr_lines();
@@ -383,8 +392,12 @@ namespace ooe::emu
         case DATA: return (control_ & CTRL_DIR) ? input_ : data_;
         case STATUS:
         {
-            uint8_t v = static_cast<uint8_t>((busy() ? 0 : STATUS_NBUSY) | (ack_left_ ? 0 : STATUS_ACK) |
-                                             (irq_latch_ ? 0 : STATUS_IRQ));
+            const uint8_t irq = irq_latch_ ? 0 : STATUS_IRQ;
+            if (line_ == Line::NoCable) // the inputs pulled up: BUSY (not-BUSY low), ACK, PE, SLCT, not-ERROR high
+                return static_cast<uint8_t>(STATUS_ACK | STATUS_PE | STATUS_SLCT | STATUS_NERROR | irq);
+            if (line_ == Line::PaperOut) // BUSY, PE and SLCT high, ERROR asserted
+                return static_cast<uint8_t>(STATUS_ACK | STATUS_PE | STATUS_SLCT | irq);
+            uint8_t v = static_cast<uint8_t>((busy() ? 0 : STATUS_NBUSY) | (ack_left_ ? 0 : STATUS_ACK) | irq);
             if (online())
                 v |= STATUS_SLCT | STATUS_NERROR;
             return v;
@@ -430,8 +443,8 @@ namespace ooe::emu
 
     void ParallelPort::strobe()
     {
-        if (!sink_)
-            return; // no printer: the byte goes nowhere
+        if (!online())
+            return; // no printer, none selected, or none that can print: the byte goes nowhere
         if (busy())
         {
             ++ignored_;

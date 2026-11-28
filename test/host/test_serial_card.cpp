@@ -250,6 +250,37 @@ TEST(reset_clears_the_card_and_its_chip)
     CHECK_EQ(r.r(CARD + SerialCard::LPTCTL), 0);
 }
 
+TEST(the_machine_file_s_cable_and_printer_options_reach_the_chip)
+{
+    // Review round 1's F1, F2 and F4: the serial card's line takes com1=nocable and com2=nocable (that port's modem
+    // lines deasserted, nothing listening), lpt=nocable or lpt=paperout (what the LPT's status reads) and
+    // lpt=selectin (the printer honours SELECT IN); with none of them, today's defaults. A bad value is refused.
+    auto build = [](const std::string &opts, std::string &error) {
+        return Machine::build("northbridge backplane\nram 00000-FFFFF\nserial 300-37F space=io name=serial irq " + opts + "\n",
+                              "serial.machine", {}, error);
+    };
+    std::string error;
+    auto plain = build("", error);
+    REQUIRE(plain != nullptr);
+    CHECK(plain->serial_card()->com(0).cable());
+    CHECK(plain->serial_card()->com(1).cable());
+    CHECK(plain->serial_card()->lpt().line() == ParallelPort::Line::Printer);
+    auto bare = build("com2=nocable lpt=paperout lpt=selectin", error);
+    REQUIRE(bare != nullptr);
+    CHECK(bare->serial_card()->com(0).cable());
+    CHECK(!bare->serial_card()->com(1).cable());
+    CHECK(bare->serial_card()->lpt().line() == ParallelPort::Line::PaperOut);
+    bare->serial_card()->lpt().attach([](uint8_t) {});
+    bare->serial_card()->lpt().set_line(ParallelPort::Line::Printer);
+    CHECK(!bare->serial_card()->lpt().online()); // selectin: deselected, SLIN clear after /RESET
+    auto one = build("com1=nocable lpt=nocable", error);
+    REQUIRE(one != nullptr);
+    CHECK(!one->serial_card()->com(0).cable());
+    CHECK(one->serial_card()->lpt().line() == ParallelPort::Line::NoCable);
+    CHECK(build("com1=modem", error) == nullptr);
+    CHECK(build("lpt=jammed", error) == nullptr);
+}
+
 int main()
 {
     return run_all();

@@ -355,6 +355,9 @@ namespace ooe::emu
             std::string name, image;
             unsigned memsize = 0; // the sound card's, in MB (revision 3)
             bool waited = false;  // wait= given (the serial card holds one /WAIT cycle unless told)
+            bool cable[2] = {true, true};                                   // the serial card's com1= and com2=
+            ParallelPort::Line lpt_line = ParallelPort::Line::Printer;     // its lpt=
+            bool select_in = false;                                         // lpt=selectin
             Space space = Space::Memory;
             for (size_t i = 2; i < w.size(); ++i)
             {
@@ -395,6 +398,28 @@ namespace ooe::emu
                     if (n != "2" && n != "4" && n != "8")
                         return fail("memsize: want the sound card's store in MB, 2, 4 or 8");
                     memsize = static_cast<unsigned>(n[0] - '0');
+                }
+                else if (eq != std::string::npos && (arg.compare(0, eq, "com1") == 0 || arg.compare(0, eq, "com2") == 0))
+                {
+                    if (type != "serial")
+                        return fail(arg.substr(0, eq) + ": only the serial card has COM ports");
+                    if (arg.substr(eq + 1) != "nocable")
+                        return fail(arg.substr(0, eq) + ": want nocable (with none given, a terminal is attached)");
+                    cable[arg[3] - '1'] = false;
+                }
+                else if (eq != std::string::npos && arg.compare(0, eq, "lpt") == 0)
+                {
+                    const std::string v = arg.substr(eq + 1);
+                    if (type != "serial")
+                        return fail("lpt: only the serial card has an LPT");
+                    if (v == "nocable")
+                        lpt_line = ParallelPort::Line::NoCable;
+                    else if (v == "paperout")
+                        lpt_line = ParallelPort::Line::PaperOut;
+                    else if (v == "selectin")
+                        select_in = true;
+                    else
+                        return fail("lpt: want nocable, paperout or selectin");
                 }
                 else if (eq != std::string::npos && arg.compare(0, eq, "module") == 0)
                 {
@@ -515,6 +540,10 @@ namespace ooe::emu
                     if (m->serial_card_)
                         return fail("serial: only one per machine");
                     auto card = std::make_unique<SerialCard>();
+                    for (unsigned n = 0; n < 2; ++n)
+                        card->chip().com(n).set_cable(cable[n]);
+                    card->chip().lpt().set_line(lpt_line);
+                    card->chip().lpt().honour_select_in(select_in);
                     if (!waited)
                         map.wait = SerialCard::WAIT; // the TL16C552A's strobes need one (hw/design.md, "Bus timing")
                     m->serial_card_ = card.get();

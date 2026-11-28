@@ -372,6 +372,75 @@ TEST(the_lpt_latches_on_strobe_holds_busy_then_pulses_ack_and_interrupts)
     CHECK_EQ(p.read(P::DATA), 0x42);
 }
 
+TEST(with_no_cable_the_modem_lines_read_deasserted_and_nothing_listens)
+{
+    // Review round 1's F1 (the model's side): a port with no cable reads CTS, DSR, DCD and RI deasserted (an open
+    // RS-232 receiver reads as mark), the change shown in MSR's deltas, and its terminal doesn't send; the cable
+    // put back asserts CTS, DSR and DCD again.
+    UartChannel u;
+    using U = UartChannel;
+    CHECK(u.listening());
+    u.set_cable(false);
+    CHECK(!u.cable());
+    CHECK(!u.listening());
+    CHECK_EQ(u.read(U::MSR), U::MSR_DCTS | U::MSR_DDSR | U::MSR_DDCD);
+    CHECK_EQ(u.read(U::MSR), 0);
+    u.set_cable(true);
+    CHECK(u.listening());
+    CHECK_EQ(u.read(U::MSR) & 0xF0, U::MSR_CTS | U::MSR_DSR | U::MSR_DCD);
+}
+
+TEST(the_lpt_with_a_bare_cable_or_no_paper_reads_busy_and_prints_nothing)
+{
+    // Review round 1's F2 (the model's side): a cable with nothing at its end reads its status inputs pulled up
+    // (BUSY, so not-BUSY 0; ACK, PE, SLCT and not-ERROR 1: $78 with the IRQ bit); a printer out of paper reads BUSY,
+    // PE and SLCT with ERROR asserted ($70). Neither prints a strobed byte.
+    using P = ParallelPort;
+    std::vector<uint8_t> printed;
+    for (const P::Line line : {P::Line::NoCable, P::Line::PaperOut})
+    {
+        P p;
+        p.attach([&](uint8_t b) { printed.push_back(b); }, 100, 20);
+        p.set_line(line);
+        CHECK_EQ(p.peek(P::STATUS) & ~P::STATUS_IRQ, line == P::Line::NoCable ? 0x78 : 0x70);
+        p.write(P::DATA, 'H');
+        p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_SLIN | P::CTRL_STROBE);
+        p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_SLIN);
+        p.tick(200);
+        CHECK(!p.online());
+    }
+    CHECK(printed.empty());
+}
+
+TEST(a_printer_honouring_select_in_is_deselected_without_slin)
+{
+    // Review round 1's F4 (the model's side): a printer told to honour SELECT IN reads SLCT low and prints nothing
+    // while control's SLIN is clear; with SLIN set it is on line and prints. One that doesn't honour it prints either
+    // way (the default).
+    using P = ParallelPort;
+    std::vector<uint8_t> printed;
+    P p;
+    p.attach([&](uint8_t b) { printed.push_back(b); }, 10, 2);
+    p.honour_select_in(true);
+    auto strobe = [&](uint8_t ctrl, uint8_t b) {
+        p.write(P::DATA, b);
+        p.write(P::CONTROL, static_cast<uint8_t>(ctrl | P::CTRL_STROBE));
+        p.write(P::CONTROL, ctrl);
+        p.tick(20);
+    };
+    p.write(P::CONTROL, P::CTRL_INIT);
+    CHECK_EQ(p.peek(P::STATUS) & P::STATUS_SLCT, 0);
+    strobe(P::CTRL_INIT, 'A');
+    CHECK(printed.empty());
+    p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_SLIN);
+    CHECK(p.peek(P::STATUS) & P::STATUS_SLCT);
+    strobe(P::CTRL_INIT | P::CTRL_SLIN, 'B');
+    CHECK(printed == std::vector<uint8_t>{'B'});
+    p.honour_select_in(false);
+    strobe(P::CTRL_INIT, 'C');
+    CHECK(printed == (std::vector<uint8_t>{'B', 'C'}));
+}
+
 int main()
 {
     return run_all();

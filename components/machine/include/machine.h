@@ -54,7 +54,11 @@
  * one), serial (the serial card, serial_card.h: at most one; a TL16C552A, COM1,
  * COM2 and the LPT, its CPLD's registers and ID $61; its line holds one
  * /WAIT cycle unless `wait=` says otherwise, and a via6522 mapped on the
- * same module is the card's VIA, shown in its INTSTAT). A mapping larger than the chip mirrors it (a 6522 at 6000-7FFF
+ * same module is the card's VIA, shown in its INTSTAT; `com1=nocable` or
+ * `com2=nocable`, that port with no cable, its modem lines deasserted;
+ * `lpt=nocable` or `lpt=paperout`, what the LPT's status reads with a cable
+ * and nothing at its end, or a printer out of paper; `lpt=selectin`, a
+ * printer that honours SELECT IN). A mapping larger than the chip mirrors it (a 6522 at 6000-7FFF
  * repeats every 16 bytes, as on Eater's board; a 4-byte 6551 in an I/O
  * block, every 4). Mappings may overlap, and the later line answers: so a
  * chip can sit in another's block, as the backplane's VIA does at io
