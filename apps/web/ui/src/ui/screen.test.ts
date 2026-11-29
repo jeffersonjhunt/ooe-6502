@@ -84,4 +84,15 @@ describe("following the machine", () => {
     expect(s.machine("vga")).toBe(true); // ...then the splash
     expect(s.screen).toBe("display");
   });
+
+  test("START out of Apple II mode ends on Display, whether or not a frame saw the card's display off before the splash", () => {
+    for (const blank of [true, false]) {
+      const s = new ScreenFollow("terminal");
+      s.machine("vga");
+      s.machine("apple");
+      if (blank) expect(s.machine("terminal")).toBe(true); // the /RESET's few ms with CTRL 0, if a frame samples them
+      s.machine("vga"); // the splash
+      expect(s.screen).toBe("display");
+    }
+  });
 });

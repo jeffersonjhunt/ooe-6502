@@ -70,9 +70,18 @@ test("a IIe ROM in, Start Apple IIe: the Apple's picture, AMODE, its clock and s
   // The cards, still read in I/O space; the /RESET that entered the mode cleared the video card's CTRL (the Apple's
   // picture doesn't use it).
   await expect(page.getByTestId("dev-video")).toContainText("CTRL$00  none");
-  // START: out of Apple II mode, back on the BIOS's screen, and the monitor follows it to Terminal.
+  // START: out of Apple II mode, the BIOS booting again (its splash on the video card), and the monitor follows
+  // it off the Apple's picture to VGA's. Between the /RESET and the splash the card's display is off for a few ms
+  // of the machine's time; a frame may show that as Terminal or run past it (ui/screen.ts), and either way the
+  // screen ends on Display, so only where it ends is checked.
   await page.locator('[data-ctl="start"]').click();
-  await expect(page.getByTestId("crt")).toHaveAttribute("data-scene", "text", { timeout: 10_000 });
+  await expect(page.getByTestId("crt")).toHaveAttribute("data-scene", "vga", { timeout: 10_000 });
+  await expect.poll(() => lamp(page, "AMODE")).toBe(0);
+  await expect(page.getByTestId("dev-video").locator('[data-reg="Splash"]')).toContainText("playing");
+  await expect(page.getByTestId("mon-label")).toHaveText("DISPLAY · VGA 640×480 · US KEYBOARD", { useInnerText: true });
+  await expect(page.locator(".strip-text")).toContainText("OO-1 · VGA 640×480 ·", { useInnerText: true });
+  await expect(page.getByRole("button", { name: "Display" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("crt")).toHaveAttribute("aria-label", /VGA screen/);
   await expect(page.getByTestId("apple-reset")).toBeHidden();
 });
 
