@@ -257,7 +257,7 @@ namespace ooe::emu
         static constexpr uint8_t STATUS_BOOTSEL = 0x01;  ///< booted from RAM
         static constexpr uint8_t STATUS_POWER_ON = 0x02; ///< the last reset was power-on
         static constexpr uint8_t MODE_APPLE = 0x01;
-        static constexpr uint8_t MODE_TURBO = 0x02; ///< reserved for /1: kept, not modelled
+        static constexpr uint8_t MODE_TURBO = 0x02; ///< reserved for 10.23 MHz (hw/clock-8mhz.md): kept, not modelled
         // RTCCTL
         static constexpr uint8_t RTC_TICK = 0x80, RTC_TIE = 0x40 /* reads 0 */, RTC_ALARM = 0x20, RTC_LOST = 0x04,
                                  RTC_SET = 0x02, RTC_BUSY = 0x01;

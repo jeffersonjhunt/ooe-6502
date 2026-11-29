@@ -364,7 +364,8 @@ TEST(set_cpu_hz_tells_every_flash_the_clock)
     REQUIRE(m != nullptr);
     REQUIRE(m->flashes().size() == 2u);
     const auto sector = [&m](size_t i) { return m->flashes()[i]->busy_cycles(Flash::Op::SectorErase); };
-    CHECK_EQ(sector(0), 128'864u); // 18 ms at the 7.16 MHz a chip assumes until told
+    const uint64_t native = (uint64_t{clock::NATIVE_HZ} * 18 + 999) / 1000;
+    CHECK_EQ(sector(0), native); // 18 ms at the native clock a chip assumes until told (128,864 at 7.16 MHz)
     m->set_cpu_hz(1'000'000);      // the clock at start
     CHECK_EQ(sector(0), 18'000u);
     CHECK_EQ(sector(1), 18'000u);
@@ -372,8 +373,8 @@ TEST(set_cpu_hz_tells_every_flash_the_clock)
     CHECK_EQ(sector(0), 36'000u);
     CHECK_EQ(sector(1), 36'000u);
     CHECK_EQ(m->flashes()[1]->busy_cycles(Flash::Op::Program), 28u);
-    m->set_cpu_hz(0);              // flat out: 7.16 MHz time again
-    CHECK_EQ(sector(1), 128'864u);
+    m->set_cpu_hz(0);              // flat out: the native clock's time again
+    CHECK_EQ(sector(1), native);
 }
 
 TEST(errors_name_the_line)

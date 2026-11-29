@@ -251,8 +251,8 @@ hidden registers) and BE in LSTAT and the lights.
 
 **Session (2026-10-23), WebUI step 2.** `components/session` is the run
 loop without a terminal, clock or debugger: `Session::run(budget)` runs the
-machine for a budget of cycles (the browser's is one frame, ~119,318 at
-7.16 MHz) and stops early at a Console card halt or STP. Serial goes
+machine for a budget of cycles (the browser's is one frame, ~136,363 at
+8.18 MHz; ~119,318 at 7.16 MHz before the switch) and stops early at a Console card halt or STP. Serial goes
 through a key queue and `take_output()`; the panel is the card's inputs
 and its SPI registers; lamps, registers, peeks and a trace ring are read
 without bus cycles. `power_cycle()` rebuilds the machine from its files
@@ -765,7 +765,7 @@ SQW to 1 Hz and reads the time; each falling edge reads the time and status
 again and sets TICK, which with TIE is IRQH bit 5; reading SEC latches the
 seven; SET, RTCREG and RTCDATA queue I²C transactions, BUSY for their bits
 at 400 kHz in CPU cycles (132 bits a second's read, 2,363 cycles at 7.16
-MHz). A new chip starts at the host's local time with OSF clear (the
+MHz, 2,700 at 8.18). A new chip starts at the host's local time with OSF clear (the
 emulator's battery is never flat; a test can ask for OSF); the session
 keeps it through power cycles, where EOSC stops it as the battery would.
 Any reset clears TICK and TIE; only power-on sets the chip up again. The

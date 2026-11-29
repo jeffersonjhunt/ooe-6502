@@ -144,6 +144,12 @@ namespace
             }
         }
         void run(uint64_t cycles) { card.tick(cycles); }
+        /// Until the card has an event (a command's REPLY, say), a millisecond at most.
+        void wait_event()
+        {
+            for (uint64_t i = 0; i < HZ / 1000 && !card.peek(SoundCard3::EVTLEN); ++i)
+                card.tick(1);
+        }
         /// Until the transfer a command opens is open (as a host waits for it before DATA), a millisecond at most.
         void wait_xfer()
         {
@@ -361,7 +367,7 @@ TEST(underruns_counted_as_status_says_and_sound_back_at_the_next_frame_due)
     CHECK(gone_at < released);
     CHECK(back_at >= released && back_at <= released + 3); // a prebuffer would make it 500 ms
     c.send(SoundFw::STREAM_STATUS, 0x52, {0});
-    c.run(200);
+    c.wait_event(); // its REPLY (a fixed 200 cycles was short of it at 8.18 MHz: a test-method change)
     c.drain();
     const Event &st = c.seen.back();
     REQUIRE(st.kind == SoundFw::EV_REPLY && st.body.size() == 2 + 21u);

@@ -154,6 +154,8 @@ namespace ooe::test
     ///   (437 ms here: the emulated chip, set at power-on, would otherwise start on a millisecond of the count's).
     /// - MsfNotClearedBy1: a 1 written to TBCTL's MSF leaves it set (OVR and MSIE as written).
     /// - HoleIgnoresRo: a write to HOLE loses its RO bit, so the hole takes writes whatever RO says.
+    /// - MsfNeverSet: TBCTL reads with MSF clear, whatever the timebase does (a wait for MSF runs out: its time-out
+    ///   is timed, test_bios_diag's MSFW case).
     struct BridgeFault : ooe::emu::Device
     {
         enum class Kind
@@ -161,6 +163,7 @@ namespace ooe::test
             MssNotRestarted,
             MsfNotClearedBy1,
             HoleIgnoresRo,
+            MsfNeverSet,
         };
         ooe::emu::BackplaneBridge *bridge{nullptr};
         ooe::emu::Decoder *bus{nullptr};
@@ -181,6 +184,8 @@ namespace ooe::test
                 if (offset == ooe::emu::BackplaneBridge::MSSH)
                     return static_cast<uint8_t>(mss >> 8);
             }
+            if (kind == Kind::MsfNeverSet && offset == ooe::emu::BackplaneBridge::TBCTL)
+                return static_cast<uint8_t>(v & ~ooe::emu::BackplaneBridge::TB_MSF);
             return v;
         }
         uint8_t peek(uint32_t offset) const override { return bridge->peek(offset); }

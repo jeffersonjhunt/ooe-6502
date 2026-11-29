@@ -1,6 +1,6 @@
 /**
  * The strip between the monitor and the front panel: the power light,
- * "OO-1 · <signal> · RUNNING · 7.16 MHz", then pills for what is loaded
+ * "OO-1 · <signal> · RUNNING · 8.18 MHz", then pills for what is loaded
  * (the drives and the SD card, with their lights; each opens Settings at
  * its row), the tune playing, Stop typing while a paste types, and in
  * Apple II mode the IIe's Reset and Reboot. With nothing loaded it says

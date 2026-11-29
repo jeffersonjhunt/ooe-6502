@@ -251,8 +251,8 @@ namespace
     };
 
     constexpr uint64_t BOOT = 2'000'000; // cycles: the copy, the splash, then the banner at ~3,840 a character
-    constexpr uint64_t SPLASH_TIME = 36'500'000; // cycles: the boot splash's 5 s (300 frames), and a little
-    const std::string GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
+    constexpr uint64_t SPLASH_TIME = uint64_t{clock::NATIVE_HZ} * 51 / 10; // cycles: the boot splash's 5 s (300 frames), and 0.1 s
+    const std::string GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
 
     /// A label's address from the ld65 -Ln file ("al 00C862 .WOZMON"), or 0.
     unsigned label(const std::string &lbl, const std::string &name)
@@ -388,7 +388,7 @@ TEST(the_monitor_is_on_the_vga_screen_in_the_vga_font)
     CHECK_EQ(reg16(*card, l0 + VideoCard::Rev2::MAPBASE), 0x0020); // card $2000
     CHECK_EQ(reg16(*card, l0 + VideoCard::Rev2::TILEBASE), 0x0004); // card $0400
     CHECK_EQ(b.row(0), std::string(""));
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.25"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.26"));
     CHECK_EQ(b.row(2), std::string("\\"));
     CHECK_EQ(b.row(3), std::string("_"));  // the cursor...
     CHECK_EQ(b.attr(3, 0), 0x87);          // ...blinking
@@ -448,7 +448,7 @@ TEST(the_screen_scrolls_by_dma_and_keeps_its_colours)
     }
     b.run(keys.size() * 25'000 + BOOT, keys);
     CHECK(b.find_row(full) >= 0);          // scrolled up many times, still whole
-    CHECK_EQ(b.find_row("BACKPLANE BIOS 0.25"), -1); // scrolled off the top
+    CHECK_EQ(b.find_row("BACKPLANE BIOS 0.26"), -1); // scrolled off the top
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("FFFC: 00 C8"));
     CHECK_EQ(b.row(27), std::string(""));
@@ -752,7 +752,7 @@ TEST(the_splash_sends_bootsound_at_frame_0_s_blank)
     b.run(SPLASH_TIME);
     CHECK_EQ(card->splash_frame(), -1); // and both over: the monitor's screen
     CHECK(!fw(b).boot_sound_playing());
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.25"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.26"));
 }
 
 TEST(c800_stops_a_program_s_sound_before_the_splash_plays)
@@ -1612,6 +1612,35 @@ namespace
         return t;
     }
 } // namespace
+
+TEST(swait_s_millisecond_is_the_clock_s)
+{
+    // The 8.18 MHz switch (phase 2, step 6): SWAIT (the sound card's waits, $C818's and the splash's) counts Y ms
+    // of 256 passes each, a pass 1/256 ms of the clock to the nearest cycle (28 at 7.16 MHz, 32 at 8.18). With a
+    // mask STATUS never meets (A = 0), Y = 10 takes 10 ms within 1%. Seen failing with the pass left at 28 cycles
+    // (8.75 ms at 8.18 MHz).
+    Board b;
+    REQUIRE(b.ok());
+    REQUIRE(boot_past_splash(b));
+    const unsigned swait = label(bios_labels(), "SWAIT");
+    put_program(b, {0xA9, 0x00, 0xA0, 10,                                                 // LDA #0; LDY #10
+                    0x20, static_cast<uint8_t>(swait), static_cast<uint8_t>(swait >> 8), // JSR SWAIT
+                    0x00});                                                              // BRK
+    uint64_t c0 = 0, c1 = 0;
+    b.on_step = [&] {
+        const uint16_t pc = b.cpu->regs().pc;
+        if (pc == 0x304 && !c0)
+            c0 = b.cpu->cycles();
+        else if (pc == 0x307 && c0 && !c1)
+            c1 = b.cpu->cycles();
+    };
+    b.run(BOOT / 4, "300R\r");
+    b.on_step = nullptr;
+    REQUIRE(c1 > c0);
+    const double took = static_cast<double>(c1 - c0) * 1000.0 / clock::NATIVE_HZ;
+    std::printf("  SWAIT, Y = 10: %llu cycles, %.3f ms\n", static_cast<unsigned long long>(c1 - c0), took);
+    CHECK(std::fabs(took - 10) < 0.1);
+}
 
 TEST(c818_beep_and_stopall)
 {
@@ -2487,7 +2516,7 @@ TEST(golden_frame_the_monitors_text_screen)
     REQUIRE(card->splash_frame() == -1);
     REQUIRE(card->frames() < MONITOR_FRAME);
     run_to_frame(b, MONITOR_FRAME);
-    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.25"));
+    CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.26"));
     CHECK(golden(*card, "monitor", MONITOR_HASH, BELOW_BANNER)); // rows 2-29: the prompt, the cursor, the rest
 }
 
@@ -2613,7 +2642,7 @@ TEST(the_boot_clears_ap8_with_no_video_card_and_keeps_it_with_one)
         b.run(BOOT);
         CHECK_EQ(b.bridge().map(), 0x01);
         CHECK(winh_clear(b.bridge()));
-        CHECK(b.find_row("BACKPLANE BIOS 0.25") >= 0); // the screen through the aperture's old address, as before
+        CHECK(b.find_row("BACKPLANE BIOS 0.26") >= 0); // the screen through the aperture's old address, as before
     }
 }
 
