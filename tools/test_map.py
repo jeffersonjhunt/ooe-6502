@@ -30,6 +30,13 @@ SPECIAL = {"all", "self", "web", "none", "gwlocale"}
 EMU = "emu"
 # The steps a label adds beyond its ctest suites: interop (cpmtools reading the cards OODOS writes) for
 # OODOS and the SD card's code, the cards, make_card.sh, the diskdefs.
+# Suites a change anywhere under these trees chooses, whatever its rule says: test_clock_literals
+# (tools/clock_literals.py) looks at the code of every file in them for the CPU clock written as a number, so any
+# of them can bring one in, a test's own file or a spike's too. It is a git grep, under a second.
+TREES = {"test_clock_literals": ("emulator/", "backplane/", "oodos/")}
+# Paths `check` holds to TREES: a card's header, the ROM, OODOS, the page and a suite's own file.
+TREE_SAMPLES = ("emulator/components/devices/include/usb_card.h", "backplane/bios/bios.s", "oodos/sys/bios.s",
+                "emulator/apps/web/ui/src/main.ts", "emulator/test/host/test_flash.cpp")
 STEPS = {"web": ["web"], "docs": ["docs"], "oodos": ["oodos", "interop"], "sd": ["interop"],
          "gwlocale": ["gwlocale"]}  # GW-BASIC built under two locales, compared (tools/gwlocale.sh)
 
@@ -153,7 +160,15 @@ def resolve(tests, path, labels):
         else:
             chosen_labels.add(label)
             chosen |= {t for t, (l, _) in tests.items() if label in l}
+    for suite, trees in TREES.items():
+        if path.startswith(trees):
+            chosen |= tree_suite(tests, suite)
     return chosen_labels, chosen
+
+
+def tree_suite(tests, suite):
+    """A TREES suite's CTest entries: by its own name (a script's entry is named for the suite, not its file)."""
+    return named_for(tests, suite) | ({suite} & set(tests))
 
 
 def _cmake(path):
@@ -317,6 +332,17 @@ def cmd_check(args):
         for label in sorted(all_labels - chosen_by_map - {EMU}):
             print(f"label {label}: no path chooses it, but a suite carries it")
             problems += 1
+        # A change under a tree TREES names chooses its suite, whatever the path's rule (a sample of each kind).
+        for suite in TREES:
+            if not tree_suite(tests, suite):
+                print(f"TREES: {suite} is no suite")
+                problems += 1
+                continue
+            for p in TREE_SAMPLES:
+                r = match(rules, p)
+                if r and not resolve(tests, p, r[2])[1] & tree_suite(tests, suite):
+                    print(f"{p}: its change doesn't choose {suite} (TREES)")
+                    problems += 1
         for p in paths:
             r = match(rules, p)
             if r and "self" in r[2] and not named_for(tests, stem(p)):
