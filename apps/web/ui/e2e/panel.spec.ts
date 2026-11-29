@@ -6,7 +6,7 @@ async function booted(page: Page) {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await powerOn(page);
-  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.24", { timeout: 15_000 });
+  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.25", { timeout: 15_000 });
 }
 
 const lamp = (page: Page, name: string) =>
@@ -23,7 +23,7 @@ async function setSwitches(page: Page, value: number) {
   await expect(page.getByTestId("readout-swr")).toHaveText(value.toString(16).toUpperCase().padStart(5, "0"));
 }
 
-test("the lamps glow with the monitor's loop: code at $FCBxx, the 6551 at $0C3xx, the USB card at $0C5xx", async ({ page }) => {
+test("the lamps glow with the monitor's loop: code at $FCBxx, the serial card at $0C3xx, the USB card at $0C5xx", async ({ page }) => {
   await booted(page);
   await onTerminal(page); // the serial line's screen, drawn at once
   await expect.poll(() => lamp(page, "A19")).toBeGreaterThan(0.3);
@@ -102,7 +102,7 @@ test("keyswitch: LOCK ignores the panel, OFF powers down, RUN is a cold start", 
   expect(await lamp(page, "A19")).toBe(0);
   await key.click(); // RUN
   await expect(page.getByTestId("status")).toContainText("RUNNING");
-  await expect(page.getByTestId("crt-text")).toHaveText(/^\s*BACKPLANE BIOS 0\.24\n\\$/); // a fresh screen
+  await expect(page.getByTestId("crt-text")).toHaveText(/^\s*BACKPLANE BIOS 0\.25\n\\$/); // a fresh screen
   await expect(page.getByTestId("tb-halt")).toBeEnabled();
 });
 

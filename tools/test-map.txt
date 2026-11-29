@@ -54,7 +54,10 @@ emulator/tools/trace_diff.py                    debug
 # books list them byte for byte), OODOS (its utilities and the CCP's built-ins each have an entry; oodos.inc
 # and backplane.inc are held to the entries), the files the books link to, and the design record, the
 # READMEs and AGENTS.md, whose links into the books it checks.
-emulator/components/devices/*acia6551*          acia backplane web
+emulator/components/devices/*acia6551*          acia web
+emulator/components/devices/*tl16c552a*         serial backplane web
+emulator/components/devices/*serial_card*       serial backplane web
+emulator/components/devices/*serial_line*       serial acia backplane web
 emulator/components/devices/*apple_io*          iie bridge backplane web docs
 emulator/components/devices/*backplane_bridge*  bridge backplane web
 emulator/components/devices/*atecc608*          rng bridge backplane web

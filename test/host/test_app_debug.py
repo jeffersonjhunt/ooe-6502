@@ -190,7 +190,7 @@ def main():
         video = os.path.join(cwd, "video.machine")
         with open(video, "w") as f:
             f.write("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF module=0\n"
-                    "rom 00000-7FFFF space=flash module=4\nacia6551 300-37F space=io name=terminal\n"
+                    "rom 00000-7FFFF space=flash module=4\nserial 300-37F space=io name=serial wait=1\n"
                     "video 480-4FF space=io name=video irq\n")
         write_hex(hexfile, [(0x0300, [0xA9, 0x06, 0x8D, 0xB8, 0xC4,   # LDA #6; STA PADDR: card $000006
                                       0xA9, 0x23, 0x8D, 0xBB, 0xC4,   # palette entry 3 = $123, by the port
@@ -226,7 +226,7 @@ def main():
         video2 = os.path.join(cwd, "video2.machine")
         with open(video2, "w") as f:
             f.write("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF module=0\n"
-                    "rom 00000-7FFFF space=flash module=4\nacia6551 300-37F space=io name=terminal\n"
+                    "rom 00000-7FFFF space=flash module=4\nserial 300-37F space=io name=serial wait=1\n"
                     "video 480-4FF space=io name=video irq\naperture E00000-E0FFFF module=9\n")
         s = Session(binary, ["--machine", video2, "--halt", rom], cwd)
         s.expect(PROMPT)
@@ -248,7 +248,7 @@ def main():
         apple = os.path.join(cwd, "apple.machine")
         with open(apple, "w") as f:
             f.write("cpu w65c02s\nnorthbridge backplane\nram 00000-FFFFF module=0\n"
-                    "rom 00000-7FFFF space=flash module=4\nacia6551 300-37F space=io name=terminal\n")
+                    "rom 00000-7FFFF space=flash module=4\nserial 300-37F space=io name=serial wait=1\n")
         write_hex(hexfile, [(0x0300, [0xA9, 0x01, 0x8D, 0x85, 0xC6,   # LDA #$01; STA MODE: Apple II mode
                                       0x4C, 0x05, 0x03])])           # JMP *
         s = Session(binary, ["--machine", apple, "--clock", "10000", "--load", hexfile, "--halt", rom], cwd)
@@ -283,7 +283,7 @@ def main():
         flash = os.path.join(cwd, "flash.machine")
         with open(flash, "w") as f:
             f.write("cpu w65c02s\nnorthbridge backplane\nram 00000-FFFFF module=0\n"
-                    "flash 00000-7FFFF space=flash name=rom_a -\nacia6551 300-37F space=io name=terminal\n")
+                    "flash 00000-7FFFF space=flash name=rom_a -\nserial 300-37F space=io name=serial wait=1\n")
 
         def to_w1(block, addr, value):  # W1 = ROM A's block, then value to addr through it
             return [0xA9, 0x80 | block, 0x8D, 0x81, 0xC6, 0xA9, value, 0x8D, addr & 0xFF, addr >> 8]

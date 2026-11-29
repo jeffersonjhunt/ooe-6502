@@ -13,7 +13,7 @@ import { fakeSid } from "./fake-sid";
 import { biosVersion, coreUrl, MAX_BIOS, MAX_FRAME_BUDGET_MS, MAX_SLICE, WasmPort, wallClock, type CoreModule, type Scheduler } from "./wasm-port";
 
 const core = fileURLToPath(new URL("../../public/core/oo1.mjs", import.meta.url));
-const GREETING = "\rBACKPLANE BIOS 0.24\r\\\r";
+const GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
 const FRAME_MS = 1000 / 60;
 const NATIVE_HZ = 7_159_090;
 /** Frames at 7.16 MHz to wait out the boot splash's 5 s (300 frames) and its tune, and a little: test_bios's SPLASH_TIME. */
@@ -43,10 +43,10 @@ beforeAll(() => {
   load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
 });
 
-/** Where "0.24" is in "BACKPLANE BIOS 0.24" in a ROM. */
+/** Where "0.25" is in "BACKPLANE BIOS 0.25" in a ROM. */
 function biosVersionAt(rom: Uint8Array): number {
   const text = Array.from(rom, (b) => String.fromCharCode(b)).join("");
-  const at = text.indexOf("BACKPLANE BIOS 0.24");
+  const at = text.indexOf("BACKPLANE BIOS 0.25");
   expect(at).toBeGreaterThanOrEqual(0);
   return at + "BACKPLANE BIOS ".length;
 }
@@ -374,7 +374,7 @@ describe("WasmPort", () => {
     f = m.step();
     expect(f.lights!.addr.length).toBe(20);
     expect(f.lights!.data.length).toBe(8);
-    // The monitor's loop: code at $FCBxx, the 6551 at $0C301 and the USB card at $0C5xx, all reads.
+    // The monitor's loop: code at $FCBxx, COM1's LSR at $0C305 and the USB card at $0C5xx, all reads.
     expect(f.lights!.addr[19]).toBeGreaterThan(0.5);
     expect(f.lights!.addr[14]).toBe(1); // high in all three
     expect(f.lights!.addr[13]).toBe(0); // low in all three
@@ -383,7 +383,8 @@ describe("WasmPort", () => {
     expect(f.regs!.pc).toBeGreaterThanOrEqual(0xc800);
     const rows = await m.port.readTrace(64);
     expect(rows.length).toBe(64);
-    for (let i = 1; i < rows.length; ++i) expect(rows[i].cycle).toBe(rows[i - 1].cycle + 1);
+    // A cycle a row, but for the serial card's (module 6: its /WAIT holds each access a cycle more, OODOS 0.23's card)
+    for (let i = 1; i < rows.length; ++i) expect(rows[i].cycle).toBe(rows[i - 1].cycle + (rows[i].module === 6 ? 2 : 1));
     const fetch = rows.find((r) => r.sync)!;
     expect(fetch.physical).toBe(0xf0000 | fetch.cpu);
     expect(fetch.module).toBe(0xd); // memory by address: the north bridge's ID on PS0-PS3
@@ -669,7 +670,7 @@ describe("WasmPort", () => {
 
   test("the owner's BIOS: opened instead of the built-in one, its version read from it", async () => {
     const builtIn = await open();
-    expect(builtIn.connected.bios).toBe("0.24");
+    expect(builtIn.connected.bios).toBe("0.25");
     const core = await load();
     const rom = core.FS!.readFile("/roms/bios.rom").slice();
     const at = biosVersionAt(rom);
@@ -805,7 +806,13 @@ describe("WasmPort", () => {
     m.port.sendSerial(ascii("1000: A9 01 8D 8A C3 9C 8B C3 9C 84 C3 9C 86 C3 A9 30 8D 83 C3\r"));
     m.port.sendSerial(ascii(`1013: A0 00 A9 AA 8D 8C C3 C8 D0 FA 8D 8C C3 C8 D0 FA 4C ${hex2(woz & 0xff)} ${hex2(woz >> 8)}\r1000R\r`));
     let lit = false;
-    for (let i = 0; i < 30; ++i) lit ||= m.step().sd!.busy; // the command's light, though it's done within a frame
+    // The command's light, though it's done within a frame, and the monitor's prompt after it. Every frame is stepped:
+    // `lit ||= m.step()...` stopped stepping at the light, and with the serial card pacing the echo the prompt comes a
+    // frame after the light (a test-method change).
+    for (let i = 0; i < 30 && !(lit && m.output().endsWith("\\\r")); ++i) {
+      const busy = m.step().sd!.busy;
+      lit ||= busy;
+    }
     expect(m.output()).toContain("1000R");
     expect(m.output().endsWith("\\\r")).toBe(true); // the monitor's prompt...
     expect(m.output()).not.toContain(GREETING); // ...not a second start-up

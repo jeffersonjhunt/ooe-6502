@@ -1,6 +1,6 @@
 /**
  * @file console.cpp
- * @brief Consoles for the PIA, ACIA, LCD and PS/2 keyboard.
+ * @brief Consoles for the PIA, a serial line (a 6551, or the serial card's COM1), LCD and PS/2 keyboard.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  */
 
@@ -13,21 +13,23 @@
 #include "hd44780.h"
 #include "pia6821.h"
 #include "ps2_keyboard.h"
+#include "serial_card.h"
+#include "serial_line.h"
 
 namespace ooe::emu
 {
     namespace
     {
-        /// A serial terminal on an ACIA: keys in as bytes, bytes out as text.
+        /// A serial terminal on a serial line (serial_line.h): keys in as bytes, bytes out as text.
         class Serial
         {
         public:
-            explicit Serial(Acia6551 &acia) : acia_(acia)
+            explicit Serial(SerialLine &line) : line_(line)
             {
-                acia_.on_transmit([this](uint8_t b) { out_.push_back(b); });
+                line_.on_transmit([this](uint8_t b) { out_.push_back(b); });
             }
-            bool listening() const { return acia_.command() & Acia6551::CMD_DTR; }
-            bool key(uint8_t ascii) { return acia_.receive(ascii == '\n' ? '\r' : ascii); } // Enter is CR
+            bool listening() const { return line_.listening(); }
+            bool key(uint8_t ascii) { return line_.receive(ascii == '\n' ? '\r' : ascii); } // Enter is CR
             bool output(uint8_t &ch)
             {
                 if (out_.empty())
@@ -38,7 +40,7 @@ namespace ooe::emu
             }
 
         private:
-            Acia6551 &acia_;
+            SerialLine &line_;
             std::deque<uint8_t> out_;
         };
 
@@ -110,12 +112,14 @@ namespace ooe::emu
             error = std::string("'") + TERMINAL + "' must be a pia6821 or an acia6551";
             return nullptr;
         }
+        else if (SerialCard *card = machine.serial_card())
+            c->serial = std::make_unique<Serial>(card->com(0)); // the serial card's COM1
         c->lcd = machine.find_peripheral<ViaLcd>(LCD);
         c->keyboard = machine.find_peripheral<Ps2Keyboard>(KEYBOARD);
         if (!c->apple1 && !c->serial && !c->lcd)
         {
-            error = std::string("the machine has no '") + TERMINAL + "' (pia6821 or acia6551) and no '" + LCD +
-                    "' (hd44780) to talk through";
+            error = std::string("the machine has no '") + TERMINAL + "' (pia6821 or acia6551), no serial card and no '" +
+                    LCD + "' (hd44780) to talk through";
             return nullptr;
         }
         return c;

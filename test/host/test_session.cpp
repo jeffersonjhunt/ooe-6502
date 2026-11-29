@@ -38,7 +38,7 @@ namespace
     }
 
     constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
-    const std::string GREETING = "\rBACKPLANE BIOS 0.24\r\\\r";
+    const std::string GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
 
     std::unique_ptr<Session> open(const std::string &machine = MACHINE)
@@ -164,13 +164,14 @@ TEST(a_breakpoint_on_a_label_through_the_spi_registers)
 
 TEST(output_reaches_the_screen_while_halted)
 {
-    // Halt just after ECHO stores to the 6551: the character must still
-    // arrive, though the CPU will not run again until CONT.
+    // Halt just after ECHO stores to COM1's THR (a breakpoint on ECHOED, the instruction after the store,
+    // whatever the wait for THRE before it took): the character must still arrive, though the CPU will not
+    // run again until CONT.
     auto s = booted();
     REQUIRE(s != nullptr);
-    uint16_t txdelay = 0;
-    REQUIRE(s->resolve("TXDELAY", txdelay));
-    const uint32_t phys = s->physical(txdelay);
+    uint16_t echoed = 0;
+    REQUIRE(s->resolve("ECHOED", echoed));
+    const uint32_t phys = s->physical(echoed);
     for (uint8_t i = 0; i < 3; ++i)
         s->card_write(static_cast<uint8_t>(ConsoleCard::BPADDR + i), static_cast<uint8_t>(phys >> (8 * i)));
     s->card_write(ConsoleCard::BPCTRL, ConsoleCard::BP_ENABLE | ConsoleCard::BP_FETCH);
@@ -211,7 +212,7 @@ TEST(lamps_glow_while_running_and_freeze_when_halted)
     s->set_lights(true);
     s->run(FRAME);
     ConsoleCard::Lights l = s->lights();
-    // The monitor polls the 6551 ($0C301: A16-A19 low) from code at $FC8xx (high).
+    // The monitor polls COM1's LSR ($0C305: A16-A19 low) from code at $FC8xx (high).
     CHECK(l.addr[19] > 0.5f && l.addr[19] < 1.0f);
     CHECK_EQ(l.addr[16], l.addr[19]);
     CHECK(l.sync > 0.1f && l.sync < 0.5f);

@@ -228,6 +228,8 @@ endforeach()
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
+emu_add_test(test_tl16c552a) # the serial card's chip: its UARTs and parallel port (phase 2, step 5)
+emu_add_test(test_serial_card) # the card: its block, INTSTAT, DMA streams, AUTOSTROBE, /WAIT
 emu_add_test(test_lcd)
 emu_add_test(test_decoder)
 emu_add_test(test_machine)
@@ -878,7 +880,7 @@ endif()
 # What each suite covers (hw/testing.md, items 1-4), for `ctest -L` and tools/check.sh changed, which picks
 # the suites a branch's paths choose through tools/test-map.txt. One place: a suite and its labels a line.
 # The parts: cpu, bus, machine (the core: a change there runs everything), debug, app (apps/emu), a label a
-# device (acia, bridge, console, disk2, dma, es5503, flash, iie, joy, lcd, pia, rtc, sd, sid, sound, usb, via,
+# device (acia, bridge, console, disk2, dma, es5503, flash, iie, joy, lcd, pia, rtc, sd, serial, sid, sound, usb, via,
 # video), backplane (the suite builds machines/backplane.machine, so runs every card on it), and the
 # software a suite runs: bios, oodos, apple (the owner's Apple IIe ROMs and disks), apple1,
 # eater, docs, and tools (the tiers' own scripts). And one that is a kind, not a part: emu, the emulator's own
@@ -895,6 +897,8 @@ set(EMU_TEST_LABELS
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
+    test_tl16c552a              "emu serial"
+    test_serial_card            "emu serial dma bridge via"
     test_lcd                    "emu lcd via"
     test_decoder                "emu bus pia via"
     test_machine                "emu machine apple1 acia bridge console dma flash lcd pia via"
@@ -909,7 +913,7 @@ set(EMU_TEST_LABELS
     test_rtc                    "emu rtc bridge debug backplane"
     test_nb_timebase            "emu bridge rtc dma video backplane"
     test_nb_random              "emu bridge rng video backplane"
-    test_joyports               "emu joy via acia bridge debug backplane lcd"
+    test_joyports               "emu joy via serial bridge debug backplane lcd"
     test_bios                   "bios bridge console video sound es5503 sid usb dma sd backplane"
     test_bios_diag              "bios bridge console video sound es5503 sid usb dma sd rtc backplane"
     test_dma                    "emu dma bridge"
@@ -977,7 +981,7 @@ set(EMU_TEST_LABELS
     test_oodos_c                "oodos bios sd backplane"
     test_oodos_sysinfo          "oodos bios sd video sound usb rtc console backplane"
     test_oodos_random           "oodos rng bridge backplane"
-    test_oodos_serial           "oodos bios sd acia backplane"
+    test_oodos_serial           "oodos bios sd serial backplane"
     test_oodos_model            "oodos bios sd backplane"
     test_oodos_model_py         "oodos"
     test_docs                   "docs"

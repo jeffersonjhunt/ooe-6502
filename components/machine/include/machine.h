@@ -4,8 +4,8 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.11.0
- * @date 2026-11-16
+ * @version 0.12.0
+ * @date 2026-11-28
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -51,11 +51,18 @@
  * at most one; the run loop takes its /NMI), disk2 (the Disk II controller,
  * disk2_card.h; at most one, slot 6 in Apple II mode), sound (the sound
  * card, the device, sound_card3.h: at most one; `memsize=2`, `4` or `8`, its store in MB, 8 the default), sd (the mass storage card, sd_card.h; at most
- * one). A mapping larger than the chip mirrors it (a 6522 at 6000-7FFF
+ * one), serial (the serial card, serial_card.h: at most one; a TL16C552A, COM1,
+ * COM2 and the LPT, its CPLD's registers and ID $61; its line holds one
+ * /WAIT cycle unless `wait=` says otherwise, and a via6522 mapped on the
+ * same module is the card's VIA, shown in its INTSTAT; `com1=nocable` or
+ * `com2=nocable`, that port with no cable, its modem lines deasserted;
+ * `lpt=nocable` or `lpt=paperout`, what the LPT's status reads with a cable
+ * and nothing at its end, or a printer out of paper; `lpt=selectin`, a
+ * printer that honours SELECT IN). A mapping larger than the chip mirrors it (a 6522 at 6000-7FFF
  * repeats every 16 bytes, as on Eater's board; a 4-byte 6551 in an I/O
  * block, every 4). Mappings may overlap, and the later line answers: so a
- * chip can sit in another's mirror, as the backplane's VIA does at io
- * 340-34F, inside the stand-in 6551's 300-37F.
+ * chip can sit in another's block, as the backplane's VIA does at io
+ * 340-34F, inside its serial card's 300-37F.
  *
  * Without a `northbridge` line every CPU address is memory with A16-A23
  * low. `northbridge backplane [bootsel] [rng_chip=locked|unlocked|none]` fits
@@ -93,6 +100,7 @@
 #include "dma_controller.h"
 #include "flash.h"
 #include "sd_card.h"
+#include "serial_card.h"
 #include "sound_card3.h"
 #include "decoder.h"
 #include "device.h"
@@ -172,6 +180,8 @@ namespace ooe::emu
         SoundCard3 *sound_device() const { return sound_device_; }
         /// The mass storage card, if the description has one (`sd`): an SD card behind an RP2350.
         SdCard *sd_card() const { return sd_card_; }
+        /// The serial card, if the description has one (`serial`): its TL16C552A's COM1 is the console's terminal.
+        SerialCard *serial_card() const { return serial_card_; }
         /// The `flash` lines' chips, in the description's order (set_cpu_hz() or the Session tells them the clock).
         const std::vector<Flash *> &flashes() const { return flashes_; }
         /// The DMA controller, if the description has one (`dma`): its channels through
@@ -222,6 +232,8 @@ namespace ooe::emu
         Disk2Card *disk2_card_{nullptr};     ///< owned through devices_
         SoundCard3 *sound_device_{nullptr};  ///< owned through devices_
         SdCard *sd_card_{nullptr};           ///< owned through devices_
+        SerialCard *serial_card_{nullptr};   ///< owned through devices_
+        uint8_t serial_module_{NO_MODULE};   ///< its mapping's module: the VIA on the same one is its
         DmaController *dma_{nullptr};        ///< owned through devices_
         std::vector<Flash *> flashes_;       ///< owned through devices_
         JoystickPorts *joysticks_{nullptr};  ///< owned through peripherals_

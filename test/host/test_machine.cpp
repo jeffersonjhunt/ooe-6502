@@ -162,6 +162,30 @@ TEST(console_line)
     CHECK(starts_with(error_of("console C700-C77F x.bin\n"), "test.machine:1: console takes no image"));
 }
 
+TEST(serial_line)
+{
+    // The serial card: at most one, a /WAIT cycle unless wait= says otherwise, the VIA on its module linked for
+    // INTSTAT, and its COM1 the console's terminal when nothing is named `terminal`.
+    std::string error;
+    auto m = build("northbridge backplane\nram 00000-FFFFF\nserial 300-37F space=io name=serial irq drq\n"
+                   "via6522 340-34F space=io name=via irq\n",
+                   error);
+    REQUIRE(m != nullptr);
+    CHECK(m->serial_card() != nullptr);
+    CHECK(m->serial_card() == m->find_as<SerialCard>("serial"));
+    CHECK_EQ(m->bus().mappings()[m->bus().mappings().size() - 2].wait, SerialCard::WAIT);
+    CHECK_EQ(m->bus().read(0xC37F), SerialCard::ID);
+    CHECK(make_console(*m, error) != nullptr);
+    auto w = build("serial 300-37F space=io wait=0\n", error);
+    REQUIRE(w != nullptr);
+    CHECK_EQ(w->bus().mappings()[0].wait, 0);
+    CHECK(build("ram 0000-7FFF\n", error)->serial_card() == nullptr);
+    CHECK(starts_with(error_of("serial 300-37F space=io\nserial 300-37F space=io\n"),
+                      "test.machine:2: serial: only one per machine"));
+    CHECK(starts_with(error_of("serial 300-37F space=io x.bin\n"), "test.machine:1: serial takes no image"));
+    CHECK(error_of("flux 0-1\n").find("sd, serial, hd44780") != std::string::npos);
+}
+
 TEST(wait_option)
 {
     std::string error;
@@ -421,6 +445,7 @@ TEST(a_console_needs_something_to_talk_through)
     auto bare = build("ram 0000-7FFF\n", error);
     CHECK(bare && make_console(*bare, error) == nullptr);
     CHECK(error.find("no 'terminal'") != std::string::npos);
+    CHECK(error.find("no serial card") != std::string::npos);
     auto wrong = build("ram 0000-7FFF name=terminal\n", error);
     CHECK(wrong && make_console(*wrong, error) == nullptr);
     CHECK(error.find("must be a pia6821 or an acia6551") != std::string::npos);

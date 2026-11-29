@@ -4,8 +4,8 @@
  * @file console.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine's keyboard and screen, whatever they are wired to.
- * @version 0.6.0
- * @date 2026-10-19
+ * @version 0.7.0
+ * @date 2026-11-28
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -14,11 +14,14 @@
  *
  *   terminal  a pia6821 (the Apple-1's keyboard and display, apple1::Io)
  *             or an acia6551 (a serial terminal: bytes both ways)
+ *   serial    with no terminal, the serial card's COM1 (serial_card.h),
+ *             a serial terminal the same way (serial_line.h), listening
+ *             unless in loopback: its keys wait on RTS, not on DTR
  *   lcd       an hd44780, shown as its rows
  *   keyboard  a ps2kbd
  *
- * A key goes to every input that is listening: the PIA always, the ACIA
- * once DTR is on, the PS/2 keyboard once the program has enabled its CA1
+ * A key goes to every input that is listening: the PIA always, a serial
+ * line once DTR is on, the PS/2 keyboard once the program has enabled its CA1
  * interrupt. So one Eater machine runs Woz Monitor over serial or
  * keyboard.s on the LCD without being told which. If a listening input is
  * not ready (the last key unread), key() returns false and the host offers
