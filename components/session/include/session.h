@@ -255,7 +255,7 @@ namespace ooe::emu
         void set_joystick(unsigned n, uint8_t pressed);
         /// The clock the caller runs the CPU at, so the video and USB cards keep
         /// real time: 60 frames a second, key repeat and the paddles, at any
-        /// speed (0: 7.16 MHz). Kept across power cycles.
+        /// speed (0: clock::NATIVE_HZ, oo1_clock.h). Kept across power cycles.
         void set_cpu_hz(uint32_t hz);
         /// The clock the machine's mode fixes (Apple II mode's 1,020,484 Hz), or 0: the
         /// caller paces by it instead of its own choice. The cards follow it already.

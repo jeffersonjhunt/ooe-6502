@@ -14,7 +14,7 @@
  *   const oo1 = await createOO1();
  *   const m = new oo1.Machine();
  *   if (!m.open("/machines/backplane.machine", "/roms/bios.rom", "/roms/bios.rom.lbl")) throw m.error();
- *   m.run(119318);  m.takeOutput();  m.send("C680.C684\r");
+ *   m.run(Math.floor(oo1.nativeHz() / 60));  m.takeOutput();  m.send("C680.C684\r");
  *
  * open() first: every other call needs an open machine. Everything is
  * plain numbers and strings, so it can sit behind the UI's
@@ -137,6 +137,7 @@
 #include <string>
 #include <vector>
 
+#include "oo1_clock.h"
 #include "session.h"
 
 namespace
@@ -675,6 +676,8 @@ namespace
 EMSCRIPTEN_BINDINGS(oo1)
 {
     using namespace emscripten;
+    // Native mode's clock in whole Hz (oo1_clock.h): the page's NATIVE_HZ is held to it.
+    function("nativeHz", +[] { return double{ooe::emu::clock::NATIVE_HZ}; });
     value_object<Regs>("Regs")
         .field("pc", &Regs::pc)
         .field("a", &Regs::a)

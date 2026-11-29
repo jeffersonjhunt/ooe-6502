@@ -31,6 +31,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "sd_images.h"
 
 #include "sd_card.h"
@@ -57,7 +58,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = SdCard::NATIVE_HZ;
+    constexpr uint64_t HZ = clock::NATIVE_HZ;
     constexpr uint64_t cycles_us(uint64_t n) { return HZ * n / 1'000'000; }
     constexpr uint64_t INIT = cycles_us(uint64_t{SdCard::INIT_MS} * 1000);
     constexpr uint64_t ACCESS = cycles_us(SdCard::ACCESS_US), SECTOR_TIME = cycles_us(SdCard::SECTOR_US);
@@ -609,7 +610,7 @@ namespace
             stand_in_bdos(a, NEW_USER, NEW_NAME, pattern_file(NEW_SEED, NEW_SIZE), NEW_MADE, NEW_UPDATED, fault);
             return;
         }
-        constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
+        constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
         std::string error, out;
         std::unique_ptr<Session> s = Session::create({EMU_MACHINE_DIR "/backplane.machine", EMU_BIOS_ROM, EMU_BIOS_ROM ".lbl"}, error);
         auto card = std::make_shared<MemoryMedia>(r.media->bytes(), CARD);
@@ -641,7 +642,7 @@ namespace
     std::string ccp_on_the_oo1(Rig &r, const std::vector<std::string> &lines, bool from_boot = false,
                                const std::function<void(Session &)> &ready = {})
     {
-        constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
+        constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
         std::string error, out;
         std::unique_ptr<Session> s = Session::create({EMU_MACHINE_DIR "/backplane.machine", EMU_BIOS_ROM, EMU_BIOS_ROM ".lbl"}, error);
         auto card = std::make_shared<MemoryMedia>(r.media->bytes(), CARD);

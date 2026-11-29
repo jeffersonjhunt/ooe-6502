@@ -22,8 +22,6 @@ namespace ooe::emu
     namespace
     {
         constexpr unsigned STEPS_PER_CYCLE = 2; ///< the sequencer's 2 MHz against Apple II mode's 1 MHz CPU
-        constexpr uint64_t OSC = 14'318'180;    ///< the backplane's master clock; the sequencer's is OSC / 7
-        constexpr uint32_t NATIVE_HZ = 7'159'090; ///< OSC / 2: 2 steps every 7 cycles
         constexpr unsigned STEP = 4;            ///< 125 ns units (WOZ bit timing's) a step takes
         constexpr uint64_t SKIP_AFTER = 4096;   ///< steps: a longer gap in read mode skips ahead
         constexpr uint64_t SETTLE = 64;         ///< steps run at the end of a skip
@@ -83,9 +81,10 @@ namespace ooe::emu
         uint64_t steps = (cycle - synced_) * STEPS_PER_CYCLE;
         if (clock_ == Clock::Native)
         {
-            // cycles x (OSC / 7) / cpu_hz_: in units of 1 / (7 x cpu_hz_) steps, carried
-            const uint64_t per = 7 * uint64_t{cpu_hz_};
-            const uint64_t units = (cycle - synced_) * OSC + rest_;
+            // cycles x (OSC / 7) / cpu_hz_, OSC being NATIVE_HZ x NUM / DEN (oo1_clock.h): in units of
+            // 1 / (7 x DEN x cpu_hz_) steps, carried. At NATIVE_HZ, 2 steps in 7 cycles at 7.16 MHz, 1 in 4 at 8.18.
+            const uint64_t per = 7 * clock::NATIVE_OSC_DEN * uint64_t{cpu_hz_};
+            const uint64_t units = (cycle - synced_) * clock::NATIVE_HZ * clock::NATIVE_OSC_NUM + rest_;
             steps = units / per;
             rest_ = units % per;
         }
@@ -105,7 +104,7 @@ namespace ooe::emu
     {
         catch_up(now()); // the cycles so far at the old speed
         rest_ = 0;
-        cpu_hz_ = hz ? hz : NATIVE_HZ;
+        cpu_hz_ = hz ? hz : clock::NATIVE_HZ;
     }
 
     void Disk2Card::set_clock(Clock c)

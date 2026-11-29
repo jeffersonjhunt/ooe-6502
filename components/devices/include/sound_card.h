@@ -121,6 +121,7 @@
 #include "bus.h"
 #include "cpu6502.h"
 #include "device.h"
+#include "oo1_clock.h"
 #include "sid.h"
 
 namespace ooe::emu
@@ -153,7 +154,7 @@ namespace ooe::emu
         static constexpr uint8_t IEN_MAILBOX = 0x04;
         /// $DE01, the card's view of the mailbox.
         static constexpr uint8_t CARD_FROM_HOST = 0x01, CARD_UNTAKEN = 0x02;
-        static constexpr uint32_t PAL_HZ = 985'248, NTSC_HZ = 1'022'727, NATIVE_HZ = 7'159'090;
+        static constexpr uint32_t PAL_HZ = 985'248, NTSC_HZ = 1'022'727;
         /// CIA 1's registers the card imitates (offsets from $DC00).
         static constexpr uint8_t CIA_TA_LO = 0x04, CIA_TA_HI = 0x05, CIA_ICR = 0x0D, CIA_CRA = 0x0E;
         /// The frame interrupt's registers ($DE03 FRAME, $DE04 FRAMEEN) and the frame in SID clocks and lines.
@@ -169,7 +170,7 @@ namespace ooe::emu
         /// The host CPU's clock, which tick()'s cycles run at (0: 7.16 MHz).
         void set_cpu_hz(uint32_t hz)
         {
-            const uint32_t to = hz ? hz : NATIVE_HZ;
+            const uint32_t to = hz ? hz : clock::NATIVE_HZ;
             phase_ = phase_ * to / host_hz_; // the part of a SID clock owed carries over, rescaled
             host_hz_ = to;
         }
@@ -380,7 +381,7 @@ namespace ooe::emu
 
         CardBus bus_{*this};
         Cpu6502 cpu_;
-        uint32_t host_hz_{NATIVE_HZ};
+        uint32_t host_hz_{clock::NATIVE_HZ};
         uint64_t phase_{0}; ///< SID clocks x host Hz owed, below one SID clock
         int64_t owed_{0};   ///< SID clocks the 6510 is behind (negative: ahead)
         uint64_t clock_{0}; ///< SID clocks passed, to the end of the 6510's last instruction

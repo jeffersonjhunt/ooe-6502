@@ -310,7 +310,7 @@ TEST(on_the_card_the_sids_keep_time_with_the_6510_stopped)
     c.write(SoundCard::SID_A + FREQ3, 0x00);
     c.write(SoundCard::SID_A + FREQ3 + 1, 0x01); // $0100
     c.write(SoundCard::SID_A + CTRL3, Sid::SAW);
-    c.tick(SoundCard::NATIVE_HZ); // one host second: 985,248 SID clocks
+    c.tick(clock::NATIVE_HZ); // one host second: 985,248 SID clocks
     CHECK_EQ(c.sid_clocks(), SoundCard::PAL_HZ);
     CHECK_EQ(c.chip(0).voice(2).accumulator, (SoundCard::PAL_HZ * 0x100u) & 0xFFFFFFu);
     CHECK_EQ(c.read(SoundCard::SID_A + Sid::OSC3), ((SoundCard::PAL_HZ * 0x100u) & 0xFFFFFFu) >> 16);

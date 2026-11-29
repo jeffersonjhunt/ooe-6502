@@ -263,14 +263,14 @@ TEST(busy_takes_its_bits_at_the_cpu_clock)
     Rig r;
     r.bridge->set_cpu_hz(0); // 7.16 MHz: 132 bits at 400 kHz are 2,363 cycles
     r.bus().write(RTCREG, Ds3231::STATUS);
-    CHECK_EQ(r.settle(), uint64_t{(39 * 7'159'090 + 399'999) / 400'000} - 1);
+    CHECK_EQ(r.settle(), uint64_t{(39 * clock::NATIVE_HZ + 399'999) / 400'000} - 1);
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
-    CHECK_EQ(r.settle(), uint64_t{(112 * 7'159'090 + 399'999) / 400'000} - 1);
+    CHECK_EQ(r.settle(), uint64_t{(112 * clock::NATIVE_HZ + 399'999) / 400'000} - 1);
     // The clock changed mid-transaction: what's left of it takes the same time at the new clock.
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
     r.idle(1000); // 2,005 cycles less the write's and these: 1,004 at 7.16 MHz
     r.bridge->set_cpu_hz(HZ);
-    CHECK_EQ(r.settle(), (uint64_t{1004} * HZ + 7'159'089) / 7'159'090);
+    CHECK_EQ(r.settle(), (uint64_t{1004} * HZ + clock::NATIVE_HZ - 1) / clock::NATIVE_HZ);
 }
 
 TEST(apple_ii_mode_hides_the_registers_and_the_clock_runs_on)
@@ -288,7 +288,7 @@ TEST(apple_ii_mode_hides_the_registers_and_the_clock_runs_on)
     CHECK_EQ(r.bridge->rtcctl(), 0x00);
     const unsigned was = r.rtc->time().second;
     // The CPU runs at the Apple clock, and the second is still a second.
-    for (uint32_t i = 0; i < BackplaneBridge::APPLE_HZ; ++i)
+    for (uint32_t i = 0; i < clock::APPLE_HZ; ++i)
         r.bus().idle();
     r.bus().sync();
     CHECK_EQ(r.rtc->time().second, was + 1);

@@ -472,7 +472,7 @@ TEST(without_a_video_card_the_bios_still_runs_the_monitor)
 
 namespace
 {
-    constexpr uint64_t FRAME = 119'437;          // a video frame at 7.16 MHz
+    constexpr uint64_t FRAME = VIDEO_FRAME;      // a video frame, in native cycles
 
     /// What the card shows now, as distinct colours.
     size_t colours(const VideoCard &card)
@@ -1606,7 +1606,7 @@ namespace
         const Decoder &bus = b.machine->bus();
         Timed t;
         t.returned = c1 != 0;
-        t.ms = c1 ? static_cast<double>(c1 - c0) * 1000.0 / 7159090.0 : 0;
+        t.ms = c1 ? static_cast<double>(c1 - c0) * 1000.0 / clock::NATIVE_HZ : 0;
         t.a = bus.peek_physical(0x310), t.x = bus.peek_physical(0x311), t.y = bus.peek_physical(0x312);
         t.p = bus.peek_physical(0x313), t.w1 = bus.peek_physical(0x314), t.w2 = bus.peek_physical(0x315);
         return t;

@@ -10,7 +10,7 @@
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  * Split out of the run loop so the arithmetic is testable: cycles x 1e9
- * overflows 64 bits after 1.8e10 cycles, 43 minutes at 7.16 MHz, after
+ * overflows 64 bits after 1.8e10 cycles, 43 minutes at 7.16 MHz (37 at 8.18), after
  * which an unpaced machine runs flat out for good.
  */
 

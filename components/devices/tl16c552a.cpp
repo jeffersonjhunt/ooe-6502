@@ -25,7 +25,7 @@ namespace ooe::emu
         const uint64_t stop_halves = (lcr_ & 0x04) ? (data == 5 ? 3 : 4) : 2; // 1.5 stop bits for 5 data bits
         const uint64_t halves = 2 * (1 + data + parity) + stop_halves;
         const uint64_t div = divisor() ? divisor() : 0x10000;
-        return halves * 8 * div * CPU_HZ; // 16 clocks a bit; a cycle is XTAL_HZ units
+        return halves * 8 * div * clock::NATIVE_HZ; // 16 clocks a bit; a cycle is XTAL_HZ units
     }
 
     uint32_t UartChannel::period() const

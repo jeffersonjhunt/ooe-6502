@@ -67,7 +67,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = 7'159'090;
+    constexpr uint64_t HZ = clock::NATIVE_HZ;
     constexpr uint64_t ms(uint64_t n) { return HZ * n / 1000; }
     constexpr uint32_t BLOCK = 0x4000;
     constexpr uint32_t SCREEN = 0xE02000; // the text layer's cells, card $002000, through aperture slot 0 at $E00000 (AP8 clear in a run)
@@ -1259,7 +1259,7 @@ TEST(the_card_stages_pass_on_a_good_machine_with_their_measurements_in_bounds)
                    left = measured(r, "D5", "PART WAY: ");
     // V3's own frame, by HW_CLOCK (ae842b7): each end is stamped by the poll pass before its change, 11-53 cycles
     // early, and a clean change's gap is 79 cycles, so the frame is within a gap of the true 119,436.6 either way
-    CHECK(frame >= 119437 - 80 && frame <= 119437 + 80);
+    CHECK(frame >= VIDEO_FRAME - 80 && frame <= VIDEO_FRAME + 80);
     CHECK(frames >= 2051 - 2 && frames <= 2051 + 2);
     CHECK(left > 4096 - 16 && left < 4096);
     for (const char *t : {"S1", "S2", "S3", "S4", "S5", "S6"})

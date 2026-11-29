@@ -54,7 +54,7 @@
  *
  * Timing: a character is (start + data + parity + stop) bits of 16 clocks
  * of the 1.8432 MHz crystal divided by the divisor, in CPU cycles at the
- * backplane's CPU_HZ, carried exactly (no rounding drifts over a stream):
+ * backplane's clock::NATIVE_HZ, carried exactly (no rounding drifts over a stream):
  * at 19,200 baud 8-N-1 it is 3,728.7 cycles, at 115,200 621.5.
  *
  * The host side (UartChannel's "line side"): receive() is the waiting
@@ -106,6 +106,7 @@
 #include <string>
 #include <utility>
 
+#include "oo1_clock.h"
 #include "serial_line.h"
 
 namespace ooe::emu
@@ -114,7 +115,6 @@ namespace ooe::emu
     class UartChannel : public SerialLine
     {
     public:
-        static constexpr uint32_t CPU_HZ = 7'159'090; ///< the backplane's clock: the line's periods
         static constexpr uint32_t XTAL_HZ = 1'843'200;
         static constexpr unsigned FIFO = 16;
 
@@ -203,7 +203,7 @@ namespace ooe::emu
         uint8_t lsr() const;
         uint8_t msr_lines() const;
         uint8_t mask() const { return static_cast<uint8_t>(0xFF >> (3 - (lcr_ & 3))); }
-        /// A character's length in units of 1/(CPU_HZ * XTAL_HZ) s: the exact accumulator's.
+        /// A character's length in units of 1/(clock::NATIVE_HZ * XTAL_HZ) s: the exact accumulator's.
         uint64_t char_units() const;
         void arrive(uint8_t byte, uint8_t errors);
         void reveal(); ///< the top byte's errors into LSR

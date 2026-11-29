@@ -13,7 +13,7 @@
  * and listeners.
  */
 
-import { CLOCKS_HZ, type Clock, type FrameState, type MachinePort } from "../port/machine-port";
+import { CLOCKS_HZ, mhz, NATIVE_HZ, type Clock, type FrameState, type MachinePort } from "../port/machine-port";
 import { h, prefs, segmented } from "./dom";
 import { icon } from "./icons";
 import type { PanelState } from "./panel-state";
@@ -31,7 +31,7 @@ export interface ToolbarHooks {
   home?: string;
 }
 
-const CLOCK_TEXT = ["1.02", "1.79", "3.58", "7.16 MHz"];
+const CLOCK_TEXT = ["1.02", "1.79", "3.58", mhz(NATIVE_HZ)];
 
 /** A button whose text hides on a phone, leaving the icon (and the name, for a screen reader). */
 function toggle(name: "settings" | "debugger", text: string, title: string) {

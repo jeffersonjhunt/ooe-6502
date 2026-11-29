@@ -71,7 +71,7 @@ namespace
                 bus().irq();
             }
         }
-        void run_ms(unsigned ms) { run(static_cast<uint64_t>(ms) * SoundCard3::NATIVE_HZ / 1000); }
+        void run_ms(unsigned ms) { run(static_cast<uint64_t>(ms) * clock::NATIVE_HZ / 1000); }
         std::vector<Event> events()
         {
             std::vector<Event> out;
@@ -318,7 +318,7 @@ TEST(a_record_runs_20_us_after_its_last_byte_wherever_in_a_sample_it_lands)
         {
             SoundCard3 card; // alone, a tick a host cycle at 7.16 MHz
             card.firmware().set_latency_us(us);
-            card.tick(SoundCard3::NATIVE_HZ / 1000 * (SoundFw::STARTUP_MS + 1) + offset);
+            card.tick(clock::NATIVE_HZ / 1000 * (SoundFw::STARTUP_MS + 1) + offset);
             card.write(SoundCard3::CMD, SoundFw::NOP);
             card.write(SoundCard3::CMD, 0);
             card.write(SoundCard3::CMD, 1); // its last byte, now
@@ -328,7 +328,7 @@ TEST(a_record_runs_20_us_after_its_last_byte_wherever_in_a_sample_it_lands)
             soonest = std::min(soonest, cycles);
             latest = std::max(latest, cycles);
         }
-        const unsigned want = us * 7'159'090u / 1'000'000u;
+        const unsigned want = us * clock::NATIVE_HZ / 1'000'000u;
         std::printf("  %u µs: the reply %u to %u cycles after the last byte (at least %u)\n", us, soonest, latest, want);
         CHECK(soonest >= want);
         CHECK(latest <= want + 151); // and within a sample of it

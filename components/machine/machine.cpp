@@ -698,7 +698,7 @@ namespace ooe::emu
     void Machine::set_cpu_hz(uint32_t hz)
     {
         if (video_card_)
-            video_card_->set_cpu_hz(hz); // 0, flat out: the card keeps 7.16 MHz time
+            video_card_->set_cpu_hz(hz); // 0, flat out: the card keeps clock::NATIVE_HZ's time
         if (usb_card_)
             usb_card_->set_cpu_hz(hz); // key repeat and the paddles
         if (sound_device_)

@@ -57,6 +57,8 @@
 #include <array>
 #include <cstdint>
 
+#include "oo1_clock.h"
+
 namespace ooe::emu
 {
     /// A wall-clock time: years 2000-2199, day 1-7 (1 = Sunday, the convention here).
@@ -101,7 +103,6 @@ namespace ooe::emu
         static constexpr uint8_t CONTROL_POR = INTCN | RS2 | RS1; ///< $1C, as the chip powers up
         static constexpr uint8_t TEMPERATURE = 25;                ///< °C, $11; $12 is 0: .00
 
-        static constexpr uint32_t NATIVE_HZ = 7'159'090;
         static constexpr uint32_t OSC_HZ = 32'768;
         static constexpr unsigned CONVERSION_MS = 125; ///< the datasheet's typical tCONV
 
@@ -130,7 +131,7 @@ namespace ooe::emu
         /// Writes of the time, $00-$06 or set_time(): a change says someone set the clock.
         uint32_t sets() const { return sets_; }
 
-        /// The CPU clock advance()'s cycles run at; 0 = NATIVE_HZ.
+        /// The CPU clock advance()'s cycles run at; 0 = clock::NATIVE_HZ.
         void set_cpu_hz(uint32_t hz);
         /// Test only: the chip's crystal `ppm` parts per million fast (+) or slow (-) against the CPU clock, so a
         /// second is that much shorter or longer in cycles (a real crystal's error against the bridge's).
@@ -166,8 +167,8 @@ namespace ooe::emu
         uint8_t aging_{0};
         bool conv_forced_{false};
 
-        uint32_t hz_{NATIVE_HZ};      ///< cycles in the chip's second: base_hz_ with the skew
-        uint32_t base_hz_{NATIVE_HZ}; ///< the CPU clock set_cpu_hz() gave
+        uint32_t hz_{clock::NATIVE_HZ};      ///< cycles in the chip's second: base_hz_ with the skew
+        uint32_t base_hz_{clock::NATIVE_HZ}; ///< the CPU clock set_cpu_hz() gave
         double skew_ppm_{0};
         void rate(uint32_t hz);
         uint64_t phase_{0};       ///< cycles into the current second

@@ -37,7 +37,7 @@ namespace
         return dir.file(name);
     }
 
-    constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
+    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
     const std::string GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
 
@@ -364,7 +364,7 @@ TEST(a_sid_tune_plays_on_the_card_changes_song_stops_and_goes_with_a_power_cycle
     REQUIRE(s->sid() != nullptr);
     CHECK_EQ(s->sid()->name, std::string("Two Songs"));
     CHECK_EQ(s->sid_song(), 1u);
-    s->run(7'159'090 / 5); // a fifth of a second: ten frames on the card
+    s->run(clock::NATIVE_HZ / 5); // a fifth of a second: ten frames on the card
     CHECK(s->tune_playing());
     const SoundCard &chips = card->chips();
     CHECK_EQ(chips.sid(0)[0x18], 0x0F);
@@ -375,7 +375,7 @@ TEST(a_sid_tune_plays_on_the_card_changes_song_stops_and_goes_with_a_power_cycle
 
     REQUIRE(s->play_song(2, error));
     CHECK_EQ(s->sid_song(), 2u);
-    s->run(7'159'090 / 50);
+    s->run(clock::NATIVE_HZ / 50);
     CHECK_EQ(chips.ram()[0xC000], 1); // init again, with song 2 in A
     CHECK(chips.sid(0)[0x00] <= 1);  // from silence again
     CHECK(!s->play_song(3, error));
@@ -402,7 +402,7 @@ TEST(the_speaker_and_the_sound_card_mix_into_the_same_stream)
     auto s = booted();
     REQUIRE(s != nullptr);
     std::string out;
-    s->run(7'159'090 * 51 / 10); // past the boot splash and the card's boot sound
+    s->run(uint64_t{clock::NATIVE_HZ} * 51 / 10); // past the boot splash and the card's boot sound
     s->set_audio_rate(48'000);
     // The card's tone generator, from the monitor: a BEEP record (1,000 Hz for 10 s, the default volume) typed
     // into CMD a byte a line, as a bare-metal program writes it...
@@ -419,7 +419,7 @@ TEST(the_speaker_and_the_sound_card_mix_into_the_same_stream)
         size_t n = 0;
         for (int i = 0; i < 30; ++i)
         {
-            s->run(7'159'090 / 60);
+            s->run(clock::NATIVE_HZ / 60);
             const size_t k = s->take_audio(block.data(), 24'000);
             for (size_t f = 0; f < k; ++f, ++n)
             {
@@ -438,7 +438,7 @@ TEST(the_speaker_and_the_sound_card_mix_into_the_same_stream)
     const double beep = rms();
     s->send("300R\r");
     for (int i = 0; i < 6; ++i) // a tenth of a second for it to start and settle
-        s->run(7'159'090 / 60), s->take_audio(block.data(), 24'000);
+        s->run(clock::NATIVE_HZ / 60), s->take_audio(block.data(), 24'000);
     const double both = rms();
     std::printf("  the beep alone %.4f RMS; with the speaker %.4f (the speaker alone is 0.197)\n", beep, both);
     // Two squares a few % apart in pitch add as powers: the speaker's 0.197 and the beep's own.

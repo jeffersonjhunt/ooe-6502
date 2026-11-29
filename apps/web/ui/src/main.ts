@@ -36,7 +36,7 @@ import { leavesScreen, pasteBytes } from "./crt/keyboard";
 import { screenKeys } from "./crt/screen-keys";
 import { typeText, UsbKeyboard } from "./crt/usb-keyboard";
 import { Terminal } from "./crt/terminal";
-import type { FrameState, MachinePort } from "./port/machine-port";
+import { mhz, NATIVE_HZ, type FrameState, type MachinePort } from "./port/machine-port";
 import { coreUrl, WasmPort } from "./port/wasm-port";
 import { BEST_IN, chromium } from "./ui/browser";
 import { focusStop, h, prefs, segmented } from "./ui/dom";
@@ -378,7 +378,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   new ResizeObserver(() => document.body.style.setProperty("--tb-h", `${bar.element.offsetHeight}px`)).observe(bar.element);
   drawer_.restore(); // the debugger, if it was left open
 
-  let clockLabel = "7.16 MHz";
+  let clockLabel = mhz(NATIVE_HZ);
   let mirrored = "";
   let lastMirror = 0;
   let wasPowered = false; // the page starts the machine off
@@ -418,7 +418,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     bar.update(f);
     rack.update(f);
     dbg.update(f);
-    if (f.hz > 0) clockLabel = `${(f.hz / 1e6).toFixed(2)} MHz`;
+    if (f.hz > 0) clockLabel = mhz(f.hz);
     strip.status.textContent = statusText(f, clockLabel);
     const now = performance.now();
     crt.draw(now);

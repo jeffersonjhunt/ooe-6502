@@ -13,6 +13,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "sd_images.h"
 
 #include "fat_volume.h"
@@ -29,7 +30,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
+    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
     constexpr size_t SECTOR = 512, RECORD = 128, ENTRY = 32, HEADER = 16;
     constexpr uint8_t SENTINEL = 0x5A;

@@ -79,6 +79,7 @@
 #include <vector>
 
 #include "device.h"
+#include "oo1_clock.h"
 
 namespace ooe::emu
 {
@@ -87,7 +88,6 @@ namespace ooe::emu
     public:
         static constexpr uint8_t MODULE = 0xB;
         static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision
-        static constexpr uint32_t NATIVE_HZ = 7'159'090;
 
         enum Reg : uint8_t
         {
@@ -132,7 +132,7 @@ namespace ooe::emu
         /// mouse's position, the game port and the speaker are the host's, and run on.
         void bus_reset() override;
         /// The CPU clock tick()'s cycles run at (0: 7.16 MHz), for key repeat and the paddle timer.
-        void set_cpu_hz(uint32_t hz) { cpu_hz_ = hz ? hz : NATIVE_HZ; }
+        void set_cpu_hz(uint32_t hz) { cpu_hz_ = hz ? hz : clock::NATIVE_HZ; }
 
         // The host side: what arrives over USB
         /// A key report, now.
@@ -196,7 +196,7 @@ namespace ooe::emu
         uint64_t ms(unsigned n) const { return uint64_t{cpu_hz_} * n / 1000; }
         int clamp(int v, int max) const { return v < 0 ? 0 : v > max ? max : v; }
 
-        uint32_t cpu_hz_{NATIVE_HZ};
+        uint32_t cpu_hz_{clock::NATIVE_HZ};
         uint64_t now_{0}; ///< cycles since reset
 
         // keyboard

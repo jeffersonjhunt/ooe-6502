@@ -47,7 +47,7 @@ namespace
     constexpr uint32_t MIRROR_AT = 0x0F000; ///< where the tests' channel 7 writes MS0-MS3
     constexpr uint8_t MSF = BackplaneBridge::TB_MSF, OVR = BackplaneBridge::TB_OVR, MSIE = BackplaneBridge::TB_MSIE,
                       SYNC = BackplaneBridge::TB_SYNC;
-    constexpr uint64_t HZ = BackplaneBridge::NATIVE_HZ;
+    constexpr uint64_t HZ = clock::NATIVE_HZ;
     const Ds3231::Time START{2026, 11, 22, 9, 30, 0, 1};
 
     /// The cycle (from the release, counted from 0) tick k lands in.
@@ -391,7 +391,7 @@ TEST(resets_and_apple_ii_mode)
     CHECK(r.bridge->ms() >= before);
     CHECK_EQ(r.bridge->tbctl() & MSIE, 0); // (in Apple II mode the CPU's $C6A8 is the IIe's)
     const uint32_t from = r.bridge->ms();
-    r.idle(BackplaneBridge::APPLE_HZ); // a second at 1,020,484 Hz
+    r.idle(clock::APPLE_HZ); // a second at 1,020,484 Hz
     const uint32_t gained = r.bridge->ms() - from;
     std::printf("  a second in Apple II mode: MS gained %u\n", gained);
     CHECK(gained >= 999 && gained <= 1001);

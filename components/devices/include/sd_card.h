@@ -95,6 +95,7 @@
 
 #include "device.h"
 #include "fat_volume.h"
+#include "oo1_clock.h"
 #include "sd_media.h"
 
 namespace ooe::emu
@@ -104,7 +105,6 @@ namespace ooe::emu
     public:
         static constexpr uint8_t MODULE = 0x7;
         static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision
-        static constexpr uint32_t NATIVE_HZ = 7'159'090;
         static constexpr size_t SECTOR = SdMedia::SECTOR;
         static constexpr uint8_t VERSION_MAJOR = 0, VERSION_MINOR = 2; ///< the firmware IDENTIFY reports
         static constexpr unsigned UNITS = 8;                          ///< 0, the card, and 1-7
@@ -170,7 +170,7 @@ namespace ooe::emu
         /// Power-up: the registers cleared and the card (if any) starting up.
         void reset();
         /// The CPU clock tick()'s cycles run at (0: 7.16 MHz).
-        void set_cpu_hz(uint32_t hz) { cpu_hz_ = hz ? hz : NATIVE_HZ; }
+        void set_cpu_hz(uint32_t hz) { cpu_hz_ = hz ? hz : clock::NATIVE_HZ; }
 
         // The slot
         /// Put a card in (replacing any): ISR bit 1, then it starts up. `changed` false: it
@@ -226,7 +226,7 @@ namespace ooe::emu
         void identify();
         uint32_t sectors_left() const { return count_ ? count_ : 0x10000; }
 
-        uint32_t cpu_hz_{NATIVE_HZ};
+        uint32_t cpu_hz_{clock::NATIVE_HZ};
         uint64_t now_{0};
         std::shared_ptr<SdMedia> media_;
         uint64_t ready_at_{0};            ///< cycle the card has started up

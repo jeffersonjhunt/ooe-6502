@@ -20,6 +20,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "scratch.h"
 #include "sd_images.h"
 
@@ -42,7 +43,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
+    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
 
     /// @return the path of `name` in the suite's scratch directory (scratch.h)
     std::string tmp(const std::string &name)
@@ -616,8 +617,8 @@ TEST(the_flash_update_over_an_image_already_there_leaves_the_new_file_exactly_an
     const uint64_t from = s->cycles();
     s->send("Y");
     REQUIRE(run_until(*s, out, "WRITTEN\r", UPDATE_FRAMES));
-    std::printf("  the update's writing, Y to WRITTEN: %.2f s at 7.16 MHz\n",
-                static_cast<double>(s->cycles() - from) / 7'159'090.0);
+    std::printf("  the update's writing, Y to WRITTEN: %.2f s\n",
+                static_cast<double>(s->cycles() - from) / clock::NATIVE_HZ);
     REQUIRE(run_until(*s, out, "\r\\", UPDATE_FRAMES));
     CHECK(out.find("FLASH IMAGE 1 WRITTEN") != std::string::npos);
     CHECK_EQ(differ(*a, 1 * IMAGE, NEW_ROM), size_t{0});

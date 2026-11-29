@@ -29,6 +29,7 @@ emulator/components/emu_log/                    all
 emulator/components/devices/memory_devices.cpp  all
 emulator/components/devices/include/memory_devices.h  all
 emulator/components/devices/include/peripheral.h      all
+emulator/components/devices/include/oo1_clock.h       all
 emulator/components/devices/CMakeLists.txt      all
 emulator/CMakeLists.txt                         all
 emulator/CMakePresets.json                      all
@@ -174,6 +175,7 @@ tools/gwlocale.sh                               gwlocale tools
 tools/test-map.txt                              tools
 tools/test_map.py                               tools
 tools/test_coverage.py                          tools
+tools/clock_literals.py                         tools
 tools/atecc_crc.py                              rng
 tools/mksndflash.py                             sound tools
 tools/mksndfw.py                                sound tools

@@ -9,7 +9,6 @@
 
 import { pathToFileURL } from "node:url";
 
-const FRAME = 119318; // 7.15909 MHz / 60
 const GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
 const SPLASH_TIME = 36_500_000; // cycles: the boot splash's 5 s (300 frames), and a little (test_bios)
 const failures = [];
@@ -25,6 +24,7 @@ if (process.argv.length !== 3) {
 }
 const { default: createOO1 } = await import(pathToFileURL(process.argv[2]).href);
 const oo1 = await createOO1();
+const FRAME = Math.floor(oo1.nativeHz() / 60); // a 60th of a second of native cycles (oo1_clock.h)
 // The BIOS's labels, embedded beside it (ld65's "al 00C9BA .ECHO"): its code moves.
 const labels = new Map(
   oo1.FS.readFile("/roms/bios.rom.lbl", { encoding: "utf8" })
