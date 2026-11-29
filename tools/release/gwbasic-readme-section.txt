@@ -33,7 +33,7 @@ SCREEN 10, 11 and 12 are the OO-1's own modes, not IBM BASIC's:
   SCREEN 11: CIRCLE (256,240),200,14: PAINT (256,240),9,14  16 colours, filled
   SCREEN 12: CIRCLE (320,240),200: LINE (0,0)-(639,479)  640 x 480, mono
 
-Sound, on the sound card (with the sound on):
+Sound, on the sound card's tone generator (with the sound on):
   BEEP                                 a short beep
   SOUND 440,18                         440 Hz for about a second
   PLAY "T120 O3 L8 CDEFGAB > C"        a scale, in PLAY's music language
