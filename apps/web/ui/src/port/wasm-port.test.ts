@@ -13,10 +13,10 @@ import { fakeSid } from "./fake-sid";
 import { biosVersion, coreUrl, MAX_BIOS, MAX_FRAME_BUDGET_MS, MAX_SLICE, WasmPort, wallClock, type CoreModule, type Scheduler } from "./wasm-port";
 
 const core = fileURLToPath(new URL("../../public/core/oo1.mjs", import.meta.url));
-const GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
+const GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
 const FRAME_MS = 1000 / 60;
-/** Frames at native mode's clock to wait out the boot splash's 5 s (300 frames) and its tune, and a little: test_bios's SPLASH_TIME. */
-const SPLASH_FRAMES = Math.ceil((36_500_000 / NATIVE_HZ) * 60);
+/** Frames to wait out the boot splash's 5 s (300 frames) and its tune, and a little: test_bios's SPLASH_TIME, 5.1 s. */
+const SPLASH_FRAMES = 306;
 
 class ManualClock implements Scheduler {
   t = 0;
@@ -42,10 +42,10 @@ beforeAll(() => {
   load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
 });
 
-/** Where "0.25" is in "BACKPLANE BIOS 0.25" in a ROM. */
+/** Where "0.26" is in "BACKPLANE BIOS 0.26" in a ROM. */
 function biosVersionAt(rom: Uint8Array): number {
   const text = Array.from(rom, (b) => String.fromCharCode(b)).join("");
-  const at = text.indexOf("BACKPLANE BIOS 0.25");
+  const at = text.indexOf("BACKPLANE BIOS 0.26");
   expect(at).toBeGreaterThanOrEqual(0);
   return at + "BACKPLANE BIOS ".length;
 }
@@ -204,8 +204,8 @@ describe("WasmPort", () => {
     const m = await open();
     const before = m.step().cycles;
     const after = m.step(60_000).cycles; // a minute in a background tab
-    expect(after - before).toBeGreaterThanOrEqual(715_909);
-    expect(after - before).toBeLessThan(715_909 + 16);
+    expect(after - before).toBeGreaterThanOrEqual(Math.floor(NATIVE_HZ / 10)); // 100 ms
+    expect(after - before).toBeLessThan(Math.floor(NATIVE_HZ / 10) + 16);
   });
 
   test("the clock setting scales the budget", async () => {
@@ -243,8 +243,8 @@ describe("WasmPort", () => {
     for (let i = 0; i < 20; ++i) m.step(200);
     const before = m.step(200).cycles;
     const after = m.step(200).cycles;
-    expect(after - before).toBeGreaterThanOrEqual(715_909);
-    expect(after - before).toBeLessThan(715_909 + 16);
+    expect(after - before).toBeGreaterThanOrEqual(Math.floor(NATIVE_HZ / 10)); // 100 ms
+    expect(after - before).toBeLessThan(Math.floor(NATIVE_HZ / 10) + 16);
   }, 20_000);
 
   test("a slow host behind vsync settles at one frame rate, not swinging between two", async () => {
@@ -678,7 +678,7 @@ describe("WasmPort", () => {
 
   test("the owner's BIOS: opened instead of the built-in one, its version read from it", async () => {
     const builtIn = await open();
-    expect(builtIn.connected.bios).toBe("0.25");
+    expect(builtIn.connected.bios).toBe("0.26");
     const core = await load();
     const rom = core.FS!.readFile("/roms/bios.rom").slice();
     const at = biosVersionAt(rom);

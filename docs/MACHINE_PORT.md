@@ -108,8 +108,8 @@ show the latched cycle, or what EXAM/DEP last touched.
   opens the machine on it, with no labels (the built-in ones are another
   build's). A new BIOS is a new machine: the page restarts to change it.
 - **Strings are bytes** (Latin-1), as a serial line is.
-- **Speed:** ~21 MHz under node; real time at 7.16 MHz is about a third of a
-  core. If that is ever too much for the main thread, the same interface
+- **Speed:** ~21 MHz under node; real time at 7.16 MHz was about a third of a
+  core (8.18 MHz since OODOS 0.24: about 14% more cycles a second). If that is ever too much for the main thread, the same interface
   can front a Web Worker.
 
 ## A WebSocket backend (later)

@@ -325,7 +325,7 @@ bridge logic, wiring or hand-written 6502 code ([hw/testing.md](#): the new suit
 
 | # | Case | The real failure it guards | Must fail under |
 |---|---|---|---|
-| B1 | `ticks_come_at_the_crystal_s_millisecond`: ticks 1-1,100 each on cycle ⌊78,750 k / 11⌋ from the release; MS 1,100 | drift: a divider that rounds (12.7 ppm fast, 1.1 s a day) | the 2-in-11 step removed (7,159 always); the long periods on the wrong count (3 in 11) |
+| B1 | `ticks_come_at_the_crystal_s_millisecond`: ticks 1-1,100 each on the cycle holding OSC clock ⌊157,500 k / 11⌋ from the release (⌊78,750 k / 11⌋ at 7.16 MHz, the one holding it at 8.18: test_nb_timebase's `tick_cycle`); MS 1,100 | drift: a divider that rounds (12.7 ppm fast, 1.1 s a day) | the 2-in-11 step removed (7,159 always); the long periods on the wrong count (3 in 11) |
 | B2 | `the_latch_holds_four_bytes_across_a_carry`: `set_ms($00FFFFFE)`, MS0 read, the carry, then MS1-MS3: one moment; TBSUB from the same latch | a torn 32-bit read | MS1-MS3 read live; TBSUB not latched |
 | B3 | `msf_interrupts_until_acknowledged`: MSF with MSIE pulls IRQH bit 5; a read leaves it; a 0 written leaves it; a 1 written lets it go; MSIE off lets it go | the interrupt not acknowledged, or acknowledged by a read | the acknowledge done by a read (as the VIA's `T1CL`); `irq()` not gated by MSIE |
 | B4 | `a_tick_under_dma_is_counted`: a 64 KB copy holding the CPU 18 ms: MS +18 exactly, MSF and OVR set, one interrupt | a missed tick under DMA | the counter stepped by the acknowledge, not the tick; OVR never set |
@@ -578,6 +578,27 @@ rounded to the ms, the threshold set to n.
 **Measurement records** (not guards; each brought to the owner once): `play_s_note_cost_is_timed` (8,243 to 3,481
 cycles, its bound 1,000-9,000), `the_stream_s_cost_to_the_host`, the full budget's end line with a stream playing,
 the diagnostics' quick run (60.3 s), `pb_vis_costs`.
+
+## The 8.18 MHz clock's tests ##
+
+Status: **built** (2026-11-28, `feat/clock-818`, the roadmap's phase 2, step 6). Each must-fail case was seen failing
+under its mutant, on its own case, and put back.
+
+| Case | Guards | Mutant |
+| --- | --- | --- |
+| test_clock: the figures, each card from outside | one clock: 8,181,818 Hz, 7/4, the DS3231's second, the flash's 115, the UART's 4,261, the Disk II's step in 4 cycles (250,000 in a million), the bridge's tick 11 at 90,000, the video frame 136,499 | a card's own clock (ds3231.h at 7'159'091, U1a); `char_units` at 7,159,090 |
+| test_clock: each tick 8,181 or 8,182 cycles, TBSUB to 8,182 | the bridge's OSC ratio and TBSUB at 7/4 | the ratio left 2/1; TBSUB left OSC / 2 |
+| test_clock: Apple II mode 912 OSC clocks in 65 cycles | Apple II mode unchanged | the native ratio in Apple II mode |
+| test_clock_literals (`tools/clock_literals.py`, label `tools`) | no clock figure written as a number outside the constants | a card's `7'159'090` put back |
+| vitest: `NATIVE_HZ` is the core's `nativeHz()` | the page's copy | `NATIVE_HZ` at 7_159_091 |
+| test_oodos_clock, function 80 | `FT_INFO`'s +5-8 the clock, low byte first, +9 untouched | not written; high byte first; a ninth byte |
+| test_oodos_disk2's write loop | every load a disk byte (256) or a sync byte (320) apart | disk2.inc's 8.18 row at 224/280/28 |
+| test_bios_diag's card stages | NB5/NB6 against `HZ`; S6's 2,051 frames | `HZ` left 7159090; `SND_250MS` left 28 |
+| test_bios_diag: MSFW's 1.1 ms | MSF waited for a tick and a tenth (fault_devices.h's `MsfNeverSet`) | 716 passes (0.966 ms) |
+| test_bios: SWAIT's millisecond | Y = 10 is 10 ms within 1% | no pad (8.77 ms) |
+
+U1b's guard was byte identity: with `HZ` at 7,159,090, bios.rom, OODOS.SYS and every program built the same as
+main's (the .lib archives differ only in their objects' recorded times).
 
 ## Open questions ##
 

@@ -38,7 +38,7 @@ builds it, with the back link (`.env.production`'s `VITE_HOME_URL`), so the e2e 
 see the toolbar people do.
 
 The strip under the monitor has the power light, the machine's state
-(`OO-1 · VGA 640×480 · RUNNING · 7.16 MHz`), and a pill for each thing
+(`OO-1 · VGA 640×480 · RUNNING · 8.18 MHz`), and a pill for each thing
 loaded: D1 and D2 with the drives' lights, SD with the card's; a click on
 one opens Settings at its row. A tune playing has its own pill (song n/m,
 previous, next, stop), a long paste has Stop typing, and Apple II mode has

@@ -51,7 +51,22 @@ namespace
     const Ds3231::Time START{2026, 11, 22, 9, 30, 0, 1};
 
     /// The cycle (from the release, counted from 0) tick k lands in.
-    uint64_t tick_cycle(uint64_t k) { return 78'750 * k / 11; }
+    /// The cycle (from the release, counted from 0) tick k lands in: the one holding OSC clock T = floor(157,500 k / 11),
+    /// seen from the first cycle after which more than T OSC clocks have passed, NUM / DEN a cycle (oo1_clock.h):
+    /// ceil(DEN (T + 1) / NUM) - 1, which is floor(78,750 k / 11) at 7.16 MHz.
+    uint64_t tick_cycle(uint64_t k)
+    {
+        const uint64_t t = 157'500 * k / 11;
+        return (clock::NATIVE_OSC_DEN * (t + 1) + clock::NATIVE_OSC_NUM - 1) / clock::NATIVE_OSC_NUM - 1;
+    }
+    /// The ticks that have landed before cycle `c`.
+    uint32_t ticks_before(uint64_t c)
+    {
+        uint32_t k = 0;
+        while (tick_cycle(k + 1) < c)
+            ++k;
+        return k;
+    }
 
     /// The bridge on 1 MB of RAM (and the DMA controller with `dma`), powered on.
     struct Rig
@@ -172,7 +187,7 @@ TEST(ticks_come_at_the_crystal_s_millisecond)
     }
     CHECK_EQ(wrong, 0u);
     CHECK_EQ(r.bridge->ms(), 1100u);
-    CHECK_EQ(tick_cycle(1100), 7'875'000u); // 1.1 s of the crystal: 78,750 cycles in 11 ms
+    CHECK_EQ(tick_cycle(1100), 15'750'000 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM); // 1.1 s of the crystal (7,875,000 cycles at 7.16 MHz)
 }
 
 TEST(the_latch_holds_four_bytes_across_a_carry)
@@ -228,8 +243,8 @@ TEST(msf_interrupts_until_acknowledged)
 
 TEST(a_tick_under_dma_is_counted)
 {
-    // B4. 6502 code starts a 64 KB copy, memory to memory, that holds the CPU 131,073 cycles (18.3 ms): MS has
-    // every tick it covered (18, exactly), MSF and OVR are set, and with MSIE it is one interrupt, gone at one
+    // B4. 6502 code starts a 64 KB copy, memory to memory, that holds the CPU 131,073 cycles (18.3 ms at 7.16 MHz, 16.0
+    // at 8.18): MS has every tick it covered (18 at 7.16 MHz, 16 at 8.18, exactly: the ticks before the cycle it ends at), MSF and OVR are set, and with MSIE it is one interrupt, gone at one
     // acknowledge. Must fail if OVR is never set, or the counter misses ticks the CPU didn't see.
     Rig r(true);
     const std::vector<uint8_t> prog = {
@@ -256,8 +271,8 @@ TEST(a_tick_under_dma_is_counted)
     r.bus().sync();
     const uint64_t now = r.bus().now();
     std::printf("  the program and the copy: %llu cycles\n", static_cast<unsigned long long>(now));
-    CHECK(now > 131'073 && now < tick_cycle(19));
-    CHECK_EQ(r.bridge->ms(), 18u);
+    CHECK(now > 131'073 && now < tick_cycle(ticks_before(131'073) + 1));
+    CHECK_EQ(r.bridge->ms(), ticks_before(now));
     CHECK_EQ(r.bus().read(TBCTL) & (MSF | OVR), MSF | OVR);
     r.bus().write(TBCTL, MSIE);
     CHECK(r.bus().irq());

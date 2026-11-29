@@ -8,8 +8,8 @@
  * fixtures/apple2e at run time and exits 77 without it, which CTest reports as Skipped (nothing of it is
  * in the repo, and nothing of it is printed: only what the tests work out). The disks are ours, 140 KB of a pattern
  * written out by DiskImage::from_sectors. The test drives the switches itself, at chosen bus cycles, as
- * a native driver will: polling the data register every 7 cycles, and loading a byte to write every 224
- * (a sync byte's ten bits, 280). Its 6-and-2 and 4-and-4 code is its own, written from the format.
+ * a native driver will: polling the data register every 7 cycles, and loading a byte to write every disk byte
+ * (BYTE: 224 cycles at 7.16 MHz, 256 at 8.18; a sync byte's ten bits, 280 or 320). Its 6-and-2 and 4-and-4 code is its own, written from the format.
  */
 
 #include "harness.h"
@@ -34,6 +34,10 @@ using namespace ooe::emu;
 
 namespace
 {
+    /// A disk byte (64 steps of OSC / 7) and a load's whole loop of the sequencer (8 steps) in native cycles
+    /// (oo1_clock.h's OSC x DEN / NUM a cycle): 224 and 28 at 7.16 MHz, 256 and 32 at 8.18.
+    constexpr uint64_t BYTE = 64 * 7 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM;
+    constexpr uint64_t HOLD8 = 8 * 7 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM;
     const std::string P6 = EMU_FIXTURE_DIR "/apple2e/disk2-16-p6-sequencer-341-0028-a.bin";
     bool have(const std::string &path) { return std::ifstream(path).good(); }
 
@@ -237,7 +241,7 @@ namespace
     /// Q6 on (load) for `hold` cycles before Q6 off (shift): a whole loop of the sequencer's, 8 steps, as the
     /// Apple's STA then ORA (4 cycles at two steps a cycle) have it, is 28 native cycles. The table loads in
     /// one state of the eight, so a shorter hold can miss it.
-    void write_sector(Rig &r, unsigned p, const std::vector<uint8_t> &data, uint64_t period, uint64_t hold = 28)
+    void write_sector(Rig &r, unsigned p, const std::vector<uint8_t> &data, uint64_t period, uint64_t hold = HOLD8)
     {
         const uint64_t HOLD = hold;
         // read until the address field of p has gone by
@@ -299,7 +303,7 @@ namespace
         bool good; ///< DiskImage reads the disk back as 16 sectors a track, only the one changed, to `data`
         bool read; ///< and the sequencer reads it back
     };
-    Written write_and_read(uint64_t period, uint64_t hold = 28)
+    Written write_and_read(uint64_t period, uint64_t hold = HOLD8)
     {
         std::vector<uint8_t> data(256);
         for (unsigned i = 0; i < 256; ++i)
@@ -336,32 +340,32 @@ namespace
     }
 } // namespace
 
-TEST(a_sector_written_at_224_cycles_a_byte_reads_back)
+TEST(a_sector_written_a_disk_byte_apart_reads_back)
 {
-    const Written w = write_and_read(224);
+    const Written w = write_and_read(BYTE);
     CHECK(w.good);
     CHECK(w.read);
 }
 
 TEST(a_byte_a_cycle_early_is_lost_and_a_load_too_short_writes_nothing)
 {
-    // 223 cycles a byte: each load comes before the last byte is out, a bit lost every 8 bytes or so, and
+    // A cycle short of a byte: each load comes before the last byte is out, a bit lost every 8 bytes or so, and
     // the field doesn't read back. Q6 on for 4 cycles, as the Apple's code has it at its own clock: in
     // native mode that is about one step of the eight, and the table's load is missed.
-    const Written early = write_and_read(223);
+    const Written early = write_and_read(BYTE - 1);
     CHECK(!early.good);
     CHECK(!early.read);
-    const Written brief = write_and_read(224, 4);
+    const Written brief = write_and_read(BYTE, 4);
     CHECK(!brief.good);
     CHECK(!brief.read);
 }
 
 TEST(a_byte_a_cycle_late_still_reads_back)
 {
-    // 225 cycles a byte: the table loads at the next loop of its eight steps, so now and then a byte has a
+    // A cycle over a byte: the table loads at the next loop of its eight steps, so now and then a byte has a
     // ninth bit, a 0, which a reader passes over as it does a sync byte's. Readable, as on a real Disk II;
     // hw/oodos.md's plan had this as a must-fail case, which it isn't.
-    const Written late = write_and_read(225);
+    const Written late = write_and_read(BYTE + 1);
     CHECK(late.good);
     CHECK(late.read);
 }

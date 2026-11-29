@@ -13,7 +13,7 @@
  *   two-byte token (A $A5, Y $5A), and without it (C815R with A $A5 still asks); a program's options from
  *   X, and the switches left up not changing them;
  * - a good quick run, golden on the serial line, the screen's form, the lights $FF, then a key boots and Esc
- *   is the monitor (with block 63 the BIOS again); its time in seconds at 7.16 MHz;
+ *   is the monitor (with block 63 the BIOS again); its time in seconds at the native clock;
  * - the faults, each a stage's FAIL that names it: a stuck bit in block 0's first 512 bytes (W0 moves to block
  *   1), in block 41, in block 62 (OODOS's: plan 2 tests all of RAM); an address line aliased; every RAM
  *   block bad (the lights blink $82, the block, the bits); RAM B left out; a byte of flash block 30 changed;
@@ -276,7 +276,7 @@ namespace
     };
 
     const std::string PROMPT = "DIAGNOSTICS: PRESS CONT OR Y WITHIN 5 S";
-    const std::string GREETING = "BACKPLANE BIOS 0.25\r";
+    const std::string GREETING = "BACKPLANE BIOS 0.26\r";
     const std::string RESULT = "RESULT: ";
 
     /// Switch 19 up, the reset, the prompt, CONT: the core runs. @return whether the prompt came
@@ -330,7 +330,7 @@ TEST(switch_19_and_cont_enter_the_core_and_a_good_run_is_golden)
     const uint64_t from = r.cpu->cycles();
     REQUIRE(to_result(r));
     const double seconds = static_cast<double>(r.cpu->cycles() - from) / HZ;
-    std::printf("  a quick run (stages 0-14): %.1f s at 7.16 MHz\n", seconds);
+    std::printf("  a quick run (stages 0-14): %.1f s at the native clock\n", seconds);
     CHECK(seconds > 30 && seconds < 75); // hw/diag.md's table: about 40 s; D3b as built: 56.5 s (the serial line's pace)
     const std::string got = masked(report(r)); // the measurements' digits masked (D3b): their bounds are checked below
     const std::string want = read_text(golden_path());
@@ -498,7 +498,7 @@ TEST(c815_with_the_token_runs_a_programs_options_whatever_the_switches)
         CHECK(r.until("FULL", ms(500)));
         REQUIRE(to_result(r, ms(300'000)));
         const double seconds = static_cast<double>(r.cpu->cycles() - from) / HZ;
-        std::printf("  a full run (stages 0-14): %.1f s at 7.16 MHz\n", seconds);
+        std::printf("  a full run (stages 0-14): %.1f s at the native clock\n", seconds);
         CHECK(report(r).find("BACKGROUNDS 00 55 33 0F") != std::string::npos);
         CHECK(report(r).find("RESULT: ALL PASSED") != std::string::npos);
     }
@@ -1276,7 +1276,7 @@ TEST(the_card_stages_pass_on_a_good_machine_with_their_measurements_in_bounds)
     CHECK(test_line(r, "SD2").find("FAT") != std::string::npos);
     CHECK(ends(test_line(r, "SD3"), "PASS"));
     CHECK(ends(test_line(r, "SD4"), "INFO"));
-    CHECK(measured(r, "SD4", "SPEED: ") > 1000 && measured(r, "SD4", "SPEED: ") < 6991); // DMA's 1 cycle a byte at most; 16/19 with bursts of 16 (the takeover, the poll, the CPU's cycle)
+    CHECK(measured(r, "SD4", "SPEED: ") > 1000 && measured(r, "SD4", "SPEED: ") < HZ / 1024); // DMA's 1 cycle a byte at most; 16/19 with bursts of 16 (the takeover, the poll, the CPU's cycle)
     CHECK(ends(test_line(r, "DK1"), "PASS"));
     CHECK(report(r).find("TESTS: ") != std::string::npos);
     CHECK(report(r).find(" 0 FAILED, ") != std::string::npos);
@@ -1461,7 +1461,7 @@ TEST(a_full_run_never_writes_the_sd_card)
     REQUIRE(enter(r));
     const uint64_t from = r.cpu->cycles();
     REQUIRE(to_result(r, ms(300'000)));
-    std::printf("  a full run: %.1f s at 7.16 MHz\n", static_cast<double>(r.cpu->cycles() - from) / HZ);
+    std::printf("  a full run: %.1f s at the native clock\n", static_cast<double>(r.cpu->cycles() - from) / HZ);
     CHECK(report(r).find("QUICK") == std::string::npos);
     CHECK(ends(test_line(r, "SD3"), "PASS"));
     CHECK(!r.media->dirty());
@@ -2009,7 +2009,7 @@ TEST(break_in_v6_with_win1h_on_0e_boots_with_w1_on_ram_block_1)
     CHECK_EQ(bridge_of(r).winh(1), 0x00);
     CHECK_EQ(bridge_of(r).window(1), 0x01);
     CHECK_EQ(bridge_of(r).map(), 0x01); // the card: AP8 set again
-    CHECK(r.screen_has("BACKPLANE BIOS 0.25"));
+    CHECK(r.screen_has("BACKPLANE BIOS 0.26"));
     r.machine->bus().write_bus(0x04123, 0x5C); // RAM block 1
     const size_t from = r.out.size();
     r.type("4123\r");
@@ -2138,6 +2138,42 @@ TEST(nb10_fails_when_msf_isnt_cleared)
     faulted_run(r);
     CHECK(ends(test_line(r, "NB10"), "FAIL"));
     CHECK(after_test(r, "NB10").find("MSF: A 1 WRITTEN DIDN'T CLEAR IT") != std::string::npos);
+}
+
+TEST(msfw_waits_1_1_ms_of_the_clock_for_msf)
+{
+    // The 8.18 MHz switch (phase 2, step 6): MSFW's wait for MSF, NB10's and NB13's, is 1.1 ms of the clock (HZ /
+    // 10,000 passes of 11 cycles, rounded up), a tick's period and a tenth more, so a tick is never missed whatever
+    // the phase MSFW starts at. Timed with MSF never set: from the JSR to the RTS at least 1.1 ms, under 1.15.
+    // Seen failing with the pass count left at 7.16 MHz's 716 (0.96 ms at 8.18 MHz: under a tick).
+    Rig r(0, EMU_BIOS_ROM);
+    REQUIRE(r.ok());
+    r.run(ms(2500)); // past the splash's wait for a key, at the monitor
+    BridgeFault f;
+    REQUIRE(bridge_fault(*r.machine, f, BridgeFault::Kind::MsfNeverSet));
+    const uint16_t msfw = label("MSFW");
+    REQUIRE(msfw >= 0x8000 && msfw < 0xC000); // diag22's, in W2
+    const std::vector<uint8_t> code = {0xA9, 0xC0 | 22, 0x8D, 0x82, 0xC6,                    // LDA #DG_B22; STA NB_WIN2
+                                       0x20, static_cast<uint8_t>(msfw), static_cast<uint8_t>(msfw >> 8), // JSR MSFW
+                                       0x08, 0x68, 0x8D, 0x10, 0x03,                         // PHP; PLA; STA $0310
+                                       0x00};                                                // BRK
+    for (size_t i = 0; i < code.size(); ++i)
+        r.machine->bus().write_physical(static_cast<uint32_t>(0x300 + i), code[i]);
+    uint64_t c0 = 0, c1 = 0;
+    r.watch = [&](uint16_t pc) {
+        if (pc == 0x305 && !c0)
+            c0 = r.cpu->cycles();
+        else if (pc == 0x308 && c0 && !c1)
+            c1 = r.cpu->cycles();
+    };
+    r.type("300R\r");
+    r.run(ms(100));
+    r.watch = nullptr;
+    REQUIRE(c1 > c0);
+    const double took = static_cast<double>(c1 - c0) * 1000.0 / HZ;
+    std::printf("  MSFW with MSF never set: %llu cycles, %.3f ms\n", static_cast<unsigned long long>(c1 - c0), took);
+    CHECK(took >= 1.1 && took < 1.15);
+    CHECK_EQ(r.machine->bus().peek_physical(0x310) & 0x01, 0x01); // carry set: no MSF
 }
 
 // --- Revision 3: NB12, the common hole (N18; hw/design.md, "The common hole") ---------------

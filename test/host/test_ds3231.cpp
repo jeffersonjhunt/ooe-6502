@@ -366,12 +366,14 @@ TEST(set_time_takes_the_milliseconds_into_the_second)
     CHECK_EQ(c.time().second, 0u);
     run(c, 1);
     CHECK_EQ(c.time().second, 1u);
-    // A new chip likewise, made at 7.16 MHz and then set to the CPU's clock
+    // A new chip likewise, made at the native clock and then set to the CPU's clock: its 100 ms left within a cycle
+    // of the 1 kHz clock, as the native clock's whole cycles round them (at 8.18 MHz 818,182 cycles are left,
+    // 100.00002 ms: 101 cycles once rescaled; at 7.16 MHz, 715,909, exactly 100)
     Ds3231 d(Time{2030, 6, 15, 8, 0, 0, 7}, false, 900);
     d.set_cpu_hz(HZ);
     run(d, 99);
     CHECK_EQ(d.time().second, 0u);
-    run(d, 1);
+    run(d, 2);
     CHECK_EQ(d.time().second, 1u);
 }
 

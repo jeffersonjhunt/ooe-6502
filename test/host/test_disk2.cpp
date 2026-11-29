@@ -178,19 +178,21 @@ TEST(native_mode_has_the_sixteen_switches_and_the_id_byte)
     std::remove(tmp("test_disk2_nboot.rom").c_str());
 }
 
-TEST(native_mode_counts_two_steps_every_seven_cycles)
+TEST(native_mode_counts_steps_at_osc_over_7)
 {
-    // OSC / 7 against OSC / 2: 7,000 native cycles are 2,000 steps; 7,000 of Apple II mode's, 14,000.
-    // A change of clock catches up at the old one first, so the steps run on without a jump.
+    // OSC / 7 against native mode's clock (oo1_clock.h: OSC x DEN / NUM), NUM / (7 DEN) steps a cycle: 2 every 7
+    // at 7.16 MHz, 1 every 4 at 8.18. 7,000 native cycles are 2,000 steps at 7.16 MHz, 1,750 at 8.18; 7,000 of Apple
+    // II mode's, 14,000. A change of clock catches up at the old one first, so the steps run on without a jump.
+    const auto steps = [](uint64_t cycles) { return cycles * clock::NATIVE_OSC_NUM / (7 * clock::NATIVE_OSC_DEN); };
     Rig r;
     r.card.set_clock(Disk2Card::Clock::Native);
     uint64_t s0 = r.card.status().steps;
     r.cycles(7000);
-    CHECK_EQ(r.card.status().steps - s0, uint64_t{2000});
-    r.cycles(3);                          // 6/7 of a step, caught up (status()): carried, not lost
-    CHECK_EQ(r.card.status().steps - s0, uint64_t{2000});
-    r.cycles(4);                          // 8/7 more: 2 in 7 cycles, as if never split
-    CHECK_EQ(r.card.status().steps - s0, uint64_t{2002});
+    CHECK_EQ(r.card.status().steps - s0, steps(7000));
+    r.cycles(3);                          // less than a step more, caught up (status()): carried, not lost
+    CHECK_EQ(r.card.status().steps - s0, steps(7003));
+    r.cycles(4);                          // and more, as if never split
+    CHECK_EQ(r.card.status().steps - s0, steps(7007));
     r.card.set_clock(Disk2Card::Clock::Apple);
     s0 = r.card.status().steps;
     r.cycles(7000);
@@ -201,15 +203,15 @@ TEST(native_mode_counts_two_steps_every_seven_cycles)
     r.cycles(700);
     r.card.set_clock(Disk2Card::Clock::Apple);
     r.cycles(100);
-    CHECK_EQ(r.card.status().steps - s0, uint64_t{200 + 200});
-    // and the disk under the head moves by the steps: a byte (64 steps) is 224 native cycles
+    CHECK_EQ(r.card.status().steps - s0, steps(700) + 200);
+    // and the disk under the head moves by the steps: a byte (64 steps) is 224 native cycles at 7.16 MHz, 256 at 8.18
     Rig c(sequencer(tmp("test_disk2_ncount.rom"), [](In in) { return Out{0, in.q6 ? CLR : in.pulse ? SL1 : NOP}; }));
     c.card.set_clock(Disk2Card::Clock::Native);
     c.write(MOTOR_ON, 0);
     c.card.insert(0, disk_of("1"));
     c.write(Q6H, 0);
     c.write(Q6L, 0);
-    c.cycles(224 - 2);
+    c.cycles(64 * 7 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM - 2);
     CHECK_EQ(c.read(Q6L), 0xFF);          // eight cells' pulses, eight 1s
     std::remove(tmp("test_disk2_ncount.rom").c_str());
 }

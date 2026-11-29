@@ -69,12 +69,12 @@ TEST(native_6502_code_drives_every_switch_and_the_bridge_sets_the_clock)
     s = card->status();
     CHECK(!s.motor && s.spinning && s.drive == 0 && !s.q6 && !s.q7 && s.phases == 0);
     CHECK_EQ(m->bus().peek_physical(0x0480), 0xC1);
-    // 7,000 cycles of native code are 2,000 steps
+    // 7,000 cycles of native code are 2,000 steps at 7.16 MHz, 1,750 at 8.18: NUM / (7 DEN) a cycle (oo1_clock.h)
     const uint64_t s0 = card->status().steps;
     run(0x0600, {0x4C, 0x00, 0x06}, 2000);  // JMP *: 3 cycles each, 6,000; then 1,000 idle bus cycles
     for (int i = 0; i < 1000; ++i)
         m->bus().idle();
-    CHECK_EQ(card->status().steps - s0, uint64_t{2000});
+    CHECK_EQ(card->status().steps - s0, 7000 * clock::NATIVE_OSC_NUM / (7 * clock::NATIVE_OSC_DEN));
     run(0x0700, {0xA9, 0x01, 0x8D, 0x85, 0xC6}, 2); // LDA #1, STA $C685: MODE's Apple II bit
     CHECK(card->clock() == Disk2Card::Clock::Apple);
     m->bus().reset();                        // a hard reset: native mode again

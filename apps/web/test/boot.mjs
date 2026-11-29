@@ -9,8 +9,7 @@
 
 import { pathToFileURL } from "node:url";
 
-const GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
-const SPLASH_TIME = 36_500_000; // cycles: the boot splash's 5 s (300 frames), and a little (test_bios)
+const GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
 const failures = [];
 const check = (name, ok, detail = "") => {
   if (!ok) failures.push(detail ? `${name}: ${detail}` : name);
@@ -25,6 +24,8 @@ if (process.argv.length !== 3) {
 const { default: createOO1 } = await import(pathToFileURL(process.argv[2]).href);
 const oo1 = await createOO1();
 const FRAME = Math.floor(oo1.nativeHz() / 60); // a 60th of a second of native cycles (oo1_clock.h)
+const SPLASH_TIME = Math.floor((oo1.nativeHz() * 51) / 10); // cycles: the boot splash's 5 s (300 frames), and 0.1 s (test_bios)
+const MHZ = oo1.nativeHz() / 1e6;
 // The BIOS's labels, embedded beside it (ld65's "al 00C9BA .ECHO"): its code moves.
 const labels = new Map(
   oo1.FS.readFile("/roms/bios.rom.lbl", { encoding: "utf8" })
@@ -96,7 +97,7 @@ check("vram: past the fitted memory reads $FF", m.vramPeek(0x200000) === 0xff, h
 const before = m.videoFrames();
 m.run(FRAME * 60);
 const second = (n) => n === 59 || n === 60; // 59.94 Hz: where the beam starts decides
-check("video: 60 frames a second at 7.16 MHz", second(m.videoFrames() - before), String(m.videoFrames() - before));
+check("video: 60 frames a second at the native clock", second(m.videoFrames() - before), String(m.videoFrames() - before));
 m.setClock(1_020_484);
 const slow = m.videoFrames();
 m.run(1_020_484);
@@ -163,7 +164,7 @@ check("trace: 100 rows of 4 words", rows instanceof Uint32Array && rows.length =
 const newest = rows[4 * 99] + rows[4 * 99 + 1] * 2 ** 32;
 check("trace: the newest is now", newest <= m.cycles() && newest > m.cycles() - 16, `${newest} vs ${m.cycles()}`);
 
-// Speed: the native clock is 7.16 MHz, one frame's budget 1/60 s of it.
+// Speed: the native clock is 8.18 MHz, one frame's budget 1/60 s of it.
 const t0 = performance.now();
 let ran = 0;
 for (let i = 0; i < 60; ++i) {
@@ -172,8 +173,8 @@ for (let i = 0; i < 60; ++i) {
 }
 const secs = (performance.now() - t0) / 1000;
 const mhz = ran / secs / 1e6;
-console.log(`speed: ${mhz.toFixed(1)} MHz emulated; real time at 7.16 MHz takes ${(100 * secs).toFixed(0)}% of a core`);
-check("speed: at least real time", mhz > 7.16, `${mhz.toFixed(2)} MHz`);
+console.log(`speed: ${mhz.toFixed(1)} MHz emulated; real time at ${MHZ.toFixed(2)} MHz takes ${(100 * secs).toFixed(0)}% of a core`);
+check("speed: at least real time", mhz > MHZ, `${mhz.toFixed(2)} MHz`);
 
 // The USB keyboard: HID usages in, the monitor answers on the serial line.
 check("usb: the backplane has its card", m.hasUsb());
@@ -196,7 +197,7 @@ check("usb: typed into the monitor", typed.includes("C680.C684\r\rC680: 00 01 02
 m.setClock(1_020_484);
 check("power cycle", m.powerCycle(), m.error());
 m.run(1_020_484);
-check("power cycle: the video card keeps the clock", second(m.videoFrames()), String(m.videoFrames())); // at 7.16 MHz time it would be 8 or 9
+check("power cycle: the video card keeps the clock", second(m.videoFrames()), String(m.videoFrames())); // at native time it would be 7 or 8
 m.setClock(0);
 check("power cycle: RAM cleared", m.peek(0x300) === 0);
 check("power cycle: boots again", runUntil(GREETING).includes(GREETING));
@@ -213,7 +214,7 @@ check("rtc: 35 bytes", rtc().length === 35, String(rtc().length));
 check("rtc: SEC-YEAR", rtc().slice(0, 7).join() === [0x07, 0x45, 0x13, 0x02, 0x26, 0x10, 0x26].join(), rtc().slice(0, 7).join());
 check("rtc: the DS3231's temperature", rtc()[16 + 0x11] === 0x19);
 check("rtc: RTCCTL clear", rtc()[7] === 0, String(rtc()[7]));
-for (let i = 0; i < 6; ++i) clock.run(FRAME); // 100 ms at 7.16 MHz, and the clock was 950 ms into its second
+for (let i = 0; i < 6; ++i) clock.run(FRAME); // 100 ms at the native clock, and the clock was 950 ms into its second
 check("rtc: the next second", rtc()[0] === 0x08, String(rtc()[0]));
 check("rtc: TICK", (rtc()[7] & 0x80) !== 0, String(rtc()[7]));
 check("rtc: power cycle", clock.powerCycle(), clock.error());
