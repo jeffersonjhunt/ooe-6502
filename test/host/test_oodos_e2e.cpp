@@ -13,6 +13,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "sd_images.h"
 
 #include "fat_volume.h"
@@ -29,7 +30,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
+    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
     constexpr size_t SECTOR = 512, RECORD = 128, ENTRY = 32, HEADER = 16;
     constexpr uint8_t SENTINEL = 0x5A;
@@ -162,7 +163,7 @@ TEST(power_on_boots_the_card_after_the_splash_to_the_prompt)
     REQUIRE(m.until("\nA>", 0, 1200));
     const size_t greeted = m.out.find("BACKPLANE BIOS 0.25\r");
     const size_t booting = m.out.find("\rBOOTING THE SD CARD: A KEY FOR THE MONITOR\r");
-    const size_t ooldr = m.out.find("\rOOLDR 0.23\r");
+    const size_t ooldr = m.out.find("\rOOLDR 0.24\r");
     CHECK(greeted != std::string::npos);
     CHECK(booting != std::string::npos && booting > greeted);
     CHECK(ooldr != std::string::npos && ooldr > booting);
@@ -199,7 +200,7 @@ TEST(c80cr_boots_oodos_from_the_card_to_the_prompt)
 {
     Oo1 m = booted();
     REQUIRE(m.s != nullptr);
-    CHECK(m.out.find("\rOOLDR 0.23\r") != std::string::npos);
+    CHECK(m.out.find("\rOOLDR 0.24\r") != std::string::npos);
     CHECK(m.out.find("OODOS") != std::string::npos);
     CHECK(m.out.find("\nA>") != std::string::npos);
     CHECK(!m.s->stopped());

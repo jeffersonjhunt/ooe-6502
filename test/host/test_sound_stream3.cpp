@@ -36,7 +36,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint32_t HZ = SoundCard3::NATIVE_HZ;
+    constexpr uint32_t HZ = clock::NATIVE_HZ;
 
     struct Event
     {
@@ -403,7 +403,7 @@ TEST(the_same_at_rate_0_and_48000)
         }
         return c.card.take_tap();
     };
-    const auto a = scene(0, 7159), b = scene(48000, 7157), c = scene(22050, 1009);
+    const auto a = scene(0, clock::NATIVE_HZ / 1000), b = scene(48000, 7157), c = scene(22050, 1009);
     const size_t n = std::min({a.size(), b.size(), c.size()});
     std::printf("  %zu, %zu, %zu frames\n", a.size() / 2, b.size() / 2, c.size() / 2);
     CHECK(n > 2 * 47000u);
@@ -690,7 +690,7 @@ TEST(an_mp3_fed_as_it_plays_decodes_as_the_whole_data_would)
             {
                 c.card.write(SoundCard3::DATA, data[at++]);
                 if (paced && i % 149 == 148)
-                    c.run(SoundCard3::NATIVE_HZ / 48000);
+                    c.run(clock::NATIVE_HZ / 48000);
             }
         };
         piece(8192);

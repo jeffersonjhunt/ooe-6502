@@ -241,6 +241,7 @@ emu_add_test(test_debugger)
 emu_add_test(test_backplane)
 emu_add_test(test_flash) # the flash's two chips (step B5): commands, busy times, status
 emu_add_test(test_ds3231)
+emu_add_test(test_clock) # the one clock, oo1_clock.h: its figures, and each card that keeps real time (phase 2, step 6)
 emu_add_test(test_rtc)
 target_compile_definitions(test_rtc PRIVATE EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
 emu_add_test(test_nb_timebase) # north bridge revision 3's timebase (hw/design.md, "The timebase"; tests B1-B9 in hw/testing.md)
@@ -873,6 +874,8 @@ if(EMU_GIT)
              COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/../tools/test_map.py" check
                      --build "${CMAKE_BINARY_DIR}")
     set_tests_properties(test_test_map PROPERTIES TIMEOUT 120)
+    # tools/clock_literals.py: no clock figure written as a number outside the constants (phase 2, step 6)
+    add_test(NAME test_clock_literals COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/../tools/clock_literals.py")
 endif()
 
 # --- Labels ------------------------------------------------------------------
@@ -910,6 +913,7 @@ set(EMU_TEST_LABELS
     test_backplane              "emu bridge pia backplane"
     test_flash                  "emu flash bridge"
     test_ds3231                 "emu rtc"
+    test_clock                  "emu machine bridge rtc flash serial disk2 video"
     test_rtc                    "emu rtc bridge debug backplane"
     test_nb_timebase            "emu bridge rtc dma video backplane"
     test_nb_random              "emu bridge rng video backplane"
@@ -1002,7 +1006,8 @@ set(EMU_TEST_LABELS
     test_trace_diff             "debug"
     test_mksndfw                "sound tools"
     test_mksndflash             "sound tools"
-    test_test_map               "tools")
+    test_test_map               "tools"
+    test_clock_literals         "tools")
 
 list(LENGTH EMU_TEST_LABELS n)
 math(EXPR last "${n} - 1")
@@ -1015,7 +1020,7 @@ foreach(i RANGE 0 ${last} 2)
     get_property(entries GLOBAL PROPERTY EMU_ENTRIES_${suite})
     if(NOT entries)
         if(NOT TEST ${suite})
-            if(suite STREQUAL "test_test_map" AND NOT EMU_GIT)
+            if((suite STREQUAL "test_test_map" OR suite STREQUAL "test_clock_literals") AND NOT EMU_GIT)
                 continue()
             endif()
             message(FATAL_ERROR "emu: labels for ${suite}, which is no suite")

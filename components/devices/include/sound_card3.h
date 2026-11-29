@@ -40,6 +40,7 @@
 #include "bus_cycle.h"
 #include "device.h"
 #include "es5503.h"
+#include "oo1_clock.h"
 #include "sound_card.h"
 #include "sound_fw.h"
 
@@ -49,7 +50,6 @@ namespace ooe::emu
     {
     public:
         static constexpr uint8_t ID = 0xA3;
-        static constexpr uint32_t NATIVE_HZ = 7'159'090;
         enum Reg : uint8_t
         {
             CTRL = 0x00,
@@ -226,7 +226,7 @@ namespace ooe::emu
         std::array<uint8_t, 2> held_vol_{}; ///< each SID's $18 as a pause found it
         uint64_t starts_{0};
         SoundFw fw_;
-        uint32_t host_hz_{NATIVE_HZ};
+        uint32_t host_hz_{clock::NATIVE_HZ};
         uint64_t phase_{0};    ///< host cycles x 48,000 owed below one sample
         uint8_t ctrl_{0}, ien_{0}, isr_{0};
         uint32_t xlatch_{0};

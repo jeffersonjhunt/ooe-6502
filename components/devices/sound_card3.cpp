@@ -24,7 +24,7 @@ namespace ooe::emu
 
     void SoundCard3::set_cpu_hz(uint32_t hz)
     {
-        const uint32_t to = hz ? hz : NATIVE_HZ;
+        const uint32_t to = hz ? hz : clock::NATIVE_HZ;
         phase_ = phase_ * to / host_hz_; // the part of a sample owed, rescaled
         host_hz_ = to;
         chips_.set_cpu_hz(hz);

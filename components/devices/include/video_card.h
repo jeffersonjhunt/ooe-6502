@@ -157,6 +157,7 @@
 #include <vector>
 
 #include "device.h"
+#include "oo1_clock.h"
 
 namespace ooe::emu
 {
@@ -172,7 +173,6 @@ namespace ooe::emu
         static constexpr unsigned WIDTH = 640, HEIGHT = 480;
         static constexpr unsigned LINE_CLOCKS = 800, LINES = 525;
         static constexpr uint32_t PIXEL_HZ = 25'175'000;
-        static constexpr uint32_t NATIVE_HZ = 7'159'090; ///< 14.31818 MHz / 2
 
         enum Reg : uint8_t
         {
@@ -246,7 +246,7 @@ namespace ooe::emu
         }
         /// The character ROM's 2 KB in card memory (the BIOS's C806R puts it there; hw/video-rev2.md's layout).
         static constexpr uint32_t APPLE_CHARS = 0x1E0000;
-        /// The CPU clock that tick()'s cycles run at; 0 = NATIVE_HZ.
+        /// The CPU clock that tick()'s cycles run at; 0 = clock::NATIVE_HZ.
         void set_cpu_hz(uint32_t hz);
         /// Power-on: the registers, the beam at line 0 and a black picture.
         void reset();

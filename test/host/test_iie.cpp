@@ -177,7 +177,7 @@ TEST(the_enhanced_iie_boots_to_applesoft)
 {
     IIe e;
     REQUIRE(e.ok());
-    CHECK_EQ(e.s->fixed_hz(), BackplaneBridge::APPLE_HZ);
+    CHECK_EQ(e.s->fixed_hz(), clock::APPLE_HZ);
     CHECK_EQ(e.row(0), std::string("               Apple //e"));
     CHECK_EQ(e.row(2).substr(0, 1), std::string("]")); // no disk card: Applesoft's prompt
     if (!e.screen_has("Apple //e"))
@@ -203,7 +203,7 @@ TEST(ctrl_reset_stays_in_apple_ii_mode)
     REQUIRE(e.ok());
     e.type("10 PRINT 1\r");
     e.chord({L_CTRL}, DEL);                         // Ctrl-Reset: Applesoft keeps its program
-    CHECK_EQ(e.s->fixed_hz(), BackplaneBridge::APPLE_HZ);
+    CHECK_EQ(e.s->fixed_hz(), clock::APPLE_HZ);
     e.type("LIST\r");
     CHECK(e.screen_has("10  PRINT 1"));
     if (!e.screen_has("10  PRINT 1"))
@@ -219,7 +219,7 @@ TEST(ctrl_open_apple_reset_reboots)
     e.chord({L_CTRL, L_ALT}, DEL);                  // Open Apple: a cold start of the IIe
     e.run(60 * FRAME);
     CHECK(e.screen_has("Apple //e"));
-    CHECK_EQ(e.s->fixed_hz(), BackplaneBridge::APPLE_HZ); // still the IIe: only a hard reset leaves
+    CHECK_EQ(e.s->fixed_hz(), clock::APPLE_HZ); // still the IIe: only a hard reset leaves
     if (!e.screen_has("Apple //e"))
         e.dump();
 }

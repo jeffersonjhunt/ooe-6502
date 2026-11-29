@@ -438,14 +438,14 @@ namespace ooe::emu
 
     void BackplaneBridge::set_cpu_hz(uint32_t hz)
     {
-        cpu_hz_ = hz ? hz : NATIVE_HZ;
+        cpu_hz_ = hz ? hz : clock::NATIVE_HZ;
         retime();
     }
 
     void BackplaneBridge::retime()
     {
         // What's left of the transaction under way takes the same time at the new clock, as a DS3231 conversion does.
-        const uint32_t hz = apple() ? APPLE_HZ : cpu_hz_;
+        const uint32_t hz = apple() ? clock::APPLE_HZ : cpu_hz_;
         if (!queue_.empty())
             left_ = (left_ * hz + hz_ - 1) / hz_;
         if (rng_wait_)
@@ -460,12 +460,14 @@ namespace ooe::emu
 
     void BackplaneBridge::osc_rate()
     {
-        // OSC is 2 x NATIVE_HZ by definition; Apple II mode's cycle is 14 OSC clocks, every 65th 16: 912 in 65.
-        uint64_t num = 2, den = 1;
+        // A native cycle is NATIVE_OSC_NUM / NATIVE_OSC_DEN OSC clocks by definition (oo1_clock.h), and a cycle at
+        // another CPU clock is longer by its ratio to NATIVE_HZ; Apple II mode's cycle is 14 OSC clocks, every 65th
+        // 16: 912 in 65.
+        uint64_t num = clock::NATIVE_OSC_NUM, den = clock::NATIVE_OSC_DEN;
         if (apple())
             num = 912, den = 65;
-        else if (hz_ != NATIVE_HZ)
-            num = 2ull * NATIVE_HZ, den = hz_;
+        else if (hz_ != clock::NATIVE_HZ)
+            num = clock::NATIVE_OSC_NUM * clock::NATIVE_HZ, den = clock::NATIVE_OSC_DEN * hz_;
         const uint64_t g = std::gcd(num, den);
         num /= g;
         den /= g;

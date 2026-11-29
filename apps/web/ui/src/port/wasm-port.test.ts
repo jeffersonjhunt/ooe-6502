@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { STICK, type FrameState } from "./machine-port";
+import { NATIVE_HZ, STICK, type FrameState } from "./machine-port";
 import { typeText, usageFor } from "../crt/usb-keyboard";
 import { startApple, typeReset } from "../ui/apple-bar";
 import { fakeIIeRom } from "./fake-iie";
@@ -15,8 +15,7 @@ import { biosVersion, coreUrl, MAX_BIOS, MAX_FRAME_BUDGET_MS, MAX_SLICE, WasmPor
 const core = fileURLToPath(new URL("../../public/core/oo1.mjs", import.meta.url));
 const GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
 const FRAME_MS = 1000 / 60;
-const NATIVE_HZ = 7_159_090;
-/** Frames at 7.16 MHz to wait out the boot splash's 5 s (300 frames) and its tune, and a little: test_bios's SPLASH_TIME. */
+/** Frames at native mode's clock to wait out the boot splash's 5 s (300 frames) and its tune, and a little: test_bios's SPLASH_TIME. */
 const SPLASH_FRAMES = Math.ceil((36_500_000 / NATIVE_HZ) * 60);
 
 class ManualClock implements Scheduler {
@@ -166,6 +165,15 @@ describe("the real-time clock", () => {
     step();
     expect(await sec()).toBe(0x37);
     port.close();
+  });
+});
+
+describe("the native clock", () => {
+  // The page's one copy of the clock (machine-port.ts) is the core's, oo1_clock.h's clock::NATIVE_HZ: the speed
+  // menu, the status strip and these tests' budgets follow it.
+  test("NATIVE_HZ is the core's nativeHz()", async () => {
+    const core = (await load()) as unknown as { nativeHz(): number };
+    expect(core.nativeHz()).toBe(NATIVE_HZ);
   });
 });
 

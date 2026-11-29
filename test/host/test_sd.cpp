@@ -28,7 +28,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = SdCard::NATIVE_HZ;
+    constexpr uint64_t HZ = clock::NATIVE_HZ;
     constexpr uint64_t cycles_us(uint64_t n) { return HZ * n / 1'000'000; }
     constexpr uint64_t INIT = cycles_us(uint64_t{SdCard::INIT_MS} * 1000);
     constexpr uint64_t ACCESS = cycles_us(SdCard::ACCESS_US), SECTOR_TIME = cycles_us(SdCard::SECTOR_US);

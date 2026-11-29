@@ -599,7 +599,7 @@ TEST(the_speaker_averages_each_sample_so_a_tone_past_hearing_is_quiet)
 
 TEST(the_speaker_makes_a_second_of_samples_a_second_at_any_clock_and_none_when_off)
 {
-    for (const uint32_t hz : {APPLE_HZ, UsbCard::NATIVE_HZ})
+    for (const uint32_t hz : {APPLE_HZ, clock::NATIVE_HZ})
     {
         UsbCard u;
         u.set_cpu_hz(hz);

@@ -54,8 +54,9 @@
  *
  * The clock (set_clock()): the sequencer runs from OSC / 7 in both modes,
  * whatever the CPU's speed. Apple II mode's CPU runs at OSC / 14, two steps
- * a cycle (as above); native mode's at OSC / 2, so two steps every seven
- * cycles, 3.5 a step, and a disk byte (64 steps) is 224 cycles. When the
+ * a cycle (as above); native mode's at OSC x NATIVE_OSC_DEN / NATIVE_OSC_NUM
+ * (oo1_clock.h): at 7.16 MHz OSC / 2, so two steps every seven cycles, 3.5 a
+ * step, and a disk byte (64 steps) is 224 cycles. When the
  * emulator runs native mode's CPU at another speed (set_cpu_hz(), as the
  * WebUI's settings do), a cycle is that much longer and the steps are
  * cycles x (OSC / 7) / that speed, so the disk turns at its own speed in
@@ -75,6 +76,7 @@
 
 #include "device.h"
 #include "disk_image.h"
+#include "oo1_clock.h"
 
 namespace ooe::emu
 {
@@ -94,12 +96,12 @@ namespace ooe::emu
         enum class Clock : uint8_t
         {
             Apple,  ///< OSC / 14: two steps a cycle
-            Native, ///< OSC / 2: two steps every seven cycles
+            Native, ///< clock::NATIVE_HZ: two steps every seven cycles at 7.16 MHz
         };
         /// Catch up to now at the clock it had, then count by `c`.
         void set_clock(Clock c);
         Clock clock() const { return clock_; }
-        /// The speed the emulator runs native mode's CPU at, in Hz (0: 7.16 MHz, OSC / 2): native mode's steps
+        /// The speed the emulator runs native mode's CPU at, in Hz (0: clock::NATIVE_HZ): native mode's steps
         /// are counted against it, so the disk keeps its own time. Apple II mode's are two a cycle, whatever it is.
         void set_cpu_hz(uint32_t hz);
 
@@ -183,8 +185,8 @@ namespace ooe::emu
         uint64_t steps_{0};    ///< the sequencer's steps so far (Status::steps)
         uint64_t stops_at_{0}; ///< the step the motor stops at, once switched off
         Clock clock_{Clock::Apple};
-        uint64_t rest_{0};       ///< native mode: cycles x (OSC / 7) not yet a whole step (below 7 x cpu_hz_)
-        uint32_t cpu_hz_{7'159'090}; ///< native mode's CPU clock
+        uint64_t rest_{0}; ///< native mode: cycles x (OSC / 7) not yet a whole step (below 7 x DEN x cpu_hz_)
+        uint32_t cpu_hz_{clock::NATIVE_HZ}; ///< native mode's CPU clock
         bool q6_{false}, q7_{false};
         uint8_t data_{0}, bus_{0}, state_{0};
         unsigned cell_{0};     ///< 125 ns units into the bit cell

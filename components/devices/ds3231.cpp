@@ -221,7 +221,7 @@ namespace ooe::emu
 
     void Ds3231::set_cpu_hz(uint32_t hz)
     {
-        base_hz_ = hz ? hz : NATIVE_HZ;
+        base_hz_ = hz ? hz : clock::NATIVE_HZ;
         rate(static_cast<uint32_t>(std::llround(base_hz_ * 1e6 / (1e6 + skew_ppm_))));
     }
 

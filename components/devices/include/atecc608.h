@@ -49,13 +49,14 @@
 #include <functional>
 #include <vector>
 
+#include "oo1_clock.h"
+
 namespace ooe::emu
 {
     class Atecc608
     {
     public:
         static constexpr uint8_t ADDRESS = 0x35; ///< 7-bit: the Trust&GO TLS part (ATECC608B-TNGTLSS)
-        static constexpr uint32_t NATIVE_HZ = 7'159'090;
         // Word addresses
         static constexpr uint8_t WA_RESET = 0x00, WA_SLEEP = 0x01, WA_IDLE = 0x02, WA_COMMAND = 0x03;
         // Opcodes, and the configuration word holding the lock bytes
@@ -125,7 +126,7 @@ namespace ooe::emu
         bool config_locked_, data_locked_;
         Source source_;
         Timing timing_;
-        uint32_t hz_{NATIVE_HZ};
+        uint32_t hz_{clock::NATIVE_HZ};
         uint64_t now_{0};
         bool awake_{false};
         uint64_t ready_at_{0}, watchdog_at_{0}, busy_until_{0};

@@ -482,7 +482,7 @@ export class WasmPort implements MachinePort {
 
   setClock(clock: Clock): void {
     this.clock = clock;
-    this.m?.setClock(clock === "max" ? 0 : clock); // "max": the card keeps 7.16 MHz time
+    this.m?.setClock(clock === "max" ? 0 : clock); // "max": the card keeps native mode's time
   }
 
   setPower(on: boolean): void {

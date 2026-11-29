@@ -60,13 +60,13 @@
 
 #include "decoder.h"
 #include "memory_devices.h"
+#include "oo1_clock.h"
 
 namespace ooe::emu
 {
     class Flash : public Rom
     {
     public:
-        static constexpr uint32_t NATIVE_HZ = 7'159'090;
         static constexpr uint8_t MAKER_ID = 0xBF;  ///< software ID, chip address 0
         static constexpr uint8_t PART_ID = 0xB6;   ///< chip address 1
         static constexpr uint32_t CHIP_SECTOR = 0x1000; ///< a chip's smallest erase (8 KB of flash)
@@ -90,7 +90,7 @@ namespace ooe::emu
         /// every operation is over as soon as it starts. Not owned.
         void attach(const Decoder *clock) { clock_ = clock; }
         /// How fast those cycles are, in Hz (0: 7.16 MHz).
-        void set_cpu_hz(uint32_t hz) { hz_ = hz ? hz : NATIVE_HZ; }
+        void set_cpu_hz(uint32_t hz) { hz_ = hz ? hz : clock::NATIVE_HZ; }
         /// Bus cycles an operation keeps a chip busy, at the clock set_cpu_hz() gave.
         uint64_t busy_cycles(Op op) const;
 
@@ -150,7 +150,7 @@ namespace ooe::emu
 
         std::array<Chip, 2> chips_{};
         const Decoder *clock_{nullptr};
-        uint32_t hz_{NATIVE_HZ};
+        uint32_t hz_{clock::NATIVE_HZ};
 #ifdef EMU_FAULT_HOOKS
         bool fault_on_{false};
         uint32_t fault_offset_{0};

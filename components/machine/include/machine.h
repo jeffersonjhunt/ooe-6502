@@ -194,7 +194,7 @@ namespace ooe::emu
         BackplaneBridge *backplane_bridge() { return dynamic_cast<BackplaneBridge *>(bridge_); }
 
         /// Tells each card and chip that keeps real time how fast the CPU's cycles are (0: flat out,
-        /// each keeping its 7.16 MHz time): the video, USB, sound and SD cards, the north bridge (its
+        /// each keeping clock::NATIVE_HZ's time, oo1_clock.h): the video, USB, sound and SD cards, the north bridge (its
         /// DS3231), the Disk II controller and every `flash` line's chips (their busy times). All on the
         /// one clock, as the CLI runs them, at its start and on each clock change; the Session has its
         /// own rule for Apple II mode's clock (Session::clock_cards).

@@ -26,6 +26,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "sd_images.h"
 
 #include "fat_volume.h"
@@ -53,7 +54,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t FRAME = 119'318; // 7.15909 MHz / 60
+    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
     const std::string CARD = "oodos.sparse";
     constexpr size_t SECTOR = 512, RECORD = 128, ENTRY = 32;
@@ -395,7 +396,7 @@ namespace
         if (!b.s->stopped())
             std::printf("  it didn't stop: %s\n", b.out.c_str());
         REQUIRE(b.s->stopped());
-        CHECK(b.out.find("\rOOLDR 0.23\r") != std::string::npos);
+        CHECK(b.out.find("\rOOLDR 0.24\r") != std::string::npos);
         const std::vector<Segment> segs = segments_of(sys);
         CHECK_EQ(segs.size(), size_t{8});
         // One runs from block 60 into 61, so OOLDR's W2 must be the next block.

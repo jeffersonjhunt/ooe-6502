@@ -14,6 +14,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "backplane_bridge.h"
 #include "console_card.h"
@@ -274,16 +275,16 @@ TEST(the_beam_runs_525_lines_of_800_clocks)
 TEST(at_the_native_clock_a_second_is_60_frames_however_it_is_ticked)
 {
     VideoCard whole, pieces;
-    whole.tick(VideoCard::NATIVE_HZ);             // 7.16 MHz: one second
-    for (uint32_t done = 0; done < VideoCard::NATIVE_HZ; done += 7)
-        pieces.tick(std::min<uint32_t>(7, VideoCard::NATIVE_HZ - done)); // one instruction at a time
+    whole.tick(clock::NATIVE_HZ);             // 7.16 MHz: one second
+    for (uint32_t done = 0; done < clock::NATIVE_HZ; done += 7)
+        pieces.tick(std::min<uint32_t>(7, clock::NATIVE_HZ - done)); // one instruction at a time
     CHECK_EQ(whole.frames(), uint64_t{60});       // 59.94 Hz: the 60th vertical blank is inside the second
     CHECK_EQ(pieces.frames(), whole.frames());
     CHECK_EQ(pieces.beam_line(), whole.beam_line());
     VideoCard big;                                // past where cycles x step would overflow 64 bits
     const uint64_t huge = 1'300'000'000;          // 3 minutes at 7.16 MHz
     big.tick(huge);
-    const double want = (double(huge) * VideoCard::PIXEL_HZ / VideoCard::NATIVE_HZ - 480.0 * 800) / (525 * 800) + 1;
+    const double want = (double(huge) * VideoCard::PIXEL_HZ / clock::NATIVE_HZ - 480.0 * 800) / (525 * 800) + 1;
     CHECK(big.frames() + 1 >= uint64_t(want) && big.frames() <= uint64_t(want) + 1);
     VideoCard slow;
     slow.set_cpu_hz(1'020'484);                   // the panel's slowest clock
@@ -988,7 +989,7 @@ TEST(revision_2_apple_text_reads_the_character_rom_from_card_1e0000)
     bus.pulse_reset();
     bus.write(0x0400, 0xC1);                                // row 0, column 0
     bus.write(0x0400 + 0x28 * 2 + 0x80 * 7 + 39, 0x2A);     // row 23, column 39 (inverse)
-    card->tick(2 * 119'437);                                // two frames at 7.16 MHz
+    card->tick(2 * VIDEO_FRAME);                            // two frames
     auto dot = [&](unsigned x, unsigned y) { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; };
     auto lit = [](unsigned code, unsigned r, unsigned b) { return !(((code ^ r) >> b) & 1); };
     const uint32_t white = rgba(0xFFF), black = rgba(0x000);
@@ -1035,7 +1036,7 @@ namespace
         }
         bool ok() const { return card != nullptr; }
         Decoder &bus() { return m->bus(); }
-        void show() { card->tick(2 * 119'437); } // two frames at the card's 7.16 MHz
+        void show() { card->tick(2 * VIDEO_FRAME); } // two frames at the card's clock
         /// The screen pixel of Apple dot (x, y): its top left (40-column text and graphics are 2x2).
         uint32_t dot(unsigned x, unsigned y) const { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; }
         uint32_t px(unsigned x, unsigned y) const { return card->frame()[y * 640 + x]; }
@@ -1062,7 +1063,7 @@ TEST(apple_flashing_and_the_alternate_set)
                        a.dot(1, 0) == (AppleScreen::lit(0x01, 0, 1) ? A_WHITE : A_BLACK);
     CHECK(first);                                // inverse first: code & $3F
     while (a.card->frames() < 18)
-        a.card->tick(119'437);
+        a.card->tick(VIDEO_FRAME);
     size_t as_normal = 0;
     for (unsigned b = 0; b < 7; ++b)
         as_normal += a.dot(b, 3) == (AppleScreen::lit(0x81, 3, b) ? A_WHITE : A_BLACK);

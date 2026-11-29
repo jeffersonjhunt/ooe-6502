@@ -6,6 +6,7 @@
 
 #include "sound_fw.h"
 
+#include "es5503.h"
 #include "sound_flash.h"
 
 #include "minimp3.h"
@@ -634,7 +635,7 @@ namespace ooe::emu
     namespace
     {
         constexpr uint8_t DOC_HALT = 0x01, DOC_ONESHOT = 0x02, DOC_RIGHT = 0x10, DOC_MUSIC = 0x20;
-        constexpr uint32_t DOC_RATE_32 = 7'159'090 / (8 * 34); ///< the ES5503's samples a second with all 32: 26,320
+        constexpr uint32_t DOC_RATE_32 = Es5503::CLOCK_HZ / (8 * 34); ///< the ES5503's samples a second with all 32: 26,320
         constexpr size_t SID_STEP = 13, SAMPLE_DEF = 11;
         int32_t sgn16(const uint8_t *p) { return static_cast<int16_t>(static_cast<uint16_t>(p[0] | p[1] << 8)); }
     } // namespace

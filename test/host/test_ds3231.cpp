@@ -84,7 +84,7 @@ TEST(a_second_is_cpu_hz_cycles)
     run(c, 1);
     CHECK_EQ(c.read(Ds3231::SECONDS), 0x08);
     c.set_cpu_hz(0); // 7.16 MHz
-    CHECK_EQ(c.until_event(), uint64_t{Ds3231::NATIVE_HZ});
+    CHECK_EQ(c.until_event(), uint64_t{clock::NATIVE_HZ});
 }
 
 TEST(seconds_roll_over_to_the_century)

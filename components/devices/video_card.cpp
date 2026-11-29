@@ -91,7 +91,7 @@ namespace ooe::emu
 
     VideoCard::VideoCard() : memory_(MEMORY_SIZE, 0), front_(WIDTH * HEIGHT, BLACK), back_(WIDTH * HEIGHT, BLACK)
     {
-        set_cpu_hz(NATIVE_HZ);
+        set_cpu_hz(clock::NATIVE_HZ);
         bus_reset(); // the registers' reset values: SLOTn = n
     }
 
@@ -131,7 +131,7 @@ namespace ooe::emu
 
     void VideoCard::set_cpu_hz(uint32_t hz)
     {
-        step_ = (uint64_t{PIXEL_HZ} << 32) / (hz ? hz : NATIVE_HZ);
+        step_ = (uint64_t{PIXEL_HZ} << 32) / (hz ? hz : clock::NATIVE_HZ);
         fraction_ = 0;
     }
 

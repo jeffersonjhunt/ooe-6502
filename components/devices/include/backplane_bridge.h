@@ -109,7 +109,7 @@
  *
  * The timebase: the bridge counts OSC, the 14.31818 MHz master
  * clock, which is native cycles x 2 and, in Apple II mode, 912 clocks in 65
- * cycles (any other CPU clock by its ratio to NATIVE_HZ). The k-th tick comes
+ * cycles (any other CPU clock by its ratio to clock::NATIVE_HZ). The k-th tick comes
  * floor(157,500 k / 11) OSC clocks after a hard reset's release, and tick()
  * steps to its exact cycle, as it steps to the DS3231's edges, so DMA's cycles
  * count. At each tick MS (32 bits) gains 1 and MSF is set, OVR too if MSF
@@ -199,6 +199,7 @@
 #include "device.h"
 #include "dma_controller.h"
 #include "ds3231.h"
+#include "oo1_clock.h"
 
 namespace ooe::emu
 {
@@ -288,7 +289,6 @@ namespace ooe::emu
         static constexpr unsigned POLL_BITS = 11;    ///< START, address, and its ACK or NAK
         static constexpr unsigned SLEEP_BITS = 20;   ///< START, address, word address, STOP
         static constexpr unsigned RESET_BITS = 12;   ///< START, nine SCL pulses, START, STOP
-        static constexpr uint32_t NATIVE_HZ = 7'159'090; ///< 14.31818 MHz / 2
         static constexpr uint32_t I2C_HZ = 400'000;
         // I²C bits a transaction takes: 9 a byte, one for each START, repeated START and STOP.
         static constexpr unsigned READ_BITS = 9 * 3 + 3;  ///< address, register, address; + data
@@ -328,8 +328,7 @@ namespace ooe::emu
         bool take_reset() override;
         void vector_fetch(uint16_t addr, uint8_t last_write) override;
         /// Apple II mode's clock: 14.31818 MHz / 14, with the long cycle every 65th: 65 cycles in 912 master clocks.
-        static constexpr uint32_t APPLE_HZ = 1'020'484;
-        uint32_t clock_hz() const override { return apple() ? APPLE_HZ : 0; }
+        uint32_t clock_hz() const override { return apple() ? clock::APPLE_HZ : 0; }
 
         /// In Apple II mode: the IIe's map, and the run loop's Apple clock.
         bool apple() const { return (mode_ & MODE_APPLE) != 0; }
@@ -368,7 +367,7 @@ namespace ooe::emu
         static constexpr uint16_t HOLE_BASE = 0xF800; ///< the hole: $F800-$FFFF
 
         // The real-time clock
-        /// The CPU clock tick()'s cycles run at in native mode (0: NATIVE_HZ); Apple II mode's is APPLE_HZ.
+        /// The CPU clock tick()'s cycles run at in native mode (0: clock::NATIVE_HZ); Apple II mode's is clock::APPLE_HZ.
         void set_cpu_hz(uint32_t hz);
         const std::shared_ptr<Ds3231> &rtc() const { return rtc_; }
         /// Set the DS3231 from outside (the host's clock, `ms` into the second), and read it into SEC-YEAR at once.
@@ -392,9 +391,12 @@ namespace ooe::emu
         uint8_t tbctl() const;
         uint8_t mirctl() const { return static_cast<uint8_t>((mire_ ? MIR_MIRE : 0) | (mlate_ ? MIR_MLATE : 0)); }
         uint16_t tbdiv() const { return tbdiv_; } ///< the divider's period
-        /// TBSUB's count: native cycles since the tick. At 7.16 MHz it is OSC / 2 (step 6, at 8.18 MHz from the
-        /// 57.27 MHz master, makes it OSC x 4 / 7).
-        uint64_t native_since_tick() const { return (osc_ - tick_at(ticks_)) / 2; }
+        /// TBSUB's count: native cycles since the tick, OSC x NATIVE_OSC_DEN / NATIVE_OSC_NUM (oo1_clock.h): OSC / 2
+        /// at 7.16 MHz, OSC x 4 / 7 at 8.18 MHz, counted from the 57.27 MHz master.
+        uint64_t native_since_tick() const
+        {
+            return (osc_ - tick_at(ticks_)) * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM;
+        }
         /// MSS live: the whole milliseconds since R, at most 999 (not SEC's latch).
         unsigned mss() const;
         /// OSC clocks since power-on.
@@ -497,8 +499,8 @@ namespace ooe::emu
         AppleIo apple_io_;
 
         std::shared_ptr<Ds3231> rtc_;
-        uint32_t cpu_hz_{NATIVE_HZ};
-        uint32_t hz_{NATIVE_HZ}; ///< the clock left_ counts: cpu_hz_, or APPLE_HZ
+        uint32_t cpu_hz_{clock::NATIVE_HZ};
+        uint32_t hz_{clock::NATIVE_HZ}; ///< the clock left_ counts: cpu_hz_, or clock::APPLE_HZ
         std::array<uint8_t, TIME_REGS> time_{};   ///< SEC-YEAR as last read
         std::array<uint8_t, TIME_REGS> latch_{};  ///< what reading SEC caught
         std::array<uint8_t, TIME_REGS> staged_{}; ///< what SET will send
@@ -509,7 +511,7 @@ namespace ooe::emu
         uint64_t left_{0};              ///< its cycles still to go
 
         // The timebase
-        uint64_t num_{2}, den_{1};       ///< OSC clocks a CPU cycle, num_ / den_
+        uint64_t num_{clock::NATIVE_OSC_NUM}, den_{clock::NATIVE_OSC_DEN}; ///< OSC clocks a CPU cycle, num_ / den_
         uint64_t osc_{0}, frac_{0};      ///< OSC clocks since power-on, and den_ths of one
         uint64_t tb_base_{0};            ///< osc_ at the hard reset's release: tick 0
         uint64_t ticks_{0};              ///< ticks since then

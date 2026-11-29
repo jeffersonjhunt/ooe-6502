@@ -15,6 +15,9 @@
 #   gwlocale  GW-BASIC built under LC_ALL=C and en_US.UTF-8 and its images compared (tools/gwlocale.sh)
 # or a suite's name (test_NAME), for a file only that suite reads.
 #
+# And whatever its rule says, a path under emulator/, backplane/ or oodos/ chooses test_clock_literals too (TREES in
+# tools/test_map.py): it looks at every file there for the CPU clock written as a number.
+#
 # The labels on the suites were checked against coverage (tools/test_coverage.py, hw/testing.md item 7):
 # rerun it when a device or a suite is added.
 
@@ -29,6 +32,7 @@ emulator/components/emu_log/                    all
 emulator/components/devices/memory_devices.cpp  all
 emulator/components/devices/include/memory_devices.h  all
 emulator/components/devices/include/peripheral.h      all
+emulator/components/devices/include/oo1_clock.h       all
 emulator/components/devices/CMakeLists.txt      all
 emulator/CMakeLists.txt                         all
 emulator/CMakePresets.json                      all
@@ -174,6 +178,7 @@ tools/gwlocale.sh                               gwlocale tools
 tools/test-map.txt                              tools
 tools/test_map.py                               tools
 tools/test_coverage.py                          tools
+tools/clock_literals.py                         tools
 tools/atecc_crc.py                              rng
 tools/mksndflash.py                             sound tools
 tools/mksndfw.py                                sound tools

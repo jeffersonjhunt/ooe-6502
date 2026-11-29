@@ -26,7 +26,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint32_t HZ = Atecc608::NATIVE_HZ;
+    constexpr uint32_t HZ = clock::NATIVE_HZ;
     uint64_t us(uint64_t n) { return n * HZ / 1'000'000; }
 
     /// What tools/atecc_crc.py says the CRC of `bytes` is, as the two bytes sent ("" if it couldn't run).
@@ -209,7 +209,7 @@ TEST(a_clock_change_keeps_the_chips_deadlines_in_time)
     REQUIRE(chip.address(false));
     chip.write(Atecc608::WA_COMMAND, {0x07, 0x1B, 0x00, 0x00, 0x00, 0x24, 0xCD});
     chip.advance(us(10'000));
-    const uint32_t slow = Atecc608::NATIVE_HZ / 7;
+    const uint32_t slow = clock::NATIVE_HZ / 7;
     chip.set_cpu_hz(slow);
     const auto slow_us = [&](uint64_t n) { return n * slow / 1'000'000; };
     chip.advance(slow_us(12'900));

@@ -28,7 +28,7 @@ using namespace ooe::emu;
 namespace
 {
     constexpr uint8_t VOICE1_FREQ_LO = 0x00, VOICE1_CTRL = 0x04, MODE_VOL = 0x18;
-    constexpr uint64_t HOST_SECOND = SoundCard::NATIVE_HZ;
+    constexpr uint64_t HOST_SECOND = clock::NATIVE_HZ;
 
     /// `code` at `addr` in the card's RAM, the reset vector at it, and the
     /// 6510 started: CTRL = RUN | RESET, plus `ctrl`.
@@ -334,7 +334,7 @@ TEST(cia_timer_a_interrupts_the_6510_every_latch_plus_one_clocks)
           });
     CHECK_EQ(c.timer_latch(), 0xFFFF);
     // 100,000 SID clocks: 1,000 periods, less the setup's 30 cycles
-    host(c, 100'000ull * SoundCard::NATIVE_HZ / SoundCard::PAL_HZ);
+    host(c, 100'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);
     CHECK_EQ(c.timer_latch(), 99);
     CHECK(c.timer_running());
     const unsigned irqs = c.ram()[0x20] | static_cast<unsigned>(c.ram()[0x21]) << 8;
@@ -354,7 +354,7 @@ TEST(the_6510s_interrupt_entry_takes_sid_clocks_too)
     start(c, 0x1000, {0xA9, 0x63, 0x8D, 0x04, 0xDC, 0xA9, 0x00, 0x8D, 0x05, 0xDC, 0xA9, 0x81, 0x8D, 0x0D, 0xDC, 0xA9,
                       0x01, 0x8D, 0x0E, 0xDC, 0x58, 0x4C, 0x15, 0x10});
     const uint64_t cpu0 = c.cpu().cycles(), sid0 = c.sid_clocks();
-    host(c, 10'000ull * SoundCard::NATIVE_HZ / SoundCard::PAL_HZ);
+    host(c, 10'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);
     CHECK(c.ram()[0x20] >= 90); // about 100 interrupts
     CHECK_EQ(c.cpu().cycles() - cpu0, c.sid_clocks() - sid0);
 }
@@ -465,7 +465,7 @@ TEST(the_frame_interrupt_comes_once_a_frame_until_de03_is_cleared)
               ntsc ? SoundCard::CTRL_NTSC : 0);
         const uint32_t hz = ntsc ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ;
         const uint32_t frame = ntsc ? SoundCard::FRAME_NTSC : SoundCard::FRAME_PAL;
-        host(c, (100ull * frame + frame / 2) * SoundCard::NATIVE_HZ / hz);
+        host(c, (100ull * frame + frame / 2) * clock::NATIVE_HZ / hz);
         CHECK_EQ(c.ram()[0x20], 100);
         CHECK(c.frame_enabled());
         CHECK_EQ(c.timer_flags(), 0x00); // CIA 1 not involved
@@ -581,7 +581,7 @@ TEST(the_raster_line_stays_in_the_frame_when_ctrl_changes_the_clock)
     // Early in a PAL frame (19,656 clocks), switch to NTSC (17,095) without RESET.
     SoundCard c;
     start(c, 0x1000, {0xA9, 0x02, 0x8D, 0x04, 0xDE, 0x4C, 0x05, 0x10}); // FRAMEEN = 2; JMP *
-    host(c, 2'000ull * SoundCard::NATIVE_HZ / SoundCard::PAL_HZ);
+    host(c, 2'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);
     c.write(SoundCard::CTRL, SoundCard::CTRL_RUN | SoundCard::CTRL_NTSC);
     for (unsigned i = 0; i < 400; ++i)
     {
@@ -611,7 +611,7 @@ TEST(ctrl_reset_clears_frameen_and_the_frame_latch)
 {
     SoundCard c;
     start(c, 0x1000, {0xA9, 0x03, 0x8D, 0x04, 0xDE, 0x4C, 0x05, 0x10}); // FRAMEEN = 3 (I set: no interrupt); JMP *
-    host(c, 30'000ull * SoundCard::NATIVE_HZ / SoundCard::PAL_HZ);         // past a frame
+    host(c, 30'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);         // past a frame
     CHECK(c.frame_enabled());
     CHECK(c.raster_shown());
     CHECK_EQ(c.frame_flags(), 0x01);
@@ -645,10 +645,10 @@ TEST(a_single_tick_of_a_year_keeps_the_sid_clock_exact)
         if (ntsc)
             c.write(SoundCard::CTRL, SoundCard::CTRL_NTSC);
         const uint64_t year = 365ull * 86'400;
-        c.tick(uint64_t{SoundCard::NATIVE_HZ} * year);
+        c.tick(uint64_t{clock::NATIVE_HZ} * year);
         CHECK_EQ(c.sid_clocks(), uint64_t{ntsc ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ} * year);
-        c.tick(SoundCard::NATIVE_HZ / 2 + 1); // and half a second more, in two ticks, the same as one
-        c.tick(SoundCard::NATIVE_HZ / 2 - 1);
+        c.tick(clock::NATIVE_HZ / 2 + 1); // and half a second more, in two ticks, the same as one
+        c.tick(clock::NATIVE_HZ / 2 - 1);
         CHECK_EQ(c.sid_clocks(), uint64_t{ntsc ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ} * (year + 1));
     }
 }
