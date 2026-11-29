@@ -38,7 +38,9 @@ namespace
     }
 
     constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
-    const std::string GREETING = "\rBACKPLANE BIOS 0.25\r\\\r";
+    /// The video card's whole frames in Apple II mode's second of cycles run at the native clock (8 at 7.16 MHz)
+    constexpr uint64_t APPLE_NATIVE = 1'020'484 / VIDEO_FRAME;
+    const std::string GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
 
     std::unique_ptr<Session> open(const std::string &machine = MACHINE)
@@ -299,12 +301,12 @@ TEST(the_video_card_keeps_the_callers_clock_across_a_power_cycle)
     before = s->video()->frames();         // a new card
     s->run(1'020'484);
     const uint64_t after = s->video()->frames() - before;
-    CHECK(after == 59 || after == 60);     // at 7.16 MHz time it would be 8
+    CHECK(after == 59 || after == 60);     // at native time it would be 7
     s->set_cpu_hz(0);
     before = s->video()->frames();
     s->run(1'020'484);
     const uint64_t native = s->video()->frames() - before;
-    CHECK(native == 8 || native == 9);     // 0: the card's own 7.16 MHz, 8.54 frames
+    CHECK(native == APPLE_NATIVE || native == APPLE_NATIVE + 1); // 0: the card's own native clock, 7.48 frames
 }
 
 TEST(the_sound_cards_audio_keeps_real_time_and_outlasts_a_power_cycle)
@@ -484,9 +486,9 @@ TEST(apple_ii_mode_fixes_the_clock_and_the_cards_follow_it)
     REQUIRE(s->power_cycle(error));            // a hard reset: native again
     CHECK_EQ(s->fixed_hz(), 0u);
     const uint64_t native = s->video()->frames();
-    s->run(1'020'484);                         // the caller's clock again (7.16 MHz): 8.5 frames,
+    s->run(1'020'484);                         // the caller's clock again (native): 7.5 frames,
     const uint64_t after = s->video()->frames() - native;
-    CHECK(after == 8 || after == 9);           // not the Apple clock's 60
+    CHECK(after == APPLE_NATIVE || after == APPLE_NATIVE + 1); // not the Apple clock's 60
 }
 
 TEST(in_apple_ii_mode_the_sound_card_keeps_the_apple_clock_s_time)
@@ -521,9 +523,9 @@ TEST(start_after_apple_ii_mode_puts_the_cards_back_on_the_callers_clock)
     s->run(FRAME);
     CHECK_EQ(s->fixed_hz(), 0u);
     const uint64_t before = s->video()->frames();
-    s->run(1'020'484);                         // 7.16 MHz time: 8.5 frames, not the Apple clock's 60
+    s->run(1'020'484);                         // native time: 7.5 frames, not the Apple clock's 60
     const uint64_t after = s->video()->frames() - before;
-    CHECK(after == 8 || after == 9);
+    CHECK(after == APPLE_NATIVE || after == APPLE_NATIVE + 1);
 }
 
 TEST(a_cartridge_plugged_in_power_cycles_and_c806_enters_apple_ii_mode)

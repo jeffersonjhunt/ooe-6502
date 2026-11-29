@@ -18,6 +18,13 @@ using namespace ooe::emu;
 namespace
 {
     using U = UartChannel;
+    /// A character of `halves` half bits at divisor `div` in native cycles, to the nearest: 16 crystal clocks a bit.
+    constexpr uint32_t cycles(uint64_t halves, uint64_t div)
+    {
+        return static_cast<uint32_t>((halves * 8 * div * clock::NATIVE_HZ + UartChannel::XTAL_HZ / 2) / UartChannel::XTAL_HZ);
+    }
+    /// 19,200 baud 8-N-1 (3,729 at 7.16 MHz)
+    constexpr uint32_t BYTE = cycles(20, 6);
 
     /// 19,200 baud 8-N-1 (divisor 6), the FIFOs on at `fcr`, `mcr` (DTR, RTS, OUT2 by default).
     void setup(U &u, uint8_t fcr = U::FCR_ENABLE, uint8_t mcr = U::MCR_DTR | U::MCR_RTS | U::MCR_OUT2)
@@ -87,22 +94,23 @@ TEST(the_character_period_follows_the_divisor_and_the_format)
     // at once and the transmitter is busy until the 100th's stop bit.
     U u;
     setup(u);
-    CHECK_EQ(u.period(), 3729u);
+    CHECK_EQ(u.period(), BYTE);
     const uint64_t n = stream_cycles(u, 100);
     std::printf("  100 bytes at 19,200 8-N-1: %llu cycles\n", static_cast<unsigned long long>(n));
-    CHECK(n >= 372'870 - 100 && n <= 372'870 + 100); // 3,729 +/- 1 a byte
-    // 300 baud 7-E-1 (divisor 384): start, 7 data, parity, stop: 10 bits, 238,636 cycles a byte.
+    const uint64_t hundred = 100ull * 20 * 8 * 6 * clock::NATIVE_HZ / U::XTAL_HZ; // 372,870 at 7.16 MHz
+    CHECK(n >= hundred - 100 && n <= hundred + 100); // a byte's period +/- 1 a byte
+    // 300 baud 7-E-1 (divisor 384): start, 7 data, parity, stop: 10 bits, 238,636 cycles a byte at 7.16 MHz.
     u.write(U::LCR, U::LCR_DLAB);
     u.write(U::DLL, 384 & 0xFF);
     u.write(U::DLM, 384 >> 8);
     u.write(U::LCR, 0x1A); // 7 bits, parity on, even
-    CHECK_EQ(u.period(), 238'636u);
+    CHECK_EQ(u.period(), cycles(20, 384));
     const uint64_t m = stream_cycles(u, 3);
-    CHECK(m >= 3 * 238'636 - 3 && m <= 3 * 238'636 + 3);
+    CHECK(m >= 3 * cycles(20, 384) - 3 && m <= 3 * cycles(20, 384) + 3);
     u.write(U::LCR, 0x07); // 8-N-2: 11 bits
-    CHECK_EQ(u.period(), 262'500u);
+    CHECK_EQ(u.period(), cycles(22, 384));
     u.write(U::LCR, 0x04); // 5 data bits and 1.5 stop bits: 7.5 bits
-    CHECK_EQ(u.period(), 178'977u);
+    CHECK_EQ(u.period(), cycles(15, 384));
 }
 
 TEST(the_data_interrupt_comes_at_each_trigger_level)
@@ -133,7 +141,7 @@ TEST(the_timeout_comes_after_4_character_times_and_an_rbr_read_clears_it)
     setup(u, U::FCR_ENABLE | 0x80); // trigger 8
     u.write(U::IER, U::IER_DATA);
     CHECK(u.receive('k')); // one byte, below the trigger
-    const uint64_t four = 4 * 6'872'726'400ull / U::XTAL_HZ; // 14,914 cycles, rounded down
+    const uint64_t four = 4 * (160ull * 6 * clock::NATIVE_HZ) / U::XTAL_HZ; // 14,914 cycles at 7.16 MHz, rounded down
     u.tick(four - 2);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_NONE);
     u.tick(4);
@@ -246,7 +254,7 @@ TEST(temt_waits_for_the_shift_register_where_thre_doesn_t)
     CHECK(lsr & U::LSR_THRE);
     CHECK(!(lsr & U::LSR_TEMT));
     const uint64_t n = until_temt(u, 10'000);
-    CHECK(n >= 3728 && n <= 3730);
+    CHECK(n >= BYTE - 1 && n <= BYTE + 1);
     CHECK(u.peek(U::LSR) & U::LSR_TEMT);
     // Without the FIFOs (a 16450): one byte each way, the second write while the first waits is dropped.
     U v;
@@ -276,7 +284,7 @@ TEST(loopback_turns_the_transmitter_back_and_the_modem_lines_with_it_and_the_hos
         u.write(U::THR, static_cast<uint8_t>(c));
     CHECK(!u.receive('h')); // nothing from the host gets in
     u.send_paced("H", 10);
-    u.tick(4 * 3729 + 10);
+    u.tick(4 * BYTE + 10);
     CHECK(sent.empty());
     std::string got;
     while (u.peek(U::LSR) & U::LSR_DR)

@@ -354,10 +354,10 @@ export type PanelKey = "load" | "exam" | "dep" | "cont" | "start";
  * Native mode's clock in whole Hz: the emulator's clock::NATIVE_HZ (emulator/components/devices/include/oo1_clock.h),
  * which the core reports as nativeHz() and wasm-port.test.ts holds this to. The one copy in the page.
  */
-export const NATIVE_HZ = 7_159_090;
+export const NATIVE_HZ = 8_181_818;
 /** The speeds the toolbar offers: ~1.02 MHz (the Apple II's), 1.79, 3.58 and native mode's own. */
 export const CLOCKS_HZ = [1_020_484, 1_789_773, 3_579_545, NATIVE_HZ] as const;
-/** A clock as the toolbar and the status strip write it: "7.16 MHz". */
+/** A clock as the toolbar and the status strip write it: "8.18 MHz". */
 export const mhz = (hz: number): string => `${(hz / 1e6).toFixed(2)} MHz`;
 export type Clock = number | "max";
 
