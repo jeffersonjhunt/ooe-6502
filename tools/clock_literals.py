@@ -25,7 +25,7 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCOPE = ["emulator/"]
+SCOPE = ["emulator/", "backplane/", "oodos/"]
 SKIP = ["emulator/test/host/fixtures/", "emulator/third_party/"]
 CODE = {".h": "c", ".hpp": "c", ".cpp": "c", ".c": "c", ".ts": "c", ".mjs": "c", ".js": "c",
         ".py": "py", ".s": "asm", ".inc": "asm", ".cfg": "asm"}
@@ -33,6 +33,7 @@ ALLOWED = {
     "emulator/components/devices/include/oo1_clock.h": "the constant",
     "backplane/bios/backplane.inc": "HZ, the ROM's and OODOS's constant",
     "emulator/apps/web/ui/src/port/machine-port.ts": "the page's NATIVE_HZ, held to the core's nativeHz() (wasm-port.test.ts)",
+    "oodos/sys/disk2.inc": "the Disk II write loop's table, a row for each clock it is counted for",
     "emulator/components/devices/include/es5503.h": "the ES5503's own clock (as on the IIgs), not the CPU's",
     "backplane/bios/splash/docsamples.py": "the ES5503's own clock, for the splash's samples",
     "emulator/test/host/test_clock.cpp": "the pins of the constants",
