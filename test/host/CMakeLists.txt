@@ -784,7 +784,8 @@ add_custom_command(
         OUTPUT "${OODOS_MODEL_DIR}/driver.com"
         COMMAND "${EMU_MAKE}" -s -C "${OODOS_SRC}/test/driver" "BUILD=${OODOS_MODEL_DIR}" "PYTHON=${Python3_EXECUTABLE} -I"
         DEPENDS "${OODOS_SRC}/test/driver/driver.s" "${OODOS_SRC}/test/driver/Makefile"
-                "${OODOS_SRC}/include/oodos.inc" "${OODOS_SRC}/cfg/com.cfg" "${OODOS_SRC}/tools/rules.py"
+                "${OODOS_SRC}/include/oodos.inc" "${OODOS_SRC}/include/biosfn.inc" "${OODOS_SRC}/cfg/com.cfg"
+                "${OODOS_SRC}/tools/rules.py"
         VERBATIM)
 add_custom_target(oodos_driver ALL DEPENDS "${OODOS_MODEL_DIR}/driver.com")
 add_dependencies(test_oodos_model oodos_driver oodos_sys backplane_bios)
