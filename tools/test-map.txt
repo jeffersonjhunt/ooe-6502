@@ -118,6 +118,7 @@ emulator/test/host/fixtures/                    none
 emulator/test/host/README.md                    docs
 emulator/test/host/test_docs_examples.cpp       self docs
 emulator/test/host/gwbasic/                     gwbasic
+emulator/test/host/gwbasic_demos/               test_gwbasic_demos
 emulator/test/host/gw_timing.h                  gwbasic
 emulator/test/host/test_*                       self
 emulator/tools/fetch_fixtures.py                test_fetch_fixtures
@@ -168,9 +169,11 @@ apple1/README.md                                none
 apple1/                                         apple1
 eater/README.md                                 none
 eater/                                          eater
-basic/lifegfx.bas                               test_gwbasic_gfx
-basic/fractalgfx.bas                            test_gwbasic_gfx
-basic/                                          none
+# basic/'s programs go on OODOS 1.0's demo card (7g's G4): test_gwbasic_demos runs them from it (the two graphics
+# ones test_gwbasic_gfx's, put on the card by test_gwbasic_demos too).
+basic/lifegfx.bas                               test_gwbasic_gfx test_gwbasic_demos
+basic/fractalgfx.bas                            test_gwbasic_gfx test_gwbasic_demos
+basic/                                          test_gwbasic_demos
 
 # --- the test tiers themselves -------------------------------------------------------------------------
 tools/check.sh                                  tools
