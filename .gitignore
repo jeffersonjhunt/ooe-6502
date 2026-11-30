@@ -3,5 +3,6 @@
 build/
 **/*.out
 !test/host/gwbasic/*.out
+!test/host/gwbasic_demos/*.out
 **/*.o
 src/hexarray.h

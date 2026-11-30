@@ -753,6 +753,23 @@ target_compile_definitions(test_gwbasic_gfx PRIVATE
         EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
         EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
 
+# test_gwbasic_demos: 7g's G4, OODOS 1.0's demo card built on the fly (sd/demo.sparse, with GW-BASIC, its licence
+# and basic/'s programs put on its A: as oodos/tools/make_card.sh --gwbasic puts them), each program run from it:
+# the text ones against PC-BASIC's output (gwbasic_demos/), LIFE, TUNE and SUNSET13 by the machine.
+emu_add_test(test_gwbasic_demos)
+set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 600)
+add_dependencies(test_gwbasic_demos gwbasic oodos_sys backplane_bios)
+target_compile_definitions(test_gwbasic_demos PRIVATE
+        EMU_GWBASIC_BUILD="${GWBASIC_DIR}"
+        EMU_GWBASIC_SRC="${GWBASIC_SRC}"
+        EMU_GWBASIC_DEMOS="${CMAKE_CURRENT_LIST_DIR}/gwbasic_demos"
+        EMU_BASIC_DIR="${PROJECT_SOURCE_DIR}/../basic"
+        EMU_OODOS_SYS_DIR="${OODOS_SYS_DIR}"
+        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd"
+        EMU_OODOS_DISKDEFS="${PROJECT_SOURCE_DIR}/../oodos/diskdefs"
+        EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
+        EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
+
 # test_gwbasic_math: the math (res/ and p1/) against oodos/gwbasic/test/mbf.py, bit for bit, on the
 # W65C02S core alone: the Makefile's flat test image (every module in one image, a far call a JSR;
 # test/flat.cfg) and run6502 (test/run6502.cpp), built here, run by test/check.py. No device, and no
@@ -1013,6 +1030,7 @@ set(EMU_TEST_LABELS
     test_gwbasic_com            "gwbasic oodos bios sd backplane serial usb video"
     test_gwbasic_sound          "gwbasic oodos bios sd backplane video usb sound sid via joy rtc"
     test_gwbasic_gfx            "gwbasic oodos bios sd backplane video usb"
+    test_gwbasic_demos          "gwbasic oodos bios sd backplane video sound usb"
     test_gwbasic_math           "gwbasic oodos"
     test_gwbasic_programs       "gwbasic oodos"
     test_app_tty                "emu app apple1 debug pia"
