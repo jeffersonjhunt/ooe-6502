@@ -708,6 +708,20 @@ target_compile_definitions(test_gwbasic_screen PRIVATE
 
 # test_gwbasic_sound: 7f's sound, input and events (block P7), the same way, read from the machine: the music
 # driver's commands as P7 hands them to function 82, the SID and the card, the RTC, the joystick ports, the USB
+# test_gwbasic_com: 7g's G1, COM files and ON COM(n) on the serial card's TL16C552A (block P7's OEM layer,
+# function 85), in screen mode, the same way.
+emu_add_test(test_gwbasic_com)
+set_tests_properties(test_gwbasic_com PROPERTIES TIMEOUT 600)
+add_dependencies(test_gwbasic_com gwbasic oodos_sys backplane_bios)
+target_compile_definitions(test_gwbasic_com PRIVATE
+        EMU_GWBASIC_BUILD="${GWBASIC_DIR}"
+        EMU_GWBASIC_PROGRAMS="${CMAKE_CURRENT_LIST_DIR}/gwbasic"
+        EMU_OODOS_SYS_DIR="${OODOS_SYS_DIR}"
+        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd"
+        EMU_OODOS_DISKDEFS="${PROJECT_SOURCE_DIR}/../oodos/diskdefs"
+        EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
+        EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
+
 # keyboard.
 emu_add_test(test_gwbasic_sound)
 set_tests_properties(test_gwbasic_sound PROPERTIES TIMEOUT 600)
@@ -996,6 +1010,7 @@ set(EMU_TEST_LABELS
     test_gwbasic_stmts          "gwbasic oodos bios sd backplane"
     test_gwbasic_files          "gwbasic oodos bios sd backplane"
     test_gwbasic_screen         "gwbasic oodos bios sd backplane video usb"
+    test_gwbasic_com            "gwbasic oodos bios sd backplane serial usb video"
     test_gwbasic_sound          "gwbasic oodos bios sd backplane video usb sound sid via joy rtc"
     test_gwbasic_gfx            "gwbasic oodos bios sd backplane video usb"
     test_gwbasic_math           "gwbasic oodos"
