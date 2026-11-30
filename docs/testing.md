@@ -287,7 +287,7 @@ shares of ~90 s or less. A share can't be shorter than its longest case, so `tes
 | Run | Before | After | The longest entry after |
 | --- | --- | --- | --- |
 | Every suite (`ctest --preset fast -j16`; before: an all-suites gate, 7g/logs-c2) | 545 s | 509 s | `test_bios_diag_slow_3of4`, 381 s |
-| The GW-BASIC suites (`-L gwbasic`; before: a GW-BASIC-only gate, 7g/logs-b, 15 suites) | 503 s | 170 s | `test_gwbasic_gfx_oo1_modes_are_timed`, 180 s |
+| The GW-BASIC suites (`-L gwbasic`; before: a GW-BASIC-only gate, 7g/logs-b, 15 suites) | 503 s | 170 s | `test_gwbasic_gfx_oo1_modes_are_timed`, 170 s |
 | This branch's gate (`check.sh changed main`: the split suites, `test_gwbasic_com`, tools, docs) | (every suite, ~1,050 s gate) | 172 s (gate 187 s) | `test_gwbasic_gfx_oo1_modes_are_timed`, 169 s |
 
 So a gate that chooses GW-BASIC (any `oodos/` change) is no longer held by it: its floor is one case, about
@@ -302,10 +302,14 @@ the suite whose definition it is: `emu_add_test(X)`, `emu_add_test_exe(X)`, `set
 selection variables, `emu_suite_properties(X ...)`, `set_tests_properties(X PROPERTIES ...)`,
 `add_dependencies(X ...)`, `target_*(X ...)`, `add_test(NAME X ...)`, and a line `X "labels"` of the labels
 table; a comment or blank line goes with the statement after it. Those suites are chosen, and `test_test_map`
-(it reads the labels table and the web preset's list). Every suite is still chosen when a changed line is shared
-(the functions, anything inside an `if`, `foreach` or `function` such as the web preset's block, a variable, a
-build step like GW-BASIC's, the labels table's head), when either text doesn't parse (a parenthesis or quote left
-open, a quoted argument over a line end), when a suite named isn't in the build, or when there is no base:
+(it reads the labels table and the web preset's list), with their own labels, so the steps outside ctest that run
+them still run (interop runs `test_oodos_card`'s binary; the oodos checks, the books' check), and `web` if the web
+preset runs one of them. Every suite is still chosen when a changed line is shared: anything down to the end of
+the `if(EMSCRIPTEN)` block (the web preset reads the file to its `return()`, so a suite registered or split up
+there is the web build's too), the functions, anything inside an `if`, `foreach` or `function`, a variable, a
+build step like GW-BASIC's, the labels table's head, or a property that ties a suite to others' entries
+(`FIXTURES_*`, `DEPENDS`, `RESOURCE_LOCK`, `RESOURCE_GROUPS`, `RUN_SERIAL`); and when either text doesn't parse (a parenthesis or quote left
+open, a quoted argument over a line end), when a suite named has no entry in the build (a target named `test_` that is no suite), or when there is no base:
 `check.sh changed` passes its merge base (`select --base`); `select` without one treats `blocks` as `all`. The
 emulator's other CMake files stay `all`: `emu_devices` is one library of every card, and the machine's and the
 top-level files are shared by every suite.
@@ -316,9 +320,22 @@ with a suite's line, the `if(EMSCRIPTEN)` block, GW-BASIC's build, the labels ta
 open each choose every suite. Seen failing, each mutant against its own guards: `blocks` always `all` (four
 guards: "chose every suite, want test_gwbasic_demos"), the depth ignored (the `if(EMSCRIPTEN)` block chose
 `test_backplane`), a shared line counted as nothing (the body with a suite's line chose `test_gwbasic_demos`),
-and the labels table's head given a suite (it chose that suite). This branch's own change to the file (the splits
-above, and a comment moved) chose the four split suites, `test_gwbasic_com` (the moved comment) and
-`test_test_map`: 30 entries, not every suite.
+and the labels table's head given a suite (it chose that suite).
+
+The review round (2026-11-30, findings T1-T4, the owner's "as recommended") added guards, each seen failing under
+its mutant: a suite registered, and one split, just above `if(EMSCRIPTEN)` choose every suite (mutant: the web
+preset's part owned like the rest; chose `test_lcd2`, `test_via`); `test_disasm`'s line inside an `if` chooses every
+suite (mutant: the depth ignored; chose `test_disasm`; the `if(EMSCRIPTEN)` guard no longer tells that mutant
+apart); `test_gwbasic_demos` given a `RESOURCE_LOCK` chooses every suite (mutant: the coupling properties owned;
+chose `test_gwbasic_demos`). And `selftest_blocks_suites`, on a made-up build: a change to `test_oodos_card`'s
+compile definitions chooses it and `test_test_map` with the steps `interop` and `oodos` (mutant: no labels; steps
+`web` only); `test_gwbasic_gfx`'s split chooses its share, its `_cases` and `test_test_map` (mutant: `test_test_map`
+not added); a suite with no entry in the build chooses every suite (mutant: it is skipped; chose `test_test_map`
+alone); no base chooses every suite (mutant: the base not checked; chose `test_oodos_card`).
+
+This branch's own change to the file (the splits above, and a comment moved) chose the four split suites,
+`test_gwbasic_com` (the moved comment) and `test_test_map`, and `test_clock_literals`, which TREES adds for any
+path under `emulator/`: 30 entries, not every suite.
 
 **Later (accepted 2026-11-11, not built):** derive the hand-kept part of the web inputs above too (the files the
 CMake builds into `bios.rom` and embeds, the headers and data the web suites read), so the map can't drift there

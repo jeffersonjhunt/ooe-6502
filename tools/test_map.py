@@ -151,9 +151,8 @@ def resolve(tests, path, labels, base=None):
         if label == "blocks":
             got = blocks_suites(tests, path, base)
             if got is not None:
-                chosen |= got
-                if {stem(w) for t in got for w in tests[t][1]} & web_suites():
-                    chosen_labels.add("web")  # the web preset runs one of them too
+                chosen_labels |= got[0]
+                chosen |= got[1]
                 continue
             label = "all"
         if label == "all":
@@ -203,6 +202,8 @@ BLOCK_CLOSE = {"endif", "endforeach", "endwhile", "endfunction", "endmacro", "en
 SUITE_NAME = re.compile(r"test_\w+")
 SUITE_VAR = re.compile(r"EMU_(?:SPLIT_ALONE|SPLIT|SLOW_SPLIT|SLOW_LABEL|SLOW)_(test_\w+)")
 LABEL_LINE = re.compile(r"\s*(test_\w+)\s+\"[^\"]*\"\s*(#.*)?")
+# Test properties that tie one suite's entries to another's: a statement setting one is shared.
+COUPLING = re.compile(r"FIXTURES_\w+|DEPENDS|RESOURCE_LOCK|RESOURCE_GROUPS|RUN_SERIAL")
 ONE_SUITE_FIRST = {"emu_add_test", "emu_add_test_exe", "emu_suite_properties", "add_dependencies",
                    "target_compile_definitions", "target_compile_options", "target_link_libraries",
                    "target_link_options", "target_include_directories"}
@@ -296,6 +297,8 @@ def statement_suites(cmd, words, depth, flat):
     first = words[0]
     if cmd in ("emu_add_test", "emu_add_test_exe") and len(words) != 1:
         return None
+    if cmd in ("set_tests_properties", "emu_suite_properties") and any(COUPLING.fullmatch(w) for w in words):
+        return None  # it ties the suite to others' entries (a fixture, an order, a lock): shared
     if cmd in ONE_SUITE_FIRST:
         return {first} if SUITE_NAME.fullmatch(first) else None
     if cmd == "set":
@@ -316,9 +319,18 @@ def line_owners(text):
         return None
     lines = text.split("\n")
     owners = [None] * len(lines)
+    # The web preset reads the file down to the end of its if(EMSCRIPTEN) block (its return()): every statement
+    # to there is the web build's as well as the native one's, so shared. No such block: the whole text shared.
+    web_end = None
+    for k, (first, last, depth, cmd, words, flat) in enumerate(stmts):
+        if cmd == "if" and depth == 0 and words == ["EMSCRIPTEN"]:
+            web_end = next((s[1] for s in stmts[k + 1:] if s[3] == "endif" and s[2] == 0), None)
+            break
+    if web_end is None:
+        return None
     done = 0  # the lines before this are given
     for first, last, depth, cmd, words, flat in stmts:
-        own = statement_suites(cmd, words, depth, flat)
+        own = statement_suites(cmd, words, depth, flat) if first > web_end else None
         owners[done:first - 1] = [own] * (first - 1 - done)  # the comments and blank lines before it
         if cmd == "set" and words and words[0] == "EMU_TEST_LABELS" and depth == 0 and flat:
             for k in range(first - 1, last):
@@ -369,11 +381,18 @@ def in_tree(path):
         return None
 
 
-def blocks_suites(tests, path, base):
-    """`blocks` for path against commit base: the CTest entries of the suites its changed lines define, and
-    test_test_map's (it reads the labels table and the web preset's list); None, so every suite, if base is
-    None, cmake_blocks says every suite, or a suite it names is none in this build."""
-    names = cmake_blocks(at_base(base, path), in_tree(path)) if base else None
+def blocks_suites(tests, path, base, texts=None):
+    """`blocks` for path against commit base: (the labels, the CTest entries). The entries: those of the suites
+    its changed lines define, and test_test_map's (it reads the labels table and the web preset's list). The
+    labels: those entries' own (so the steps outside ctest that run them still run: interop runs
+    test_oodos_card's binary, the oodos checks, the books' check), and web if the web preset runs one of them.
+    None, so every suite, if base is None, cmake_blocks says every suite, or a suite it names has no entry in
+    this build (a target named test_ that is no suite). texts: (old, new) in place of the commit's and the work
+    tree's (the selftest)."""
+    if base is None:
+        return None
+    old, new = texts if texts else (at_base(base, path), in_tree(path))
+    names = cmake_blocks(old, new)
     if not names:
         return None
     got = set()
@@ -382,7 +401,11 @@ def blocks_suites(tests, path, base):
         if not entries:
             return None
         got |= entries
-    return got | ({"test_test_map"} & set(tests))
+    got |= {"test_test_map"} & set(tests)
+    labels = set().union(*(tests[t][0] for t in got)) - {EMU}
+    if {stem(w) for t in got for w in tests[t][1]} & web_suites():
+        labels.add("web")  # the web preset runs one of them too
+    return labels, got
 
 
 def selftest_cmake_blocks():
@@ -429,9 +452,64 @@ def selftest_cmake_blocks():
     edit([("    target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR=",
            "    target_compile_definitions(test_backplane PRIVATE EMU_X=1 EMU_MACHINE_DIR=")], None,
          "the if(EMSCRIPTEN) block")
+    edit([("    target_compile_definitions(test_disasm PRIVATE EMU_CA65=",
+           "    target_compile_definitions(test_disasm PRIVATE EMU_X=1 EMU_CA65=")], None,
+         "test_disasm's line inside an if (the tools it needs found or not)")
     edit([("add_custom_target(gwbasic ALL", "add_custom_target(gwbasic  ALL")], None, "GW-BASIC's build")
     edit([("set(EMU_TEST_LABELS\n", "set(EMU_TEST_LABELS # the table\n")], None, "the labels table's head")
     edit([("emu_add_test(test_lcd)\n", "emu_add_test(test_lcd\n")], None, "a parenthesis left open")
+    # Above the end of the if(EMSCRIPTEN) block the web preset reads too: a suite's line there is shared.
+    edit([("\nif(EMSCRIPTEN)\n", "\nemu_add_test(test_lcd2)\nif(EMSCRIPTEN)\n")], None,
+         "a suite registered above if(EMSCRIPTEN)")
+    edit([("\nif(EMSCRIPTEN)\n", "\nset(EMU_SPLIT_test_via 2)\nif(EMSCRIPTEN)\n")], None,
+         "a suite split above if(EMSCRIPTEN)")
+    # A property that ties a suite to others' entries (a fixture, an order, a lock).
+    edit([(demos[0], demos[0][:-1] + " RESOURCE_LOCK card)")], None, "test_gwbasic_demos given a RESOURCE_LOCK")
+    return problems + selftest_blocks_suites(text)
+
+
+def selftest_blocks_suites(text):
+    """blocks_suites' own rules, on a made-up build: the steps of the suites chosen, test_test_map added, and
+    every suite for a suite with no entry or no base. The number of problems."""
+    problems = 0
+    tests = {"test_oodos_card": ({"oodos", "bios", "sd"}, ["/b/test_oodos_card"]),
+             "test_gwbasic_gfx_1of2": ({"gwbasic", "oodos"}, ["/b/test_gwbasic_gfx"]),
+             "test_gwbasic_gfx_cases": ({"gwbasic", "split"}, ["python3", "check_split.py", "/b", "/b/test_gwbasic_gfx"]),
+             "test_lcd": ({"emu", "lcd"}, ["/b/test_lcd"]),
+             "test_test_map": ({"tools"}, ["python3", "test_map.py", "check"])}
+    card = "\ntarget_compile_definitions(test_oodos_card PRIVATE"
+    demos = "set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 600)"
+    i = text.find("set(EMU_SPLIT_test_gwbasic_gfx ")
+    split = text[i:text.index("\n", i)] if i >= 0 else "set(EMU_SPLIT_test_gwbasic_gfx "
+    for old in (card, demos, split):
+        if text.count(old) != 1:
+            print(f"blocks_suites: {old!r} isn't in {HOST_CMAKE} once (the sample wants updating)")
+            problems += 1
+    if problems:
+        return problems
+
+    def run(old, new, base, why, check):
+        nonlocal problems
+        got = blocks_suites(tests, HOST_CMAKE, base, (text, text.replace(old, new)))
+        msg = check(got)
+        if msg:
+            print(f"blocks_suites: {why}: {msg}")
+            problems += 1
+
+    def steps(got):
+        return {x for l in got[0] if l in STEPS for x in STEPS[l]}
+
+    run(card, card + " EMU_X=1", "base", "test_oodos_card's definitions",
+        lambda g: "chose every suite" if g is None else
+        (None if g[1] == {"test_oodos_card", "test_test_map"} and {"interop", "oodos"} <= steps(g)
+         else f"chose {sorted(g[1])}, steps {sorted(steps(g))}; want test_oodos_card test_test_map, interop oodos"))
+    run(split, split + " # a comment", "base", "test_gwbasic_gfx's split",
+        lambda g: None if g and g[1] == {"test_gwbasic_gfx_1of2", "test_gwbasic_gfx_cases", "test_test_map"}
+        else f"chose {sorted(g[1]) if g else 'every suite'}; want its share, its _cases and test_test_map")
+    run(demos, demos.replace("600", "900"), "base", "a suite with no entry in the build",
+        lambda g: None if g is None else f"chose {sorted(g[1])}, want every suite")
+    run(card, card + " EMU_X=1", None, "no base",
+        lambda g: None if g is None else f"chose {sorted(g[1])}, want every suite")
     return problems
 _texts = {}  # check --web-cmake/--host-cmake: another text for one of those (a doctored copy, to see it fail)
 
@@ -654,6 +732,7 @@ def cmd_select(args):
         print(f"  {p}: {what} (line {n}, {pattern}): {len(s)} suite(s){': NOTHING' if nothing else gone}")
         if "blocks" in words:
             got = blocks_suites(tests, p, args.base)
+            got = got[1] if got is not None else None
             print(f"    blocks: {'the definitions of ' + ' '.join(sorted(got)) if got is not None else 'a shared line (or no --base): every suite'}")
     if unmapped:
         print(f"{len(unmapped)} path(s) not in {args.map}: add a rule for each", file=sys.stderr)
