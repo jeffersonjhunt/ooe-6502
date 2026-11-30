@@ -680,8 +680,10 @@ target_compile_definitions(test_gwbasic_stmts PRIVATE
         EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
 
 # test_gwbasic_files: 7c's sequential files (block P4), the same way, the programs' files on the card's A:.
+# Split (the retool, R1, 2026-11-30; hw/testing.md, item 6): 94 cases, 112 s summed (each alone, 4 at once).
+set(EMU_SPLIT_test_gwbasic_files 2)
 emu_add_test(test_gwbasic_files)
-set_tests_properties(test_gwbasic_files PROPERTIES TIMEOUT 600)
+emu_suite_properties(test_gwbasic_files TIMEOUT 600)
 add_dependencies(test_gwbasic_files gwbasic oodos_sys backplane_bios)
 target_compile_definitions(test_gwbasic_files PRIVATE
         EMU_GWBASIC_BUILD="${GWBASIC_DIR}"
@@ -693,9 +695,12 @@ target_compile_definitions(test_gwbasic_files PRIVATE
         EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
 
 # test_gwbasic_screen: 7d1's own text screen (block P6), the same way, read from the video card's memory and typed
-# on the USB card.
+# on the USB card. Split (the retool, R1, 2026-11-30): 50 cases, 363 s summed, each alone, 4 at once; its timed
+# GET/PUT case (77 s) an entry of its own, five shares of the rest (42-76 s).
+set(EMU_SPLIT_test_gwbasic_screen 5)
+set(EMU_SPLIT_ALONE_test_gwbasic_screen get_put_and_the_page_are_timed)
 emu_add_test(test_gwbasic_screen)
-set_tests_properties(test_gwbasic_screen PROPERTIES TIMEOUT 600)
+emu_suite_properties(test_gwbasic_screen TIMEOUT 600)
 add_dependencies(test_gwbasic_screen gwbasic oodos_sys backplane_bios)
 target_compile_definitions(test_gwbasic_screen PRIVATE
         EMU_GWBASIC_BUILD="${GWBASIC_DIR}"
@@ -706,8 +711,6 @@ target_compile_definitions(test_gwbasic_screen PRIVATE
         EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
         EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
 
-# test_gwbasic_sound: 7f's sound, input and events (block P7), the same way, read from the machine: the music
-# driver's commands as P7 hands them to function 82, the SID and the card, the RTC, the joystick ports, the USB
 # test_gwbasic_com: 7g's G1, COM files and ON COM(n) on the serial card's TL16C552A (block P7's OEM layer,
 # function 85), in screen mode, the same way.
 emu_add_test(test_gwbasic_com)
@@ -722,9 +725,12 @@ target_compile_definitions(test_gwbasic_com PRIVATE
         EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
         EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
 
-# keyboard.
+# test_gwbasic_sound: 7f's sound, input and events (block P7), the same way, read from the machine: the music
+# driver's commands as P7 hands them to function 82, the SID and the card, the RTC, the joystick ports, the USB
+# keyboard. Split (the retool, R1, 2026-11-30): 35 cases, 251 s summed, each alone, 4 at once; four shares (54-70 s).
+set(EMU_SPLIT_test_gwbasic_sound 4)
 emu_add_test(test_gwbasic_sound)
-set_tests_properties(test_gwbasic_sound PROPERTIES TIMEOUT 600)
+emu_suite_properties(test_gwbasic_sound TIMEOUT 600)
 add_dependencies(test_gwbasic_sound gwbasic oodos_sys backplane_bios)
 target_compile_definitions(test_gwbasic_sound PRIVATE
         EMU_GWBASIC_BUILD="${GWBASIC_DIR}"
@@ -737,10 +743,14 @@ target_compile_definitions(test_gwbasic_sound PRIVATE
 
 # test_gwbasic_gfx: 7e's graphics (block P5: SCREEN 1 and 2, PSET, LINE, POINT), the same way, the pixels read from
 # the video card's memory through the layers' registers and compared with PC-BASIC's (gwbasic/gfx*.out).
-# Split in two (7e5, the owner's answer 18): with 7e5's cases the whole suite would run near its 600 s, so two
-# shares (hw/testing.md, item 6), both with the suite's labels: any graphics path chooses both, and
-# test_gwbasic_gfx_cases (check_split.py) holds every case to exactly one of them.
-set(EMU_SPLIT_test_gwbasic_gfx 2)
+# Split (7e5, the owner's answer 18; hw/testing.md, item 6), every entry with the suite's labels: any graphics path
+# chooses them all, and test_gwbasic_gfx_cases (check_split.py) holds every case to exactly one of them. In two
+# until the retool (R1, 2026-11-30), when the first share set every gate's native-fast (408-542 s): 52 cases,
+# 906 s summed, each alone, 4 at once. The four longest (138, 116, 67 and 61 s) have entries of their own, and
+# seven shares take the rest (55-90 s).
+set(EMU_SPLIT_test_gwbasic_gfx 7)
+set(EMU_SPLIT_ALONE_test_gwbasic_gfx oo1_modes_are_timed paint_tiles_match_pc_basic screen_13_is_timed
+        window_and_pmap_match_pc_basic)
 emu_add_test(test_gwbasic_gfx)
 emu_suite_properties(test_gwbasic_gfx TIMEOUT 600)
 add_dependencies(test_gwbasic_gfx gwbasic oodos_sys backplane_bios)
