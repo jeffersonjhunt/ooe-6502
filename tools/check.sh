@@ -240,7 +240,8 @@ changed_select() {
         echo "tools/check.sh: the fast build failed: $logs/configure-fast.log" >&2
         return 1
     }
-    xargs python3 -I -B "$repo/tools/test_map.py" select --build "$emu/build/fast" --out "$logs/select" -- \
+    xargs python3 -I -B "$repo/tools/test_map.py" select --build "$emu/build/fast" --out "$logs/select" \
+        --base "$mb" -- \
         <"$logs/paths" || return 1
     needs
 }

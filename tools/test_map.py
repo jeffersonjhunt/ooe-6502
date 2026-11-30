@@ -2,8 +2,9 @@
 """Paths to test labels to suites (hw/testing.md, "The plan", items 2-4), from tools/test-map.txt.
 
     tools/test_map.py check [--build DIR]          every path git tracks is mapped; the map's labels are real
-    tools/test_map.py select --build DIR --out D [--] PATH...
-                                                   the suites PATH... choose, for tools/check.sh changed
+    tools/test_map.py select --build DIR --out D [--base REV] [--] PATH...
+                                                   the suites PATH... choose, for tools/check.sh changed;
+                                                   REV, the commit they changed from, for the rule blocks
     tools/test_map.py entries [--build DIR] SUITE...  each suite's CTest entries (a split suite has several)
 
 DIR is a configured CMake build of the emulator with its tests (default emulator/build/fast): the suites
@@ -24,7 +25,7 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAP = os.path.join(REPO, "tools", "test-map.txt")
-SPECIAL = {"all", "self", "web", "none", "gwlocale"}
+SPECIAL = {"all", "self", "web", "none", "gwlocale", "blocks"}
 # The label that marks the emulator's own suites (CPU, bus, machine, devices), the only ones the sanitizers
 # run (hw/testing.md, item 4): a kind of suite, not a part, so no path chooses it.
 EMU = "emu"
@@ -139,13 +140,22 @@ def named_for(tests, name):
     return {t for t, (_, cmd) in tests.items() if any(stem(w) == name for w in cmd) or (not cmd and t == name)}
 
 
-def resolve(tests, path, labels):
-    """(the labels, the suites) a rule's labels choose for path."""
+def resolve(tests, path, labels, base=None):
+    """(the labels, the suites) a rule's labels choose for path; base, the commit `blocks` reads the path's
+    changed lines against (None: `blocks` is `all`)."""
     all_labels = set().union(*(l for l, _ in tests.values()))
     chosen_labels, chosen = set(), set()
     for label in labels:
         if label == "none":
             continue
+        if label == "blocks":
+            got = blocks_suites(tests, path, base)
+            if got is not None:
+                chosen |= got
+                if {stem(w) for t in got for w in tests[t][1]} & web_suites():
+                    chosen_labels.add("web")  # the web preset runs one of them too
+                continue
+            label = "all"
         if label == "all":
             chosen_labels |= (all_labels - {EMU}) | {"web"}
             chosen |= set(tests)
@@ -178,6 +188,251 @@ def _cmake(path):
 
 HOST_CMAKE = "emulator/test/host/CMakeLists.txt"
 WEB_CMAKE = "emulator/apps/web/CMakeLists.txt"
+
+# --- `blocks`: the suites whose definitions a change to the host tests' CMakeLists.txt touches -------------
+# (hw/testing.md, item 9). The file is read as CMake reads it, a command a statement. A statement at the top
+# level that defines one suite and nothing else belongs to that suite: emu_add_test(X), emu_add_test_exe(X),
+# set(EMU_SPLIT_X ...) and the other selection variables, emu_suite_properties(X ...),
+# set_tests_properties(X PROPERTIES ...), add_dependencies(X ...), target_*(X ...), add_test(NAME X ...); and
+# a line `X "labels"` of the labels table, set(EMU_TEST_LABELS ...). A comment or blank line goes with the
+# statement after it. Anything else is shared: the functions, a statement inside an if, foreach or function
+# (the web preset's list among them), a variable, a build step, find_package, the labels table's head and its
+# tail. A changed line there, or a text that doesn't parse, chooses every suite, as `all` does.
+BLOCK_OPEN = {"if", "foreach", "while", "function", "macro", "block"}
+BLOCK_CLOSE = {"endif", "endforeach", "endwhile", "endfunction", "endmacro", "endblock"}
+SUITE_NAME = re.compile(r"test_\w+")
+SUITE_VAR = re.compile(r"EMU_(?:SPLIT_ALONE|SPLIT|SLOW_SPLIT|SLOW_LABEL|SLOW)_(test_\w+)")
+LABEL_LINE = re.compile(r"\s*(test_\w+)\s+\"[^\"]*\"\s*(#.*)?")
+ONE_SUITE_FIRST = {"emu_add_test", "emu_add_test_exe", "emu_suite_properties", "add_dependencies",
+                   "target_compile_definitions", "target_compile_options", "target_link_libraries",
+                   "target_link_options", "target_include_directories"}
+
+
+def cmake_statements(text):
+    """The statements of a CMake text: [(first line, last line, depth, command, words, flat)], lines counted
+    from 1; depth, the blocks (if, foreach, function...) it is inside; words, its arguments with each quoted
+    one as "" and comments left out; flat, False if an argument holds a parenthesis outside quotes or a quoted
+    one runs over a line end. None if it doesn't parse (a bracket argument or comment, a parenthesis or quote
+    left open, a block not closed)."""
+    bracket = re.compile(r"#?\[=*\[")
+    word = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+    out, i, n, line, depth = [], 0, len(text), 1, 0
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+            i += 1
+        elif c in " \t\r":
+            i += 1
+        elif c == "#":
+            if bracket.match(text, i):
+                return None
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+        else:
+            m = word.match(text, i)
+            if not m:
+                return None
+            cmd, i = m.group(0).lower(), m.end()
+            while i < n and text[i] in " \t":
+                i += 1
+            if i >= n or text[i] != "(":
+                return None
+            first, nest, flat, args = line, 1, True, []
+            i += 1
+            while nest:
+                if i >= n:
+                    return None
+                c = text[i]
+                if c == "\n":
+                    line += 1
+                    args.append(" ")
+                elif c == '"':
+                    j = i + 1
+                    while j < n and text[j] != '"':
+                        j += 2 if text[j] == "\\" else 1
+                    if j >= n:
+                        return None
+                    if "\n" in text[i:j]:
+                        flat = False
+                        line += text.count("\n", i, j)
+                    args.append('""')
+                    i = j
+                elif c == "#" or c == "[":
+                    if bracket.match(text, i):
+                        return None
+                    if c == "#":
+                        j = text.find("\n", i)
+                        if j < 0:
+                            return None
+                        i = j - 1
+                    else:
+                        args.append(c)
+                elif c == "(":
+                    nest += 1
+                    flat = False
+                elif c == ")":
+                    nest -= 1
+                elif c == "\\":
+                    args.append(text[i:i + 2])
+                    i += 1
+                else:
+                    args.append(c)
+                i += 1
+            if cmd in BLOCK_CLOSE:
+                depth -= 1
+                if depth < 0:
+                    return None
+            out.append((first, line, depth, cmd, "".join(args).split(), flat))
+            if cmd in BLOCK_OPEN:
+                depth += 1
+    return out if depth == 0 else None
+
+
+def statement_suites(cmd, words, depth, flat):
+    """The one suite a statement defines, as {name}; None if the statement is shared."""
+    if depth or not flat or not words:
+        return None
+    first = words[0]
+    if cmd in ("emu_add_test", "emu_add_test_exe") and len(words) != 1:
+        return None
+    if cmd in ONE_SUITE_FIRST:
+        return {first} if SUITE_NAME.fullmatch(first) else None
+    if cmd == "set":
+        m = SUITE_VAR.fullmatch(first)
+        return {m.group(1)} if m else None
+    if cmd == "set_tests_properties":
+        return {first} if len(words) > 1 and words[1] == "PROPERTIES" and SUITE_NAME.fullmatch(first) else None
+    if cmd == "add_test" and len(words) > 1 and words[0] == "NAME" and SUITE_NAME.fullmatch(words[1]):
+        return {words[1]}
+    return None
+
+
+def line_owners(text):
+    """For each line of a CMake text (index 0 is line 1), the suites it belongs to ({name}), or None if it is
+    shared; None for the whole text if it doesn't parse."""
+    stmts = cmake_statements(text)
+    if stmts is None:
+        return None
+    lines = text.split("\n")
+    owners = [None] * len(lines)
+    done = 0  # the lines before this are given
+    for first, last, depth, cmd, words, flat in stmts:
+        own = statement_suites(cmd, words, depth, flat)
+        owners[done:first - 1] = [own] * (first - 1 - done)  # the comments and blank lines before it
+        if cmd == "set" and words and words[0] == "EMU_TEST_LABELS" and depth == 0 and flat:
+            for k in range(first - 1, last):
+                m = LABEL_LINE.fullmatch(lines[k])
+                owners[k] = {m.group(1)} if m else None  # the head, and the line that closes it, shared
+        else:
+            owners[first - 1:last] = [own] * (last - first + 1)
+        done = last
+    return owners  # the lines after the last statement: None
+
+
+def cmake_blocks(old, new):
+    """The suites whose definitions differ between two texts of the host tests' CMakeLists.txt, from the lines
+    that differ (difflib, as a diff finds them: a removed line read in the old text, an added one in the new);
+    None, so every suite, if a changed line is shared, either text is missing or doesn't parse, or none
+    differs."""
+    import difflib
+    if old is None or new is None:
+        return None
+    old_own, new_own = line_owners(old), line_owners(new)
+    if old_own is None or new_own is None:
+        return None
+    a, b = old.split("\n"), new.split("\n")
+    chosen = set()
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        for own in old_own[i1:i2] + new_own[j1:j2]:
+            if own is None:
+                return None
+            chosen |= own
+    return chosen or None
+
+
+def at_base(base, path):
+    """path's text at commit base, or None if it isn't there."""
+    r = subprocess.run(["git", "-c", "safe.directory=*", "-C", REPO, "show", f"{base}:{path}"],
+                       capture_output=True)
+    return r.stdout.decode("utf-8") if r.returncode == 0 else None
+
+
+def in_tree(path):
+    """path's text in the work tree, or None if it isn't there."""
+    try:
+        with open(os.path.join(REPO, path), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def blocks_suites(tests, path, base):
+    """`blocks` for path against commit base: the CTest entries of the suites its changed lines define, and
+    test_test_map's (it reads the labels table and the web preset's list); None, so every suite, if base is
+    None, cmake_blocks says every suite, or a suite it names is none in this build."""
+    names = cmake_blocks(at_base(base, path), in_tree(path)) if base else None
+    if not names:
+        return None
+    got = set()
+    for name in names:
+        entries = named_for(tests, name) | ({name} & set(tests))
+        if not entries:
+            return None
+        got |= entries
+    return got | ({"test_test_map"} & set(tests))
+
+
+def selftest_cmake_blocks():
+    """`blocks` on doctored copies of the host tests' CMakeLists.txt (check runs it): a line of one suite's
+    definition chooses that suite alone, a shared line every suite. The number of problems."""
+    text = in_tree(HOST_CMAKE)
+    if text is None or line_owners(text) is None:
+        print(f"blocks: {HOST_CMAKE} doesn't parse")
+        return 1
+    problems = 0
+
+    def edit(pairs, want, why):
+        nonlocal problems
+        new = text
+        for old, rep in pairs:
+            if text.count(old) != 1:
+                print(f"blocks: {why}: {old!r} isn't in {HOST_CMAKE} once (the sample wants updating)")
+                problems += 1
+                return
+            new = new.replace(old, rep)
+        got = cmake_blocks(text, new)
+        if got != want:
+            print(f"blocks: {why}: chose {' '.join(sorted(got)) if got else 'every suite'}, "
+                  f"want {' '.join(sorted(want)) if want else 'every suite'}")
+            problems += 1
+
+    demos = ("set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 600)",
+             "set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 900)")
+    body = ("SKIP_RETURN_CODE 77 TIMEOUT 120) # a hang fails, not stalls",
+            "SKIP_RETURN_CODE 77 TIMEOUT 121) # a hang fails, not stalls")
+    i = text.find("set(EMU_SPLIT_test_gwbasic_gfx ")
+    split = text[i:text.index("\n", i)] if i >= 0 else "set(EMU_SPLIT_test_gwbasic_gfx "
+    # One suite's lines: its properties, its split, its line in the labels table, a suite registered.
+    edit([demos], {"test_gwbasic_demos"}, "test_gwbasic_demos's TIMEOUT")
+    edit([(split, split + " # a comment")], {"test_gwbasic_gfx"}, "test_gwbasic_gfx's split")
+    edit([('    test_gwbasic_math           "gwbasic oodos"', '    test_gwbasic_math           "gwbasic oodos sd"')],
+         {"test_gwbasic_math"}, "test_gwbasic_math's labels")
+    edit([("emu_add_test(test_lcd)\n", "emu_add_test(test_lcd)\nemu_add_test(test_lcd2)\n")], {"test_lcd2"},
+         "a suite registered")
+    # Shared lines: emu_add_test's body (alone, and with one suite's line), the web preset's block, GW-BASIC's
+    # build, the labels table's head, a parenthesis left open.
+    edit([body], None, "emu_add_test's body")
+    edit([body, demos], None, "emu_add_test's body and test_gwbasic_demos's TIMEOUT")
+    edit([("    target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR=",
+           "    target_compile_definitions(test_backplane PRIVATE EMU_X=1 EMU_MACHINE_DIR=")], None,
+         "the if(EMSCRIPTEN) block")
+    edit([("add_custom_target(gwbasic ALL", "add_custom_target(gwbasic  ALL")], None, "GW-BASIC's build")
+    edit([("set(EMU_TEST_LABELS\n", "set(EMU_TEST_LABELS # the table\n")], None, "the labels table's head")
+    edit([("emu_add_test(test_lcd)\n", "emu_add_test(test_lcd\n")], None, "a parenthesis left open")
+    return problems
 _texts = {}  # check --web-cmake/--host-cmake: another text for one of those (a doctored copy, to see it fail)
 
 
@@ -292,7 +547,7 @@ def cmd_check(args):
         r = match(rules, p)
         if r:
             used.add(r[0])
-    problems = len(bad) + selftest_examined_nothing()
+    problems = len(bad) + selftest_examined_nothing() + selftest_cmake_blocks()
     for n, pattern, _ in rules:
         if n not in used:
             print(f"{args.map}:{n}: {pattern} matches no tracked path")
@@ -387,7 +642,7 @@ def cmd_select(args):
             print(f"  {p}: NOT IN THE MAP")
             continue
         n, pattern, words = r
-        l, s = resolve(tests, p, words)
+        l, s = resolve(tests, p, words, args.base)
         labels |= l
         chosen |= s
         cxx = cxx or is_cxx(p)
@@ -397,6 +652,9 @@ def cmd_select(args):
             chose_nothing.append(p)
         gone = "" if os.path.exists(os.path.join(REPO, p)) else ": deleted"
         print(f"  {p}: {what} (line {n}, {pattern}): {len(s)} suite(s){': NOTHING' if nothing else gone}")
+        if "blocks" in words:
+            got = blocks_suites(tests, p, args.base)
+            print(f"    blocks: {'the definitions of ' + ' '.join(sorted(got)) if got is not None else 'a shared line (or no --base): every suite'}")
     if unmapped:
         print(f"{len(unmapped)} path(s) not in {args.map}: add a rule for each", file=sys.stderr)
         return 1
@@ -452,6 +710,7 @@ def main():
     s.add_argument("--map", default=MAP)
     s.add_argument("--build", default=os.path.join(REPO, "emulator", "build", "fast"))
     s.add_argument("--out", required=True)
+    s.add_argument("--base", help="the commit the paths changed from (check.sh changed: the merge base), for blocks")
     s.add_argument("paths", nargs="*")
     e = sub.add_parser("entries")
     e.add_argument("--build", default=os.path.join(REPO, "emulator", "build", "fast"))

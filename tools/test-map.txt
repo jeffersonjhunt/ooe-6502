@@ -13,6 +13,8 @@
 #   web    the WebAssembly build and its tests, vitest, the page build, the e2e smoke set
 #   none   nothing to run: prose, editor settings, code no test runs (every build still builds it)
 #   gwlocale  GW-BASIC built under LC_ALL=C and en_US.UTF-8 and its images compared (tools/gwlocale.sh)
+#   blocks the suites whose definitions the file's changed lines are, read against the branch's merge base
+#          (emulator/test/host/CMakeLists.txt only); `all` if a changed line is shared, or with no base
 # or a suite's name (test_NAME), for a file only that suite reads.
 #
 # And whatever its rule says, a path under emulator/, backplane/ or oodos/ chooses test_clock_literals too (TREES in
@@ -37,7 +39,9 @@ emulator/components/devices/CMakeLists.txt      all
 emulator/CMakeLists.txt                         all
 emulator/CMakePresets.json                      all
 emulator/cmake/                                 all
-emulator/test/host/CMakeLists.txt               all
+# Read line by line (tools/test_map.py, blocks): a change to one suite's definition chooses that suite (and
+# test_test_map); a change to anything shared (the functions, the web preset's block, a build step) every suite.
+emulator/test/host/CMakeLists.txt               blocks
 emulator/test/host/harness.h                    all
 emulator/test/host/test_support.h               all
 
