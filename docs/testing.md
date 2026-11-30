@@ -211,7 +211,7 @@ compares the two images byte for byte; it skips, saying so, where en_US.UTF-8 is
 label `gwlocale` (a step, no suite: `tools/test_map.py`'s STEPS) chooses it for `oodos/gwbasic/` and `oodos/lib/`;
 `quick` and `full` run it always. Seen failing with RES_SRC's `$(sort)` removed (both images differ).
 
-`test_gwbasic_gfx` is split in two (the owner, 2026-11-20, GW-BASIC 7e5's answer 18): with 7e5's cases (43 in
+`test_gwbasic_gfx` was split in two (the owner, 2026-11-20, GW-BASIC 7e5's answer 18; split further by the retool, item 9): with 7e5's cases (43 in
 all, 36 before) the whole suite would have run near its 600 s. Its two shares carry the suite's labels, so any
 graphics path chooses both, and `test_gwbasic_gfx_cases` holds every case to one of them (seen failing, as a
 check, with a case left out of the second: "lost"). Alone, in the fast build (2026-11-20): 227 and 306 s, before
@@ -256,6 +256,58 @@ What chooses the slow share: a rule naming the suite (`test_bios_diag`: its gold
 `diagslow`; not `bios.s` (its entries are the short cases'), nor another BIOS file or a device. `quick` and
 `full` run every case, so all of it runs before a release. The risk taken: a device change that breaks only a
 long fault case's text is found at the release's `quick` run, not at the branch's gate.
+
+**9. The retool, R1 and R2** (the owner, 2026-11-30, from the roadmap review's section 3: the first two of its
+options, test tooling only; no case or expectation changed).
+
+*R1: the GW-BASIC suites split by measured time.* `native-fast` took the time of one entry,
+`test_gwbasic_gfx_1of2` (408-542 s in every gate that chose it: any `oodos/`, GW-BASIC, card or core change), with
+`test_gwbasic_screen` (427 s) and `test_gwbasic_sound` (327 s) next. Each GW-BASIC case was timed alone in the fast
+build, 4 at once, one suite at a time (2026-11-30, main 9d8d5a4c, the host's load 7-11 with a release's gate
+running; each case run as `OOE_TEST_CASES=name`):
+
+| Suite | Cases | Summed | Longest case | Entries now | Each (summed, same run) |
+| --- | --- | --- | --- | --- | --- |
+| `test_gwbasic_gfx` | 52 | 906 s | `oo1_modes_are_timed` 138 s | 4 alone + 7 shares | alone 138, 116, 67, 61; shares 55-90 |
+| `test_gwbasic_screen` | 50 | 363 s | `get_put_and_the_page_are_timed` 77 s | 1 alone + 5 shares | 77; 42-76 |
+| `test_gwbasic_sound` | 35 | 251 s | 25.5 s | 4 shares | 54-70 |
+| `test_gwbasic_files` | 94 | 112 s | 15.8 s | 2 shares | 45, 67 |
+| `test_gwbasic_core` | 34 | 52 s | 17.5 s | 1 (unchanged) | |
+| `test_gwbasic_stmts` | 27 | 49 s | 9.7 s | 1 (unchanged) | |
+| `test_gwbasic_demos` | 6 | 50 s | 28.0 s | 1 (unchanged) | |
+| `test_gwbasic_com` | 28 | 22 s | 2.9 s | 1 (unchanged) | |
+
+A share is every Nth case in the order they are registered (item 6), so N and the cases given entries of their
+own (`EMU_SPLIT_ALONE_`) were chosen from those times, not case counts: the cases over ~60 s alone, the rest in
+shares of ~90 s or less. A share can't be shorter than its longest case, so `test_gwbasic_gfx_oo1_modes_are_timed`
+(138 s here) is now the floor of any gate that chooses GW-BASIC. Each split suite's `_cases` entry
+(`check_split.py`) holds every case to exactly one entry, as before. RESULTS_PLACEHOLDER
+
+*R2: a change to `emulator/test/host/CMakeLists.txt` chooses the suites it defines.* Its rule was `all`, so
+registering one suite or one DEPENDS chose every suite and the sanitizer build (7 of the 37 gates of 11-27 to
+11-30). The rule is now `blocks` (`tools/test_map.py`): the file is read as CMake reads it, a statement at a time,
+at the branch's merge base and in the work tree, and each changed line (difflib, as a diff finds them) is mapped to
+the suite whose definition it is: `emu_add_test(X)`, `emu_add_test_exe(X)`, `set(EMU_SPLIT_X ...)` and the other
+selection variables, `emu_suite_properties(X ...)`, `set_tests_properties(X PROPERTIES ...)`,
+`add_dependencies(X ...)`, `target_*(X ...)`, `add_test(NAME X ...)`, and a line `X "labels"` of the labels
+table; a comment or blank line goes with the statement after it. Those suites are chosen, and `test_test_map`
+(it reads the labels table and the web preset's list). Every suite is still chosen when a changed line is shared
+(the functions, anything inside an `if`, `foreach` or `function` such as the web preset's block, a variable, a
+build step like GW-BASIC's, the labels table's head), when either text doesn't parse (a parenthesis or quote left
+open, a quoted argument over a line end), when a suite named isn't in the build, or when there is no base:
+`check.sh changed` passes its merge base (`select --base`); `select` without one treats `blocks` as `all`. The
+emulator's other CMake files stay `all`: `emu_devices` is one library of every card, and the machine's and the
+top-level files are shared by every suite.
+
+Its guards are in `test_test_map` (`selftest_cmake_blocks`, on doctored copies of the file): a suite's TIMEOUT,
+its split, its labels line and a new registration each choose that suite alone; `emu_add_test`'s body, that body
+with a suite's line, the `if(EMSCRIPTEN)` block, GW-BASIC's build, the labels table's head and a parenthesis left
+open each choose every suite. Seen failing, each mutant against its own guards: `blocks` always `all` (four
+guards: "chose every suite, want test_gwbasic_demos"), the depth ignored (the `if(EMSCRIPTEN)` block chose
+`test_backplane`), a shared line counted as nothing (the body with a suite's line chose `test_gwbasic_demos`),
+and the labels table's head given a suite (it chose that suite). This branch's own change to the file (the splits
+above, and a comment moved) chose the four split suites, `test_gwbasic_com` (the moved comment) and
+`test_test_map`: 30 entries, not every suite.
 
 **Later (accepted 2026-11-11, not built):** derive the hand-kept part of the web inputs above too (the files the
 CMake builds into `bios.rom` and embeds, the headers and data the web suites read), so the map can't drift there
