@@ -281,7 +281,18 @@ A share is every Nth case in the order they are registered (item 6), so N and th
 own (`EMU_SPLIT_ALONE_`) were chosen from those times, not case counts: the cases over ~60 s alone, the rest in
 shares of ~90 s or less. A share can't be shorter than its longest case, so `test_gwbasic_gfx_oo1_modes_are_timed`
 (138 s here) is now the floor of any gate that chooses GW-BASIC. Each split suite's `_cases` entry
-(`check_split.py`) holds every case to exactly one entry, as before. RESULTS_PLACEHOLDER
+(`check_split.py`) holds every case to exactly one entry, as before. `native-fast` before and after, at the gate's
+16 at once (2026-11-30, the branch's tip, the host otherwise idle under GATE.lock):
+
+| Run | Before | After | The longest entry after |
+| --- | --- | --- | --- |
+| Every suite (`ctest --preset fast -j16`; before: an all-suites gate, 7g/logs-c2) | 545 s | 509 s | `test_bios_diag_slow_3of4`, 381 s |
+| The GW-BASIC suites (`-L gwbasic`; before: a GW-BASIC-only gate, 7g/logs-b, 15 suites) | 503 s | 170 s | `test_gwbasic_gfx_oo1_modes_are_timed`, 180 s |
+| This branch's gate (`check.sh changed main`: the split suites, `test_gwbasic_com`, tools, docs) | (every suite, ~1,050 s gate) | 172 s (gate 187 s) | `test_gwbasic_gfx_oo1_modes_are_timed`, 169 s |
+
+So a gate that chooses GW-BASIC (any `oodos/` change) is no longer held by it: its floor is one case, about
+170-180 s. A gate that chooses every suite, or the diagnostics, is now held by `test_bios_diag`'s slow share
+(285-381 s an entry), which R1 left as it was: splitting it further is the next step of the same kind.
 
 *R2: a change to `emulator/test/host/CMakeLists.txt` chooses the suites it defines.* Its rule was `all`, so
 registering one suite or one DEPENDS chose every suite and the sanitizer build (7 of the 37 gates of 11-27 to
