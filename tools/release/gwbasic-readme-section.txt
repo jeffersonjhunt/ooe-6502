@@ -44,5 +44,6 @@ Events (in a program; the trap is taken between statements):
   ON KEY(1) GOSUB 200: KEY(1) ON       F1 calls 200 while it runs
   ON PLAY(2) GOSUB 300: PLAY ON        300 as MB's queue drops below 2 notes
   PRINT TIMER, TIME$, DATE$            the seconds since midnight, the clock
-ON COM isn't trapped yet.
+  OPEN "COM1:9600,N,8,1" AS #1         the serial card's port 1 at 9600 baud
+  ON COM(1) GOSUB 400: COM(1) ON       400 as bytes come in; COM2: is port 2
 
