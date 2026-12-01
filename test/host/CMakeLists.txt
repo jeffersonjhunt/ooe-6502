@@ -290,6 +290,8 @@ target_compile_definitions(test_bios_diag PRIVATE
 emu_add_test(test_oodos_card)
 emu_suite_properties(test_bios_sd TIMEOUT 300) # the boot at power-on waits out the 5 s splash; with B5's updates 452 s alone under ASan, so split in three
 set_tests_properties(test_oodos_card PROPERTIES TIMEOUT 1800) # each case boots the card through the 5 s splash: about 710 s alone under ASan (2026-11-05)
+emu_add_test(test_oodos_boot)
+set_tests_properties(test_oodos_boot PROPERTIES TIMEOUT 600) # dozens of boots from 17-33 MB cards, under ASan
 emu_add_test(test_oodos_e2e)
 set_tests_properties(test_oodos_e2e PROPERTIES TIMEOUT 600) # a few boots of the whole card, under ASan
 emu_add_test(test_iie)
@@ -377,6 +379,11 @@ target_compile_definitions(test_bios_sd PRIVATE
 target_compile_definitions(test_oodos_card PRIVATE
         EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd"
         EMU_OODOS_DISKDEFS="${EMU_OO1_KIT}/diskdefs"
+        EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
+        EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
+target_compile_definitions(test_oodos_boot PRIVATE
+        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd"
+        EMU_OODOS_LDR_DIR="${EMU_OO1_KIT}" # ooldr.lbl
         EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
         EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 target_compile_definitions(test_oodos_e2e PRIVATE
@@ -540,6 +547,7 @@ set(EMU_TEST_LABELS
     test_sd_fat                 "emu sd"
     test_bios_sd                "bios sd dma backplane debug"
     test_oodos_card             "oodos bios sd backplane debug"
+    test_oodos_boot             "oodos bios sd backplane debug"
     test_oodos_e2e              "oodos bios sd backplane debug"
     test_iie                    "apple iie bios usb video disk2 backplane"
     test_pacing                 "emu app"

@@ -20,9 +20,10 @@
  * Some refusals need the card changed while OOLDR runs (a unit gone, a card
  * that stays busy): a Hook stops boot() at one of OOLDR's labels for that.
  *
- * CMake builds OOLDR, both systems, HELLO and the utilities from the sources
- * (oodos/ldr, oodos/sys, oodos/Makefile) into the build tree; the committed
- * card must hold exactly those, or it is stale.
+ * A compatibility suite (review S7): it runs on OODOS 1.0's frozen card and
+ * OOLDR's labels from the OO-1 1.0 kit (oo1/1.0/ooldr.lbl, built from the
+ * same sources as the card's /BOOT.BIN), and builds nothing of OODOS. The
+ * cases that held the cards to OODOS's sources stayed in the 6502 archive.
  */
 
 #include "harness.h"
@@ -72,7 +73,7 @@ namespace
         std::ifstream in(path, std::ios::binary);
         return Bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
-    /// A label of OOLDR's, from the build tree's ld65 -Ln file.
+    /// A label of OOLDR's, from its ld65 -Ln file in the kit.
     uint16_t ldr_label(const std::string &name)
     {
         static const std::map<std::string, uint16_t> labels = [] {
@@ -643,143 +644,6 @@ TEST(drive_a_gone_or_changed_before_oodos_sys_is_read)
             {ldr_label("SYS_A"), [&](Session &s) { command(s, 0xA1, ""); }});
     refused(card, "DRIVES.TXT LINE 1: /OODOS/A.IMG IS NOT 8 MB OR 32 MB",
             {ldr_label("SYS_A"), [&](Session &s) { command(s, SdCard::MOUNT, std::string("\x01\x00/BOOT.BIN", 11)); }});
-}
-
-/// The utilities' names, in capitals, one for each oodos/utils/NAME.s, sorted.
-std::vector<std::string> utilities()
-{
-    std::vector<std::string> us;
-    for (const auto &f : std::filesystem::directory_iterator(EMU_OODOS_UTILS_SRC))
-        if (f.path().extension() == ".s")
-        {
-            std::string u = f.path().stem().string();
-            for (char &c : u)
-                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            us.push_back(u);
-        }
-    std::sort(us.begin(), us.end());
-    return us;
-}
-
-/// A utility's directory name: NAME padded to 8, then COM.
-std::string u83(const std::string &u)
-{
-    return u + std::string(8 - u.size(), ' ') + "COM";
-}
-
-/// A card's files are what today's sources build: OOLDR, OODOS.SYS, HELLO and the utilities, then `more` (a
-/// name on A: and its build). A file on A: is its bytes, then whatever pads its last record; each .COM in user 0 with
-/// the SYS attribute (t2's bit 7). @return A: as on the card.
-Drive built_card(const Bytes &card, const std::string &script, const std::vector<std::pair<std::string, Bytes>> &more = {})
-{
-    const std::string STALE = "the card is stale: run " + script;
-    auto same = [&](const std::string &what, const Bytes &on, const Bytes &built, bool records) {
-        const size_t size = records ? (built.size() + RECORD - 1) / RECORD * RECORD : built.size();
-        const bool ok = !built.empty() && on.size() == size && std::equal(built.begin(), built.end(), on.begin());
-        std::printf("  %s: %zu bytes built, %zu on the card%s\n", what.c_str(), built.size(), on.size(),
-                    ok ? "" : (": " + STALE).c_str());
-        CHECK(ok);
-    };
-    same("/BOOT.BIN", file_of(card, "/BOOT.BIN"), read_file(EMU_OODOS_LDR_DIR "/BOOT.BIN"), false);
-    same("DRIVES.TXT", file_of(card, "/OODOS/DRIVES.TXT"), read_file(EMU_OODOS_CARD_DIR "/DRIVES.TXT"), false);
-    Drive a = Drive::of(file_of(card, "/OODOS/A.IMG"));
-    same("OODOS.SYS", a.file(SYS_NAME), read_file(EMU_OODOS_SYS_DIR "/OODOS.SYS"), true);
-    same("HELLO.COM", a.file("HELLO   COM"), read_file(EMU_OODOS_SYS_DIR "/hello.com"), true);
-    for (const auto &[name83, bytes] : more)
-        same(name83, a.file(name83), bytes, true);
-    // The utilities (make utils): every oodos/utils/NAME.s
-    const std::vector<std::string> us = utilities();
-    CHECK(!us.empty()); // none found would check nothing
-    for (const std::string &u : us)
-    {
-        std::string name83 = u83(u), lower = u;
-        for (char &c : lower)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        same(u + ".COM", a.file(name83), read_file(EMU_OODOS_UTILS_DIR "/" + lower + ".com"), true);
-        const std::vector<unsigned> e = a.entries_of(0, name83);
-        CHECK(!e.empty() && (a.dir(e[0])[10] & 0x80) != 0);
-    }
-    return a;
-}
-
-TEST(the_committed_card_is_what_the_sources_build)
-{
-    // OOLDR, the systems, HELLO, WRITEOO1 and the utilities the build tree has, from today's sources, are the card's.
-    built_card(committed(), "oodos/tools/make_card.sh",
-               {{TEST_NAME, read_file(EMU_OODOS_LDR_DIR "/OODOS.SYS")},
-                {"HELLO   PRL", read_file(EMU_OODOS_PRL_DIR "/hello.prl")},
-                {"WRITEOO1COM", read_file(EMU_OODOS_SYS_DIR "/writeoo1.com")}});
-}
-
-TEST(the_demo_card_is_what_the_sources_build_and_nothing_of_the_tests)
-{
-    // The WebUI's card (sd/demo.sparse): the same programs, from today's sources, and on A: only those,
-    // OOUI.BNK (OOUI's banked library, hw/ooui.md U3a: an OOUI program's ui_load opens it by default),
-    // UIDEMO.COM (oodos/demo/uidemo.s, OOUI's demo), README.TXT and, since OODOS 1.0, GW-BASIC (GWBASIC.COM and
-    // GWBASIC.OVL, the build tree's), its LICENSE.TXT and basic/'s programs (test_gwbasic_demos holds the text files
-    // to their sources), in user 0; B: empty. Nothing else on the card.
-    const Bytes demo = sd_image("demo.sparse");
-    Drive a = built_card(demo, "oodos/tools/make_card.sh",
-                         {{"OOUI    BNK", read_file(EMU_OODOS_UTILS_DIR "/OOUI.BNK")},
-                          {"UIDEMO  COM", read_file(EMU_OODOS_UTILS_DIR "/uidemo.com")},
-                          {"GWBASIC COM", read_file(EMU_GWBASIC_BUILD "/GWBASIC.COM")},
-                          {"GWBASIC OVL", read_file(EMU_GWBASIC_BUILD "/GWBASIC.OVL")}});
-    std::set<std::string> names;
-    for (unsigned i = 0; i < a.entries; ++i)
-    {
-        const uint8_t *e = a.dir(i);
-        if (e[0] == 0xE5 || e[0] >= 0x20)
-            continue; // free, an SFCB or the label
-        std::string n(e + 1, e + 12);
-        for (char &c : n)
-            c = static_cast<char>(c & 0x7F);
-        names.insert(std::to_string(e[0]) + ":" + n);
-    }
-    std::set<std::string> want = {"0:HELLO   COM", "0:OODOS   SYS", "0:README  TXT", "0:OOUI    BNK", "0:UIDEMO  COM",
-                                  "0:GWBASIC COM", "0:GWBASIC OVL", "0:LICENSE TXT"};
-    for (const std::string &u : utilities())
-        want.insert("0:" + u83(u));
-    // basic/'s programs: NAME.bas as NAME (upper case, cut to 8) .BAS
-    size_t programs = 0;
-    for (const auto &f : std::filesystem::directory_iterator(EMU_BASIC_DIR))
-        if (f.path().extension() == ".bas")
-        {
-            std::string n = f.path().stem().string();
-            for (char &c : n)
-                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            n.resize(std::min<size_t>(n.size(), 8));
-            n.resize(8, ' ');
-            want.insert("0:" + n + "BAS");
-            ++programs;
-        }
-    CHECK(programs != 0); // none found would check nothing
-    CHECK(names == want);
-    for (const auto &n : names)
-        if (!want.count(n))
-            std::printf("  on A: and not wanted: %s\n", n.c_str());
-    CHECK(!a.file("README  TXT").empty());
-    Drive b = Drive::of(file_of(demo, "/OODOS/B.IMG"));
-    unsigned used = 0;
-    for (unsigned i = 0; i < b.entries; ++i)
-        used += b.dir(i)[0] < 0x10;
-    CHECK_EQ(used, 0u);
-    MemoryMedia media(demo, "demo");
-    std::string error;
-    auto v = FatVolume::open(media, error);
-    REQUIRE(v != nullptr);
-    std::vector<std::string> top, oodos;
-    for (const auto &[dir, list] : {std::pair<const char *, std::vector<std::string> *>{"/", &top}, {"/OODOS", &oodos}})
-    {
-        std::vector<FatVolume::Entry> es;
-        REQUIRE(v->list(dir, es) == FatVolume::Status::Ok);
-        for (const auto &e : es)
-            if (e.name != "." && e.name != "..")
-                list->push_back(e.name);
-    }
-    std::sort(top.begin(), top.end());
-    std::sort(oodos.begin(), oodos.end());
-    CHECK((top == std::vector<std::string>{"BOOT.BIN", "OODOS"}));
-    CHECK((oodos == std::vector<std::string>{"A.IMG", "B.IMG", "DRIVES.TXT"}));
 }
 
 TEST(drives_it_cannot_mount)
