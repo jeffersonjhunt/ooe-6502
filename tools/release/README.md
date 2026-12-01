@@ -3,11 +3,9 @@
 Used when the emulator goes to the site and when a card goes into the disk catalog
 (the records: hw/oodos.md and the site's deploy notes).
 
-- `make_gwbasic_card.sh DEMO.img[.gz] GWDIR BASICDIR README_SECTION LABEL OUT.img.gz` builds a
-  GW-BASIC card for the catalog: the demo card, GWBASIC.COM and .OVL, `basic/*.bas` (names cut to
-  8.3; `SKIP=` names programs to leave off) and `gwbasic-readme-section.txt` in README.TXT. Needs
-  Docker.
-- `gwbasic-readme-section.txt` is the card README's GW-BASIC section, as on the 0.7f card.
+- The GW-BASIC catalog card and its tools (`make_gwbasic_card.sh`, `gwbasic-readme-section.txt`) are
+  retired at OODOS 1.0: the demo card holds GW-BASIC, its licence and `basic/`'s programs
+  (`oodos/tools/make_card.sh`), and the catalog's 1.0 card is a copy of it.
 - `make_ooamp_card.sh SEED OOAMP OUT.img.gz` builds the OO-Amp card for the catalog: OO-Amp's
   test card (`make testcard MEDIA_DIR=`, OO-Amp's feat/media-dir) built against this checkout, with
   the owner's seed folder (`emulator/test/host/fixtures/ooamp-card`): its SIDs on C:, its MP3s on D:,
