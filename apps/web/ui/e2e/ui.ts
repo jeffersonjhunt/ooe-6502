@@ -71,3 +71,61 @@ export async function onTerminal(page: Page): Promise<void> {
   await expect(page.getByTestId("crt")).toHaveAttribute("data-scene", "text");
   await expect(page.getByTestId("crt")).toBeFocused();
 }
+
+/** Bytes of the video card's own memory, by the Devices tab's Card memory (the debugger open on it). */
+async function cardBytes(page: Page, addr: number, count: number): Promise<number[]> {
+  const box = page.getByTestId("dev-vram");
+  await box.getByTestId("vram-input").fill(`${addr.toString(16)} ${count}`);
+  await box.getByTestId("vram-go").click();
+  await expect(box.getByTestId("vram-dump")).toContainText(addr.toString(16).toUpperCase().padStart(6, "0"));
+  const bytes: number[] = [];
+  for (const line of ((await box.getByTestId("vram-dump").textContent()) ?? "").split("\n")) {
+    const m = line.match(/^[0-9A-F]{6} {2}((?:[0-9A-F]{2} ?)+)/);
+    if (m) for (const b of m[1].trim().split(/\s+/)) bytes.push(parseInt(b, 16));
+  }
+  return bytes.slice(0, count);
+}
+
+/**
+ * The VGA text screen as OODOS and GW-BASIC write it, read from card memory: layer 0's text at the base the Devices
+ * tab names, 80 x 30 cells of a character and its attribute; each row as text, its trailing blanks cut.
+ */
+export async function vgaText(page: Page): Promise<string> {
+  await openDebugger(page);
+  await page.locator('[data-tab="dev"]').click();
+  const layer = (await page.getByTestId("dev-video").locator('[data-reg="Layer 0"]').textContent()) ?? "";
+  const base = parseInt(layer.match(/text \$([0-9A-F]{6})/)?.[1] ?? "002000", 16);
+  const half = 80 * 30;
+  const cells = [...(await cardBytes(page, base, half)), ...(await cardBytes(page, base + half, half))];
+  const rows: string[] = [];
+  for (let r = 0; r < 30; r++) {
+    let s = "";
+    for (let c = 0; c < 80; c++) {
+      const ch = cells[(r * 80 + c) * 2];
+      s += ch >= 0x20 && ch < 0x7f ? String.fromCharCode(ch) : ch === 0 ? " " : "~";
+    }
+    rows.push(s.replace(/\s+$/, ""));
+  }
+  return rows.join("\n");
+}
+
+/** Wait until the VGA text screen matches `re`. @returns the screen */
+export async function untilVga(page: Page, re: RegExp, timeout = 60_000): Promise<string> {
+  let last = "";
+  await expect
+    .poll(async () => re.test((last = await vgaText(page))), { timeout, intervals: [500, 700] })
+    .toBe(true)
+    .catch(() => {
+      throw new Error(`the VGA screen never matched ${re}:\n${last}`);
+    });
+  return last;
+}
+
+/** Type on the screen's keyboard (the USB card's on Display) by a paste, as a visitor's paste is typed. */
+export async function pasteOnScreen(page: Page, text: string): Promise<void> {
+  await page.getByTestId("crt").evaluate((glass, t) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", t);
+    glass.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+}

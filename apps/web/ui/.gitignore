@@ -1,5 +1,6 @@
 node_modules
 dist/
 public/core/
+public/licenses.txt
 test-results/
 playwright-report/

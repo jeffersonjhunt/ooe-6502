@@ -396,7 +396,7 @@ namespace
         if (!b.s->stopped())
             std::printf("  it didn't stop: %s\n", b.out.c_str());
         REQUIRE(b.s->stopped());
-        CHECK(b.out.find("\rOOLDR 0.25\r") != std::string::npos);
+        CHECK(b.out.find("\rOOLDR 1.0\r") != std::string::npos);
         const std::vector<Segment> segs = segments_of(sys);
         CHECK_EQ(segs.size(), size_t{8});
         // One runs from block 60 into 61, so OOLDR's W2 must be the next block.
@@ -715,11 +715,15 @@ TEST(the_demo_card_is_what_the_sources_build_and_nothing_of_the_tests)
 {
     // The WebUI's card (sd/demo.sparse): the same programs, from today's sources, and on A: only those,
     // OOUI.BNK (OOUI's banked library, hw/ooui.md U3a: an OOUI program's ui_load opens it by default),
-    // UIDEMO.COM (oodos/demo/uidemo.s, OOUI's demo) and README.TXT, in user 0; B: empty. Nothing else on the card.
+    // UIDEMO.COM (oodos/demo/uidemo.s, OOUI's demo), README.TXT and, since OODOS 1.0, GW-BASIC (GWBASIC.COM and
+    // GWBASIC.OVL, the build tree's), its LICENSE.TXT and basic/'s programs (test_gwbasic_demos holds the text files
+    // to their sources), in user 0; B: empty. Nothing else on the card.
     const Bytes demo = sd_image("demo.sparse");
     Drive a = built_card(demo, "oodos/tools/make_card.sh",
                          {{"OOUI    BNK", read_file(EMU_OODOS_UTILS_DIR "/OOUI.BNK")},
-                          {"UIDEMO  COM", read_file(EMU_OODOS_UTILS_DIR "/uidemo.com")}});
+                          {"UIDEMO  COM", read_file(EMU_OODOS_UTILS_DIR "/uidemo.com")},
+                          {"GWBASIC COM", read_file(EMU_GWBASIC_BUILD "/GWBASIC.COM")},
+                          {"GWBASIC OVL", read_file(EMU_GWBASIC_BUILD "/GWBASIC.OVL")}});
     std::set<std::string> names;
     for (unsigned i = 0; i < a.entries; ++i)
     {
@@ -731,9 +735,24 @@ TEST(the_demo_card_is_what_the_sources_build_and_nothing_of_the_tests)
             c = static_cast<char>(c & 0x7F);
         names.insert(std::to_string(e[0]) + ":" + n);
     }
-    std::set<std::string> want = {"0:HELLO   COM", "0:OODOS   SYS", "0:README  TXT", "0:OOUI    BNK", "0:UIDEMO  COM"};
+    std::set<std::string> want = {"0:HELLO   COM", "0:OODOS   SYS", "0:README  TXT", "0:OOUI    BNK", "0:UIDEMO  COM",
+                                  "0:GWBASIC COM", "0:GWBASIC OVL", "0:LICENSE TXT"};
     for (const std::string &u : utilities())
         want.insert("0:" + u83(u));
+    // basic/'s programs: NAME.bas as NAME (upper case, cut to 8) .BAS
+    size_t programs = 0;
+    for (const auto &f : std::filesystem::directory_iterator(EMU_BASIC_DIR))
+        if (f.path().extension() == ".bas")
+        {
+            std::string n = f.path().stem().string();
+            for (char &c : n)
+                c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+            n.resize(std::min<size_t>(n.size(), 8));
+            n.resize(8, ' ');
+            want.insert("0:" + n + "BAS");
+            ++programs;
+        }
+    CHECK(programs != 0); // none found would check nothing
     CHECK(names == want);
     for (const auto &n : names)
         if (!want.count(n))
@@ -836,8 +855,8 @@ TEST(oodos_sys_headers_it_refuses)
         h[18 + 8 * (n - 1)] = static_cast<uint8_t>(at >> 16);
     };
     refused(with_header([](uint8_t *h) { h[3] = 'Z'; }), S + "NOT OODOS.SYS (NO OOSY)");
-    refused(with_header([](uint8_t *h) { h[4] = 1; }), S + "MAJOR VERSION 1, NOT 0");
-    refused(with_header([](uint8_t *h) { h[4] = 255; }), S + "MAJOR VERSION 255, NOT 0");
+    refused(with_header([](uint8_t *h) { h[4] = 0; }), S + "MAJOR VERSION 0, NOT 1");
+    refused(with_header([](uint8_t *h) { h[4] = 255; }), S + "MAJOR VERSION 255, NOT 1");
     refused(with_header([](uint8_t *h) { h[8] = 0; }), S + "0 SEGMENTS, NOT 1-8");
     refused(with_header([](uint8_t *h) { h[8] = 9; }), S + "9 SEGMENTS, NOT 1-8");
     refused(with_header([&](uint8_t *h) { set16(h, 6, 0x1000); }), S + "ENTRY NOT IN $C800-$FFFF");

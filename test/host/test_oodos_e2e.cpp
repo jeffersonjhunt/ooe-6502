@@ -163,7 +163,7 @@ TEST(power_on_boots_the_card_after_the_splash_to_the_prompt)
     REQUIRE(m.until("\nA>", 0, 1200));
     const size_t greeted = m.out.find("BACKPLANE BIOS 0.26\r");
     const size_t booting = m.out.find("\rBOOTING THE SD CARD: A KEY FOR THE MONITOR\r");
-    const size_t ooldr = m.out.find("\rOOLDR 0.25\r");
+    const size_t ooldr = m.out.find("\rOOLDR 1.0\r");
     CHECK(greeted != std::string::npos);
     CHECK(booting != std::string::npos && booting > greeted);
     CHECK(ooldr != std::string::npos && ooldr > booting);
@@ -184,14 +184,23 @@ TEST(the_demo_card_boots_at_power_on_and_runs_what_its_readme_says)
     REQUIRE(m.s->insert_sd(m.card, error));
     REQUIRE(m.until("\nA>", 0, 1200));
     CHECK(m.out.find("\\\r") == std::string::npos); // never the monitor
-    const std::string readme = m.command("TYPE README.TXT");
+    // The README is longer than a page since OODOS 1.0 (GW-BASIC's lines): TYPE stops at the page's end, and a key
+    // goes on, as a visitor's would.
+    size_t from = m.out.size();
+    m.s->send("TYPE README.TXT\r");
+    REQUIRE(m.until("Press a key for more", from));
+    m.s->send(" ");
+    REQUIRE(m.until("\nA>", from));
+    const std::string readme = m.out.substr(from);
     CHECK(readme.find("This is the OO-1's demo card") != std::string::npos);
     CHECK(readme.find("WOZMON") != std::string::npos);
+    CHECK(readme.find("GW-BASIC: at A>, type GWBASIC") != std::string::npos);
+    CHECK(readme.find("with no card.") != std::string::npos);
     const std::string dir = m.command("DIR");
     CHECK(dir.find("README") != std::string::npos);
     CHECK(dir.find("TESTSYS") == std::string::npos); // nothing of the tests'
     CHECK(m.command("HELLO").find("Hello from OODOS") != std::string::npos);
-    const size_t from = m.out.size();
+    from = m.out.size();
     m.s->send("B:\r");
     CHECK(m.until("\nB>", from)); // B:, empty, to work on
 }
@@ -200,7 +209,7 @@ TEST(c80cr_boots_oodos_from_the_card_to_the_prompt)
 {
     Oo1 m = booted();
     REQUIRE(m.s != nullptr);
-    CHECK(m.out.find("\rOOLDR 0.25\r") != std::string::npos);
+    CHECK(m.out.find("\rOOLDR 1.0\r") != std::string::npos);
     CHECK(m.out.find("OODOS") != std::string::npos);
     CHECK(m.out.find("\nA>") != std::string::npos);
     CHECK(!m.s->stopped());

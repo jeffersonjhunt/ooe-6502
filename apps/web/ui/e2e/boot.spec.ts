@@ -192,10 +192,11 @@ test("Ctrl+V and Shift+Insert paste, on the serial terminal and on the USB keybo
   await expect(page.getByTestId("crt-text")).toContainText("C683: 7F");
 });
 
-test("F6 takes the keyboard off the screen to what follows it, Shift+F6 to what comes before; the machine gets neither", async ({ page }) => {
+test("F6 takes the keyboard off the screen to what follows it, Shift+F6 to what comes before; the machine gets neither; on Display, Ctrl+F6", async ({ page }) => {
   await booted(page);
+  await onTerminal(page); // F6 alone is Terminal's; on Display it is the USB keyboard's (below)
   const crt = page.getByTestId("crt");
-  await expect(crt).toHaveAttribute("aria-label", /F6 leaves the screen/);
+  await expect(crt).toHaveAttribute("aria-label", /^Terminal: .*F6 leaves the screen/);
   await crt.click();
   await page.keyboard.press("F6");
   await expect(crt).not.toBeFocused();
@@ -209,9 +210,12 @@ test("F6 takes the keyboard off the screen to what follows it, Shift+F6 to what 
   await page.keyboard.type("c680");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("crt-text")).toContainText(/\\\nC680\n+C680: 00/); // nothing typed before it
+  // On Display F6 is the USB keyboard's (GW-BASIC's soft key F6): Ctrl+F6 leaves there
   await page.getByRole("button", { name: "Display" }).click();
-  await expect(crt).toHaveAttribute("aria-label", /F6 leaves the screen/);
+  await expect(crt).toHaveAttribute("aria-label", /Ctrl\+F6, or Leave under the screen, leaves the screen/);
   await crt.click();
   await page.keyboard.press("F6");
+  await expect(crt).toBeFocused();
+  await page.keyboard.press("Control+F6");
   await expect(crt).not.toBeFocused();
 });

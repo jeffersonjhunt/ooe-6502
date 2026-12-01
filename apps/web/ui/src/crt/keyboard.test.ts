@@ -75,10 +75,19 @@ test("paste chords are the browser's: Ctrl+V, Ctrl+Shift+V, Shift+Insert; Cmd+V 
 test("F6 leaves the screen, Shift+F6 back the other way; with Ctrl, Alt or Cmd it is not ours", () => {
   expect(leavesScreen(key("F6", { code: "F6" }))).toBe(1);
   expect(leavesScreen(key("F6", { code: "F6", shiftKey: true }))).toBe(-1);
-  expect(leavesScreen(key("F6", { code: "F6", ctrlKey: true }))).toBe(0);
+  expect(leavesScreen(key("F6", { code: "F6", ctrlKey: true }))).toBe(1); // one chord for both screens
+  expect(leavesScreen(key("F6", { code: "F6", ctrlKey: true, shiftKey: true }))).toBe(-1);
   expect(leavesScreen(key("F6", { code: "F6", altKey: true }))).toBe(0);
   expect(leavesScreen(key("Tab", { code: "Tab" }))).toBe(0);
   expect(leavesScreen(key("Escape", { code: "Escape" }))).toBe(0);
+});
+test("on Display F6 and Shift+F6 are the machine's (GW-BASIC's soft key): Ctrl+F6 leaves, Ctrl+Shift+F6 back", () => {
+  expect(leavesScreen(key("F6", { code: "F6" }), true)).toBe(0);
+  expect(leavesScreen(key("F6", { code: "F6", shiftKey: true }), true)).toBe(0);
+  expect(leavesScreen(key("F6", { code: "F6", ctrlKey: true }), true)).toBe(1);
+  expect(leavesScreen(key("F6", { code: "F6", ctrlKey: true, shiftKey: true }), true)).toBe(-1);
+  expect(leavesScreen(key("F6", { code: "F6", ctrlKey: true, altKey: true }), true)).toBe(0);
+  expect(leavesScreen(key("F5", { code: "F5", ctrlKey: true }), true)).toBe(0);
 });
 
 test("unshifted: letters lower, a US key's shifted character its own, another layout's left alone", () => {

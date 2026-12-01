@@ -131,7 +131,7 @@ test("a direct 640 layer: the Devices tab names it and VGA shows its word's colo
   await expect.poll(() => pixel(page, 0, 0)).toEqual([255, 0, 0]);
 });
 
-test("the page credits its fonts, in Settings' About", async ({ page }) => {
+test("the page credits its fonts and its code, in Settings' About: three MIT notices, their text in licenses.txt", async ({ page, request }) => {
   await booted(page);
   await page.getByTestId("about-link").click(); // under the panel
   await expect(page.getByTestId("settings")).toBeVisible();
@@ -146,6 +146,19 @@ test("the page credits its fonts, in Settings' About", async ({ page }) => {
     "https://int10h.org/oldschool-pc-fonts/",
   );
   await expect(credits.getByRole("link", { name: "CC BY-SA 4.0" })).toBeVisible();
+  // The code: the OO-1's, GW-BASIC's (Microsoft's) and the CPU core's (mos6502), each MIT, each linking the texts
+  const code = page.getByTestId("credits-code");
+  await expect(code).toContainText("© Jefferson J. Hunt");
+  await expect(code).toContainText("GW-BASIC on the demo card: © Microsoft Corporation");
+  await expect(code).toContainText("gianlucag/mos6502, © 2017 Gianluca Ghettini");
+  const mit = code.getByRole("link", { name: "MIT License" });
+  await expect(mit).toHaveCount(3);
+  for (const l of await mit.all()) await expect(l).toHaveAttribute("href", "licenses.txt");
+  const text = await (await request.get("licenses.txt")).text();
+  for (const notice of ["Copyright (c) 2024 Jefferson J. Hunt", "Copyright (c) Microsoft Corporation.", "Copyright (c) 2017 Gianluca Ghettini", "Attribution-ShareAlike 4.0", "CC0 1.0 Universal", "The Inter Project Authors", "The JetBrains Mono Project Authors", "The VT323 Project Authors"])
+    expect(text).toContain(notice);
+  expect(text.split("SIL OPEN FONT LICENSE Version 1.1").length - 1).toBe(3); // the OFL's text, once for each page font
+  await expect(credits.getByTestId("credits-woz")).toHaveText("Woz Monitor by Steve Wozniak (1976), as adapted by Ben Eater.");
 });
 
 /** Distinct colours across the canvas, sampled on a coarse grid. */
