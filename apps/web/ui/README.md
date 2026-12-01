@@ -112,7 +112,15 @@ characters there, and Terminal takes their own). On Terminal, a character AltGr 
 (or Option, on the Mac) is typed as it is. Ctrl+V and Shift+Insert paste
 (Cmd+V on the Mac, where Ctrl+V is the machine's ^V). Tab and Escape are
 the machine's, so F6 takes the keyboard off the screen to what follows it,
-Shift+F6 to what comes before. Pause/Break breaks into the monitor. Type `C803R` for the video demo (tiles, sprites, scrolling, a
+Shift+F6 to what comes before, on Terminal and in Apple II mode. On
+Display's VGA picture F6 is the machine's (GW-BASIC's soft key), and
+Ctrl+F6 (Ctrl+Shift+F6 back) leaves instead. There a strip under the
+screen (`src/crt/key-strip.ts`) has F1-F10 and Ins, for keys a browser
+keeps (F5) or a Mac lacks (Ins; F-keys behind Fn): a button taps its key
+on the USB keyboard, a Shift-, Ctrl- or Alt-click with that modifier, and
+takes no focus, so the screen keeps the keyboard. Its last button, Leave,
+takes the keyboard off the screen, as Ctrl+F6 does (a Mac's keyboard
+navigation may keep Ctrl+F6). Pause/Break breaks into the monitor. Type `C803R` for the video demo (tiles, sprites, scrolling, a
 palette fade); any key goes back. The Devices tab in the debugger decodes the
 card's registers, and the north bridge's real-time clock, which the page sets
 from this computer's clock when it opens the machine. Under the video card,
@@ -156,7 +164,8 @@ Settings, in sections:
   boots drive 1 on Start. The disks are kept in this browser (IndexedDB),
   with what was written to them, never uploaded.
 - **SD card.** At each visit the page puts its demo card in the slot
-  (`oodos-demo.img`: OODOS, its utilities and a README, from
+  (`oodos-demo.img`: OODOS, its utilities, OOUI's demo, GW-BASIC with its
+  LICENSE.TXT and the programs in `basic/`, and a README, from
   `emulator/test/host/sd/demo.sparse`, which `oodos/tools/make_card.sh`
   makes; the build gzips it to `core/demo-card.img.gz`), so power-on boots
   OODOS after the splash, and a key during the splash is the monitor.
@@ -218,11 +227,17 @@ Settings, in sections:
   is remembered. The strip's **JOY** pill
   shows which sticks have a pad or keys and opens this section.
 - **Display.** The phosphor.
-- **About.** The credits: the screen font is VileR's (CC BY-SA 4.0); Inter,
-  JetBrains Mono and VT323 are under the SIL Open Font License, bundled
-  into the build (`@fontsource`), so the page looks the same everywhere and
-  fetches no fonts from elsewhere. **About and credits**, under the panel,
-  opens it.
+- **About.** The credits: three MIT notices, OODOS, the BIOS and the
+  emulator (Jefferson J. Hunt), GW-BASIC on the demo card (Microsoft
+  Corporation) and the CPU core, derived from gianlucag/mos6502 (Gianluca
+  Ghettini), each linking `licenses.txt`, which the build writes beside the
+  page (`scripts/copy-core.mjs`: those notices, the screen font's CC BY-SA,
+  minimp3's CC0 and the page fonts' OFL, each file's text as it is); the
+  Woz Monitor by Steve Wozniak (1976), as adapted by Ben Eater; the screen
+  font is VileR's (CC BY-SA 4.0); Inter, JetBrains Mono and VT323 are under
+  the SIL Open Font License, bundled into the build (`@fontsource`), so the
+  page looks the same everywhere and fetches no fonts from elsewhere.
+  **About and credits**, under the panel, opens it.
 
 A paste goes to whichever keyboard the screen has: on Display it is typed
 on the USB keyboard (US layout; letters as the card's Caps Lock has them),
