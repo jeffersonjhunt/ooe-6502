@@ -197,7 +197,7 @@ test("the key strip on Display: F1-F10 and Ins reach GW-BASIC, the screen keeps 
   const strip = page.getByTestId("key-strip");
   const crt = page.getByTestId("crt");
   await expect(strip).toBeVisible();
-  await expect(strip.getByRole("button")).toHaveText(["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Ins"]);
+  await expect(strip.getByRole("button")).toHaveText(["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Ins", "Leave"]);
   await page.getByRole("button", { name: "Terminal" }).click();
   await expect(strip).toBeHidden(); // the serial terminal has no USB keyboard
   await page.getByRole("button", { name: "Display" }).click();
@@ -230,4 +230,9 @@ test("the key strip on Display: F1-F10 and Ins reach GW-BASIC, the screen keeps 
   await crt.click();
   await page.keyboard.press("Control+F6");
   await expect(crt).not.toBeFocused();
+  // Leave, the strip's way off the screen (a Mac's system may keep Ctrl+F6): it takes no focus itself
+  await crt.click();
+  await page.getByTestId("key-leave").click();
+  await expect(crt).not.toBeFocused();
+  await expect(page.getByTestId("key-leave")).not.toBeFocused();
 });

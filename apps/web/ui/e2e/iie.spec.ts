@@ -83,6 +83,30 @@ function pixel(page: Page, x: number, y: number) {
   );
 }
 
+// In Apple II mode F6 alone still takes the keyboard off the screen: the IIe's keyboard has no F-keys, so the VGA
+// picture's rule (F6 the machine's, Ctrl+F6 leaves) and the key strip are not there (review V3).
+test("in Apple II mode F6 leaves the screen, and the key strip is hidden", async ({ page }) => {
+  await page.goto("./?sd=empty");
+  await powerOn(page);
+  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
+  await page.getByTestId("apple-file").setInputFiles([
+    { name: ROM, mimeType: "application/octet-stream", buffer: readFileSync(dir + ROM) },
+    { name: CHARS, mimeType: "application/octet-stream", buffer: readFileSync(dir + CHARS) },
+  ]);
+  await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
+  await openSettings(page);
+  await page.getByTestId("apple-start").click();
+  const crt = page.getByTestId("crt");
+  await expect(crt).toHaveAttribute("data-scene", "apple", { timeout: 10_000 });
+  await expect(crt).toHaveAttribute("aria-label", /^Apple IIe screen: .*\. F6 leaves the screen$/);
+  await expect(page.getByTestId("key-strip")).toBeHidden();
+  await page.getByTestId("settings-close").click();
+  await crt.click();
+  await expect(crt).toBeFocused();
+  await page.keyboard.press("F6");
+  await expect(crt).not.toBeFocused();
+});
+
 test("a program pasted into the IIe, faster than Applesoft takes it, arrives whole and runs", async ({ page }) => {
   await page.goto("./?sd=empty");
   await powerOn(page);

@@ -95,10 +95,11 @@ export function isPaste(e: KeyLike, mac = IS_MAC): boolean {
 /**
  * F6 takes the keyboard off the screen (1: to what comes after it, -1:
  * Shift+F6, before), as F6 moves between a browser's panes; Tab and Escape
- * are the machine's. On Display (`usb`) F6 is the machine's too: the USB
- * keyboard's, GW-BASIC's soft key F6 (and Shift+F6 its own), so there it is
- * Ctrl+F6 (Ctrl+Shift+F6 back) that leaves; Ctrl+F6 leaves on Terminal as
- * well, one chord for both screens. Alt and the platform key are never it.
+ * are the machine's. On Display's VGA picture (`usb`: main.ts's onMouse) F6
+ * is the machine's too: the USB keyboard's, GW-BASIC's soft key F6 (and
+ * Shift+F6 its own), so there it is Ctrl+F6 (Ctrl+Shift+F6 back) that leaves,
+ * or the key strip's Leave; Ctrl+F6 leaves on Terminal and in Apple II mode as
+ * well, where F6 alone still does. Alt and the platform key are never it.
  */
 export function leavesScreen(e: KeyLike, usb = false): -1 | 0 | 1 {
   if (e.key !== "F6" || e.altKey || e.metaKey || (usb && !e.ctrlKey)) return 0;

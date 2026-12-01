@@ -75,6 +75,7 @@
   letter-spacing: .04em;
   cursor: pointer;
 }
+.key-strip button.leave { flex: 1.6 1 0; color: var(--amber); }
 .key-strip button:hover { color: var(--amber); border-color: #57524c; }
 .key-strip button:active { background: #141312; }
 @media (pointer: coarse) {

@@ -4,12 +4,14 @@
  * keys, KEY and ON KEY; a browser keeps F5 for reload and some F11 and F12,
  * and a Mac puts them behind Fn) and Ins (GW-BASIC's editor; a Mac has none).
  *
- * A button sends its key's USB usage down, then up, as a key pressed and let
- * go, through the USB card (main.ts: port.sendKey). It never takes focus (its
- * mousedown's default is prevented), so the screen keeps the keyboard, and a
- * Shift, Ctrl or Alt held on the real keyboard, which the screen has already
- * sent to the machine, applies to it: Shift+F1 is GW-BASIC's Shift+F1. Shown
- * only on Display with the VGA picture (the IIe's keyboard has no F-keys).
+ * A button taps its key on the USB keyboard (main.ts: UsbKeyboard.tap), with
+ * the click's own Shift, Ctrl and Alt: Shift+click on F1 is GW-BASIC's
+ * Shift+F1, whether or not the screen saw the Shift go down. It never takes
+ * focus (its mousedown's default is prevented), so the screen keeps the
+ * keyboard. The last button, Leave, takes the keyboard off the screen, as
+ * Ctrl+F6 does: the way off for a visitor whose system keeps Ctrl+F6 (a Mac's
+ * keyboard navigation) or who has no F-keys. Shown only on Display with the
+ * VGA picture (the IIe's keyboard has no F-keys, and there F6 leaves).
  */
 
 import { h } from "../ui/dom";
@@ -22,15 +24,17 @@ export const STRIP_KEYS: readonly { label: string; code: string }[] = [
 ];
 
 export function keyStrip(o: {
-  /** A USB usage down (true) or up (false), to the machine's USB card. */
-  send: (usage: number, down: boolean) => void;
+  /** A key tapped on the USB keyboard, with the click's modifiers. */
+  tap: (usage: number, mods: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean }) => void;
+  /** Take the keyboard off the screen, to what follows it. */
+  leave: () => void;
   /** Put the keyboard back on the screen, if it has gone elsewhere. */
   focus: () => void;
 }): { element: HTMLElement; show: (on: boolean) => void } {
   const element = h("div", {
     class: "key-strip",
     role: "group",
-    "aria-label": "Keys for the machine: F1 to F10 and Ins, with Shift, Ctrl or Alt held on your keyboard",
+    "aria-label": "Keys for the machine: F1 to F10 and Ins (Shift-, Ctrl- or Alt-click for those), and Leave, off the screen",
     "data-testid": "key-strip",
     hidden: true,
   });
@@ -38,13 +42,20 @@ export function keyStrip(o: {
     const usage = usageFor(k.code)!;
     const b = h("button", { type: "button", tabindex: "-1", "data-testid": `key-${k.code}`, title: `${k.label} to the machine` }, k.label);
     b.addEventListener("mousedown", (e) => e.preventDefault()); // the screen keeps the keyboard
-    b.addEventListener("click", () => {
+    b.addEventListener("click", (e) => {
       o.focus();
-      o.send(usage, true);
-      o.send(usage, false);
+      o.tap(usage, { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey });
     });
     element.append(b);
   }
+  const off = h(
+    "button",
+    { type: "button", tabindex: "-1", class: "leave", "data-testid": "key-leave", title: "Take the keyboard off the screen (Ctrl+F6)", "aria-label": "Leave the screen" },
+    "Leave",
+  );
+  off.addEventListener("mousedown", (e) => e.preventDefault());
+  off.addEventListener("click", () => o.leave());
+  element.append(off);
   return {
     element,
     show(on: boolean) {

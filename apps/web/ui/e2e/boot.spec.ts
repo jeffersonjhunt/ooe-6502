@@ -212,7 +212,7 @@ test("F6 takes the keyboard off the screen to what follows it, Shift+F6 to what 
   await expect(page.getByTestId("crt-text")).toContainText(/\\\nC680\n+C680: 00/); // nothing typed before it
   // On Display F6 is the USB keyboard's (GW-BASIC's soft key F6): Ctrl+F6 leaves there
   await page.getByRole("button", { name: "Display" }).click();
-  await expect(crt).toHaveAttribute("aria-label", /Ctrl\+F6 leaves the screen/);
+  await expect(crt).toHaveAttribute("aria-label", /Ctrl\+F6, or Leave under the screen, leaves the screen/);
   await crt.click();
   await page.keyboard.press("F6");
   await expect(crt).toBeFocused();
