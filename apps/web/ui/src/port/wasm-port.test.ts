@@ -38,7 +38,7 @@ class ManualClock implements Scheduler {
 let load: () => Promise<CoreModule>;
 beforeAll(() => {
   // No core is a failure, not a skip: the UI is nothing without it.
-  expect(existsSync(core), `${core}: run npm run core (needs emulator/tools/web_build.sh)`).toBe(true);
+  expect(existsSync(core), `${core}: run npm run core (needs tools/web_build.sh)`).toBe(true);
   load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
 });
 

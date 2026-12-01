@@ -1,5 +1,5 @@
 /**
- * The UI's only way to the machine (emulator/docs/MACHINE_PORT.md).
+ * The UI's only way to the machine (docs/MACHINE_PORT.md).
  *
  * Everything here is something the real board's ESP32 bridge can also do:
  * physical panel inputs, the Console card's registers over its SPI header,
@@ -351,7 +351,7 @@ export const STICK = { UP: 0x01, DOWN: 0x02, LEFT: 0x04, RIGHT: 0x08, FIRE: 0x10
 export type PanelKey = "load" | "exam" | "dep" | "cont" | "start";
 
 /**
- * Native mode's clock in whole Hz: the emulator's clock::NATIVE_HZ (emulator/components/devices/include/oo1_clock.h),
+ * Native mode's clock in whole Hz: the emulator's clock::NATIVE_HZ (components/devices/include/oo1_clock.h),
  * which the core reports as nativeHz() and wasm-port.test.ts holds this to. The one copy in the page.
  */
 export const NATIVE_HZ = 8_181_818;

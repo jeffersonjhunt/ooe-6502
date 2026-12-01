@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """The suites' labels against what they run (hw/testing.md, "The plan", item 7).
 
-    cd emulator && cmake --preset coverage && cmake --build --preset coverage -j8
-    tools/test_coverage.py [--build emulator/build/coverage] [--jobs 8] [--work DIR] [-R REGEX]
+    cmake --preset coverage && cmake --build --preset coverage -j8
+    tools/test_coverage.py [--build build/coverage] [--jobs 8] [--work DIR] [-R REGEX]
     tools/test_coverage.py --from DIR/files.json     # the comparison again, the suites not rerun
 
 Runs each suite of a `coverage` build (gcc --coverage) on its own, its gcov counters written to a tree of
 its own (GCOV_PREFIX), so suites run side by side; lists the emulator's source files each executes (a line
 run at least once); and maps each file through tools/test-map.txt. A file whose labels the suite doesn't
 carry is a mismatch: a change to that file would not choose the suite, though the suite runs it. Fix the
-map or the suite's labels (emulator/test/host/CMakeLists.txt, "Labels"), and rerun.
+map or the suite's labels (test/host/CMakeLists.txt, "Labels"), and rerun.
 
 Run it when a device or a suite is added, not every release. It prints, for each suite, the labels it
 carries, the labels its files call for and, as MISSING, those it lacks; and writes the files each suite
 executed to WORK/files.json. The exit status is 1 if a label is missing. A file the map gives `all` (the
-core) never mismatches; a test's own files (emulator/test/host) are left out, since a suite runs its own.
+core) never mismatches; a test's own files (test/host) are left out, since a suite runs its own.
 """
 
 import argparse
@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_map  # noqa: E402
 
 REPO = test_map.REPO
-EMU = os.path.join(REPO, "emulator")
+EMU = REPO
 # Labels that name software or a kind, not C++: coverage of the emulator can't call for them.
 NOT_CXX = {"bios", "oodos", "apple", "apple1", "eater", "docs", "tools", "split", "emu", "app"}
 
@@ -157,7 +157,7 @@ def main():
         labels = set().union(*(r[4] for r in groups[suite]))
         want, why = set(), {}
         for path in report[suite]["files"]:
-            if path.startswith("emulator/test/host/"):
+            if path.startswith("test/host/"):
                 continue
             rule = test_map.match(rules, path)
             if rule is None:

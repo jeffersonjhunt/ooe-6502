@@ -4,13 +4,13 @@
     tools/clock_literals.py            fails, naming each line, on a clock literal in code outside ALLOWED
     tools/clock_literals.py --list     the lines it finds, allowed or not
 
-The emulator's native clock is emulator/components/devices/include/oo1_clock.h's (clock::NATIVE_HZ, and from
-it test_support.h's SIXTIETH and VIDEO_FRAME), and the ROM's and OODOS's is HZ in backplane/bios/backplane.inc.
+The emulator's native clock is components/devices/include/oo1_clock.h's (clock::NATIVE_HZ, and from
+it test_support.h's SIXTIETH and VIDEO_FRAME); the ROM's and OODOS's is HZ in oo-1's backplane/bios/backplane.inc.
 Before step 6 each card had its own 7'159'090, and the suites their own 119'318 a frame and 7,159 a
 millisecond, so a clock change would have to find them all. This finds a new one: the old clock's figures
 and the new one's (7,159,090 and 8,181,818 Hz; a millisecond, 7,159 or 8,181; a 60th of a second, 119,318 or
 136,363; the video card's frame, 119,437 or 136,499), in any spelling (7159090, 7'159'090, 7_159_090,
-7,159,090), in the code of the files git tracks under emulator/, backplane/ and oodos/. Comments are prose
+7,159,090), in the code of the files git tracks (all of this repository but the fixtures and third_party/). Comments are prose
 and not looked at (the books and the design record say what the clock was).
 
 ALLOWED are the places the figure is meant: the constants themselves, a chip with its own clock that happens
@@ -25,20 +25,18 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCOPE = ["emulator/", "backplane/", "oodos/"]
-SKIP = ["emulator/test/host/fixtures/", "emulator/third_party/"]
+SCOPE = []  # the whole repository
+SKIP = ["test/host/fixtures/", "third_party/"]
 CODE = {".h": "c", ".hpp": "c", ".cpp": "c", ".c": "c", ".ts": "c", ".mjs": "c", ".js": "c",
         ".py": "py", ".s": "asm", ".inc": "asm", ".cfg": "asm"}
 ALLOWED = {
-    "emulator/components/devices/include/oo1_clock.h": "the constant",
-    "backplane/bios/backplane.inc": "HZ, the ROM's and OODOS's constant",
-    "emulator/apps/web/ui/src/port/machine-port.ts": "the page's NATIVE_HZ, held to the core's nativeHz() (wasm-port.test.ts)",
-    "oodos/sys/disk2.inc": "the Disk II write loop's table, a row for each clock it is counted for",
-    "emulator/components/devices/include/es5503.h": "the ES5503's own clock (as on the IIgs), not the CPU's",
-    "backplane/bios/splash/docsamples.py": "the ES5503's own clock, for the splash's samples",
-    "emulator/test/host/test_clock.cpp": "the pins of the constants",
-    "emulator/test/host/test_via.cpp": "a VIA timer's reload counted in cycles",
-    "emulator/test/host/test_joyports.cpp": "a VIA timer's reload counted in cycles",
+    "components/devices/include/oo1_clock.h": "the constant",
+    "apps/web/ui/src/port/machine-port.ts": "the page's NATIVE_HZ, held to the core's nativeHz() (wasm-port.test.ts)",
+    "components/devices/include/es5503.h": "the ES5503's own clock (as on the IIgs), not the CPU's",
+    "tools/clock_literals.py": "the figures it looks for, in its own docstring",
+    "test/host/test_clock.cpp": "the pins of the constants",
+    "test/host/test_via.cpp": "a VIA timer's reload counted in cycles",
+    "test/host/test_joyports.cpp": "a VIA timer's reload counted in cycles",
 }
 SEP = r"[',_]?"
 FIGURES = [

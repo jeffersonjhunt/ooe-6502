@@ -1,5 +1,5 @@
 /**
- * MachinePort over the emulator compiled to WebAssembly (emulator/apps/web).
+ * MachinePort over the emulator compiled to WebAssembly (apps/web).
  *
  * It runs on the main thread, one budget of cycles per animation frame:
  * clock rate x the time since the last frame, capped at 100 ms so a tab

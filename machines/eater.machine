@@ -10,7 +10,7 @@
 # the PS/2 keyboard on port A with CA1. The serial line is the terminal, so
 # Woz Monitor talks to the host; with keyboard.rom the LCD and keyboard do.
 #
-#   make -C ../eater   (vasm), then:  emulator --machine machines/eater.machine ../eater/src/wozmon.rom
+#   make -C $SIX/eater   (vasm; $SIX a 6502 checkout), then:  emulator --machine machines/eater.machine $SIX/eater/src/wozmon.rom
 
 cpu       w65c02s
 ram       0000-3FFF

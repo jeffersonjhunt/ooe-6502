@@ -2,7 +2,7 @@
 # data lines (port B) with RS, RW and E on PA5-7, and no serial port or
 # keyboard yet. eater/src/hello-world.s and hello-world-final.s are for this.
 #
-#   emulator --machine machines/eater-lcd8.machine ../eater/src/hello-world-final.rom
+#   emulator --machine machines/eater-lcd8.machine $SIX/eater/src/hello-world-final.rom   ($SIX: a 6502 checkout)
 
 cpu       w65c02s
 ram       0000-3FFF

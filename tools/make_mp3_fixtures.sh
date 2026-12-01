@@ -1,10 +1,10 @@
 #!/bin/sh
-# Makes the MP3 test files (emulator/test/host/mp3/; test_sound_stream3 and test_oodos_sound read them): our own synthetic signal,
+# Makes the MP3 test files (test/host/mp3/; test_sound_stream3 reads them): our own synthetic signal,
 # made here by Python, encoded by LAME. No third-party audio. Needs Docker; everything runs in a throwaway
 # debian:bookworm, pinned by digest, with LAME and Python pinned by version, so the same script makes the same
 # files; it checks them against the sha256s recorded below and fails if they differ.
 #
-#   emulator/tools/make_mp3_fixtures.sh
+#   tools/make_mp3_fixtures.sh
 #
 # The signal, 0.6 s: on the left a chirp from 200 Hz to 4 kHz over a 440 Hz tone, on the right a 660 Hz
 # tone over seeded noise, each at -9 dBFS or so; mono files get the two summed. Written as 16-bit WAV at the
@@ -20,8 +20,8 @@
 # Each is about 1 KB to 24 KB. Hostpath: from inside a container, set HOSTPATH as for web_build.sh.
 set -eu
 image=debian:bookworm@sha256:854dd8ab51d62866dbd8f5431d15ce77b12983a2a4a1e1fe43a2395dc7ef9f61
-root="$(cd "$(dirname "$0")/../.." && pwd)"
-out="$root/emulator/test/host/mp3"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$root/test/host/mp3"
 map=${HOSTPATH:-hostpath}
 mkdir -p "$out"
 docker run --rm -i -v "$($map "$out"):/out" "$image" sh -eu <<'INNER'

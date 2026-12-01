@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The sound card's flash, revision 3, as the emulator has it: emulator/components/devices/include/sound_flash.h.
+"""The sound card's flash, revision 3, as the emulator has it: components/devices/include/sound_flash.h.
 
 The boot sound's samples (tools/sndflash/wave.bin, wave RAM's image from address 0) and its sequence's tables
 and constants (tools/sndflash/doctables.inc), both made by backplane/bios/splash's docsamples.py and docgen.py,
@@ -17,7 +17,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "tools", "sndflash")
-OUT = os.path.join(ROOT, "emulator", "components", "devices", "include", "sound_flash.h")
+OUT = os.path.join(ROOT, "components", "devices", "include", "sound_flash.h")
 BELL_HZ, BELL_MS, BELL_VOLUME = 880, 120, 96  # the bell: an A, an eighth of a second, under the beep
 
 

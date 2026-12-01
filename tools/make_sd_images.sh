@@ -2,7 +2,7 @@
 # Builds the FAT card images test_sd_fat checks the SD card's firmware
 # against, with the real tools (mkfs.fat, mtools, sfdisk) rather than our
 # own writer, so the reader is checked against what a PC makes. Run from
-# emulator/; needs Docker. Writes test/host/sd/*.sparse: each image's
+# the repository's root; needs Docker. Writes test/host/sd/*.sparse: each image's
 # non-zero sectors as hex, which the test expands (most of a card is 0).
 #
 #   tools/make_sd_images.sh
@@ -10,7 +10,7 @@
 # A file's byte i is ((i >> 9) * 31 + i * 7 + seed) & 0xFF, its seed in
 # the comments below; test_sd_fat.cpp knows the same.
 set -eu
-# debian:bookworm as of 2026-10-20, as oodos/tools/make_card.sh.
+# debian:bookworm as of 2026-10-20, as oodos's tools/make_card.sh.
 image=debian:bookworm@sha256:854dd8ab51d62866dbd8f5431d15ce77b12983a2a4a1e1fe43a2395dc7ef9f61
 out="$(cd "$(dirname "$0")/.." && pwd)/test/host/sd"
 mkdir -p "$out"

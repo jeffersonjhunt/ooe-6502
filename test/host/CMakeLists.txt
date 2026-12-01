@@ -242,7 +242,7 @@ emu_add_test(test_rtc)
 target_compile_definitions(test_rtc PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_nb_timebase) # north bridge revision 3's timebase (hw/design.md, "The timebase"; tests B1-B9 in hw/testing.md)
 emu_add_test(test_nb_random) # revision 3's random source: the ATECC608B model, its CRC (hw/design.md, "The random source")
-target_compile_definitions(test_nb_random PRIVATE ATECC_CRC_PY="${PROJECT_SOURCE_DIR}/../tools/atecc_crc.py")
+target_compile_definitions(test_nb_random PRIVATE ATECC_CRC_PY="${PROJECT_SOURCE_DIR}/tools/atecc_crc.py")
 emu_add_test(test_joyports)
 target_compile_definitions(test_joyports PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_bios)
@@ -451,10 +451,10 @@ if(Python3_FOUND)
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_trace_diff.py"
                      "${PROJECT_SOURCE_DIR}/tools/trace_diff.py")
     add_test(NAME test_mksndflash # the firmware's flash header made from the boot sound's sources, checked
-             COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/../tools/mksndflash.py" --check)
+             COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/tools/mksndflash.py" --check)
     add_test(NAME test_mksndfw # tools/mksndfw.py's firmware images for the sound card, revision 3
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_mksndfw.py"
-                     "${PROJECT_SOURCE_DIR}/../tools/mksndfw.py")
+                     "${PROJECT_SOURCE_DIR}/tools/mksndfw.py")
 endif()
 
 # --- the map's own check -----------------------------------------------------
@@ -465,11 +465,11 @@ endif()
 find_program(EMU_GIT git)
 if(EMU_GIT)
     add_test(NAME test_test_map
-             COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/../tools/test_map.py" check
+             COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/tools/test_map.py" check
                      --build "${CMAKE_BINARY_DIR}")
     set_tests_properties(test_test_map PROPERTIES TIMEOUT 120)
     # tools/clock_literals.py: no clock figure written as a number outside the constants (phase 2, step 6)
-    add_test(NAME test_clock_literals COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/../tools/clock_literals.py")
+    add_test(NAME test_clock_literals COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/tools/clock_literals.py")
 endif()
 
 # --- Labels ------------------------------------------------------------------
