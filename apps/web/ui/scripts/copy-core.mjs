@@ -1,4 +1,4 @@
-// Put the emulator core (oo1.mjs + oo1.wasm, built by emulator/tools/web_build.sh)
+// Put the emulator core (oo1.mjs + oo1.wasm, built by tools/web_build.sh)
 // in public/core, where the page loads it. OO1_CORE_DIR overrides where to find it.
 // A missing core is an error, never a page that silently has no machine.
 //
@@ -7,8 +7,8 @@
 // (Microsoft's MIT License), mos6502's (the CPU core's, MIT), the screen font's (CC BY-SA 4.0), minimp3's (CC0),
 // and the three page fonts' SIL Open Font License, each package's LICENSE from node_modules/@fontsource.
 //
-// And the demo card the page puts in the SD slot (emulator/test/host/sd/demo.sparse,
-// made by oodos/tools/make_card.sh): there as demo-card.img.gz, the card's 32 MB
+// And the demo card the page puts in the SD slot (test/host/sd/demo.sparse,
+// OODOS 1.0's, made by oodos/tools/make_card.sh, frozen in the OO-1 kit's MANIFEST): there as demo-card.img.gz, the card's 32 MB
 // whole, gzipped, for the page to unzip (DecompressionStream).
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
@@ -21,7 +21,7 @@ const to = join(ui, "public/core");
 const files = ["oo1.mjs", "oo1.wasm"];
 const missing = files.filter((f) => !existsSync(join(from, f)));
 if (missing.length) {
-  console.error(`copy-core: ${missing.join(", ")} not in ${from}; build it with emulator/tools/web_build.sh`);
+  console.error(`copy-core: ${missing.join(", ")} not in ${from}; build it with tools/web_build.sh`);
   process.exit(1);
 }
 mkdirSync(to, { recursive: true });
@@ -43,14 +43,14 @@ export function fromSparse(text) {
   return card;
 }
 
-const repo = resolve(ui, "../../../..");
+const repo = resolve(ui, "../../..");
 const notices = [
   ["The OO-1: OODOS, the BIOS, the emulator and this page", "LICENSE"],
-  ["GW-BASIC, on the demo card (its LICENSE.TXT there)", "oodos/gwbasic/LICENSE"],
-  ["The emulator's CPU core, derived from gianlucag/mos6502", "emulator/licenses/mos6502_LICENSE"],
-  ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", "backplane/bios/font/LICENSE-CC-BY-SA-4.0.txt"],
-  ["The sound card's MP3 decoder, minimp3", "emulator/licenses/minimp3_LICENSE"],
-  ...["inter", "jetbrains-mono", "vt323"].map((f) => [`A page font bundled with the page: @fontsource/${f}`, `emulator/apps/web/ui/node_modules/@fontsource/${f}/LICENSE`]),
+  ["GW-BASIC, on the demo card (its LICENSE.TXT there)", "oo1/1.0/LICENSE-gwbasic.txt"],
+  ["The emulator's CPU core, derived from gianlucag/mos6502", "licenses/mos6502_LICENSE"],
+  ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", "oo1/1.0/LICENSE-CC-BY-SA-4.0.txt"],
+  ["The sound card's MP3 decoder, minimp3", "licenses/minimp3_LICENSE"],
+  ...["inter", "jetbrains-mono", "vt323"].map((f) => [`A page font bundled with the page: @fontsource/${f}`, `apps/web/ui/node_modules/@fontsource/${f}/LICENSE`]),
 ];
 const rule = "=".repeat(78);
 const text = notices.map(([what, path]) => `${rule}\n${what}\n(${path})\n${rule}\n\n${readFileSync(join(repo, path), "utf8").replace(/\s+$/, "")}\n`);
@@ -59,7 +59,7 @@ console.log("copy-core: the licences -> public/licenses.txt");
 
 const sparse = join(ui, "../../../test/host/sd/demo.sparse");
 if (!existsSync(sparse)) {
-  console.error(`copy-core: no ${sparse}; make it with oodos/tools/make_card.sh`);
+  console.error(`copy-core: no ${sparse}; it is OODOS 1.0's demo card, committed (oo1/1.0/MANIFEST)`);
   process.exit(1);
 }
 writeFileSync(join(to, "demo-card.img.gz"), gzipSync(fromSparse(readFileSync(sparse, "utf8")), { level: 9 }));

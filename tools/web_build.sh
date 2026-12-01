@@ -12,8 +12,7 @@
 # (`hostpath` in a primate does), or run this on the host itself.
 set -eu
 
-emulator=$(cd "$(dirname "$0")/.." && pwd)
-repo=$(cd "$emulator/.." && pwd)
+repo=$(cd "$(dirname "$0")/.." && pwd)
 image=oo1-emsdk:6.0.12
 map=${HOSTPATH:-$(command -v hostpath || true)}
 mount=$repo
@@ -21,7 +20,7 @@ if [ -n "$map" ]; then
     mount=$("$map" "$repo")
 fi
 
-docker build -q -t "$image" "$emulator/apps/web" >/dev/null
+docker build -q -t "$image" "$repo/apps/web" >/dev/null
 
 steps='cmake --preset web && cmake --build --preset web'
 if [ "${1:-}" != build ]; then
@@ -30,5 +29,5 @@ fi
 
 # The emsdk image's cache is root's; a non-root build keeps its own in the tree.
 exec docker run --rm --user "$(id -u):$(id -g)" \
-    -e HOME=/tmp -e EM_CACHE=/src/emulator/build/.emcache \
-    -v "$mount:/src" -w /src/emulator "$image" sh -c "$steps"
+    -e HOME=/tmp -e EM_CACHE=/src/build/.emcache \
+    -v "$mount:/src" -w /src "$image" sh -c "$steps"
