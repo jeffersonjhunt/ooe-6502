@@ -164,6 +164,21 @@ async function atPrompt(page: Page) {
   await untilVga(page, /^A>$/m, 90_000);
 }
 
+// OODOS 1.0's demo card holds GW-BASIC: at A>, GWBASIC; its banner and Ok; RUN "FIB" for 10 terms; SYSTEM back to
+// A>. On Display, as a visitor has it: the keys typed on the USB card, the screen read from the video card's memory.
+test("GW-BASIC on the demo card: GWBASIC, RUN \"FIB\", SYSTEM", { tag: "@smoke" }, async ({ page }) => {
+  test.setTimeout(240_000);
+  await atPrompt(page);
+  await pasteOnScreen(page, "GWBASIC\n");
+  await untilVga(page, /GW-BASIC for the OO-1[\s\S]*Bytes free[\s\S]*^Ok/m);
+  await pasteOnScreen(page, 'RUN "FIB"\n');
+  await untilVga(page, /Number of terms \(2-255\):\?/);
+  await pasteOnScreen(page, "10\n");
+  await untilVga(page, / 10 : 55\s*\nOk/);
+  await pasteOnScreen(page, "SYSTEM\n");
+  await untilVga(page, /^SYSTEM\s*$[\s\S]*^A>$/m);
+});
+
 // The key strip under the screen (crt/key-strip.ts), on Display only: its buttons reach the machine's USB keyboard
 // without taking the keyboard off the screen. In GW-BASIC: the strip's F6 runs a soft key defined by KEY 6, the
 // real F6 too (on Display it is the machine's; Ctrl+F6 leaves the screen), Ins turns on the editor's insert mode, F1
