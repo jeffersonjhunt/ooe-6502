@@ -6,3 +6,7 @@ build/
 !test/host/gwbasic_demos/*.out
 **/*.o
 src/hexarray.h
+.sdlc-state.json
+__pycache__/
+# test_bios: a golden frame that failed, written beside the test to look at
+golden-*.ppm
