@@ -60,6 +60,8 @@ export function credits(): HTMLElement {
       mit(),
       ".",
     ),
+    // The ROM's Woz Monitor (backplane/bios/wozmon.s): attribution only, the owner's line (2026-11-30).
+    h("p", { "data-testid": "credits-woz" }, "Woz Monitor by Steve Wozniak (1976), as adapted by Ben Eater."),
     // The BIOS's font is CC BY-SA 4.0 (backplane/bios/font): the page carries it, so it says whose it is.
     h(
       "p",

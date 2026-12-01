@@ -155,8 +155,10 @@ test("the page credits its fonts and its code, in Settings' About: three MIT not
   await expect(mit).toHaveCount(3);
   for (const l of await mit.all()) await expect(l).toHaveAttribute("href", "licenses.txt");
   const text = await (await request.get("licenses.txt")).text();
-  for (const notice of ["Copyright (c) 2024 Jefferson J. Hunt", "Copyright (c) Microsoft Corporation.", "Copyright (c) 2017 Gianluca Ghettini", "Attribution-ShareAlike 4.0", "CC0 1.0 Universal"])
+  for (const notice of ["Copyright (c) 2024 Jefferson J. Hunt", "Copyright (c) Microsoft Corporation.", "Copyright (c) 2017 Gianluca Ghettini", "Attribution-ShareAlike 4.0", "CC0 1.0 Universal", "The Inter Project Authors", "The JetBrains Mono Project Authors", "The VT323 Project Authors"])
     expect(text).toContain(notice);
+  expect(text.split("SIL OPEN FONT LICENSE Version 1.1").length - 1).toBe(3); // the OFL's text, once for each page font
+  await expect(credits.getByTestId("credits-woz")).toHaveText("Woz Monitor by Steve Wozniak (1976), as adapted by Ben Eater.");
 });
 
 /** Distinct colours across the canvas, sampled on a coarse grid. */

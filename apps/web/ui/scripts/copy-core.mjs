@@ -4,7 +4,8 @@
 //
 // And licenses.txt, beside the page (public/, so dist/), which Settings' About links: the notices of what the page
 // and its demo card carry, each file's text as it is in the repository: the OO-1's MIT License, GW-BASIC's
-// (Microsoft's MIT License), mos6502's (the CPU core's, MIT), the screen font's (CC BY-SA 4.0) and minimp3's (CC0).
+// (Microsoft's MIT License), mos6502's (the CPU core's, MIT), the screen font's (CC BY-SA 4.0), minimp3's (CC0),
+// and the three page fonts' SIL Open Font License, each package's LICENSE from node_modules/@fontsource.
 //
 // And the demo card the page puts in the SD slot (emulator/test/host/sd/demo.sparse,
 // made by oodos/tools/make_card.sh): there as demo-card.img.gz, the card's 32 MB
@@ -49,6 +50,7 @@ const notices = [
   ["The emulator's CPU core, derived from gianlucag/mos6502", "emulator/licenses/mos6502_LICENSE"],
   ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", "backplane/bios/font/LICENSE-CC-BY-SA-4.0.txt"],
   ["The sound card's MP3 decoder, minimp3", "emulator/licenses/minimp3_LICENSE"],
+  ...["inter", "jetbrains-mono", "vt323"].map((f) => [`A page font bundled with the page: @fontsource/${f}`, `emulator/apps/web/ui/node_modules/@fontsource/${f}/LICENSE`]),
 ];
 const rule = "=".repeat(78);
 const text = notices.map(([what, path]) => `${rule}\n${what}\n(${path})\n${rule}\n\n${readFileSync(join(repo, path), "utf8").replace(/\s+$/, "")}\n`);
