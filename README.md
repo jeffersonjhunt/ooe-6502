@@ -1,37 +1,134 @@
-## 6502 emulator
+The One Off Emulator for 6502 (ooe-6502)
+=========================================
 
-A 6502 core, the Apple-1 memory map, and a terminal front end that runs the
-Apple-1 ROMs in `../apple1/src`. It is being refactored to stand in for the
-backplane 6502 computer (`../hw/`) during bring-up; see
-[`docs/EMULATOR_PLAN.md`](docs/EMULATOR_PLAN.md).
+A cycle-accurate emulator of 6502 machines: an NMOS 6502 and W65C02S core that makes every bus access the chip
+makes, the devices around it, and machines built from plain-text descriptions. It runs the **OO-1** (the One Off
+One, a backplane computer with a W65C02S at 8.18 MHz, its north bridge, video, sound, storage, USB, serial, DMA, a
+Disk II and a front panel, and an Apple II mode) as its main machine, and also the Apple-1 and Ben Eater's
+breadboard computer. It has a terminal front end with a bring-up debugger, a `.sid` player, and a WebAssembly
+build with the web app that runs the OO-1 in a browser.
+
+Working on it? Read [AGENTS.md](AGENTS.md) first.
+
+## Building
+
+Needs CMake (3.23 for the presets) and a C++17 compiler. Nothing else: the OO-1's ROM comes built, in the kit
+([below](#the-oo-1-10-kit)).
 
 ```
 cmake --preset release && cmake --build --preset release
-./build/release/apps/emu/emulator ../apple1/src/ibasic.rom
-./build/release/apps/emu/emulator --machine machines/apple1.machine ../apple1/src/applesoft.rom
-./build/release/apps/emu/emulator --machine machines/apple1-65c02.machine --clock 0 ../apple1/src/ibasic.rom
+./build/release/apps/emu/emulator --machine oo1/1.0/backplane.machine oo1/1.0/bios.rom
 ```
 
-`--clock HZ` sets the emulated clock (default 1 MHz, real time for an
-Apple-1); `--clock 0` runs as fast as the host allows. Ctrl-Z suspends it
-with the terminal put back, as any program. Input can be a pipe or a file
-instead of a terminal: keys, Ctrl-] and debugger lines in one stream.
+Presets: `dev` (Debug, ASan/UBSan, tests), `fast` (optimised, tests, no sanitizers), `release`, `coverage`, `trace`
+(`dev` with `EMU_LOGV` compiled in), and `web` (Emscripten; run through `tools/web_build.sh`).
+
+`--clock HZ` sets the emulated clock; `--clock 0` runs as fast as the host allows. Ctrl-Z suspends it with the terminal put back, as any
+program. Input can be a pipe or a file instead of a terminal: keys, Ctrl-] and debugger lines in one stream.
+`--log FILE` writes the run to FILE, and `-v` adds per-key detail.
+
+## Testing
+
+```
+python3 tools/fetch_fixtures.py          # optional: Dormann's and Harte's CPU tests
+cmake --preset fast && cmake --build --preset fast && ctest --preset fast
+```
+
+The suites, what each covers and the fixtures each needs are in [test/host/README.md](test/host/README.md); the
+test tiers, the test map and why they are as they are, in [docs/testing.md](docs/testing.md). In short,
+`tools/check.sh` runs them:
+
+- **`tools/check.sh changed [BASE]`**, on each branch before it merges: the paths that differ from BASE (main by
+  default), mapped to labels by [`tools/test-map.txt`](tools/test-map.txt), and the suites those labels choose; the
+  web steps if the page's core or the page changed; the emulator's own suites (label `emu`) under ASan/UBSan too if
+  its C++ changed.
+- **`tools/check.sh quick`**, before a build goes to staging: the kit's sums, every native suite in the `fast`
+  build, the WebAssembly build and its tests, vitest, the page build and the e2e smoke set.
+- **`tools/check.sh full`**, for a release whose emulator C++ changed: `quick`'s steps, the `emu` suites under
+  ASan/UBSan, and the whole e2e suite on Chromium with WebKit's smoke set.
+
+The fixtures (`test/host/fixtures/`, never committed) are the CPU test suites `fetch_fixtures.py` downloads and the
+owner's own ROMs, disks and tunes; a suite whose fixtures are missing skips, and `check.sh` refuses to run without
+them. The Apple-1 and Eater suites (`test_rom_boot`, `test_app_tty`, `test_app_debug`, `test_eater`,
+`test_app_eater`) assemble their ROMs from the 6502 archive: they skip unless `EMU_APPLE1_SRC` or `EMU_EATER_SRC`
+(a CMake cache variable, or the environment at configure time) names a 6502 checkout.
+
+## The web app
+
+The same core, as an ES module (`apps/web`): `Session` (`components/session`) behind embind, with the OO-1's
+machine and ROM from the kit built in. It builds in a pinned emsdk image, so only Docker is needed:
+
+```
+tools/web_build.sh          # build/web/apps/web/oo1.mjs + oo1.wasm, then ctest --preset web
+```
+
+The page that runs it is `apps/web/ui` (TypeScript and Vite; its own [README](apps/web/ui/README.md)): `npm ci`
+there, then `npm run dev`, `npm test` (vitest), `npm run build` and `npx playwright test` (e2e). It reaches the
+machine only through `MachinePort` ([docs/MACHINE_PORT.md](docs/MACHINE_PORT.md)), and puts the OODOS 1.0 demo card
+(`test/host/sd/demo.sparse`) in the SD slot. The site vendors the built page; the release tools and the scan for
+protected material that runs before every deploy are in [tools/release/](tools/release/README.md).
+
+A Swift client for the Mac, on the same core, is to come.
+
+## The OO-1 1.0 kit
+
+The emulator runs the OO-1 and OODOS as released at 1.0, and stays compatible with them. What it needs of them is
+committed, built and frozen, in [`oo1/1.0/`](oo1/1.0/MANIFEST): the ROM BIOS (`bios.rom`, its labels
+`bios.rom.lbl`, and its two chips' files), `backplane.machine` (the OO-1's device map), the font's and GW-BASIC's
+licences, OODOS's `diskdefs` and OOLDR's labels. With them, OODOS 1.0's two cards: the web app's demo card,
+`test/host/sd/demo.sparse`, and the test card, `test/host/sd/oodos.sparse`. The [MANIFEST](oo1/1.0/MANIFEST) gives
+each file's sha256 and where it was built (oo-1 v1.0, and 6502 836e0a05, tag `oodos-1.0`), and
+`python3 -I tools/check_kit.py` holds the files to it. The build takes the ROM and the machine from there
+(`EMU_OO1_KIT`); nothing here builds them, and no cc65 is needed.
+
+The suites that check the compatibility: the BIOS's (`test_bios`, `test_bios_diag`, `test_bios_sd`, `test_iie`),
+the emulator's own that boot the kit (`test_session`, `test_sd`, `test_disk2_native` and others), OODOS 1.0's three
+(`test_oodos_boot`, `test_oodos_e2e`, `test_oodos_card`, on the frozen cards), and the web app's e2e.
+
+## Where the OO-1 and OODOS live
+
+Until 2026-12-01 this was the `emulator/` folder of one repository, [6502](https://github.com/jeffersonjhunt/6502),
+now an archive. It was split four ways, each with the history of its own files:
+
+- **ooe-6502** (here): the emulator, its WebAssembly build and the web app.
+- **[oo-1](https://github.com/jeffersonjhunt/oo-1)**: the OO-1 computer: its hardware design, ROM BIOS and the
+  Technical Reference. The kit's ROM and machine file are its v1.0's.
+- **[oodos](https://github.com/jeffersonjhunt/oodos)**: One Off DOS, the OO-1's operating system: OODOS, OOLIB,
+  OOUI, GW-BASIC, and the Programmer's and User's Guides. The kit's cards are its 1.0.
+- **[oo-2](https://github.com/jeffersonjhunt/oo-2)**: the One Off Two, the next machine.
+
+The Apple-1 and Eater programs, and OODOS 1.0's own integration suites, stay in the 6502 archive. A 6502 commit
+cited in a message here resolves there; [split/6502-commit-map.txt](split/6502-commit-map.txt) maps each 6502 commit
+to its counterpart here (or its nearest kept ancestor). The emulator refactor's baseline is tagged `beta`.
+
+## Running other machines
+
+The Apple-1 ROMs are in the 6502 archive's `apple1/src` (`$SIX` below is a 6502 checkout):
+
+```
+make -C $SIX/apple1/src roms
+./build/release/apps/emu/emulator $SIX/apple1/src/ibasic.rom
+./build/release/apps/emu/emulator --machine machines/apple1.machine $SIX/apple1/src/applesoft.rom
+./build/release/apps/emu/emulator --machine machines/apple1-65c02.machine --clock 0 $SIX/apple1/src/ibasic.rom
+```
+
+At the `\` prompt, `E000R` starts BASIC. Ctrl-C quits.
 
 ## Bring-up tools
 
 Press **Ctrl-]** to stop the machine at a `debug>` prompt (`h` lists the
-commands). They follow the backplane's console panel (`../hw/console.md`):
+commands). They follow the OO-1's console panel ([oo-1's hw/console.md](https://github.com/jeffersonjhunt/oo-1/blob/v1.0/hw/console.md)):
 `r` run, `s [N]` step, `f ADDR [N]` fetch, `st ADDR BYTE...` store, plus
 `x` registers, `l` disassemble, `b`/`d` breakpoints, `t` trace on/off and
 `q` quit. Addresses take labels. A step does what running does after each
 instruction (interrupts, resets), and Ctrl-C cuts a long one short.
 
 ```
-make -C ../apple1/src roms            # writes ibasic.rom.lbl beside the ROM
-./build/release/apps/emu/emulator --symbols ../apple1/src/ibasic.rom.lbl \
-    --break ECHO --halt ../apple1/src/ibasic.rom
+make -C $SIX/apple1/src roms         # writes ibasic.rom.lbl beside the ROM
+./build/release/apps/emu/emulator --symbols $SIX/apple1/src/ibasic.rom.lbl \
+    --break ECHO --halt $SIX/apple1/src/ibasic.rom
 ./build/release/apps/emu/emulator --load prog.hex --load data.bin@0280 --trace run.trace ...
-python3 tools/trace_diff.py --symbols ../apple1/src/ibasic.rom.lbl board.trace run.trace
+python3 tools/trace_diff.py --symbols $SIX/apple1/src/ibasic.rom.lbl board.trace run.trace
 ```
 
 - `--halt` starts at the prompt; `--break ADDR` sets a breakpoint (hex or
@@ -49,22 +146,22 @@ python3 tools/trace_diff.py --symbols ../apple1/src/ibasic.rom.lbl board.trace r
 ## Ben Eater's board
 
 `machines/eater.machine` is the breadboard computer as it ends his series:
-6522, 6551, a 16x2 LCD and a PS/2 keyboard. The programs in `../eater/src`
-build with vasm (`make -C ../eater`), as for the real board:
+6522, 6551, a 16x2 LCD and a PS/2 keyboard. The programs, in the 6502 archive's `eater/src`
+(`$SIX` below is a 6502 checkout), build with vasm (`make -C $SIX/eater`), as for the real board:
 
 ```
-./build/release/apps/emu/emulator --machine machines/eater.machine ../eater/src/wozmon.rom    # serial
-./build/release/apps/emu/emulator --machine machines/eater.machine ../eater/src/keyboard.rom  # LCD + keyboard
-./build/release/apps/emu/emulator --machine machines/eater-lcd8.machine ../eater/src/hello-world-final.rom
+./build/release/apps/emu/emulator --machine machines/eater.machine $SIX/eater/src/wozmon.rom    # serial
+./build/release/apps/emu/emulator --machine machines/eater.machine $SIX/eater/src/keyboard.rom  # LCD + keyboard
+./build/release/apps/emu/emulator --machine machines/eater-lcd8.machine $SIX/eater/src/hello-world-final.rom
 ```
 
 The LCD is drawn as a box under the text. Keys go to whatever the program
 is listening on: the serial port once it turns DTR on, the keyboard once
 it enables CA1 interrupts.
 
-## The backplane computer
+## The OO-1
 
-`machines/backplane.machine` is the real machine's design (`../hw/design.md`)
+`oo1/1.0/backplane.machine` is the OO-1's design ([oo-1's hw/design.md](https://github.com/jeffersonjhunt/oo-1/blob/v1.0/hw/design.md))
 as far as it is modelled: the W65C02S and north bridge (with the DS3231
 real-time clock, set from the host's clock at start-up; `rtc` at the
 `debug>` prompt shows it), 1 MB of RAM in four
@@ -88,21 +185,20 @@ $C000-$FFFF, read-only, so the ROM image is the whole flash with the BIOS in
 its last 16 KB ($C800-$FFFF is visible; $C000-$C7FF is the I/O hole):
 
 ```
-make -C ../backplane/bios
-./build/release/apps/emu/emulator --machine machines/backplane.machine ../backplane/bios/bios.rom
+./build/release/apps/emu/emulator --machine oo1/1.0/backplane.machine oo1/1.0/bios.rom
 ```
 
-The BIOS (`../backplane/bios`) copies itself into RAM block 63, switches W3
+The BIOS (oo-1's `backplane/bios`, here as the kit's `bios.rom`) copies itself into RAM block 63, switches W3
 to the copy, turns on the video card's 80x30 text screen (IBM VGA font,
 CGA colours) and starts the Woz Monitor on COM1; everything the monitor
 prints goes to the screen as well (`--screen FILE` to see it). Its font is
-CC BY-SA 4.0, not MIT: `../backplane/bios/font/README.md`.
+CC BY-SA 4.0, not MIT: `oo1/1.0/LICENSE-CC-BY-SA-4.0.txt`.
 `--apple-rom [N=]FILE` writes your own Apple IIe ROM into ROM A's image N (0-3,
 0 if no number; hw/design.md, "ROM A's layout"): one 16 KB file of
 `$C000-$FFFF`, or the two 8 KB halves as `CD,EF` (or two `--apple-rom`s);
 `--apple-chars [N=]FILE` writes its 4 or 8 KB character ROM into set N.
 `C806R` at the monitor copies the first good image into bank E and enters Apple II mode
-(in progress: docs/EMULATOR_PLAN.md). Apple's ROMs are copyrighted: nothing here ships them.
+(docs/EMULATOR_PLAN.md). Apple's ROMs are copyrighted: nothing here ships them.
 
 `--sd FILE` puts a card image in the mass storage card's slot, written through
 to the file. `C809R` at the monitor lists the card (a FAT card's root directory),
@@ -110,12 +206,12 @@ and `C80CR` loads its `/BOOT.BIN` at `$1000` by DMA and calls it. A program
 booted this way prints through `$C80F` (ECHO) and can return to the monitor with
 RTS. Make a card with `mkfs.fat -C card.img 32768` and `mcopy`.
 
-`C803R` at the monitor runs the video demo from flash (`../backplane/bios/demo.s`):
+`C803R` at the monitor runs the video demo from flash (oo-1's `backplane/bios/demo.s`):
 a scrolling tile landscape, twelve bouncing sprites whose table is copied by DMA
 every vertical blank, a caption layer and a palette fade. Any key goes back to
 the monitor, with its screen as it was. `C680.C684` shows the
 north bridge's windows (`00 01 02 7F 7F` after boot). Add
-`--symbols ../backplane/bios/bios.rom.lbl` for its labels in the debugger.
+`--symbols oo1/1.0/bios.rom.lbl` for its labels in the debugger.
 
 A machine is one line per chip; see `machines/apple1.machine` and
 `components/machine/include/machine.h` for the format. ROM image paths in a
@@ -143,25 +239,6 @@ the waveform DACs, envelopes, filter and mixer), 16-bit stereo at 48 kHz;
 `--model` overrides the chip the file asks for, and `--mute` leaves voices out. Tunes are their composers' copyright: keep them in the
 gitignored `test/host/fixtures/SIDs/`, where `test_sid_corpus` plays them all.
 
-## WebAssembly
-
-The same core, as an ES module for the WebUI (`apps/web`): `Session`
-(`components/session`) behind embind, with the backplane machine and BIOS
-built in. It builds in a pinned emsdk image, so only Docker is needed:
-
-```
-tools/web_build.sh          # build/web/apps/web/oo1.mjs + oo1.wasm, then ctest --preset web
-```
-
-The WebUI that runs it (CRT terminal now; front panel and debugger next)
-is `apps/web/ui`: `npm install && npm run dev` there, after the build above.
-It reaches the machine only through `MachinePort` (`docs/MACHINE_PORT.md`).
-
-`ctest --preset web` runs the host suites that need no fixtures or Python
-under node, plus `apps/web/test/boot.mjs`, which boots the BIOS through the
-module as the browser will. It runs ~21 MHz under node: real time at 7.16 MHz
-takes about a third of a core.
-
 ## Layout
 
 ```
@@ -172,19 +249,19 @@ components/
   devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the cards; Hd44780 and Ps2Keyboard on a 6522's pins
   machine/     Machine (built from a description), Console, apple1::Io, load_image, load_hex
   debug/       Debugger, disassembler, ld65 symbols, BusTrace
-  session/     Session: a machine run a budget of cycles at a time (the WebUI's core)
-machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; backplane.machine)
+  session/     Session: a machine run a budget of cycles at a time (the web app's core)
+machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine)
+oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
 apps/emu/      terminal keyboard/display, run loop, main
+apps/sidcheck/ the .sid player
 apps/web/      the WebAssembly module (embind over Session), its Dockerfile and node test
-apps/web/ui/   the WebUI: TypeScript + Vite, CRT terminal, MachinePort (its own README)
-cmake/         roms.cmake: the backplane BIOS, assembled with cc65
-test/host/     tests (test/host/README.md)
-tools/         fetch_fixtures.py, trace_diff.py, web_build.sh
-docs/          plan, results, BUS_TRACE.md
+apps/web/ui/   the web app: TypeScript + Vite, MachinePort (its own README)
+cmake/         roms.cmake: the kit (EMU_OO1_KIT)
+test/host/     tests (test/host/README.md), the frozen cards in sd/
+tools/         check.sh and the test map, fetch_fixtures.py, trace_diff.py, web_build.sh, release/, check_kit.py
+docs/          testing.md, the plan, results, BUS_TRACE.md, MACHINE_PORT.md
+split/         6502-commit-map.txt
 ```
-
-Presets: `dev` (Debug, ASan/UBSan, tests), `release`, `trace` (`dev` with
-`EMU_LOGV` compiled in), and `web` (Emscripten; run through `tools/web_build.sh`).
 
 ## The core
 
@@ -220,11 +297,15 @@ unstable ANE and SHA with Harte's constants), for the sound card's 6510;
 its twelve jams stop the CPU until reset. The W65C02S's undefined opcodes
 are WDC's NOPs.
 
-Derived from [gianlucag/mos6502](https://github.com/gianlucag/mos6502)
-(MIT, `licenses/mos6502_LICENSE`).
 
-The sound card's MP3 codec is [lieff/minimp3](https://github.com/lieff/minimp3), vendored unchanged in
-`third_party/minimp3` (CC0, `licenses/minimp3_LICENSE`).
+## Licence
+
+MIT ([LICENSE](LICENSE)). The CPU core is derived from [gianlucag/mos6502](https://github.com/gianlucag/mos6502)
+(MIT, `licenses/mos6502_LICENSE`). The sound card's MP3 codec is [lieff/minimp3](https://github.com/lieff/minimp3),
+vendored unchanged in `third_party/minimp3` (CC0, `licenses/minimp3_LICENSE`). The kit's `bios.rom` holds the IBM
+VGA 8x16 font from VileR's Ultimate Oldschool PC Font Pack, under CC BY-SA 4.0
+([oo1/1.0/LICENSE-CC-BY-SA-4.0.txt](oo1/1.0/LICENSE-CC-BY-SA-4.0.txt)); the demo card carries GW-BASIC, under
+Microsoft's MIT License ([oo1/1.0/LICENSE-gwbasic.txt](oo1/1.0/LICENSE-gwbasic.txt)).
 
 ## Links
 
