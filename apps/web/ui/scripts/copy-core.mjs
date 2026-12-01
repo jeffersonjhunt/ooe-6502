@@ -2,6 +2,10 @@
 // in public/core, where the page loads it. OO1_CORE_DIR overrides where to find it.
 // A missing core is an error, never a page that silently has no machine.
 //
+// And licenses.txt, beside the page (public/, so dist/), which Settings' About links: the notices of what the page
+// and its demo card carry, each file's text as it is in the repository: the OO-1's MIT License, GW-BASIC's
+// (Microsoft's MIT License), mos6502's (the CPU core's, MIT), the screen font's (CC BY-SA 4.0) and minimp3's (CC0).
+//
 // And the demo card the page puts in the SD slot (emulator/test/host/sd/demo.sparse,
 // made by oodos/tools/make_card.sh): there as demo-card.img.gz, the card's 32 MB
 // whole, gzipped, for the page to unzip (DecompressionStream).
@@ -37,6 +41,19 @@ export function fromSparse(text) {
   }
   return card;
 }
+
+const repo = resolve(ui, "../../../..");
+const notices = [
+  ["The OO-1: OODOS, the BIOS, the emulator and this page", "LICENSE"],
+  ["GW-BASIC, on the demo card (its LICENSE.TXT there)", "oodos/gwbasic/LICENSE"],
+  ["The emulator's CPU core, derived from gianlucag/mos6502", "emulator/licenses/mos6502_LICENSE"],
+  ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", "backplane/bios/font/LICENSE-CC-BY-SA-4.0.txt"],
+  ["The sound card's MP3 decoder, minimp3", "emulator/licenses/minimp3_LICENSE"],
+];
+const rule = "=".repeat(78);
+const text = notices.map(([what, path]) => `${rule}\n${what}\n(${path})\n${rule}\n\n${readFileSync(join(repo, path), "utf8").replace(/\s+$/, "")}\n`);
+writeFileSync(join(ui, "public/licenses.txt"), `The OO-1 emulator's page: the licences of what it carries.\n\n${text.join("\n")}`);
+console.log("copy-core: the licences -> public/licenses.txt");
 
 const sparse = join(ui, "../../../test/host/sd/demo.sparse");
 if (!existsSync(sparse)) {

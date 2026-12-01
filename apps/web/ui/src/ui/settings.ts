@@ -39,12 +39,27 @@ export function phosphorPicker(onPick: (p: Phosphor) => void): HTMLElement {
 
 const link = (href: string, text: string) => h("a", { href, target: "_blank", rel: "noopener" }, text);
 
-/** The page's credits: the fonts it carries say whose they are. */
+/**
+ * The page's credits: whose the code is that the page and its demo card carry, under the MIT License, each notice's
+ * text in licenses.txt beside the page (scripts/copy-core.mjs); and the fonts it carries say whose they are.
+ */
 export function credits(): HTMLElement {
   const ofl = () => link("https://openfontlicense.org/", "SIL Open Font License 1.1");
+  const mit = () => link("licenses.txt", "MIT License");
   return h(
     "div",
     { class: "credits", "data-testid": "credits" },
+    h(
+      "p",
+      { "data-testid": "credits-code" },
+      "OODOS, the BIOS and the emulator: © Jefferson J. Hunt, ",
+      mit(),
+      ". GW-BASIC on the demo card: © Microsoft Corporation, ",
+      mit(),
+      " (its LICENSE.TXT is on the card). The CPU core is derived from gianlucag/mos6502, © 2017 Gianluca Ghettini, ",
+      mit(),
+      ".",
+    ),
     // The BIOS's font is CC BY-SA 4.0 (backplane/bios/font): the page carries it, so it says whose it is.
     h(
       "p",
