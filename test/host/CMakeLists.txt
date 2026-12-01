@@ -763,12 +763,18 @@ target_compile_definitions(test_gwbasic_gfx PRIVATE
         EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
         EMU_MACHINE_DIR="${PROJECT_SOURCE_DIR}/machines")
 
-# test_gwbasic_demos: 7g's G4, OODOS 1.0's demo card built on the fly (sd/demo.sparse, with GW-BASIC, its licence
-# and basic/'s programs put on its A: as oodos/tools/make_card.sh --gwbasic puts them), each program run from it:
-# the text ones against PC-BASIC's output (gwbasic_demos/), LIFE, TUNE and SUNSET13 by the machine.
+# test_gwbasic_demos: 7g's G4, OODOS 1.0's demo card (sd/demo.sparse, with GW-BASIC, its licence and basic/'s
+# programs on its A:, as oodos/tools/make_card.sh puts them): those files held to the build tree and basic/, and
+# each program run from the card: the text ones against PC-BASIC's output (gwbasic_demos/), LIFE, TUNE and SUNSET13
+# by the machine.
 emu_add_test(test_gwbasic_demos)
 set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 600)
 add_dependencies(test_gwbasic_demos gwbasic oodos_sys backplane_bios)
+# test_oodos_boot holds the demo card's GW-BASIC to the build tree and its programs' names to basic/ (OODOS 1.0).
+add_dependencies(test_oodos_boot gwbasic)
+target_compile_definitions(test_oodos_boot PRIVATE
+        EMU_GWBASIC_BUILD="${GWBASIC_DIR}"
+        EMU_BASIC_DIR="${PROJECT_SOURCE_DIR}/../basic")
 target_compile_definitions(test_gwbasic_demos PRIVATE
         EMU_GWBASIC_BUILD="${GWBASIC_DIR}"
         EMU_GWBASIC_SRC="${GWBASIC_SRC}"

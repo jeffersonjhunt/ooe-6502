@@ -173,8 +173,8 @@ apple1/README.md                                none
 apple1/                                         apple1
 eater/README.md                                 none
 eater/                                          eater
-# basic/'s programs go on OODOS 1.0's demo card (7g's G4): test_gwbasic_demos runs them from it (the two graphics
-# ones test_gwbasic_gfx's, put on the card by test_gwbasic_demos too).
+# basic/'s programs are on OODOS 1.0's demo card (7g's G4): test_gwbasic_demos holds the card's copies to them and
+# runs them from it (the two graphics ones test_gwbasic_gfx's too).
 basic/lifegfx.bas                               test_gwbasic_gfx test_gwbasic_demos
 basic/fractalgfx.bas                            test_gwbasic_gfx test_gwbasic_demos
 basic/                                          test_gwbasic_demos

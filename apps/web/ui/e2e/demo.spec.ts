@@ -40,6 +40,10 @@ test("the demo card is in at every visit, and power-on boots OODOS from it to A>
   await expect(crt).toContainText("A>", { timeout: 30_000 }); // the splash's 5 s, then OOLDR and OODOS
   await command(page, "TYPE README.TXT");
   await expect(crt).toContainText("This is the OO-1's demo card");
+  // longer than a page since OODOS 1.0 (GW-BASIC's lines): TYPE stops, and a key goes on
+  await expect(crt).toContainText("Press a key for more");
+  await page.keyboard.press("Space");
+  await expect(crt).toContainText("GW-BASIC: at A>, type GWBASIC");
   await expect(crt).toContainText(/with no card\.\s*A>$/); // the prompt again: a key typed while OODOS writes waits, only one
   await command(page, "HELLO");
   await expect(crt).toContainText("Hello from OODOS, a character at a time by C_WRITE");
@@ -135,8 +139,9 @@ test("CLEAR clears the Terminal, and CLS clears it and lists the files", { tag: 
   await command(page, "CLS");
   await expect(crt).toContainText("SYSTEM FILE(S) EXIST");
   // from the top; OOUI.BNK, OOUI's banked library, and UIDEMO.COM, its demo, are on the demo card's A: and not SYS
-  // (hw/ooui.md, U3a; oodos/demo/uidemo.s)
-  await expect(crt).toHaveText(/^\s*A: README\s+TXT : OODOS\s+SYS : OOUI\s+BNK : UIDEMO\s+COM\s+SYSTEM FILE\(S\) EXIST\s*A>$/);
+  // (hw/ooui.md, U3a; oodos/demo/uidemo.s), and since OODOS 1.0 GW-BASIC, its licence and its programs
+  await expect(crt).toHaveText(/^\s*A: README\s+TXT : OODOS\s+SYS : OOUI\s+BNK : UIDEMO\s+COM[\s\S]*: GWBASIC\s+COM : GWBASIC\s+OVL[\s\S]*LICENSE\s+TXT[\s\S]*SYSTEM FILE\(S\) EXIST\s*A>$/);
+  await expect(crt).toContainText(/FIB\s+BAS/);
 });
 
 test("?sd=empty leaves the slot empty", async ({ page }) => {
