@@ -396,7 +396,7 @@ namespace
         if (!b.s->stopped())
             std::printf("  it didn't stop: %s\n", b.out.c_str());
         REQUIRE(b.s->stopped());
-        CHECK(b.out.find("\rOOLDR 0.25\r") != std::string::npos);
+        CHECK(b.out.find("\rOOLDR 1.0\r") != std::string::npos);
         const std::vector<Segment> segs = segments_of(sys);
         CHECK_EQ(segs.size(), size_t{8});
         // One runs from block 60 into 61, so OOLDR's W2 must be the next block.
@@ -836,8 +836,8 @@ TEST(oodos_sys_headers_it_refuses)
         h[18 + 8 * (n - 1)] = static_cast<uint8_t>(at >> 16);
     };
     refused(with_header([](uint8_t *h) { h[3] = 'Z'; }), S + "NOT OODOS.SYS (NO OOSY)");
-    refused(with_header([](uint8_t *h) { h[4] = 1; }), S + "MAJOR VERSION 1, NOT 0");
-    refused(with_header([](uint8_t *h) { h[4] = 255; }), S + "MAJOR VERSION 255, NOT 0");
+    refused(with_header([](uint8_t *h) { h[4] = 0; }), S + "MAJOR VERSION 0, NOT 1");
+    refused(with_header([](uint8_t *h) { h[4] = 255; }), S + "MAJOR VERSION 255, NOT 1");
     refused(with_header([](uint8_t *h) { h[8] = 0; }), S + "0 SEGMENTS, NOT 1-8");
     refused(with_header([](uint8_t *h) { h[8] = 9; }), S + "9 SEGMENTS, NOT 1-8");
     refused(with_header([&](uint8_t *h) { set16(h, 6, 0x1000); }), S + "ENTRY NOT IN $C800-$FFFF");
