@@ -4,7 +4,9 @@
 #
 #   EMU_OO1_KIT       the kit's folder (oo1/1.0): bios.rom, bios.rom.lbl, bios-even.rom, bios-odd.rom,
 #                     backplane.machine, diskdefs, ooldr.lbl
-#   EMU_BIOS_DIR      where bios.rom and its files are: the kit
+#   EMU_BIOS_DIR      bios.rom and its files, copied from the kit into the build tree (configure time, and again
+#                     whenever one changes): test_bios_diag writes its ROM variants beside EMU_BIOS_ROM, and those
+#                     belong in the build, never in the kit
 #   EMU_MACHINES_DIR  one folder in the build tree with every machine: machines/*.machine and the kit's
 #                     backplane.machine (copied at configure time, again whenever one changes)
 
@@ -16,7 +18,10 @@ foreach(f bios.rom bios.rom.lbl bios-even.rom bios-odd.rom backplane.machine)
         message(FATAL_ERROR "emu: ${EMU_OO1_KIT}/${f} is not there: EMU_OO1_KIT names the OO-1 kit (oo1/1.0)")
     endif()
 endforeach()
-set(EMU_BIOS_DIR "${EMU_OO1_KIT}")
+set(EMU_BIOS_DIR "${PROJECT_BINARY_DIR}/roms/bios")
+foreach(f bios.rom bios.rom.lbl bios-even.rom bios-odd.rom)
+    configure_file("${EMU_OO1_KIT}/${f}" "${EMU_BIOS_DIR}/${f}" COPYONLY)
+endforeach()
 
 set(EMU_MACHINES_DIR "${PROJECT_BINARY_DIR}/machines")
 file(GLOB emu_machines "${PROJECT_SOURCE_DIR}/machines/*.machine")
