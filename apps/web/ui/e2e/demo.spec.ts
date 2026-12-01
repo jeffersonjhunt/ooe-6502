@@ -140,8 +140,15 @@ test("CLEAR clears the Terminal, and CLS clears it and lists the files", { tag: 
   await expect(crt).toContainText("SYSTEM FILE(S) EXIST");
   // from the top; OOUI.BNK, OOUI's banked library, and UIDEMO.COM, its demo, are on the demo card's A: and not SYS
   // (hw/ooui.md, U3a; oodos/demo/uidemo.s), and since OODOS 1.0 GW-BASIC, its licence and its programs
-  await expect(crt).toHaveText(/^\s*A: README\s+TXT : OODOS\s+SYS : OOUI\s+BNK : UIDEMO\s+COM[\s\S]*: GWBASIC\s+COM : GWBASIC\s+OVL[\s\S]*LICENSE\s+TXT[\s\S]*SYSTEM FILE\(S\) EXIST\s*A>$/);
-  await expect(crt).toContainText(/FIB\s+BAS/);
+  await expect(crt).toHaveText(
+    new RegExp(
+      "^\\s*A: README\\s+TXT : OODOS\\s+SYS : OOUI\\s+BNK : UIDEMO\\s+COM : GWBASIC\\s+COM\\s+" +
+        "A: GWBASIC\\s+OVL : LICENSE\\s+TXT : ADDBIG\\s+BAS : CPI\\s+BAS : FIB\\s+BAS\\s+" +
+        "A: FRACTAL\\s+BAS : FRACTALG\\s+BAS : INTEREST\\s+BAS : LIFE\\s+BAS : LIFEGFX\\s+BAS\\s+" +
+        "A: MONTEPI\\s+BAS : PI\\s+BAS : SUNSET13\\s+BAS : SUPERFIB\\s+BAS : TUNE\\s+BAS\\s+" +
+        "SYSTEM FILE\\(S\\) EXIST\\s*A>$",
+    ),
+  );
 });
 
 test("?sd=empty leaves the slot empty", async ({ page }) => {
@@ -176,7 +183,8 @@ test("GW-BASIC on the demo card: GWBASIC, RUN \"FIB\", SYSTEM", { tag: "@smoke" 
   await pasteOnScreen(page, "10\n");
   await untilVga(page, / 10 : 55\s*\nOk/);
   await pasteOnScreen(page, "SYSTEM\n");
-  await untilVga(page, /^SYSTEM\s*$[\s\S]*^A>$/m);
+  // OODOS's screen as it was before GW-BASIC, and the prompt after its GWBASIC line
+  await untilVga(page, /^A>GWBASIC\s*\n(?:\s*\n)*A>\s*$/m);
 });
 
 // The key strip under the screen (crt/key-strip.ts), on Display only: its buttons reach the machine's USB keyboard
