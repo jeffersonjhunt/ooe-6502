@@ -5,8 +5,8 @@
  * letters go up in case. Keys with Alt or the platform key are left to the
  * browser, so its shortcuts keep working; but a character AltGr makes (@ [ ]
  * on a German keyboard), or Option on the Mac, is typed. The paste chords
- * are the browser's too (isPaste), and F6 leaves the screen (leavesScreen):
- * Tab and Escape are the machine's.
+ * are the browser's too (isPaste), and F6 (Ctrl+F6 on Display) leaves the
+ * screen (leavesScreen): Tab and Escape are the machine's.
  */
 
 export interface KeyLike {
@@ -94,11 +94,14 @@ export function isPaste(e: KeyLike, mac = IS_MAC): boolean {
 
 /**
  * F6 takes the keyboard off the screen (1: to what comes after it, -1:
- * Shift+F6, before), as F6 moves between a browser's panes. Neither machine
- * makes anything of F6, and Tab and Escape are theirs.
+ * Shift+F6, before), as F6 moves between a browser's panes; Tab and Escape
+ * are the machine's. On Display (`usb`) F6 is the machine's too: the USB
+ * keyboard's, GW-BASIC's soft key F6 (and Shift+F6 its own), so there it is
+ * Ctrl+F6 (Ctrl+Shift+F6 back) that leaves; Ctrl+F6 leaves on Terminal as
+ * well, one chord for both screens. Alt and the platform key are never it.
  */
-export function leavesScreen(e: KeyLike): -1 | 0 | 1 {
-  if (e.key !== "F6" || e.ctrlKey || e.altKey || e.metaKey) return 0;
+export function leavesScreen(e: KeyLike, usb = false): -1 | 0 | 1 {
+  if (e.key !== "F6" || e.altKey || e.metaKey || (usb && !e.ctrlKey)) return 0;
   return e.shiftKey ? -1 : 1;
 }
 

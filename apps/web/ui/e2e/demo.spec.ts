@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { onTerminal, openSettings, powerOn } from "./ui";
+import { onTerminal, openSettings, pasteOnScreen, powerOn, untilVga } from "./ui";
 
 // The demo card: the page puts it in the SD slot at every visit, so a power-on boots OODOS from it after the
 // splash. A key during the splash is the Woz Monitor instead, and so is a power-on once it's ejected. The other
@@ -151,4 +151,60 @@ test("?sd=empty leaves the slot empty", async ({ page }) => {
   await expect(page.getByTestId("sd-bar")).toBeVisible();
   await expect(page.getByTestId("sd-meta")).toHaveText("empty");
   await expect(page.getByTestId("sd-insert")).toBeVisible();
+});
+
+/** The demo card in at power-on, booted on Display to A> (read from the VGA screen). */
+async function atPrompt(page: Page) {
+  await page.goto("./");
+  await openSettings(page);
+  await expect(page.getByTestId("sd-name")).toHaveText("oodos-demo.img", { timeout: 15_000 });
+  await page.getByTestId("settings-close").click();
+  await powerOn(page);
+  await expect(page.getByTestId("crt")).toHaveAttribute("data-scene", "vga");
+  await untilVga(page, /^A>$/m, 90_000);
+}
+
+// The key strip under the screen (crt/key-strip.ts), on Display only: its buttons reach the machine's USB keyboard
+// without taking the keyboard off the screen. In GW-BASIC: the strip's F6 runs a soft key defined by KEY 6, the
+// real F6 too (on Display it is the machine's; Ctrl+F6 leaves the screen), Ins turns on the editor's insert mode, F1
+// types LIST.
+test("the key strip on Display: F1-F10 and Ins reach GW-BASIC, the screen keeps the keyboard; Ctrl+F6 leaves", async ({ page }) => {
+  test.setTimeout(240_000);
+  await atPrompt(page);
+  const strip = page.getByTestId("key-strip");
+  const crt = page.getByTestId("crt");
+  await expect(strip).toBeVisible();
+  await expect(strip.getByRole("button")).toHaveText(["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Ins"]);
+  await page.getByRole("button", { name: "Terminal" }).click();
+  await expect(strip).toBeHidden(); // the serial terminal has no USB keyboard
+  await page.getByRole("button", { name: "Display" }).click();
+  await expect(strip).toBeVisible();
+  await pasteOnScreen(page, "GWBASIC\n");
+  await untilVga(page, /Bytes free[\s\S]*^Ok/m);
+  await pasteOnScreen(page, 'KEY 6,"PRINT 6*7"+CHR$(13)\n');
+  await untilVga(page, /^KEY 6,"PRINT 6\*7"\+CHR\$\(13\)\s*\nOk/m, 15_000);
+  await crt.click();
+  await page.getByTestId("key-F6").click();
+  await expect(crt).toBeFocused(); // the button took no focus
+  await untilVga(page, /^PRINT 6\*7\s*\n 42 *\nOk/m, 15_000); // (reading the screen takes the focus to the debugger)
+  await crt.click();
+  await page.keyboard.press("F6"); // the real F6, on Display: GW-BASIC's, not the page's
+  await expect(crt).toBeFocused();
+  await untilVga(page, /^PRINT 6\*7\s*\n 42 *\nOk[\s\S]*^PRINT 6\*7\s*\n 42 *\nOk/m, 15_000);
+  // Ins: PRINT 13, a step left, insert mode, 2: PRINT 123 (without it, 2 would write over the 3)
+  await pasteOnScreen(page, "PRINT 13");
+  await untilVga(page, /^PRINT 13$/m, 15_000);
+  await crt.click();
+  await page.keyboard.press("ArrowLeft");
+  await page.getByTestId("key-Insert").click();
+  await expect(crt).toBeFocused();
+  await pasteOnScreen(page, "2\n");
+  await untilVga(page, /^PRINT 123\s*\n 123 *\nOk/m, 15_000);
+  await page.getByTestId("key-F1").click(); // LIST; the keyboard back on the screen, from the debugger
+  await expect(crt).toBeFocused();
+  await page.keyboard.press("Enter");
+  await untilVga(page, /^LIST\s*\nOk/m, 15_000);
+  await crt.click();
+  await page.keyboard.press("Control+F6");
+  await expect(crt).not.toBeFocused();
 });

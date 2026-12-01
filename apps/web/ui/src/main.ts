@@ -33,6 +33,7 @@ import "./styles/drawer.css";
 
 import { Crt, PHOSPHORS, type Scene } from "./crt/crt";
 import { leavesScreen, pasteBytes } from "./crt/keyboard";
+import { keyStrip } from "./crt/key-strip";
 import { screenKeys } from "./crt/screen-keys";
 import { typeText, UsbKeyboard } from "./crt/usb-keyboard";
 import { Terminal } from "./crt/terminal";
@@ -188,12 +189,13 @@ function start(root: HTMLElement, port: MachinePort): void {
   const onMouse = () => scene === "vga" && port.caps.usb;
   // The joysticks' keys, the USB keyboard's or the terminal's (crt/screen-keys.ts).
   const keys = screenKeys({ sticks, usb: usbKeys, onUsb, caps: () => caps, serial: (bytes) => port.sendSerial(bytes) });
-  // Tab and Escape are the machine's, so F6 is the way off the screen by keyboard.
+  // Tab and Escape are the machine's, so F6 is the way off the screen by keyboard; on Display, where F6 is the
+  // USB keyboard's (GW-BASIC's soft key), Ctrl+F6 (crt/keyboard.ts).
   const leave = (way: 1 | -1) => {
     if (!focusStop(glass, way)) glass.blur();
   };
   glass.addEventListener("keydown", (e) => {
-    const way = leavesScreen(e);
+    const way = leavesScreen(e, onUsb());
     if (way) {
       e.preventDefault();
       return leave(way);
@@ -204,6 +206,13 @@ function start(root: HTMLElement, port: MachinePort): void {
     if (keys.up(e)) e.preventDefault();
   });
   glass.addEventListener("blur", () => (usbKeys.releaseAll(), sticks.releaseKeys()));
+  // The key strip under the screen, on Display: F1-F10 and Ins, for keys a browser or a Mac keeps (crt/key-strip.ts).
+  const keyRow = keyStrip({
+    send: (usage, down) => port.sendKey(usage, down),
+    focus: () => {
+      if (document.activeElement !== glass) glass.focus();
+    },
+  });
   window.addEventListener("blur", () => (usbKeys.releaseAll(), sticks.releaseKeys()));
 
   // The USB mouse, on VGA: where the pointer is on the picture, in its 640x480.
@@ -273,8 +282,9 @@ function start(root: HTMLElement, port: MachinePort): void {
     bar.setCapsEnabled(!onUsb());
     glass.setAttribute(
       "aria-label",
-      !onUsb() ? TERMINAL_LABEL : `${s === "apple" ? "Apple IIe" : "VGA"} screen: click and type on the USB keyboard, a US layout. F6 leaves the screen`,
+      !onUsb() ? TERMINAL_LABEL : `${s === "apple" ? "Apple IIe" : "VGA"} screen: click and type on the USB keyboard, a US layout. Ctrl+F6 leaves the screen`,
     );
+    keyRow.show(onMouse());
     crt.setScene(s);
     glass.dataset.scene = s;
     port.watchVideo(s !== "text");
@@ -351,7 +361,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   settings.show("joysticks", port.caps.joysticks); // false until the machine is open
   if (cat) settings.element.append(cat.sheet);
 
-  const monitor = h("div", { class: "mon" }, glass, h("div", { class: "mon-foot" }, monLabel, screens.element));
+  const monitor = h("div", { class: "mon" }, glass, keyRow.element, h("div", { class: "mon-foot" }, monLabel, screens.element));
   const strip = statusStrip({
     pills: [...drives.map((d) => d.pill), card.pill, tune.pill],
     trailing: [sticks.pill, bios.quiet, stopTyping, appleRoms.resets],
@@ -449,6 +459,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     .then(async (opened) => {
       bios.connected(opened.bios);
       sticks.connected(); // the machine says whether it has the joystick ports
+      keyRow.show(onMouse()); // and whether it has the USB card
       settings.show("joysticks", port.caps.joysticks);
       await appleRoms.restore(); // a power cycle, if a cartridge was kept: before the panel's state goes out
       await card.connected(); // the SD row, shown with the machine still off

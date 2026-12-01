@@ -55,6 +55,31 @@
   flex-wrap: wrap;
   margin-top: 10px;
 }
+/* The key strip (crt/key-strip.ts): F1-F10 and Ins under the screen, on Display. */
+.key-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 10px;
+}
+.key-strip[hidden] { display: none; }
+.key-strip button {
+  flex: 1 1 0;
+  min-width: 34px;
+  padding: 4px 0;
+  border: 1px solid #3a3734;
+  border-radius: 4px;
+  background: linear-gradient(#2f2c29, #1d1b19);
+  color: #c9c2b8;
+  font: 600 11px/1 Inter, sans-serif;
+  letter-spacing: .04em;
+  cursor: pointer;
+}
+.key-strip button:hover { color: var(--amber); border-color: #57524c; }
+.key-strip button:active { background: #141312; }
+@media (pointer: coarse) {
+  .key-strip button { min-height: 44px; min-width: 44px; }
+}
 /* Capitals written in the text, not transformed: MHz and IIe keep their small letters. */
 .mon-label { color: #8d877f; text-transform: none; }
 @media (max-width: 600px) {
