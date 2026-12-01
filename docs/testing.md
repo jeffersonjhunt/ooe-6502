@@ -2,6 +2,10 @@
 
 Nov 11, 2026 · @Jefferson
 
+> Written in the 6502 repository, where the emulator was `emulator/` beside `backplane/`, `oodos/`, `docs/` and
+> `hw/`; the paths below are 6502's (`emulator/X` is `X` here). Since the split (2026-12-01) the books' and OODOS's
+> checks are those repositories' own, and `tools/check.sh` runs only this one's suites (README.md, "Testing").
+
 **Status: approved by the owner (2026-11-11); built 2026-11-11 (feat/test-changed): items 1-7 below, as "What was
 built" says; item 8, test_bios_diag's slow share, approved and built 2026-11-18 (feat/test-diagslow).** The owner's answers to questions 1-3 are recorded under "Open questions".
 
@@ -501,7 +505,7 @@ Anything else that changes output is a finding to bring back.
 
 Status: **built** (2026-11-27, feat/nb-rev4). Each must-fail case was seen failing under its mutant, on its own
 case, and put back; the commits name them. The bridge is [design.md, "The north bridge, revision
-4"](design.md#the-north-bridge-revision-4).
+4"](https://github.com/jeffersonjhunt/oo-1/blob/v1.0/hw/design.md#the-north-bridge-revision-4).
 
 **The bridge and the DMA controller** (`test_nb_timebase`, `test_dma`, `test_backplane`):
 
@@ -544,12 +548,12 @@ reloading at n + 1), `nb14_passes` (SHEXIT leaving WIN1H). golden/romdiag.txt ha
 ft_count_is_never_torn (layout 2), the_tick_is_the_bridge_s (TBDIV and MIRCTL), the serial tick case (no tick),
 an_irq_that_isnt_brk_returns (IRQRTI), test_oodos_gfx's frame-hook W1 case (the interrupted WIN1H read from SHW1H,
 the RTI by IRQRTI) and gw_timing.h's interrupt span (the interrupted stack read through SHW0). The pins are in
-[hw/oodos.md, "OODOS 0.20"](oodos.md#oodos-020-north-bridge-revision-4).
+[hw/oodos.md, "OODOS 0.20"](https://github.com/jeffersonjhunt/oodos/blob/v1.0/hw/oodos.md#oodos-020-north-bridge-revision-4).
 
 ## Sound card revision 3's tests ##
 
 Status: **built** (2026-11-24, the sound device's branches A, B and C; [hw/oodos.md, "Sound card revision 3, as
-built"](oodos.md#sound-card-revision-3-as-built)). The card's spec's acceptance and its build plan's test cases, moved
+built"](https://github.com/jeffersonjhunt/oodos/blob/v1.0/hw/oodos.md#sound-card-revision-3-as-built)). The card's spec's acceptance and its build plan's test cases, moved
 here as built (hw/future/, removed in the cleanup pass, 2026-11-25): each must-fail case was seen failing under its
 mutant, on its own case; each mutant is a defect plausible in a real card's logic or in hand-written 6502 code.
 

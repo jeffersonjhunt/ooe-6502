@@ -1,5 +1,7 @@
 # Emulator Plan — refactor toward the backplane system
 
+> A record from the 6502 repository, where the emulator was `emulator/`; its paths are 6502's.
+
 Turns the Apple-1 emulator into one that can stand in for the real 6502
 backplane computer (`hw/modules.md`, `hw/console.md`) during bring-up, and
 brings it in line with the house C++ style used by `pinled`
