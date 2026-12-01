@@ -1,5 +1,5 @@
 #!/bin/sh
-# The test tiers (hw/testing.md): what to run on a branch, before a build goes to staging, and before a
+# The test tiers (docs/testing.md): what to run on a branch, before a build goes to staging, and before a
 # release whose emulator C++ changed.
 #
 #   tools/check.sh changed [BASE]     # what the branch's changes touch: before review and merge
@@ -13,34 +13,34 @@
 # changed: the paths that differ between BASE (main by default) and the working tree, from their merge
 #   base (git diff --no-renames: committed or not, but tracked: commit or add a new file first), mapped
 #   to labels by tools/test-map.txt (tools/test_map.py); it prints which path chose which labels and
-#   suites. Then the fast build and the suites chosen (ctest, the `fast` preset); the oodos checks if
-#   OODOS is chosen, the books' check if docs is, the WebAssembly build, vitest, the page build, the
-#   whole e2e suite on Chromium and WebKit's smoke set if web is, interop if oodos or sd is. If a path is
+#   suites. Then the OO-1 kit's sums (tools/check_kit.py), the fast build and the suites chosen (ctest, the
+#   `fast` preset); the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and
+#   WebKit's smoke set if web is chosen. If a path is
 #   the emulator's C++ or its build, the chosen suites that are the emulator's own (label emu) under
 #   ASan/UBSan too (the `dev` preset), --jobs at once (default 4 here, not one a CPU). It fails on a
 #   path the map doesn't cover, an untracked file (unless --allow-untracked), a tool the choice needs
-#   that isn't here (ca65, ld65, cc65, vasm for eater, docker for web and interop), a ctest run whose
+#   that isn't here (docker for web), a ctest run whose
 #   every entry skipped, and an empty diff, a check that examined nothing (unless --allow-empty).
-# quick: the oodos checks; every native test, built optimised without the
+# quick: the kit's sums; every native test, built optimised without the
 #   sanitizers (the `fast` preset, under a minute); the WebAssembly build
 #   and its tests; vitest; the page build; the e2e smoke set (the tests
 #   tagged @smoke, a few of each part of the page).
 # full: quick's steps, and the emulator's own suites (label emu: never the
-#   OODOS, BIOS, Apple-mode or docs suites) under ASan/UBSan (the `dev`
-#   preset); the whole e2e suite (Chromium; WebKit's smoke set); interop,
-#   cpmtools reading the cards OODOS writes (Docker).
+#   OODOS, BIOS or Apple-mode suites) under ASan/UBSan (the `dev`
+#   preset); the whole e2e suite (Chromium; WebKit's smoke set).
 #
 # Every step runs, a failure or not, and the table at the end says which
 # failed; the exit status is 1 if any did. A step's output is in
 # $CHECK_LOGS (a new temporary directory by default), named for the step.
 #
-# Needs: cmake, make, python3, git, node (npm ci done in emulator/apps/web/ui),
-# Docker for the WebAssembly build and interop, and the fixtures
-# (emulator/tools/fetch_fixtures.py; without them, tests skip: the e2e line
-# says how many). The WebAssembly build bind-mounts the checkout, and a bind
-# mount resolves on the Docker daemon's host: from inside a container, set
-# HOSTPATH to a command that maps a local path to the host's, as
-# emulator/tools/web_build.sh takes it. Interop needs no mount.
+# Needs: cmake, python3, git, node (npm ci done in apps/web/ui), Docker for
+# the WebAssembly build, and the fixtures (tools/fetch_fixtures.py; without
+# them, tests skip: the e2e line says how many). The Apple-1 and Eater suites
+# skip unless EMU_APPLE1_SRC or EMU_EATER_SRC names a 6502 checkout when the
+# build is configured (README.md). The WebAssembly build bind-mounts the
+# checkout, and a bind mount resolves on the Docker daemon's host: from inside
+# a container, set HOSTPATH to a command that maps a local path to the host's,
+# as tools/web_build.sh takes it.
 set -u
 
 tier=${1:-}
@@ -75,7 +75,7 @@ quick | full | changed) ;;
 esac
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-emu=$repo/emulator
+emu=$repo
 ui=$emu/apps/web/ui
 logs=${CHECK_LOGS:-$(mktemp -d)}
 mkdir -p "$logs"
@@ -98,7 +98,7 @@ for item in 6502_functional_test.bin 65C02_extended_opcodes_test.bin apple2e dis
 done
 if [ -n "$missing" ]; then
     echo "tools/check.sh: not in $fixtures (or empty):$missing" >&2
-    echo "  (emulator/tools/fetch_fixtures.py, or links to a checkout that has them)" >&2
+    echo "  (tools/fetch_fixtures.py, or links to a checkout that has them)" >&2
     exit 1
 fi
 failed=0
@@ -123,13 +123,7 @@ step() {
     printf '%-28s %-12s %4d s\n' "$name" "$result" "$secs" >>"$summary"
 }
 
-oodos_only() {
-    make -C "$repo/oodos" check && make -C "$repo/oodos/sys" check &&
-        python3 -I -B "$repo/oodos/test/test_model.py"
-}
-docs_check() { make -C "$repo/docs" check; }
-gwlocale() { "$repo/tools/gwlocale.sh"; }
-oodos_checks() { oodos_only && docs_check; }
+kit() { python3 -I -B "$repo/tools/check_kit.py"; }
 build() { cd "$emu" && cmake --preset "$1" && cmake --build --preset "$1" -j"$(nproc)"; }
 # skips LOG: "N entries, S skipped, R not run" from a ctest run's output; the names of the skipped after.
 skips() {
@@ -158,7 +152,6 @@ native() { # $1: the preset; $2: the jobs; then ctest's own arguments (-L, -R)
     fi
     ctest --preset "$preset" -j"$j" ${excluded:+-E "$excluded"} "$@"
     rc=$?
-    rm -f "$emu/stand_in_iie.rom" # test_oodos_utils_rom's own stand-in, if it ran from here
     # In `changed`, a run whose every entry skipped examined nothing: it fails (a whole tier would have said so).
     if [ "$tier" = changed ] && [ $rc -eq 0 ]; then
         total=$(grep -cE '^ *[0-9]+/[0-9]+ Test +#' "$logs/$name.log")
@@ -192,25 +185,6 @@ e2e() { # $1: the page's URL, or empty for the local build; $2: the skips by des
     fi
     return $rc
 }
-# interop: cpmtools, in a pinned Debian, reads the committed card and the cards test_oodos_card writes as
-# OODOS does. oodos/ and the cards go into the container through tar on stdin, not a bind mount: a mount
-# resolves on the Docker daemon's host, which may not have this path (a build in a container).
-interop() {
-    image=$(grep -o 'debian:bookworm@sha256:[0-9a-f]*' "$repo/oodos/tools/make_card.sh" | head -1)
-    stage=$logs/interop
-    rm -rf "$stage" && mkdir -p "$stage/c" || return 1
-    OODOS_CARD_OUT=$stage/c/written.img OODOS_CCP_OUT=$stage/c/ccp.img OODOS_UTILS_OUT=$stage/c/utils.img \
-        OODOS_APPLE_OUT=$stage/c/apple.img "$emu/build/$1/test/host/test_oodos_card" || return 1
-    cp "$emu/test/host/sd/oodos.sparse" "$stage/c/" || return 1
-    for card in "oodos.sparse" "written.img --written" "ccp.img --ccp" "utils.img --utils" "apple.img --apple"; do
-        set -- $card
-        tar -c --exclude=build -C "$repo" oodos -C "$stage" c |
-            docker run --rm -i "$image" sh -c \
-                'mkdir /x && tar -x -C /x && ln -s /x/oodos /o && ln -s /x/c /c && sh /o/test/interop.sh "/c/$1" $2' \
-                sh "$1" "${2:-}" || return 1
-    done
-}
-
 # changed: the paths, then the labels and suites they choose (tools/test_map.py), into $logs/select.
 changed_select() {
     mb=$(git -c safe.directory='*' -C "$repo" merge-base "$base" HEAD) || {
@@ -245,24 +219,12 @@ changed_select() {
         <"$logs/paths" || return 1
     needs
 }
-# needs: the tools what was chosen will run, there before anything runs: a suite without its assembler skips,
-# and a skip passes. ca65, ld65 and cc65 for any suite (configuring needs them for the OODOS suites, and the
-# BIOS, the Apple-1 ROMs and the drivers are assembled with them), vasm for any chosen entry labelled eater
-# (whatever path chose it: via, acia, lcd and self choose them too), docker for the
-# WebAssembly build and interop.
+# needs: the tools what was chosen will run, there before anything runs: docker for the WebAssembly build.
+# (The ROM comes in the kit, so no suite needs cc65; the Apple-1 and Eater suites skip without a 6502 checkout,
+# and the summary names their skips.)
 needs() {
-    cache=$emu/build/fast/CMakeCache.txt
     lack=
-    tool() { sed -n "s/^$1:FILEPATH=//p" "$cache"; } # where configuring found it, or ...-NOTFOUND
-    if [ -s "$logs/select/suites" ]; then
-        for t in EMU_CA65 EMU_LD65 EMU_CC65; do
-            [ -x "$(tool $t)" ] || lack="$lack $t"
-        done
-        if grep -qx eater "$logs/select/entry_labels" && [ ! -x "$(tool EMU_VASM)" ]; then
-            lack="$lack vasm6502_oldstyle(eater)"
-        fi
-    fi
-    if grep -qxE 'web|interop' "$logs/select/steps" && ! docker version >/dev/null 2>&1; then
+    if grep -qx web "$logs/select/steps" && ! docker version >/dev/null 2>&1; then
         lack="$lack docker"
     fi
     if [ -n "$lack" ]; then
@@ -289,6 +251,7 @@ if [ "$tier" = changed ]; then
     echo
     steps=$(tr '\n' ' ' <"$logs/select/steps") # one line: the case patterns below match " name "
     preset=fast
+    step kit kit
     if [ -s "$logs/select/suites" ]; then
         step native-fast native fast "$(nproc)" -R "$(regex "$logs/select/suites")"
     fi
@@ -296,9 +259,6 @@ if [ "$tier" = changed ]; then
         preset="fast dev"
         step native-dev native dev "$jobs" -R "$(regex "$logs/select/sanitize")"
     fi
-    case " $steps " in *" oodos "*) step oodos-checks oodos_only ;; esac
-    case " $steps " in *" docs "*) step docs-check docs_check ;; esac
-    case " $steps " in *" gwlocale "*) step gwbasic-locale gwlocale ;; esac
     case " $steps " in *" web "*)
         # The page holds every card, the BIOS and the demo card: the whole e2e suite on Chromium, WebKit's
         # smoke set (as full does).
@@ -309,13 +269,11 @@ if [ "$tier" = changed ]; then
         step e2e-webkit-smoke e2e "" 0 --project webkit --grep @smoke
         ;;
     esac
-    case " $steps " in *" interop "*) step interop interop fast ;; esac
     if [ ! -s "$logs/select/suites" ] && [ -z "$steps" ]; then
         echo "tools/check.sh changed: every path is one the map says needs no test (none): nothing to run"
     fi
 else
-    step oodos-checks oodos_checks
-    step gwbasic-locale gwlocale
+    step kit kit
     preset=fast
     step native-fast native fast "$(nproc)"
     if [ "$tier" = full ]; then
@@ -329,14 +287,13 @@ else
         step e2e-smoke e2e "" 0 --grep @smoke
         if [ -n "$url" ]; then step e2e-smoke-url e2e "$url" 0 --grep @smoke; fi
     else
-        # The whole suite on Chromium, and WebKit's smoke set (hw/testing.md, the tiers).
+        # The whole suite on Chromium, and WebKit's smoke set (docs/testing.md, the tiers).
         step e2e e2e "" 0 --project chromium
         step e2e-webkit-smoke e2e "" 0 --project webkit --grep @smoke
         if [ -n "$url" ]; then
             step e2e-url e2e "$url" 0 --project chromium
             step e2e-webkit-smoke-url e2e "$url" 0 --project webkit --grep @smoke
         fi
-        step interop interop fast
     fi
 fi
 

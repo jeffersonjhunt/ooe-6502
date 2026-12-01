@@ -1,4 +1,4 @@
-# Paths to test labels (hw/testing.md, "The plan", item 2), read by tools/test_map.py and so by
+# Paths to test labels (docs/testing.md, "The plan", item 2), read by tools/test_map.py and so by
 # `tools/check.sh changed`.
 #
 # One rule a line: a pattern, then the labels a change to a matching path chooses. The first rule that
@@ -7,181 +7,134 @@
 # crosses /). Every path git tracks must match some rule: `tools/test_map.py check`, the suite
 # test_test_map, fails on one that doesn't.
 #
-# A label is one the suites carry (emulator/test/host/CMakeLists.txt, "Labels"), or one of:
+# A label is one the suites carry (test/host/CMakeLists.txt, "Labels"), or one of:
 #   all    every label: the emulator's core, which every suite runs
-#   self   the suite the file is named for (emulator/test/host/test_NAME.cpp or .py: test_NAME)
+#   self   the suite the file is named for (test/host/test_NAME.cpp or .py: test_NAME)
 #   web    the WebAssembly build and its tests, vitest, the page build, the e2e smoke set
 #   none   nothing to run: prose, editor settings, code no test runs (every build still builds it)
-#   gwlocale  GW-BASIC built under LC_ALL=C and en_US.UTF-8 and its images compared (tools/gwlocale.sh)
 #   blocks the suites whose definitions the file's changed lines are, read against the branch's merge base
-#          (emulator/test/host/CMakeLists.txt only); `all` if a changed line is shared, or with no base
+#          (test/host/CMakeLists.txt only); `all` if a changed line is shared, or with no base
 # or a suite's name (test_NAME), for a file only that suite reads.
 #
-# And whatever its rule says, a path under emulator/, backplane/ or oodos/ chooses test_clock_literals too (TREES in
-# tools/test_map.py): it looks at every file there for the CPU clock written as a number.
+# And whatever its rule says, every path chooses test_clock_literals too (TREES in tools/test_map.py): it looks
+# at every file for the CPU clock written as a number.
 #
-# The labels on the suites were checked against coverage (tools/test_coverage.py, hw/testing.md item 7):
+# The labels on the suites were checked against coverage (tools/test_coverage.py, docs/testing.md item 7):
 # rerun it when a device or a suite is added.
 
 # --- the emulator's core: every suite runs it ---------------------------------------------------------
-emulator/components/cpu6502/                    cpu all
-emulator/components/bus/                        bus all
-emulator/components/machine/apple1.cpp          apple1 web
-emulator/components/machine/include/apple1.h    apple1 web
-emulator/components/machine/                    machine all
-emulator/components/session/                    machine all
-emulator/components/emu_log/                    all
-emulator/components/devices/memory_devices.cpp  all
-emulator/components/devices/include/memory_devices.h  all
-emulator/components/devices/include/peripheral.h      all
-emulator/components/devices/include/oo1_clock.h       all
-emulator/components/devices/CMakeLists.txt      all
-emulator/CMakeLists.txt                         all
-emulator/CMakePresets.json                      all
-emulator/cmake/                                 all
+components/cpu6502/                             cpu all
+components/bus/                                 bus all
+components/machine/apple1.cpp                   apple1 web
+components/machine/include/apple1.h             apple1 web
+components/machine/                             machine all
+components/session/                             machine all
+components/emu_log/                             all
+components/devices/memory_devices.cpp           all
+components/devices/include/memory_devices.h     all
+components/devices/include/peripheral.h         all
+components/devices/include/oo1_clock.h          all
+components/devices/CMakeLists.txt               all
+CMakeLists.txt                                  all
+CMakePresets.json                               all
+cmake/                                          all
 # Read line by line (tools/test_map.py, blocks): a change to one suite's definition chooses that suite (and
 # test_test_map); a change to anything shared (the functions, the web preset's block, a build step) every suite.
-emulator/test/host/CMakeLists.txt               blocks
-emulator/test/host/harness.h                    all
-emulator/test/host/test_support.h               all
+test/host/CMakeLists.txt                        blocks
+test/host/harness.h                             all
+test/host/test_support.h                        all
 
 # --- the debugger and the bus trace ------------------------------------------------------------------
-emulator/components/debug/                      debug web
-emulator/tools/trace_diff.py                    debug
+components/debug/                               debug web
+tools/trace_diff.py                             debug
 
 # --- the devices: one label each -----------------------------------------------------------------------
 # A part inside another chooses both (the RTC and Apple II mode's I/O are the bridge's, the DOC and the
-# SIDs the sound card's), and every card of machines/backplane.machine chooses `backplane` too: the suites
+# SIDs the sound card's), and every card of oo1/1.0/backplane.machine chooses `backplane` too: the suites
 # that build that machine run every card on it (its reset, its registers probed by the BIOS), so a change to
 # any card can break them. Coverage says so (tools/test_coverage.py). Each of those, and the files the
 # session runs a card's media or a tune through, chooses `web` too: they are all in oo1.wasm, which the page
 # runs, with the BIOS ROM and its labels, components/debug, backplane.machine and sd/demo.sparse
 # (apps/web/CMakeLists.txt, ui/scripts/copy-core.mjs).
 #
-# `docs` is chosen by everything docs/tools/check_docs.py reads besides the books: the BIOS sources (the
-# books list them byte for byte), OODOS (its utilities and the CCP's built-ins each have an entry; oodos.inc
-# and backplane.inc are held to the entries), the files the books link to, and the design record, the
-# READMEs and AGENTS.md, whose links into the books it checks.
-emulator/components/devices/*acia6551*          acia web
-emulator/components/devices/*tl16c552a*         serial backplane web
-emulator/components/devices/*serial_card*       serial backplane web
-emulator/components/devices/*serial_line*       serial acia backplane web
-emulator/components/devices/*apple_io*          iie bridge backplane web docs
-emulator/components/devices/*backplane_bridge*  bridge backplane web
-emulator/components/devices/*atecc608*          rng bridge backplane web
-emulator/components/devices/*console_card*      console backplane web
-emulator/components/devices/*disk2_card*        disk2 backplane web
-emulator/components/devices/*disk_image*        disk2 web
-emulator/components/devices/*dma_controller*    dma backplane web
-emulator/components/devices/*ds3231*            rtc bridge backplane web
-emulator/components/devices/*es5503*            es5503 sound backplane web
-emulator/components/devices/*fat_volume*        sd web
+components/devices/*acia6551*                   acia web
+components/devices/*tl16c552a*                  serial backplane web
+components/devices/*serial_card*                serial backplane web
+components/devices/*serial_line*                serial acia backplane web
+components/devices/*apple_io*                   iie bridge backplane web
+components/devices/*backplane_bridge*           bridge backplane web
+components/devices/*atecc608*                   rng bridge backplane web
+components/devices/*console_card*               console backplane web
+components/devices/*disk2_card*                 disk2 backplane web
+components/devices/*disk_image*                 disk2 web
+components/devices/*dma_controller*             dma backplane web
+components/devices/*ds3231*                     rtc bridge backplane web
+components/devices/*es5503*                     es5503 sound backplane web
+components/devices/*fat_volume*                 sd web
 # (the sound card's flash image, before *flash*, which would take it)
-emulator/components/devices/include/sound_flash.h sound backplane web
-emulator/components/devices/*flash*             flash backplane web
-emulator/components/devices/*sd_card*           sd backplane web
-emulator/components/devices/*sd_media*          sd web
-emulator/components/devices/*hd44780*           lcd web
-emulator/components/devices/*ps2_keyboard*      lcd web
-emulator/components/devices/*joystick_ports*    joy backplane web
-emulator/components/devices/*minimp3*           sound backplane web
-emulator/components/devices/*pia6821*           pia web
-emulator/components/devices/*sid_file*          sid web
-emulator/components/devices/*sid_plan*          sid sound backplane web
-emulator/components/devices/*sid.*              sid sound backplane web
-emulator/components/devices/*sound_card*        sound backplane web
-emulator/components/devices/*sound_dsp*         sound backplane web
-emulator/components/devices/*sound_fw*          sound backplane web
-emulator/components/devices/*usb_card*          usb backplane web
-emulator/components/devices/*via6522*           via backplane web
-emulator/components/devices/*video_card*        video backplane web
-emulator/components/devices/splash_rom.h        video bios backplane web
-emulator/third_party/minimp3/                   sound backplane web
-emulator/licenses/                              none
+components/devices/include/sound_flash.h        sound backplane web
+components/devices/*flash*                      flash backplane web
+components/devices/*sd_card*                    sd backplane web
+components/devices/*sd_media*                   sd web
+components/devices/*hd44780*                    lcd web
+components/devices/*ps2_keyboard*               lcd web
+components/devices/*joystick_ports*             joy backplane web
+components/devices/*minimp3*                    sound backplane web
+components/devices/*pia6821*                    pia web
+components/devices/*sid_file*                   sid web
+components/devices/*sid_plan*                   sid sound backplane web
+components/devices/*sid.*                       sid sound backplane web
+components/devices/*sound_card*                 sound backplane web
+components/devices/*sound_dsp*                  sound backplane web
+components/devices/*sound_fw*                   sound backplane web
+components/devices/*usb_card*                   usb backplane web
+components/devices/*via6522*                    via backplane web
+components/devices/*video_card*                 video backplane web
+components/devices/splash_rom.h                 video bios backplane web
+third_party/minimp3/                            sound backplane web
+licenses/                                       none
 
 # --- the apps ----------------------------------------------------------------------------------------
-emulator/apps/emu/                              app docs
-emulator/apps/sidcheck/                         none
-emulator/apps/web/                              web docs
+apps/emu/                                       app
+apps/sidcheck/                                  none
+apps/web/                                       web
 
 # --- the tests' own files -------------------------------------------------------------------------------
-emulator/test/host/oodos_rig.h                  oodos docs
-emulator/test/host/disk2_rig.h                  disk2
-emulator/test/host/sd_images.h                  sd web
-emulator/test/host/check_split.py               split
-emulator/test/host/sid_known_failures.txt       test_sid_corpus
-emulator/test/host/sid_device_known_failures.txt  test_sid_corpus
-emulator/test/host/golden/ooui.txt              test_oodos_ui
-emulator/test/host/golden/sysinfo*              test_oodos_sysinfo
-emulator/test/host/golden/romdiag*              test_bios_diag
-emulator/test/host/fault_devices.h              test_bios_diag
-emulator/test/host/scratch.h                    test_machine test_bios_sd test_disk2 test_session
-emulator/test/host/sd/                          sd oodos web
-emulator/test/host/mp3/                         sound web
-emulator/test/host/fixtures/                    none
-emulator/test/host/README.md                    docs
-emulator/test/host/test_docs_examples.cpp       self docs
-emulator/test/host/gwbasic/                     gwbasic
-emulator/test/host/gwbasic_demos/               test_gwbasic_demos
-emulator/test/host/gw_timing.h                  gwbasic
-emulator/test/host/test_*                       self
-emulator/tools/fetch_fixtures.py                test_fetch_fixtures
-emulator/tools/make_sd_images.sh                sd
-emulator/tools/make_mp3_fixtures.sh             sound
-emulator/tools/web_build.sh                     web
-emulator/tools/__pycache__/                     none
+test/host/sd_images.h                           sd web
+test/host/check_split.py                        split
+test/host/sid_known_failures.txt                test_sid_corpus
+test/host/sid_device_known_failures.txt         test_sid_corpus
+test/host/golden/romdiag*                       test_bios_diag
+test/host/fault_devices.h                       test_bios_diag
+test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session
+test/host/sd/                                   sd oodos web
+test/host/mp3/                                  sound web
+test/host/fixtures/                             none
+test/host/README.md                             none
+test/host/test_*                                self
+tools/fetch_fixtures.py                         test_fetch_fixtures
+tools/make_sd_images.sh                         sd
+tools/make_mp3_fixtures.sh                      sound
+tools/web_build.sh                              web
+
+# --- the OO-1 1.0 kit (frozen: tools/check_kit.py holds it to its MANIFEST) ---------------------------
+# The machine file builds every backplane suite's machine; the ROM is what they boot (its diagnostics the
+# slow share's, Apple II mode the IIe suite's); the cards' companions are one suite's each.
+oo1/1.0/backplane.machine                       all
+oo1/1.0/diskdefs                                test_oodos_card
+oo1/1.0/ooldr.lbl                               test_oodos_boot
+oo1/1.0/LICENSE*                                web
+oo1/1.0/                                        bios diagslow apple oodos backplane web
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
-emulator/machines/apple1*                       apple1 docs web
-emulator/machines/eater*                        eater docs
-emulator/machines/backplane.machine             all
-emulator/docs/                                  docs
-emulator/README.md                              docs
-emulator/LICENSE                                none
-emulator/.clangd                                none
-emulator/.gitignore                             none
-
-# --- the machine's software: the BIOS, OODOS, the books ------------------------------------------------
-# oohw (hw/diag.md): built into oohw.lib for OODOS's SYSINFO, and into the ROM's diagnostics (D3).
-backplane/oohw/                                 bios oodos docs
-backplane/bios/backplane.inc                    bios oodos docs web
-backplane/bios/apple.s                          bios apple docs web
-# The ROM BIOS's SD code (sd.s, and bios.s's reset of the card) is on the path of the cards the tests write
-# and interop reads: `sd` chooses interop.
-# The ROM's diagnostics (hw/diag.md) choose test_bios_diag's slow share too (hw/testing.md, item 8).
-backplane/bios/diag*                            bios diagslow docs web
-backplane/bios/sd.s                             bios sd docs web
-backplane/bios/bios.s                           bios sd docs web
-backplane/bios/                                 bios docs web
-backplane/README.md                             none
-oodos/include/                                  oodos docs
-oodos/lib/                                      oodos gwlocale docs
-oodos/diskdefs                                  oodos docs web
-oodos/spike/                                    none
-oodos/gwbasic/tools/oracle.sh                   none
-oodos/gwbasic/                                  gwbasic gwlocale docs
-oodos/README.md                                 docs
-# W1HTEST, B7's test program that writes WIN1H itself: only these suites run it.
-oodos/sys/test/w1htest.s                        test_oodos_sys test_oodos_input test_oodos_clock test_oodos_utils_rom
-# T1TEST, the program's timer 1 (N9): only test_oodos_clock runs it.
-oodos/sys/test/t1test.s                         test_oodos_clock
-# RNDTEST, function 78's (N11): only test_oodos_random runs it.
-oodos/sys/test/rndtest.s                        test_oodos_random
-oodos/                                          oodos docs
-docs/                                           docs
-apple1/README.md                                none
-apple1/                                         apple1
-eater/README.md                                 none
-eater/                                          eater
-# basic/'s programs are on OODOS 1.0's demo card (7g's G4): test_gwbasic_demos holds the card's copies to them and
-# runs them from it (the two graphics ones test_gwbasic_gfx's too).
-basic/lifegfx.bas                               test_gwbasic_gfx test_gwbasic_demos
-basic/fractalgfx.bas                            test_gwbasic_gfx test_gwbasic_demos
-basic/                                          test_gwbasic_demos
+machines/apple1*                                apple1 web
+machines/eater*                                 eater
+docs/                                           none
+README.md                                       none
+.clangd                                         none
 
 # --- the test tiers themselves -------------------------------------------------------------------------
 tools/check.sh                                  tools
-tools/gwlocale.sh                               gwlocale tools
 tools/test-map.txt                              tools
 tools/test_map.py                               tools
 tools/test_coverage.py                          tools
@@ -190,17 +143,15 @@ tools/atecc_crc.py                              rng
 tools/mksndflash.py                             sound tools
 tools/mksndfw.py                                sound tools
 # The boot sound's samples and tables: the sound card's firmware plays them from its flash (mksndflash.py).
-tools/sndflash/                                 sound docs web
+tools/sndflash/                                 sound web
+tools/check_kit.py                              tools
 tools/release/                                  none
 
 # --- prose, licenses and settings ----------------------------------------------------------------------
-hw/                                             docs
-README.md                                       docs
-AGENTS.md                                       docs
+AGENTS.md                                       none
+split/                                          none
 LICENSE                                         none
 env.default                                     none
 .devcontainer/                                  none
-.vscode/                                        none
 .gitignore                                      none
 .gitattributes                                  none
-.gitmodules                                     none

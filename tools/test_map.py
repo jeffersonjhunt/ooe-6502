@@ -7,11 +7,10 @@
                                                    REV, the commit they changed from, for the rule blocks
     tools/test_map.py entries [--build DIR] SUITE...  each suite's CTest entries (a split suite has several)
 
-DIR is a configured CMake build of the emulator with its tests (default emulator/build/fast): the suites
+DIR is a configured CMake build of the emulator with its tests (default build/fast): the suites
 and their labels are read from it (ctest --show-only=json-v1). `select` prints which path chose which labels
 and which suites, and writes to D: suites (the CTest names chosen, one a line), sanitize (those of them
-that are the emulator's own: the label emu), steps (the steps beyond ctest: web,
-docs, oodos, interop, gwlocale), labels and cxx (1 if a path is the emulator's C++ or its build, else 0). It fails on a path no rule
+that are the emulator's own: the label emu), steps (the steps beyond ctest: web), labels and cxx (1 if a path is the emulator's C++ or its build, else 0). It fails on a path no rule
 maps, so a change can't go unexamined.
 """
 
@@ -25,21 +24,19 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAP = os.path.join(REPO, "tools", "test-map.txt")
-SPECIAL = {"all", "self", "web", "none", "gwlocale", "blocks"}
+SPECIAL = {"all", "self", "web", "none", "blocks"}
 # The label that marks the emulator's own suites (CPU, bus, machine, devices), the only ones the sanitizers
 # run (hw/testing.md, item 4): a kind of suite, not a part, so no path chooses it.
 EMU = "emu"
-# The steps a label adds beyond its ctest suites: interop (cpmtools reading the cards OODOS writes) for
-# OODOS and the SD card's code, the cards, make_card.sh, the diskdefs.
 # Suites a change anywhere under these trees chooses, whatever its rule says: test_clock_literals
-# (tools/clock_literals.py) looks at the code of every file in them for the CPU clock written as a number, so any
-# of them can bring one in, a test's own file or a spike's too. It is a git grep, under a second.
-TREES = {"test_clock_literals": ("emulator/", "backplane/", "oodos/")}
-# Paths `check` holds to TREES: a card's header, the ROM, OODOS, the page and a suite's own file.
-TREE_SAMPLES = ("emulator/components/devices/include/usb_card.h", "backplane/bios/bios.s", "oodos/sys/bios.s",
-                "emulator/apps/web/ui/src/main.ts", "emulator/test/host/test_flash.cpp")
-STEPS = {"web": ["web"], "docs": ["docs"], "oodos": ["oodos", "interop"], "sd": ["interop"],
-         "gwlocale": ["gwlocale"]}  # GW-BASIC built under two locales, compared (tools/gwlocale.sh)
+# (tools/clock_literals.py) looks at the code of every file in the repository for the CPU clock written as a
+# number, so any of them can bring one in, a test's own file too. It is a git grep, under a second.
+TREES = {"test_clock_literals": ("",)}
+# Paths `check` holds to TREES: a card's header, the page, a suite's own file and a tool.
+TREE_SAMPLES = ("components/devices/include/usb_card.h", "apps/web/ui/src/main.ts", "test/host/test_flash.cpp",
+                "tools/mksndfw.py")
+# The steps a label adds beyond its ctest suites.
+STEPS = {"web": ["web"]}
 
 
 def die(msg):
@@ -185,8 +182,8 @@ def _cmake(path):
         return "\n".join(line.split("#", 1)[0] for line in f)
 
 
-HOST_CMAKE = "emulator/test/host/CMakeLists.txt"
-WEB_CMAKE = "emulator/apps/web/CMakeLists.txt"
+HOST_CMAKE = "test/host/CMakeLists.txt"
+WEB_CMAKE = "apps/web/CMakeLists.txt"
 
 # --- `blocks`: the suites whose definitions a change to the host tests' CMakeLists.txt touches -------------
 # (hw/testing.md, item 9). The file is read as CMake reads it, a command a statement. A statement at the top
@@ -384,8 +381,7 @@ def in_tree(path):
 def blocks_suites(tests, path, base, texts=None):
     """`blocks` for path against commit base: (the labels, the CTest entries). The entries: those of the suites
     its changed lines define, and test_test_map's (it reads the labels table and the web preset's list). The
-    labels: those entries' own (so the steps outside ctest that run them still run: interop runs
-    test_oodos_card's binary, the oodos checks, the books' check), and web if the web preset runs one of them.
+    labels: those entries' own (so the steps outside ctest that run them still run), and web if the web preset runs one of them.
     None, so every suite, if base is None, cmake_blocks says every suite, or a suite it names has no entry in
     this build (a target named test_ that is no suite). texts: (old, new) in place of the commit's and the work
     tree's (the selftest)."""
@@ -432,30 +428,30 @@ def selftest_cmake_blocks():
                   f"want {' '.join(sorted(want)) if want else 'every suite'}")
             problems += 1
 
-    demos = ("set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 600)",
-             "set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 900)")
+    demos = ("set_tests_properties(test_oodos_e2e PROPERTIES TIMEOUT 600)",
+             "set_tests_properties(test_oodos_e2e PROPERTIES TIMEOUT 900)")
     body = ("SKIP_RETURN_CODE 77 TIMEOUT 120) # a hang fails, not stalls",
             "SKIP_RETURN_CODE 77 TIMEOUT 121) # a hang fails, not stalls")
-    i = text.find("set(EMU_SPLIT_test_gwbasic_gfx ")
-    split = text[i:text.index("\n", i)] if i >= 0 else "set(EMU_SPLIT_test_gwbasic_gfx "
+    i = text.find("set(EMU_SPLIT_test_bios_sd ")
+    split = text[i:text.index("\n", i)] if i >= 0 else "set(EMU_SPLIT_test_bios_sd "
     # One suite's lines: its properties, its split, its line in the labels table, a suite registered.
-    edit([demos], {"test_gwbasic_demos"}, "test_gwbasic_demos's TIMEOUT")
-    edit([(split, split + " # a comment")], {"test_gwbasic_gfx"}, "test_gwbasic_gfx's split")
-    edit([('    test_gwbasic_math           "gwbasic oodos"', '    test_gwbasic_math           "gwbasic oodos sd"')],
-         {"test_gwbasic_math"}, "test_gwbasic_math's labels")
+    edit([demos], {"test_oodos_e2e"}, "test_oodos_e2e's TIMEOUT")
+    edit([(split, split + " # a comment")], {"test_bios_sd"}, "test_bios_sd's split")
+    edit([('    test_trace_diff             "debug"', '    test_trace_diff             "debug sd"')],
+         {"test_trace_diff"}, "test_trace_diff's labels")
     edit([("emu_add_test(test_lcd)\n", "emu_add_test(test_lcd)\nemu_add_test(test_lcd2)\n")], {"test_lcd2"},
          "a suite registered")
-    # Shared lines: emu_add_test's body (alone, and with one suite's line), the web preset's block, GW-BASIC's
-    # build, the labels table's head, a parenthesis left open.
+    # Shared lines: emu_add_test's body (alone, and with one suite's line), the web preset's block, the Apple-1
+    # ROMs' build, the labels table's head, a parenthesis left open.
     edit([body], None, "emu_add_test's body")
-    edit([body, demos], None, "emu_add_test's body and test_gwbasic_demos's TIMEOUT")
+    edit([body, demos], None, "emu_add_test's body and test_oodos_e2e's TIMEOUT")
     edit([("    target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR=",
            "    target_compile_definitions(test_backplane PRIVATE EMU_X=1 EMU_MACHINE_DIR=")], None,
          "the if(EMSCRIPTEN) block")
     edit([("    target_compile_definitions(test_disasm PRIVATE EMU_CA65=",
            "    target_compile_definitions(test_disasm PRIVATE EMU_X=1 EMU_CA65=")], None,
          "test_disasm's line inside an if (the tools it needs found or not)")
-    edit([("add_custom_target(gwbasic ALL", "add_custom_target(gwbasic  ALL")], None, "GW-BASIC's build")
+    edit([("add_custom_target(apple1_roms ALL", "add_custom_target(apple1_roms  ALL")], None, "the Apple-1 ROMs' build")
     edit([("set(EMU_TEST_LABELS\n", "set(EMU_TEST_LABELS # the table\n")], None, "the labels table's head")
     edit([("emu_add_test(test_lcd)\n", "emu_add_test(test_lcd\n")], None, "a parenthesis left open")
     # Above the end of the if(EMSCRIPTEN) block the web preset reads too: a suite's line there is shared.
@@ -464,7 +460,7 @@ def selftest_cmake_blocks():
     edit([("\nif(EMSCRIPTEN)\n", "\nset(EMU_SPLIT_test_via 2)\nif(EMSCRIPTEN)\n")], None,
          "a suite split above if(EMSCRIPTEN)")
     # A property that ties a suite to others' entries (a fixture, an order, a lock).
-    edit([(demos[0], demos[0][:-1] + " RESOURCE_LOCK card)")], None, "test_gwbasic_demos given a RESOURCE_LOCK")
+    edit([(demos[0], demos[0][:-1] + " RESOURCE_LOCK card)")], None, "test_oodos_e2e given a RESOURCE_LOCK")
     return problems + selftest_blocks_suites(text)
 
 
@@ -473,14 +469,14 @@ def selftest_blocks_suites(text):
     every suite for a suite with no entry or no base. The number of problems."""
     problems = 0
     tests = {"test_oodos_card": ({"oodos", "bios", "sd"}, ["/b/test_oodos_card"]),
-             "test_gwbasic_gfx_1of2": ({"gwbasic", "oodos"}, ["/b/test_gwbasic_gfx"]),
-             "test_gwbasic_gfx_cases": ({"gwbasic", "split"}, ["python3", "check_split.py", "/b", "/b/test_gwbasic_gfx"]),
+             "test_bios_sd_1of3": ({"bios", "sd"}, ["/b/test_bios_sd"]),
+             "test_bios_sd_cases": ({"bios", "split"}, ["python3", "check_split.py", "/b", "/b/test_bios_sd"]),
              "test_lcd": ({"emu", "lcd"}, ["/b/test_lcd"]),
              "test_test_map": ({"tools"}, ["python3", "test_map.py", "check"])}
     card = "\ntarget_compile_definitions(test_oodos_card PRIVATE"
-    demos = "set_tests_properties(test_gwbasic_demos PROPERTIES TIMEOUT 600)"
-    i = text.find("set(EMU_SPLIT_test_gwbasic_gfx ")
-    split = text[i:text.index("\n", i)] if i >= 0 else "set(EMU_SPLIT_test_gwbasic_gfx "
+    demos = "set_tests_properties(test_oodos_e2e PROPERTIES TIMEOUT 600)"
+    i = text.find("set(EMU_SPLIT_test_bios_sd ")
+    split = text[i:text.index("\n", i)] if i >= 0 else "set(EMU_SPLIT_test_bios_sd "
     for old in (card, demos, split):
         if text.count(old) != 1:
             print(f"blocks_suites: {old!r} isn't in {HOST_CMAKE} once (the sample wants updating)")
@@ -501,10 +497,10 @@ def selftest_blocks_suites(text):
 
     run(card, card + " EMU_X=1", "base", "test_oodos_card's definitions",
         lambda g: "chose every suite" if g is None else
-        (None if g[1] == {"test_oodos_card", "test_test_map"} and {"interop", "oodos"} <= steps(g)
-         else f"chose {sorted(g[1])}, steps {sorted(steps(g))}; want test_oodos_card test_test_map, interop oodos"))
-    run(split, split + " # a comment", "base", "test_gwbasic_gfx's split",
-        lambda g: None if g and g[1] == {"test_gwbasic_gfx_1of2", "test_gwbasic_gfx_cases", "test_test_map"}
+        (None if g[1] == {"test_oodos_card", "test_test_map"} and steps(g) == {"web"}
+         else f"chose {sorted(g[1])}, steps {sorted(steps(g))}; want test_oodos_card test_test_map, web (the web preset runs it)"))
+    run(split, split + " # a comment", "base", "test_bios_sd's split",
+        lambda g: None if g and g[1] == {"test_bios_sd_1of3", "test_bios_sd_cases", "test_test_map"}
         else f"chose {sorted(g[1]) if g else 'every suite'}; want its share, its _cases and test_test_map")
     run(demos, demos.replace("600", "900"), "base", "a suite with no entry in the build",
         lambda g: None if g is None else f"chose {sorted(g[1])}, want every suite")
@@ -535,7 +531,7 @@ def web_inputs(paths):
     problems = []
     libs = {}  # emu_x: (its component directory, the emu_ libraries it links)
     for p in paths:
-        if re.fullmatch(r"emulator/components/[^/]+/CMakeLists.txt", p):
+        if re.fullmatch(r"components/[^/]+/CMakeLists.txt", p):
             text = _cmake(p)
             for name in re.findall(r"add_library\((emu_\w+)", text):
                 libs[name] = (os.path.dirname(p) + "/", set())
@@ -565,16 +561,16 @@ def web_inputs(paths):
         problems.append(f"{HOST_CMAKE}: no suite list in its if(EMSCRIPTEN) block")
     dirs = {libs[l][0] for l in seen if l in libs}
     texts = [web] + [_cmake(d + "CMakeLists.txt") for d in dirs]
-    machines = {"emulator/" + m for t in texts for m in re.findall(r"\$\{PROJECT_SOURCE_DIR\}/(machines/[\w.-]+)", t)}
+    machines = {m for t in texts for m in re.findall(r"\$\{PROJECT_SOURCE_DIR\}/(machines/[\w.-]+)", t)}
     out = {p for p in paths if any(p.startswith(d) for d in dirs) and not p.endswith("CMakeLists.txt")}
     out |= {p for p in paths if p in machines}
-    out |= {f"emulator/test/host/{n}.cpp" for n in web_suites()} & set(paths)
+    out |= {f"test/host/{n}.cpp" for n in web_suites()} & set(paths)
     return out, sorted(seen), problems
 
 
 def is_cxx(path):
     """The emulator's C++, or what builds it: what the sanitizer build checks."""
-    if not path.startswith("emulator/") or path.startswith("emulator/apps/web/"):
+    if path.startswith(("apps/web/", "tools/", "oo1/")):
         return False
     return path.endswith((".cpp", ".h", ".hpp", ".cc", "CMakeLists.txt", ".cmake", "CMakePresets.json"))
 
@@ -600,11 +596,11 @@ def selftest_examined_nothing():
     """examined_nothing's and needs_rule's rules on a path that is there and one that isn't (check runs it): the
     number of problems."""
     problems = 0
-    for path, want in (("tools/test_map.py", True), ("emulator/test/host/no_such_folder_gone/gone.s", False)):
+    for path, want in (("tools/test_map.py", True), ("test/host/no_such_folder_gone/gone.s", False)):
         if needs_rule(path) != want:
             print(f"needs_rule: {path} should be {want}")
             problems += 1
-    for path, want in (("tools/test_map.py", True), ("emulator/test/host/test_no_such_suite_gone.cpp", False)):
+    for path, want in (("tools/test_map.py", True), ("test/host/test_no_such_suite_gone.cpp", False)):
         if examined_nothing(["self"], set(), set(), path) != want:
             print(f"examined_nothing: {path} (a self rule, no suite) should be {want}")
             problems += 1
@@ -787,12 +783,12 @@ def main():
     c.add_argument("--host-cmake", help="another text for test/host/CMakeLists.txt (likewise)")
     s = sub.add_parser("select")
     s.add_argument("--map", default=MAP)
-    s.add_argument("--build", default=os.path.join(REPO, "emulator", "build", "fast"))
+    s.add_argument("--build", default=os.path.join(REPO, "build", "fast"))
     s.add_argument("--out", required=True)
     s.add_argument("--base", help="the commit the paths changed from (check.sh changed: the merge base), for blocks")
     s.add_argument("paths", nargs="*")
     e = sub.add_parser("entries")
-    e.add_argument("--build", default=os.path.join(REPO, "emulator", "build", "fast"))
+    e.add_argument("--build", default=os.path.join(REPO, "build", "fast"))
     e.add_argument("names", nargs="+")
     args = ap.parse_args()
     return {"check": cmd_check, "select": cmd_select, "entries": cmd_entries}[args.cmd](args)
