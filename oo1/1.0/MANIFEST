@@ -7,8 +7,14 @@
 #   oo-1 v1.0 (6fc7fdc; https://github.com/jeffersonjhunt/oo-1/tree/v1.0):
 #     bios.rom, bios.rom.lbl, bios-even.rom, bios-odd.rom   make -C backplane/bios (ca65 V2.18), the sums in
 #                                                           its release/1.0/SHA256SUMS
-#     backplane.machine                                     machine/backplane.machine
 #     LICENSE-CC-BY-SA-4.0.txt                              backplane/bios/font/ (the font inside bios.rom)
+#   oo-1 v1.0.1 (4411d1c, oo-1 main 5d90c48; https://github.com/jeffersonjhunt/oo-1/tree/v1.0.1):
+#     backplane.machine                                     machine/backplane.machine: v1.0's and its clock lines
+#
+# Amended 2026-12-01, with the owner's word that day (phase B, B-2b): backplane.machine taken from oo-1 v1.0.1
+# instead of v1.0. The only change is the clock lines, with their comments, which state the machine's clocks for
+# the loader; the ROM and every card line are as v1.0 has them, and no other file of the kit changed.
+#
 #   6502 836e0a05 (tag oodos-1.0; https://github.com/jeffersonjhunt/6502/tree/oodos-1.0), OODOS 1.0 as released:
 #     LICENSE-gwbasic.txt                                   oodos/gwbasic/LICENSE (GW-BASIC is on the demo card)
 #     diskdefs                                              oodos/diskdefs (the cards' CP/M formats)
@@ -22,7 +28,7 @@ a62f3daa4b4e3bb447abd87dcf5d3328b1e9d91b438cfa167bcf61053e56e439  oo1/1.0/bios.r
 28a6eeaa5b27154e8af966559f8693c5767891051c5e8fd40bf86720e01ea034  oo1/1.0/bios.rom.lbl
 91c5c86de0f12737d6a3910d2c99d08e1435317458e74b0d7897ec9e0caed05f  oo1/1.0/bios-even.rom
 07abd5b3e5a84d717d54bfd775da1329402f1ccd0a6e11550cfef2475a055f31  oo1/1.0/bios-odd.rom
-300c07405a52e4d2eac85267e7af5956b019d0645112a07da828435b5cf55114  oo1/1.0/backplane.machine
+ec1c2c098a9201abcabaf275fef1f9ddafce01edc1ad22eb2e42a7509eac276c  oo1/1.0/backplane.machine
 9348ddfd44da5a127c59141981954746a860ec8e03e0412cf3af7134af0f97e2  oo1/1.0/LICENSE-CC-BY-SA-4.0.txt
 6398d7bfb7ffe35e198fe7b45567c587dd612eeca3ef39131d6d94143b8ad12f  oo1/1.0/LICENSE-gwbasic.txt
 5b957d1fce67b435be6084b33d1dec4fa136f973449d2cbaae08e0d6a56afc09  oo1/1.0/diskdefs

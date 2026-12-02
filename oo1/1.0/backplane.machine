@@ -104,6 +104,13 @@
 cpu          w65c02s
 northbridge  backplane
 
+# The clocks, in master ticks: the emulator's master is 20 x OSC, 6,300,000,000 / 22 Hz.
+clock  master  hz=6300000000/22         # stated, and checked: the loader refuses another
+clock  osc     ticks=20                 # 14.31818 MHz: the bridge's timebase counts it
+clock  cpu     ticks=35                 # native mode's PHI2: 8,181,818 Hz (7 OSC clocks in 4 cycles)
+clock  apple   ticks=280  long=320/65   # Apple II mode: 64 cycles of 280 and the 65th of 320, 18,240 ticks
+clock  disk2   ticks=140                # the Disk II's sequencer: OSC / 7
+
 # The RAM card's quarters, RAM A-D, 256 KB each, at 000000-0FFFFF, chosen
 # by address. The flash lines are offsets into it (space=flash): ROM A at
 # memory F00000-F7FFFF, on the CPU card, and ROM B at F80000-FFFFFF.
