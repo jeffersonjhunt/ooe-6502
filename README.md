@@ -50,8 +50,8 @@ test tiers, the test map and why they are as they are, in [docs/testing.md](docs
 The fixtures (`test/host/fixtures/`, never committed) are the CPU test suites `fetch_fixtures.py` downloads and the
 owner's own ROMs, disks and tunes; a suite whose fixtures are missing skips, and `check.sh` refuses to run without
 them. The Apple-1 and Eater suites (`test_rom_boot`, `test_app_tty`, `test_app_debug`, `test_eater`,
-`test_app_eater`) assemble their ROMs from the 6502 archive: they skip unless `EMU_APPLE1_SRC` or `EMU_EATER_SRC`
-(a CMake cache variable, or the environment at configure time) names a 6502 checkout.
+`test_app_eater`) run our own small test ROMs, committed built in [`test/host/roms/`](test/host/roms/Makefile) with
+their sums (held by `tools/check_kit.py`), so they need neither cc65 nor a 6502 checkout.
 
 ## The web app
 
@@ -97,22 +97,27 @@ now an archive. It was split four ways, each with the history of its own files:
   OOUI, GW-BASIC, and the Programmer's and User's Guides. The kit's cards are its 1.0.
 - **[oo-2](https://github.com/jeffersonjhunt/oo-2)**: the One Off Two, the next machine.
 
-The Apple-1 and Eater programs, and OODOS 1.0's own integration suites, stay in the 6502 archive. A 6502 commit
+The Apple-1 and Eater programs (Woz Monitor, the BASICs, Ben Eater's), and OODOS 1.0's own integration suites,
+stay in the 6502 archive; the emulator's suites run test ROMs of our own instead (`test/host/roms/`). A 6502 commit
 cited in a message here resolves there; [split/6502-commit-map.txt](split/6502-commit-map.txt) maps each 6502 commit
 to its counterpart here (or its nearest kept ancestor). The emulator refactor's baseline is tagged `beta`.
 
 ## Running other machines
 
-The Apple-1 ROMs are in the 6502 archive's `apple1/src` (`$SIX` below is a 6502 checkout):
+Without `--machine` the emulator is the built-in Apple-1, and the ROM is the file named on the command line
+(`./ibasic.rom` if none is): a 32 KB image for `$8000-$FFFF`, its reset vector at the top. None is shipped but our
+test monitor, `test/host/roms/a1mon.rom` (a banner, a `#` prompt, and `M aaaa` to show a byte, `W aaaa xx ...` to
+write and `G aaaa` to call); for Woz Monitor and the BASICs, build the 6502 archive's `apple1/src` (`$SIX` a 6502
+checkout) and name its ROM:
 
 ```
+./build/release/apps/emu/emulator test/host/roms/a1mon.rom
 make -C $SIX/apple1/src roms
 ./build/release/apps/emu/emulator $SIX/apple1/src/ibasic.rom
-./build/release/apps/emu/emulator --machine machines/apple1.machine $SIX/apple1/src/applesoft.rom
-./build/release/apps/emu/emulator --machine machines/apple1-65c02.machine --clock 0 $SIX/apple1/src/ibasic.rom
+./build/release/apps/emu/emulator --machine machines/apple1-65c02.machine --clock 0 $SIX/apple1/src/applesoft.rom
 ```
 
-At the `\` prompt, `E000R` starts BASIC. Ctrl-C quits.
+Ctrl-C quits.
 
 ## Bring-up tools
 
@@ -124,17 +129,16 @@ commands). They follow the OO-1's console panel ([oo-1's hw/console.md](https://
 instruction (interrupts, resets), and Ctrl-C cuts a long one short.
 
 ```
-make -C $SIX/apple1/src roms         # writes ibasic.rom.lbl beside the ROM
-./build/release/apps/emu/emulator --symbols $SIX/apple1/src/ibasic.rom.lbl \
-    --break ECHO --halt $SIX/apple1/src/ibasic.rom
+./build/release/apps/emu/emulator --symbols test/host/roms/a1mon.lbl \
+    --break PUTCH --halt test/host/roms/a1mon.rom
 ./build/release/apps/emu/emulator --load prog.hex --load data.bin@0280 --trace run.trace ...
-python3 tools/trace_diff.py --symbols $SIX/apple1/src/ibasic.rom.lbl board.trace run.trace
+python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.trace
 ```
 
 - `--halt` starts at the prompt; `--break ADDR` sets a breakpoint (hex or
   label). STP also stops into the debugger.
-- `--symbols FILE` reads ld65 `-Ln` labels. The Apple-1 ROM builds write
-  `<rom>.lbl` and assemble with `ca65 -g`, so every label is in it.
+- `--symbols FILE` reads ld65 `-Ln` labels. Assemble with `ca65 -g` and every
+  label is in it, as in the test monitor's `a1mon.lbl`.
 - `--load FILE` loads Intel HEX (`.hex`/`.ihx`) and `--load FILE@ADDR` a raw
   image, before reset and past ROM's write protection.
 - `--trace FILE` writes every bus cycle, SYNC and VPB included, in the
@@ -146,13 +150,14 @@ python3 tools/trace_diff.py --symbols $SIX/apple1/src/ibasic.rom.lbl board.trace
 ## Ben Eater's board
 
 `machines/eater.machine` is the breadboard computer as it ends his series:
-6522, 6551, a 16x2 LCD and a PS/2 keyboard. The programs, in the 6502 archive's `eater/src`
-(`$SIX` below is a 6502 checkout), build with vasm (`make -C $SIX/eater`), as for the real board:
+6522, 6551, a 16x2 LCD and a PS/2 keyboard; `machines/eater-lcd8.machine` is his first LCD wiring. Our test ROMs
+run on them; Ben Eater's own programs are in the 6502 archive's `eater/src` (`make -C $SIX/eater`, with vasm), and
+any 32 KB image for `$8000-$FFFF` can be named instead:
 
 ```
-./build/release/apps/emu/emulator --machine machines/eater.machine $SIX/eater/src/wozmon.rom    # serial
-./build/release/apps/emu/emulator --machine machines/eater.machine $SIX/eater/src/keyboard.rom  # LCD + keyboard
-./build/release/apps/emu/emulator --machine machines/eater-lcd8.machine $SIX/eater/src/hello-world-final.rom
+./build/release/apps/emu/emulator --machine machines/eater.machine test/host/roms/sermon.rom   # serial
+./build/release/apps/emu/emulator --machine machines/eater.machine test/host/roms/kbd.rom      # LCD + keyboard
+./build/release/apps/emu/emulator --machine machines/eater-lcd8.machine test/host/roms/lcd8.rom
 ```
 
 The LCD is drawn as a box under the text. Keys go to whatever the program

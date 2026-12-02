@@ -3,6 +3,9 @@
 
   test_app_tty.py <emulator binary> <rom>
 
+The ROM is our test monitor (roms/mon.s, built as roms/a1mon.rom): a banner,
+a '#' prompt, and M/W/G commands over the Apple-1's 6821, every key echoed.
+
 Covers the app-level bugs in EMULATOR_PLAN.md section 1, which no in-process
 test can see:
 
@@ -43,6 +46,8 @@ import time
 
 SKIP = 77
 LFLAG = 3  # index of c_lflag in termios.tcgetattr()'s list
+PROMPT = b"#"  # the test monitor's
+RESET_BYTES = b"FF00  D8 A2 FF 9A"  # the debugger's fetch of the reset entry: CLD; LDX #$FF; TXS
 
 
 def read_until(fd, needle, timeout):
@@ -76,13 +81,13 @@ def finish(proc, timeout=10):
 
 
 def check_quit(name, binary, args, cwd, quit_action):
-    """Start, wait for the Woz prompt, quit with quit_action, check what is left."""
+    """Start, wait for the monitor's prompt, quit with quit_action, check what is left."""
     failures = []
     proc, master, slave = start(binary, args, cwd)
     before = termios.tcgetattr(slave)
-    banner = read_until(master, b"\\", 10)
-    if b"\\" not in banner:
-        failures.append(f"{name}: no Woz Monitor prompt within 10 s (got {banner[-200:]!r})")
+    banner = read_until(master, PROMPT, 10)
+    if PROMPT not in banner:
+        failures.append(f"{name}: no monitor prompt within 10 s (got {banner[-200:]!r})")
     quit_action(proc, master)
     rc = finish(proc)
     tail = read_until(master, b"\0", 0.5)  # drain whatever was printed on the way out
@@ -140,8 +145,8 @@ def check_job_control(binary, rom, cwd):
     failures = []
     proc, master, slave = start(sys.executable, ["-I", "-c", JOB_SHELL, binary, rom], cwd)
     before = termios.tcgetattr(slave)
-    if b"\\" not in read_until(master, b"\\", 10):
-        failures.append("ctrl-z: no Woz Monitor prompt within 10 s")
+    if PROMPT not in read_until(master, PROMPT, 10):
+        failures.append("ctrl-z: no monitor prompt within 10 s")
     os.write(master, b"\x1a")
     out = read_until(master, b"SHELL: stopped", 10)
     out += read_until(master, b"\n", 1)
@@ -175,8 +180,8 @@ def check_job_control(binary, rom, cwd):
         failures.append(f"ctrl-z at the prompt: not stopped as it was (got {out[-200:]!r})")
     time.sleep(0.3)
     os.write(master, b"f FF00 4\n")
-    out = read_until(master, b"FF00  D8 58 A0 7F", 5)
-    if b"FF00  D8 58 A0 7F" not in out:
+    out = read_until(master, RESET_BYTES, 5)
+    if RESET_BYTES not in out:
         failures.append(f"ctrl-z at the prompt: no prompt after continuing (got {out[-200:]!r})")
     os.write(master, b"q\n")
     rc = finish(proc)
@@ -193,29 +198,29 @@ def check_pipe(binary, rom, cwd):
     proc = subprocess.Popen([binary, rom], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             cwd=cwd)
     fd = proc.stdout.fileno()
-    if b"\\" not in read_until(fd, b"\\", 10):
-        failures.append("pipe: no Woz Monitor prompt with nothing to read: the machine is stalled")
+    if PROMPT not in read_until(fd, PROMPT, 10):
+        failures.append("pipe: no monitor prompt with nothing to read: the machine is stalled")
     proc.stdin.write(b"\x1df FF00 4\n")
     proc.stdin.flush()
-    out = read_until(fd, b"FF00  D8 58 A0 7F", 10)
-    if b"FF00  D8 58 A0 7F" not in out:
+    out = read_until(fd, RESET_BYTES, 10)
+    if RESET_BYTES not in out:
         failures.append(f"pipe: Ctrl-] then a command in one write: no fetch (got {out[-300:]!r})")
     proc.stdin.write(b"r\n")
     proc.stdin.flush()
 
     # More input than the key queue holds: the machine takes it at its own
-    # pace and none is dropped. 12 KB of Woz commands, each printing a line.
+    # pace and none is dropped. 17 KB of monitor commands, each printing a line.
     lines = 2500
-    proc.stdin.write(b"FF00\n" * lines)
+    proc.stdin.write(b"M FF00\n" * lines)
     proc.stdin.flush()
     out, deadline = b"", time.monotonic() + 60
-    while out.count(b"FF00: D8") < lines and time.monotonic() < deadline:
+    while out.count(b"FF00=D8") < lines and time.monotonic() < deadline:
         more = read_until(fd, b"\0", 3)
         if not more:
             break  # the machine has stopped answering: the rest was lost
         out += more
-    if out.count(b"FF00: D8") != lines:
-        failures.append(f"pipe: {lines} commands in one write, {out.count(b'FF00: D8')} answered")
+    if out.count(b"FF00=D8") != lines:
+        failures.append(f"pipe: {lines} commands in one write, {out.count(b'FF00=D8')} answered")
     proc.stdin.write(b"\x1dq\n")
     proc.stdin.flush()
     rc = finish(proc)
@@ -232,7 +237,7 @@ def check_backlog(binary, rom, cwd):
     proc = subprocess.Popen([binary, rom], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             cwd=cwd)
     fd = proc.stdout.fileno()
-    read_until(fd, b"\\", 10)
+    read_until(fd, PROMPT, 10)
 
     def send(data, until, timeout=10):
         proc.stdin.write(data)
@@ -241,20 +246,20 @@ def check_backlog(binary, rom, cwd):
 
     # A delay loop that ends at a breakpoint (JMP * at 030A), typed and run
     # with 5000 more keys behind it: the debugger's lines are not those keys.
-    backlog = b"FF00\n" * 1000
+    backlog = b"M FF00\n" * 1000
     send(b"\x1db 030A\nr\n", b"running")
-    out = send(b"300: A2 00 A0 00 88 D0 FD CA D0 F8 4C 0A 03\n300R\n" + backlog, b"halted (break)")
+    out = send(b"W 0300 A2 00 A0 00 88 D0 FD CA D0 F8 4C 0A 03\nG 0300\n" + backlog, b"halted (break)")
     if b"halted (break)" not in out:
         failures.append(f"backlog: the breakpoint was not hit (got {out[-300:]!r})")
-    out = send(b"f FF00 4\n", b"FF00  D8 58 A0 7F")
-    if b"FF00  D8 58 A0 7F" not in out or b"unknown command" in out:
+    out = send(b"f FF00 4\n", RESET_BYTES)
+    if RESET_BYTES not in out or b"unknown command" in out:
         failures.append(f"backlog: at a breakpoint, queued keys read as commands (got {out[-300:]!r})")
 
     # Running on with the keys still waiting, more behind them: Ctrl-] after
     # them still stops the machine.
     send(b"d all\nr\n", b"running")
-    out = send(backlog + b"\x1df FF00 4\n", b"FF00  D8 58 A0 7F")
-    if b"FF00  D8 58 A0 7F" not in out:
+    out = send(backlog + b"\x1df FF00 4\n", RESET_BYTES)
+    if RESET_BYTES not in out:
         failures.append(f"backlog: Ctrl-] behind a full key queue not seen (got {out[-300:]!r})")
     proc.stdin.write(b"q\n")
     proc.stdin.flush()
@@ -271,8 +276,8 @@ def main():
         sys.exit(__doc__)
     binary, rom = sys.argv[1:]
     if not os.path.exists(rom):
-        print(f"SKIP: {rom} not built")
-        return SKIP
+        print(f"FAIL: {rom} is not there (it is committed: test/host/roms)")
+        return 1
 
     failures = []
     with tempfile.TemporaryDirectory() as cwd:
