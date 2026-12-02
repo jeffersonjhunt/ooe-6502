@@ -25,13 +25,10 @@ namespace ooe::emu
         const uint64_t stop_halves = (lcr_ & 0x04) ? (data == 5 ? 3 : 4) : 2; // 1.5 stop bits for 5 data bits
         const uint64_t halves = 2 * (1 + data + parity) + stop_halves;
         const uint64_t div = divisor() ? divisor() : 0x10000;
-        return halves * 8 * div * clock::NATIVE_HZ; // 16 clocks a bit; a cycle is XTAL_HZ units
+        return halves * 8 * div * UNITS_PER_CLOCK; // 16 clocks a bit
     }
 
-    uint32_t UartChannel::period() const
-    {
-        return static_cast<uint32_t>((char_units() + XTAL_HZ / 2) / XTAL_HZ);
-    }
+    timebase::Tick UartChannel::period() const { return (char_units() + UNITS_PER_TICK / 2) / UNITS_PER_TICK; }
 
     uint8_t UartChannel::lsr() const
     {
@@ -317,26 +314,29 @@ namespace ooe::emu
         return true;
     }
 
-    void UartChannel::send_paced(const std::string &bytes, uint32_t cycles_per_byte, bool honour_rts)
+    void UartChannel::send_paced(const std::string &bytes, timebase::Tick ticks_per_byte, bool honour_rts)
     {
         if (paced_.empty() && !paced_on_)
         {
-            paced_period_ = cycles_per_byte;
+            paced_period_ = ticks_per_byte;
             paced_honour_ = honour_rts;
         }
         for (const char c : bytes)
             paced_.push_back(static_cast<uint8_t>(c));
     }
 
-    void UartChannel::tick(uint64_t cycles)
+    void UartChannel::advance_to(timebase::Tick t)
     {
-        uint64_t left = cycles * XTAL_HZ;
+        if (t <= now_)
+            return;
+        uint64_t left = (t - now_) * UNITS_PER_TICK;
+        now_ = t;
         for (;;)
         {
             if (!paced_on_ && !paced_.empty() && (!paced_honour_ || rts()))
             {
                 paced_on_ = true; // the sender starts the byte: it arrives a period on
-                paced_left_ = paced_period_ ? uint64_t{paced_period_} * XTAL_HZ : char_units();
+                paced_left_ = paced_period_ ? paced_period_ * UNITS_PER_TICK : char_units();
             }
             const uint64_t timeout = 4 * char_units(); // bench assumption 2
             const bool timing = fifos() && !rx_.empty() && !timeout_;
@@ -434,11 +434,11 @@ namespace ooe::emu
         irq_latch_ = false;
     }
 
-    void ParallelPort::attach(std::function<void(uint8_t)> sink, uint32_t busy_cycles, uint32_t ack_cycles)
+    void ParallelPort::attach(std::function<void(uint8_t)> sink, timebase::Tick busy_ticks, timebase::Tick ack_ticks)
     {
         sink_ = std::move(sink);
-        busy_cycles_ = std::max<uint32_t>(busy_cycles, 1);
-        ack_cycles_ = std::max<uint32_t>(ack_cycles, 1);
+        busy_ticks_ = std::max<timebase::Tick>(busy_ticks, 1);
+        ack_ticks_ = std::max<timebase::Tick>(ack_ticks, 1);
     }
 
     void ParallelPort::strobe()
@@ -451,7 +451,7 @@ namespace ooe::emu
             return;
         }
         sink_(data_);
-        busy_left_ = busy_cycles_;
+        busy_left_ = busy_ticks_;
     }
 
     void ParallelPort::strobe_byte(uint8_t data)
@@ -460,23 +460,27 @@ namespace ooe::emu
         strobe();
     }
 
-    void ParallelPort::tick(uint64_t cycles)
+    void ParallelPort::advance_to(timebase::Tick t)
     {
-        while (cycles)
+        if (t <= now_)
+            return;
+        uint64_t ticks = t - now_;
+        now_ = t;
+        while (ticks)
         {
             if (busy_left_)
             {
-                const uint64_t n = std::min(cycles, busy_left_);
+                const uint64_t n = std::min(ticks, busy_left_);
                 busy_left_ -= n;
-                cycles -= n;
+                ticks -= n;
                 if (!busy_left_)
-                    ack_left_ = ack_cycles_; // done: ACK's pulse, BUSY held to its end
+                    ack_left_ = ack_ticks_; // done: ACK's pulse, BUSY held to its end
             }
             else if (ack_left_)
             {
-                const uint64_t n = std::min(cycles, ack_left_);
+                const uint64_t n = std::min(ticks, ack_left_);
                 ack_left_ -= n;
-                cycles -= n;
+                ticks -= n;
                 if (!ack_left_)
                     irq_latch_ = true;
             }

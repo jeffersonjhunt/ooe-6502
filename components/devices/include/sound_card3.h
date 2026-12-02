@@ -13,9 +13,11 @@
  * firmware (sound_fw.h) holds them, DMA channel 2's request, the interrupt (ISR and IEN), CTRL's strobes,
  * /RESET and READY. It implements the firmware's port (SoundFwPort) over the card's parts.
  *
- * Time: ticked in host CPU cycles (set_cpu_hz() says how fast); the firmware's 48 kHz samples fall at exact
- * host cycles (sample k at the first cycle at or past k x host Hz / 48,000), so how the card is ticked
- * changes nothing.
+ * Time (phase B, B-3b): the card keeps the master tick (advance_to()). The codec's 48 kHz is a clock domain of
+ * its own (timebase.h): sample k ends at the tick k / 48,000 s after power-on (rounded up to a tick), whatever
+ * the CPU's clock, so how the card is caught up changes nothing. The firmware acts at a sample's end, so a
+ * catch-up within a sample only runs the chips on. The SIDs' card inside keeps its own crystal
+ * (sound_card.h), and the ES5503 its own, 7,159,090 Hz, counted against the codec's samples exactly.
  *
  * Registers (offset, name): $00 CTRL (bit 0 DRQ; bit 6 FWRESTART and bit 7 RESET, strobes), $01 STATUS
  * (READY, CMDRDY, EVT, XFER, DATA, EVLOST, ERR, the card interrupting), $02 ERROR, $03 CMD (W), $04 CMDFREE,
@@ -40,7 +42,7 @@
 #include "bus_cycle.h"
 #include "device.h"
 #include "es5503.h"
-#include "oo1_clock.h"
+#include "timebase.h"
 #include "sound_card.h"
 #include "sound_fw.h"
 
@@ -80,8 +82,10 @@ namespace ooe::emu
         SoundCard3(const SoundCard3 &) = delete;
         SoundCard3 &operator=(const SoundCard3 &) = delete;
 
-        void set_cpu_hz(uint32_t hz);
-        uint32_t cpu_hz() const { return host_hz_; }
+        /// The codec's sample clock: 48 kHz, a crystal of its own.
+        static constexpr timebase::ClockDomain CODEC = *timebase::ClockDomain::rational({SoundFw::RATE, 1});
+        /// The master tick the card has been brought to.
+        timebase::Tick now() const { return now_; }
 
         // Device
         size_t size() const override { return 0x80; }
@@ -98,7 +102,7 @@ namespace ooe::emu
             return (isr() & ien_) != 0;
         }
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override;
+        void advance_to(timebase::Tick t) override;
         bool drq() const override { return (ctrl_ & CTRL_DRQ) && fw_.xfer_open(); }
         void dack_write(uint8_t data, bool tc) override;
         /// A word grant (channel 2 with WIDE): DATA takes its two bytes, the low first.
@@ -194,12 +198,13 @@ namespace ooe::emu
                     next->on_cycle(c);
             }
         };
-        void run_chips(uint64_t cycles); ///< the chips, and the mailbox the stub writes taken
+        void run_chips(timebase::Tick t); ///< the chips up to tick t, and the mailbox the stub writes taken
+        uint32_t sample_fraction() const; ///< now_'s place in its sample, in millionths (a command byte's)
         /// Before a tune's start: the ADC's samples so far into the firmware's queue (and the tests' copy), so
         /// none made before the start is taken as after it.
         void fw_adc_flush() { fw_.pull_adc(); }
 
-        void catch_up();       ///< the firmware to the host's cycle
+        void catch_up();       ///< the firmware's latched edges into ISR
         void take_edges();     ///< ISR's latched bits from the firmware
         uint8_t isr() const { return static_cast<uint8_t>(isr_ | (fw_.evt_len() ? INT_EVT : 0)); }
         uint8_t status() const;
@@ -226,8 +231,9 @@ namespace ooe::emu
         std::array<uint8_t, 2> held_vol_{}; ///< each SID's $18 as a pause found it
         uint64_t starts_{0};
         SoundFw fw_;
-        uint32_t host_hz_{clock::NATIVE_HZ};
-        uint64_t phase_{0};    ///< host cycles x 48,000 owed below one sample
+        timebase::Tick now_{0}; ///< the master tick the card has been brought to
+        uint64_t samples_{0};   ///< the codec's samples whole by now_, since power-on
+        timebase::Tick next_sample_{0}; ///< the tick the next sample ends at: until then the firmware waits
         uint8_t ctrl_{0}, ien_{0}, isr_{0};
         uint32_t xlatch_{0};
         uint64_t dropped_{0};

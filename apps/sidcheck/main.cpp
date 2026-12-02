@@ -145,7 +145,6 @@ namespace
 
         SoundCard card;
         const uint32_t hz = file->ntsc() ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ;
-        card.set_cpu_hz(hz); // a host tick is one SID clock
         Missing missing(card);
         card.set_cpu_observer(&missing);
         std::vector<float> sound, block(2 * 4096);
@@ -163,7 +162,7 @@ namespace
         bool jam = false;
         for (uint64_t t = 0, next_look = frame_clocks; t < total; t += 16)
         {
-            card.tick(16);
+            card.advance_clocks(16); // the card's own clocks: a host's at the tune's crystal
             if (!opt.wav.empty() && card.audio_frames() >= 2048)
             {
                 const size_t n = card.take_audio(block.data(), 4096);

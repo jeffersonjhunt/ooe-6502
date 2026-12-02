@@ -10,6 +10,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "test_time.h"
 
 #include "atecc608.h"
@@ -27,7 +28,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint32_t HZ = clock::NATIVE_HZ; ///< the clock a chip and a bridge keep until told (set_cpu_hz())
+    constexpr uint32_t HZ = BARE_HZ; ///< a bare bus's clock: 35 master ticks a cycle
 
     /// What tools/atecc_crc.py says the CRC of `bytes` is, as the two bytes sent ("" if it couldn't run).
     std::string oracle(const std::vector<uint8_t> &bytes)

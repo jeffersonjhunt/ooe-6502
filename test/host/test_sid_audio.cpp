@@ -380,13 +380,12 @@ TEST(a_second_of_sid_clocks_is_a_second_of_samples)
     for (const bool ntsc : {false, true})
     {
         SoundCard card;
-        card.set_cpu_hz(ntsc ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ); // a host cycle is a SID clock
         card.write(SoundCard::CTRL, ntsc ? SoundCard::CTRL_NTSC : 0);
         card.set_audio_rate(48'000);
         size_t frames = 0;
         for (int i = 0; i < 4; ++i) // in quarters: half a second waits at most
         {
-            card.tick(card.sid_hz() / 4);
+            card.advance_clocks(card.sid_hz() / 4);
             frames += take(card).size() / 2;
         }
         CHECK(frames >= 47'999 && frames <= 48'000); // a quarter's remainder may still be owed
@@ -396,16 +395,15 @@ TEST(a_second_of_sid_clocks_is_a_second_of_samples)
 TEST(sid_a_is_left_and_sid_b_right)
 {
     SoundCard card;
-    card.set_cpu_hz(SoundCard::PAL_HZ);
     card.set_audio_rate(48'000);
     tone(card, 0, 440);
-    card.tick(SECOND / 10);
+    card.advance_clocks(SECOND / 10);
     auto s = take(card);
     CHECK(rms(s, 0, 2400) > 0.03f);
     CHECK(rms(s, 1, 2400) < 1e-6f);
     card.write(SoundCard::CTRL, SoundCard::CTRL_BOTH);
     tone(card, 0, 440); // BOTH: these writes reach B too
-    card.tick(SECOND / 10);
+    card.advance_clocks(SECOND / 10);
     s = take(card);
     CHECK(near(rms(s, 1, 2400), rms(s, 0, 2400), 1e-6f));
 }
@@ -413,18 +411,17 @@ TEST(sid_a_is_left_and_sid_b_right)
 TEST(the_dc_drains_away_and_the_level_has_headroom)
 {
     SoundCard card;
-    card.set_cpu_hz(SoundCard::PAL_HZ);
     card.set_audio_rate(48'000);
     card.write(SoundCard::SID_A + MODE_VOL, 0x0F); // the 6581's mixer DC: a step
-    card.tick(SECOND / 1000);
+    card.advance_clocks(SECOND / 1000);
     auto s = take(card);
     const auto left = [](const std::vector<float> &v) { return v[v.size() - 2]; };
     CHECK(std::fabs(left(s)) > 0.05f); // -0.6 / 8 at first
-    card.tick(SECOND / 5);
+    card.advance_clocks(SECOND / 5);
     s = take(card);
     CHECK(std::fabs(left(s)) < 0.001f); // 16 Hz: gone in 200 ms
     tone(card, 0, 440); // one voice, full envelope: a triangle 2.0 peak to peak, so +-1/8 once its DC is gone
-    card.tick(SECOND / 2);
+    card.advance_clocks(SECOND / 2);
     s = take(card);
     float peak = 0;
     for (size_t i = 2 * 4800; i < s.size(); i += 2)
@@ -446,11 +443,10 @@ TEST(the_model_is_both_chips_and_outlasts_a_reset)
 TEST(samples_wait_half_a_second_at_most_and_none_without_a_rate)
 {
     SoundCard card;
-    card.set_cpu_hz(SoundCard::PAL_HZ);
-    card.tick(SECOND);
+    card.advance_clocks(SECOND);
     CHECK_EQ(take(card).size(), 0u); // off: none made
     card.set_audio_rate(48'000);
-    card.tick(2 * SECOND);
+    card.advance_clocks(2 * SECOND);
     CHECK_EQ(card.audio_frames(), 24'000u);
     card.set_audio_rate(0);
     CHECK_EQ(card.audio_frames(), 0u);
@@ -461,14 +457,13 @@ TEST(a_full_buffer_costs_a_sid_write_little)
     // Nobody taking samples: each write's few new ones push the oldest out,
     // at the front of half a second's, without moving the rest.
     SoundCard card;
-    card.set_cpu_hz(SoundCard::PAL_HZ);
     card.set_audio_rate(48'000);
-    card.tick(SECOND);
+    card.advance_clocks(SECOND);
     const auto t0 = std::chrono::steady_clock::now();
     for (unsigned i = 0; i < 50'000; ++i)
     {
         card.write(SoundCard::SID_A + MODE_VOL, i & 1 ? 0x00 : 0x0F);
-        card.tick(21);
+        card.advance_clocks(21);
     }
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     CHECK(ms < 500);
@@ -481,14 +476,13 @@ TEST(a_d418_sample_is_loud_on_the_6581_and_faint_on_the_8580)
     for (const auto model : {Sid::Model::Mos6581, Sid::Model::Mos8580})
     {
         SoundCard card;
-        card.set_cpu_hz(SoundCard::PAL_HZ);
         card.set_model(model);
         card.set_audio_rate(48'000);
         // A 2 kHz square from the volume register alone: 15, 0, 15, 0, ...
         for (unsigned i = 0; i < 2'000; ++i)
         {
             card.write(SoundCard::SID_A + MODE_VOL, i & 1 ? 0x00 : 0x0F);
-            card.tick(246);
+            card.advance_clocks(246);
         }
         swing[model == Sid::Model::Mos8580] = rms(take(card), 0, 4800);
     }

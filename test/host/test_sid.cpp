@@ -13,6 +13,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "sid.h"
 #include "sound_card.h"
@@ -310,7 +311,7 @@ TEST(on_the_card_the_sids_keep_time_with_the_6510_stopped)
     c.write(SoundCard::SID_A + FREQ3, 0x00);
     c.write(SoundCard::SID_A + FREQ3 + 1, 0x01); // $0100
     c.write(SoundCard::SID_A + CTRL3, Sid::SAW);
-    c.tick(clock::NATIVE_HZ); // one host second: 985,248 SID clocks
+    c.advance_to(ticks(seconds(1))); // one second: 985,248 SID clocks
     CHECK_EQ(c.sid_clocks(), SoundCard::PAL_HZ);
     CHECK_EQ(c.chip(0).voice(2).accumulator, (SoundCard::PAL_HZ * 0x100u) & 0xFFFFFFu);
     CHECK_EQ(c.read(SoundCard::SID_A + Sid::OSC3), ((SoundCard::PAL_HZ * 0x100u) & 0xFFFFFFu) >> 16);
@@ -346,7 +347,7 @@ TEST(the_6510_reads_osc3_on_the_cycle_of_its_lda)
     c.ram()[0xFFFD] = 0x10;
     c.write(SoundCard::CTRL, SoundCard::CTRL_RUN | SoundCard::CTRL_RESET);
     for (int i = 0; i < 1000; ++i)
-        c.tick(7);
+        c.advance_to(c.time() + 7 * Timeline::DEFAULT_TICKS); // 7 host cycles at a time, as a bus would
     // From the first instruction's start: the frequency's low byte lands on
     // clock 6 and its high byte on 10, and the LDAs read on clocks 20 and
     // 27 (their 4th). So OSC3 is 255 x 4 + 65,535 x 10 = 656,370 >> 16 = 10,
@@ -403,7 +404,6 @@ TEST(touching_the_chips_after_idle_minutes_is_quick)
     for (const bool audio : {false, true})
     {
         SoundCard c;
-        c.set_cpu_hz(SoundCard::PAL_HZ);
         if (audio)
             c.set_audio_rate(48'000);
         c.write(SoundCard::SID_A + 0x05, 0x00), c.write(SoundCard::SID_A + 0x06, 0xF0);
@@ -413,7 +413,7 @@ TEST(touching_the_chips_after_idle_minutes_is_quick)
         c.write(SoundCard::SID_A + 0x04, Sid::SAW | Sid::SYNC | Sid::GATE);
         c.write(SoundCard::SID_A + CTRL3, Sid::NOISE);
         for (int i = 0; i < 600; ++i)
-            c.tick(SoundCard::PAL_HZ);
+            c.advance_clocks(SoundCard::PAL_HZ); // a second of its own clocks
         const auto t0 = std::chrono::steady_clock::now();
         c.read(SoundCard::SID_A + Sid::OSC3);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();

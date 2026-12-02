@@ -23,8 +23,6 @@ namespace ooe::emu
 
     void UsbCard::reset()
     {
-        reset_base_ += now_; // the speaker's time runs on through resets
-        now_ = 0;
         key_ = mods_ = leds_ = kbcfg_ = 0;
         repeat_ = 0x10;
         caps_ = true;
@@ -44,7 +42,6 @@ namespace ooe::emu
         game_buttons_ = 0;
         triggered_ = false;
         ien_ = isr_ = 0;
-        now_ = 0;
     }
 
     void UsbCard::bus_reset()
@@ -274,9 +271,10 @@ namespace ooe::emu
         game_buttons_ = buttons;
     }
 
-    void UsbCard::tick(uint64_t cycles)
+    void UsbCard::advance_to(timebase::Tick t)
     {
-        now_ += cycles;
+        if (t > now_)
+            now_ = t;
         if (!pending_.empty() && now_ >= next_report_ && !waiting_to_be_taken())
         {
             const auto [usage, down] = pending_.front();
@@ -304,7 +302,7 @@ namespace ooe::emu
         ++speaker_toggles_;
         if (audio_rate_)
         {
-            toggles_.push_back(clock());
+            toggles_.push_back(now_);
             if (toggles_.size() > 65'536) // nobody collecting: keep the backlog down
                 render();
         }
@@ -317,8 +315,10 @@ namespace ooe::emu
         audio_rate_ = rate;
         toggles_.clear();
         audio_.clear();
-        rendered_ = clock();
-        sample_phase_ = 0;
+        if (rate)
+            sample_ = *timebase::ClockDomain::rational({rate, 1});
+        audio_from_ = now_;
+        samples_ = 0;
         hp_in_ = SPEAKER_LEVEL * (level_ ? 1.0f : -1.0f); // at rest where it is: no click for turning it on
         hp_out_ = 0;
         hp_pole_ = rate ? std::exp(-2.0f * 3.14159265f * 20.0f / static_cast<float>(rate)) : 0.0f;
@@ -326,18 +326,15 @@ namespace ooe::emu
 
     void UsbCard::render()
     {
-        const uint64_t now = clock();
-        for (;;)
+        const uint64_t whole = sample_.cycles_at(now_ - audio_from_);
+        for (; samples_ < whole; ++samples_)
         {
-            // Each sample spans CPU Hz / rate cycles, the remainder carried (21 or 22 at 1.02 MHz and 48 kHz).
-            const uint64_t owed = sample_phase_ + cpu_hz_;
-            const uint64_t length = owed / audio_rate_;
-            if (rendered_ + length > now)
-                break;
-            sample_phase_ = owed % audio_rate_;
-            const uint64_t end = rendered_ + length;
-            double high = 0; // cycles the flip-flop was high
-            uint64_t t = rendered_;
+            // Sample n spans its clock's ticks from n to n + 1 (5,965 or 5,966 at 48 kHz), exactly.
+            const timebase::Tick start = audio_from_ + sample_.time_of(samples_);
+            const timebase::Tick end = audio_from_ + sample_.time_of(samples_ + 1);
+            const uint64_t length = end - start;
+            double high = 0; // ticks the flip-flop was high
+            timebase::Tick t = start;
             while (!toggles_.empty() && toggles_.front() < end)
             {
                 const uint64_t at = std::max(toggles_.front(), t);
@@ -349,9 +346,6 @@ namespace ooe::emu
             }
             if (level_)
                 high += static_cast<double>(end - t);
-            rendered_ = end;
-            if (!length)
-                continue;
             const float in = SPEAKER_LEVEL * static_cast<float>(2 * high / static_cast<double>(length) - 1);
             hp_out_ = in - hp_in_ + hp_pole_ * hp_out_; // the coupling capacitor
             hp_in_ = in;
@@ -472,7 +466,7 @@ namespace ooe::emu
             uint8_t g = static_cast<uint8_t>(game_buttons_ << 4);
             if (triggered_)
                 for (unsigned i = 0; i < 4; ++i)
-                    if (now_ - trigger_ < uint64_t{cpu_hz_} * PADDLE_US * paddles_[i] / 1'000'000)
+                    if (now_ - trigger_ < us(uint64_t{PADDLE_US} * paddles_[i]))
                         g |= static_cast<uint8_t>(1u << i);
             return g;
         }

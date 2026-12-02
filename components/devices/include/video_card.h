@@ -58,10 +58,12 @@
  * palette, or for a direct colour a table of its rgba().
  *
  * Time. VGA 640x480 at 60 Hz: 800 pixel clocks a line at 25.175 MHz, 525
- * lines, 480 of them shown. The card is timed: tick() turns CPU cycles
- * into pixel clocks at the CPU clock it is told (set_cpu_hz(); 7.16 MHz
- * by default), so the picture runs at 60 frames a second whatever the CPU
- * does. Each line is drawn when the beam finishes its 640 visible pixels,
+ * lines, 480 of them shown. The card is timed (phase B, B-3b): the dot
+ * clock is a crystal of its own, a rational clock domain on the master tick
+ * (timebase.h), so the picture runs at 60 frames a second whatever the CPU
+ * does, and no frame drifts. The card is scheduled: its next event is the
+ * end of the beam's visible pixels or of its line, and nothing else it does
+ * between those shows, so the bus catches it up only then and at an access. Each line is drawn when the beam finishes its 640 visible pixels,
  * from memory and registers as they are then, so a change mid-frame shows
  * from the next line, as it would on the card. Vertical blank starts at
  * line 480: base and scroll registers written since take effect then (one
@@ -157,7 +159,7 @@
 #include <vector>
 
 #include "device.h"
-#include "oo1_clock.h"
+#include "timebase.h"
 
 namespace ooe::emu
 {
@@ -246,8 +248,10 @@ namespace ooe::emu
         }
         /// The character ROM's 2 KB in card memory (the BIOS's C806R puts it there; hw/video-rev2.md's layout).
         static constexpr uint32_t APPLE_CHARS = 0x1E0000;
-        /// The CPU clock that tick()'s cycles run at; 0 = clock::NATIVE_HZ.
-        void set_cpu_hz(uint32_t hz);
+        /// The dot clock: PIXEL_HZ, a crystal of its own.
+        static constexpr timebase::ClockDomain DOT = *timebase::ClockDomain::rational({PIXEL_HZ, 1});
+        /// The card's time: the master tick it has been brought to.
+        timebase::Tick now() const { return now_; }
         /// Power-on: the registers, the beam at line 0 and a black picture.
         void reset();
 
@@ -268,7 +272,9 @@ namespace ooe::emu
         /// reset values, interrupts off. The beam and the picture run on: the monitor keeps its sync.
         void bus_reset() override;
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override;
+        bool scheduled() const override { return true; }
+        void advance_to(timebase::Tick t) override;
+        timebase::Tick next_event() const override { return event_; }
 
         /// The last finished frame: WIDTH x HEIGHT pixels, row by row, each R, G, B, A bytes in memory.
         /// The pointer changes at every vertical blank (the buffers swap): ask again each time.
@@ -344,10 +350,12 @@ namespace ooe::emu
         uint8_t pctl_{0};
         const uint8_t *apple_ram_{nullptr};
         const BackplaneBridge *bridge_{nullptr};
-        /// Pixel clocks per CPU cycle, 32.32 fixed point: tick() is a multiply, and
-        /// the sum of the parts is the whole however the cycles are split.
-        uint64_t step_{0};
-        uint64_t fraction_{0}; ///< a pixel clock's 2^-32 parts not yet whole
+        timebase::Tick now_{0};   ///< the master tick the card has been brought to
+        timebase::Tick from_{0};  ///< where the dot clock was counted from (reset())
+        uint64_t dots_{0};        ///< dot clocks since from_ the beam has moved through
+        timebase::Tick event_{0}; ///< the tick the beam next ends its visible pixels or its line
+        /// event_ from the beam where it is.
+        void plan();
         unsigned x_{0}, y_{0}; ///< the beam: pixel clock in the line, and the line
         uint64_t frames_{0};
 

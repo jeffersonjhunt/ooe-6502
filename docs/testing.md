@@ -675,7 +675,7 @@ under its mutant, on its own case, and put back.
 | test_clock: Apple II mode 912 OSC clocks in 65 cycles | Apple II mode unchanged | the native ratio in Apple II mode |
 | test_clock_literals (`tools/clock_literals.py`, label `tools`) | no clock figure written as a number outside the constants | a card's `7'159'090` put back |
 | vitest: the page shows the core's rate, the machine file's `clock cpu` line (phase B, B-2b; until then `NATIVE_HZ` is the core's `nativeHz()`) | the page keeps no copy: `connect()`'s `hz` is the core's `nativeHz()`, from the file | (then) `NATIVE_HZ` at 7_159_091 |
-| test_clock: the kit's clock lines are the clock (phase B, B-2b) | the kit's `clock` lines give 8,181,818 and 1,020,484 Hz and oo1_clock.h's ratios; a backplane file without them the same domains | not mutant-tested: equalities, plain from reading |
+| test_clock: the kit's clock lines are the clock (phase B, B-2b) | the kit's `clock` lines give 8,181,818 and 1,020,484 Hz and the OSC ratios (7 in 4, OSC / 7, 912 in 65); a backplane file without them the same domains | not mutant-tested: equalities, plain from reading |
 | test_oodos_clock, function 80 | `FT_INFO`'s +5-8 the clock, low byte first, +9 untouched | not written; high byte first; a ninth byte |
 | test_oodos_disk2's write loop | every load a disk byte (256) or a sync byte (320) apart | disk2.inc's 8.18 row at 224/280/28 |
 | test_bios_diag's card stages | NB5/NB6 against `HZ`; S6's 2,051 frames | `HZ` left 7159090; `SND_250MS` left 28 |

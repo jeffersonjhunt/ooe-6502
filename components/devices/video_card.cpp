@@ -91,8 +91,8 @@ namespace ooe::emu
 
     VideoCard::VideoCard() : memory_(MEMORY_SIZE, 0), front_(WIDTH * HEIGHT, BLACK), back_(WIDTH * HEIGHT, BLACK)
     {
-        set_cpu_hz(clock::NATIVE_HZ);
         bus_reset(); // the registers' reset values: SLOTn = n
+        plan();
     }
 
     uint32_t VideoCard::rgba(uint16_t rgb12)
@@ -104,8 +104,13 @@ namespace ooe::emu
     void VideoCard::reset()
     {
         bus_reset();
+        catch_up_self(); // on a bus: the beam starts again from now
         x_ = y_ = 0;
-        fraction_ = frames_ = 0;
+        frames_ = 0;
+        from_ = now_;
+        dots_ = 0;
+        plan();
+        reschedule();
         front_.assign(front_.size(), BLACK);
         back_.assign(back_.size(), BLACK);
     }
@@ -127,12 +132,6 @@ namespace ooe::emu
         splash_ = 0;
         splash_live_ = false;
         splash_frame_ = 0;
-    }
-
-    void VideoCard::set_cpu_hz(uint32_t hz)
-    {
-        step_ = (uint64_t{PIXEL_HZ} << 32) / (hz ? hz : clock::NATIVE_HZ);
-        fraction_ = 0;
     }
 
     bool VideoCard::apple_mode() const { return bridge_ && bridge_->apple(); }
@@ -392,15 +391,23 @@ namespace ooe::emu
         }
     }
 
-    void VideoCard::tick(uint64_t cycles)
+    void VideoCard::advance_to(timebase::Tick t)
     {
-        const uint64_t chunk = (UINT64_MAX >> 1) / step_; // x step_, plus a fraction, stays inside 64 bits
-        for (; cycles > chunk; cycles -= chunk)
-            tick(chunk);
-        fraction_ += cycles * step_;
-        const uint64_t clocks = fraction_ >> 32;
-        fraction_ &= 0xFFFF'FFFF;
-        advance(clocks);
+        if (t <= now_)
+            return;
+        now_ = t;
+        if (t < event_)
+            return; // the beam is between its events: nothing it does shows until the next
+        const uint64_t dots = DOT.cycles_at(t - from_);
+        advance(dots - dots_);
+        dots_ = dots;
+        plan();
+    }
+
+    void VideoCard::plan()
+    {
+        const unsigned to = (x_ < WIDTH ? WIDTH : LINE_CLOCKS) - x_; // the dot clocks to the next event
+        event_ = from_ + DOT.time_of(dots_ + to);
     }
 
     void VideoCard::advance(uint64_t clocks)

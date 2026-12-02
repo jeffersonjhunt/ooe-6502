@@ -4,7 +4,8 @@
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  * Each case is a datasheet fact. Timer cases drive the chip directly with
- * tick() so every cycle is explicit. As through the decoder, the first
+ * tick(), n cycles of a bare VIA's clock (35 master ticks a cycle, a bus's
+ * own), so every cycle is explicit. As through the decoder, the first
  * tick after a write is the write's own cycle, which a load does not
  * count: a load of N reaches 0 after N+1 ticks and times out on the next,
  * so a read in the cycle after that (N+2 after the write) is the first to
@@ -41,6 +42,9 @@ namespace
     }
 
     bool t1_flag(const Via6522 &v) { return v.peek(IFR) & Via6522::IRQ_T1; }
+
+    /// `n` cycles on, as a bus would bring the chip (Timeline::DEFAULT_TICKS master ticks a cycle).
+    void tick(Via6522 &v, uint64_t n) { v.advance_to(v.now() + n * Timeline::DEFAULT_TICKS); }
 } // namespace
 
 TEST(ports_mix_outputs_and_inputs_and_tell_listeners)
@@ -153,24 +157,24 @@ TEST(t1_one_shot_times_out_once_after_n_plus_1_cycles)
     Via6522 v;
     load_t1(v, 10);
     CHECK_EQ(v.t1_counter(), 10);
-    v.tick(1); // the write's own cycle: no decrement
+    tick(v, 1); // the write's own cycle: no decrement
     CHECK_EQ(v.t1_counter(), 10);
-    v.tick(1);
+    tick(v, 1);
     CHECK_EQ(v.t1_counter(), 9);
-    v.tick(9); // at 0, not yet timed out
+    tick(v, 9); // at 0, not yet timed out
     CHECK_EQ(v.t1_counter(), 0);
     CHECK(!t1_flag(v));
-    v.tick(1); // 0 -> $FFFF: timeout, N+2 ticks after the write
+    tick(v, 1); // 0 -> $FFFF: timeout, N+2 ticks after the write
     CHECK_EQ(v.t1_counter(), 0xFFFF);
     CHECK(t1_flag(v));
     v.read(T1CL); // reading T1C-L clears the flag
     CHECK(!t1_flag(v));
-    v.tick(0x10000); // wraps again, but one-shot means one interrupt
+    tick(v, 0x10000); // wraps again, but one-shot means one interrupt
     CHECK(!t1_flag(v));
     CHECK_EQ(v.t1_counter(), 0xFFFF);
 
     load_t1(v, 3);
-    v.tick(5);
+    tick(v, 5);
     CHECK(t1_flag(v));
     v.write(T1LH, 0); // writing the high latch clears it too, without reloading
     CHECK(!t1_flag(v));
@@ -188,33 +192,33 @@ TEST(t1_free_run_period_is_n_plus_2_and_drives_pb7)
     v.write(ACR, Via6522::ACR_T1_FREE_RUN | Via6522::ACR_T1_PB7);
     load_t1(v, 10);
     CHECK_EQ(pb7.back(), 0x00); // the load drives PB7 low, in either mode
-    v.tick(12);
+    tick(v, 12);
     CHECK(t1_flag(v));
     CHECK_EQ(pb7.back(), 0x80); // then each timeout inverts it
     CHECK_EQ(v.t1_counter(), 0xFFFF);
-    v.tick(1); // the reload cycle
+    tick(v, 1); // the reload cycle
     CHECK_EQ(v.t1_counter(), 10);
     v.write(IFR, Via6522::IRQ_T1);
-    v.tick(10); // 11 cycles since the timeout; the period N+2 is 12
+    tick(v, 10); // 11 cycles since the timeout; the period N+2 is 12
     CHECK(!t1_flag(v));
-    v.tick(1);
+    tick(v, 1);
     CHECK(t1_flag(v));
     CHECK_EQ(pb7.back(), 0x00);
-    v.tick(12);
+    tick(v, 12);
     CHECK_EQ(pb7.back(), 0x80);
     CHECK_EQ(v.read(ORB) & 0x80, 0x80); // PB7 reads T1's level, DDRB notwithstanding
 
     // Many periods at once: the count stays exact.
     v.write(IFR, Via6522::IRQ_T1);
     const uint16_t before = v.t1_counter();
-    v.tick(12 * 1000);
+    tick(v, 12 * 1000);
     CHECK_EQ(v.t1_counter(), before);
 
     Via6522 one;
     one.write(ACR, Via6522::ACR_T1_PB7); // one-shot: low from load to timeout
     load_t1(one, 5);
     CHECK_EQ(one.output(P::B) & 0x80, 0);
-    one.tick(7);
+    tick(one, 7);
     CHECK_EQ(one.output(P::B) & 0x80, 0x80);
 }
 
@@ -223,20 +227,20 @@ TEST(t2_one_shot_and_pulse_counting)
     Via6522 v;
     v.write(T2CL, 5);
     v.write(T2CH, 0);
-    v.tick(6);
+    tick(v, 6);
     CHECK(!(v.ifr() & Via6522::IRQ_T2));
-    v.tick(1);
+    tick(v, 1);
     CHECK(v.ifr() & Via6522::IRQ_T2);
     v.read(T2CL);
     CHECK(!(v.ifr() & Via6522::IRQ_T2));
-    v.tick(0x10000);
+    tick(v, 0x10000);
     CHECK(!(v.ifr() & Via6522::IRQ_T2)); // one-shot
 
     Via6522 c;
     c.write(ACR, Via6522::ACR_T2_COUNT_PB6);
     c.write(T2CL, 3);
     c.write(T2CH, 0);
-    c.tick(100); // cycles do not count in this mode
+    tick(c, 100); // cycles do not count in this mode
     CHECK_EQ(c.t2_counter(), 3);
     for (int i = 0; i < 3; ++i)
     {
@@ -253,7 +257,7 @@ TEST(peek_has_no_side_effects)
     v.set_ca1(true);
     v.set_ca1(false);
     load_t1(v, 1);
-    v.tick(3);
+    tick(v, 3);
     for (uint32_t r = 0; r < 16; ++r)
         v.peek(r);
     CHECK(v.ifr() & Via6522::IRQ_CA1);
@@ -267,7 +271,7 @@ TEST(the_oodos_tick_latch_7157_interrupts_every_7159_cycles)
     Via6522 v;
     v.write(ACR, Via6522::ACR_T1_FREE_RUN);
     load_t1(v, 7157);
-    v.tick(7157 + 2); // the first timeout, N+2 ticks after the write
+    tick(v, 7157 + 2); // the first timeout, N+2 ticks after the write
     CHECK(t1_flag(v));
     for (int i = 0; i < 5; ++i)
     {
@@ -275,7 +279,7 @@ TEST(the_oodos_tick_latch_7157_interrupts_every_7159_cycles)
         uint64_t n = 0;
         while (!t1_flag(v))
         {
-            v.tick(1);
+            tick(v, 1);
             ++n;
         }
         CHECK_EQ(n, uint64_t{7159});
@@ -319,12 +323,12 @@ TEST(reset_makes_every_line_an_input_stops_the_timers_and_masks_interrupts)
     CHECK(seen_b.back() == std::make_pair(uint8_t{0x00}, uint8_t{0x00})); // the listeners hear the pins let go
     CHECK_EQ(v.peek(T1LL), 100); // the latches are kept
     // The counters run on, but neither timer is armed: no flag, however long.
-    v.tick(0x30000);
+    tick(v, 0x30000);
     CHECK_EQ(v.peek(IFR), 0x00);
     // A program's load starts one again.
     v.write(IER, 0x80 | Via6522::IRQ_T1);
     load_t1(v, 10);
-    v.tick(12);
+    tick(v, 12);
     CHECK(t1_flag(v));
     CHECK(v.irq());
 }

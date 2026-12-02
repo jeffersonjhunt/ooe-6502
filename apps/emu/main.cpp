@@ -252,10 +252,10 @@ namespace
 
         if (rc == 0)
         {
-            machine.set_cpu_hz(settings.clock_hz); // the cards' and chips' real time
+            machine.bus().set_cpu_rate(settings.clock_hz); // the CPU's domain: the cards keep real time on the tick
             Terminal terminal(console);
             Emulator emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.console_card());
-            emulator.on_clock_change([&machine](uint32_t hz) { machine.set_cpu_hz(hz); });
+            emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
 
             for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE})
                 on_signal(sig);

@@ -409,10 +409,11 @@ TEST(the_apple_clock_while_in_the_mode)
     REQUIRE(a.ok());
     CHECK_EQ(a.bus().clock_hz(), 0u);                       // native: the caller's choice
     a.enter();
-    CHECK_EQ(a.bus().clock_hz(), clock::APPLE_HZ);
-    CHECK_EQ(clock::APPLE_HZ, 14'318'180u * 65 / 912); // 65 cycles in 912 master clocks
+    constexpr uint32_t APPLE_HZ = 1'020'484; // the machine's `clock apple`, whole Hz
+    CHECK_EQ(a.bus().clock_hz(), APPLE_HZ);
+    CHECK_EQ(APPLE_HZ, 14'318'180u * 65 / 912); // 65 cycles in 912 master clocks
     a.bus().pulse_reset();
-    CHECK_EQ(a.bus().clock_hz(), clock::APPLE_HZ); // Ctrl-Reset keeps it
+    CHECK_EQ(a.bus().clock_hz(), APPLE_HZ); // Ctrl-Reset keeps it
     a.bus().reset();
     CHECK_EQ(a.bus().clock_hz(), 0u);
 }

@@ -832,7 +832,7 @@ TEST(timers_and_the_cpu_clock_run_through_dma_cycles)
     {
         Clock() : Ram(16) {}
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override { total += cycles; }
+        void advance_to(timebase::Tick t) override { total = timeline()->cycle_at(t); } // the bus's cycles by t
         uint8_t read(uint32_t) override { return static_cast<uint8_t>(total); }
         uint64_t total{0};
     };

@@ -7,6 +7,7 @@
 
 #include "harness.h"
 
+#include "timeline.h"
 #include "tl16c552a.h"
 
 #include <string>
@@ -18,13 +19,29 @@ using namespace ooe::emu;
 namespace
 {
     using U = UartChannel;
-    /// A character of `halves` half bits at divisor `div` in native cycles, to the nearest: 16 crystal clocks a bit.
+    /// A bare chip's CPU cycle in master ticks: a bus's own (8.18 MHz).
+    constexpr uint64_t CYCLE = Timeline::DEFAULT_TICKS;
+    /// The chip's units (UartChannel::UNITS_PER_TICK a tick) in a bare chip's cycle.
+    constexpr uint64_t UNITS_PER_CYCLE = UartChannel::UNITS_PER_TICK * CYCLE;
+    /// A character of `halves` half bits at divisor `div` in those cycles, to the nearest: 16 crystal clocks a bit.
     constexpr uint32_t cycles(uint64_t halves, uint64_t div)
     {
-        return static_cast<uint32_t>((halves * 8 * div * clock::NATIVE_HZ + UartChannel::XTAL_HZ / 2) / UartChannel::XTAL_HZ);
+        return static_cast<uint32_t>((halves * 8 * div * UartChannel::UNITS_PER_CLOCK + UNITS_PER_CYCLE / 2) / UNITS_PER_CYCLE);
     }
-    /// 19,200 baud 8-N-1 (3,729 at 7.16 MHz)
+    /// The same in master ticks, to the nearest (UartChannel::period()'s).
+    constexpr uint64_t char_ticks(uint64_t halves, uint64_t div)
+    {
+        return (halves * 8 * div * UartChannel::UNITS_PER_CLOCK + UartChannel::UNITS_PER_TICK / 2) / UartChannel::UNITS_PER_TICK;
+    }
+    /// 19,200 baud 8-N-1 (4,261 at 8.18 MHz)
     constexpr uint32_t BYTE = cycles(20, 6);
+
+    /// `n` of a bare chip's cycles on.
+    template <typename Chip>
+    void tick(Chip &c, uint64_t n)
+    {
+        c.advance_to(c.now() + n * CYCLE);
+    }
 
     /// 19,200 baud 8-N-1 (divisor 6), the FIFOs on at `fcr`, `mcr` (DTR, RTS, OUT2 by default).
     void setup(U &u, uint8_t fcr = U::FCR_ENABLE, uint8_t mcr = U::MCR_DTR | U::MCR_RTS | U::MCR_OUT2)
@@ -43,7 +60,7 @@ namespace
         uint64_t n = 0;
         while (!(u.peek(U::LSR) & U::LSR_TEMT) && n < limit)
         {
-            u.tick(1);
+            tick(u, 1);
             ++n;
         }
         return n;
@@ -61,7 +78,7 @@ namespace
                 u.write(U::THR, static_cast<uint8_t>(written));
                 ++written;
             }
-            u.tick(1);
+            tick(u, 1);
             ++n;
         }
         return n;
@@ -94,23 +111,23 @@ TEST(the_character_period_follows_the_divisor_and_the_format)
     // at once and the transmitter is busy until the 100th's stop bit.
     U u;
     setup(u);
-    CHECK_EQ(u.period(), BYTE);
+    CHECK_EQ(u.period(), char_ticks(20, 6));
     const uint64_t n = stream_cycles(u, 100);
     std::printf("  100 bytes at 19,200 8-N-1: %llu cycles\n", static_cast<unsigned long long>(n));
-    const uint64_t hundred = 100ull * 20 * 8 * 6 * clock::NATIVE_HZ / U::XTAL_HZ; // 372,870 at 7.16 MHz
+    const uint64_t hundred = 100ull * 20 * 8 * 6 * U::UNITS_PER_CLOCK / UNITS_PER_CYCLE; // 426,136 at 8.18 MHz
     CHECK(n >= hundred - 100 && n <= hundred + 100); // a byte's period +/- 1 a byte
     // 300 baud 7-E-1 (divisor 384): start, 7 data, parity, stop: 10 bits, 238,636 cycles a byte at 7.16 MHz.
     u.write(U::LCR, U::LCR_DLAB);
     u.write(U::DLL, 384 & 0xFF);
     u.write(U::DLM, 384 >> 8);
     u.write(U::LCR, 0x1A); // 7 bits, parity on, even
-    CHECK_EQ(u.period(), cycles(20, 384));
+    CHECK_EQ(u.period(), char_ticks(20, 384));
     const uint64_t m = stream_cycles(u, 3);
     CHECK(m >= 3 * cycles(20, 384) - 3 && m <= 3 * cycles(20, 384) + 3);
     u.write(U::LCR, 0x07); // 8-N-2: 11 bits
-    CHECK_EQ(u.period(), cycles(22, 384));
+    CHECK_EQ(u.period(), char_ticks(22, 384));
     u.write(U::LCR, 0x04); // 5 data bits and 1.5 stop bits: 7.5 bits
-    CHECK_EQ(u.period(), cycles(15, 384));
+    CHECK_EQ(u.period(), char_ticks(15, 384));
 }
 
 TEST(the_data_interrupt_comes_at_each_trigger_level)
@@ -141,20 +158,20 @@ TEST(the_timeout_comes_after_4_character_times_and_an_rbr_read_clears_it)
     setup(u, U::FCR_ENABLE | 0x80); // trigger 8
     u.write(U::IER, U::IER_DATA);
     CHECK(u.receive('k')); // one byte, below the trigger
-    const uint64_t four = 4 * (160ull * 6 * clock::NATIVE_HZ) / U::XTAL_HZ; // 14,914 cycles at 7.16 MHz, rounded down
-    u.tick(four - 2);
+    const uint64_t four = 4 * (160ull * 6 * U::UNITS_PER_CLOCK) / UNITS_PER_CYCLE; // 17,045 cycles at 8.18 MHz, rounded down
+    tick(u, four - 2);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_NONE);
-    u.tick(4);
+    tick(u, 4);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_TIMEOUT);
     CHECK(u.irq());
     CHECK(u.receive('l')); // a byte arriving doesn't clear a timeout that has come
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_TIMEOUT);
     CHECK_EQ(u.read(U::RBR), 'k');
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_NONE); // the read cleared it, and restarted the timer
-    u.tick(four + 2);
+    tick(u, four + 2);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_TIMEOUT);
     CHECK_EQ(u.read(U::RBR), 'l');
-    u.tick(4 * four);
+    tick(u, 4 * four);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_NONE); // empty: no timeout
 }
 
@@ -164,8 +181,8 @@ TEST(iir_reports_line_status_then_data_then_thr_empty_then_modem_status)
     setup(u); // trigger 1
     u.write(U::IER, 0x0F);
     u.set_cts(false); // a modem delta
-    u.send_paced(std::string(17, 'x'), 100); // 16 into the FIFO, the 17th an overrun
-    u.tick(1700);
+    u.send_paced(std::string(17, 'x'), 100 * CYCLE); // 16 into the FIFO, the 17th an overrun
+    tick(u, 1700);
     CHECK_EQ(u.overruns(), 1u);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_LINE);
     CHECK(u.read(U::LSR) & U::LSR_OE);
@@ -190,12 +207,12 @@ TEST(thr_empty_is_cleared_by_an_iir_read_and_by_a_thr_write)
     u.write(U::THR, 'a'); // into the shift register at once: the FIFO empty again
     u.write(U::THR, 'b');
     CHECK(!u.irq()); // b waits in the FIFO
-    u.tick(u.period() + 1); // a out, b into the shift register: the FIFO empty
+    u.advance_to(u.now() + u.period() + CYCLE); // a out, b into the shift register: the FIFO empty
     CHECK(u.irq());
     u.write(U::THR, 'c'); // a write clears it
     CHECK(!u.irq());
     // OUT2 gates the output (bench assumption 1); IIR still shows the source.
-    u.tick(u.period() + 1);
+    u.advance_to(u.now() + u.period() + CYCLE);
     u.write(U::MCR, U::MCR_DTR | U::MCR_RTS);
     CHECK(!u.irq());
     CHECK(u.pending());
@@ -209,8 +226,8 @@ TEST(an_overrun_keeps_the_fifo_sets_oe_and_an_lsr_read_clears_it)
     std::string sent;
     for (unsigned i = 0; i < 17; ++i)
         sent += static_cast<char>('A' + i);
-    u.send_paced(sent, 50);
-    u.tick(50 * 17);
+    u.send_paced(sent, 50 * CYCLE);
+    tick(u, 50 * 17);
     CHECK_EQ(u.rx_count(), 16u);
     CHECK_EQ(u.overruns(), 1u);
     const uint8_t lsr = u.read(U::LSR);
@@ -283,8 +300,8 @@ TEST(loopback_turns_the_transmitter_back_and_the_modem_lines_with_it_and_the_hos
     for (const char c : std::string("LOOP"))
         u.write(U::THR, static_cast<uint8_t>(c));
     CHECK(!u.receive('h')); // nothing from the host gets in
-    u.send_paced("H", 10);
-    u.tick(4 * BYTE + 10);
+    u.send_paced("H", 10 * CYCLE);
+    tick(u, 4 * BYTE + 10);
     CHECK(sent.empty());
     std::string got;
     while (u.peek(U::LSR) & U::LSR_DR)
@@ -327,22 +344,22 @@ TEST(the_waiting_sender_honours_rts_and_so_can_the_paced_one)
     // The paced sender told to honour RTS waits before each byte while it is low.
     U v;
     setup(v, U::FCR_ENABLE, U::MCR_DTR | U::MCR_OUT2);
-    v.send_paced("XY", 1000, true);
-    v.tick(5000);
+    v.send_paced("XY", 1000 * CYCLE, true);
+    tick(v, 5000);
     CHECK_EQ(v.rx_count(), 0u);
     CHECK_EQ(v.paced_waiting(), 2u);
     v.write(U::MCR, U::MCR_DTR | U::MCR_RTS | U::MCR_OUT2);
-    v.tick(500);
+    tick(v, 500);
     CHECK_EQ(v.rx_count(), 0u);
     v.write(U::MCR, U::MCR_DTR | U::MCR_OUT2); // X begun, so it comes; Y waits
-    v.tick(5000);
+    tick(v, 5000);
     CHECK_EQ(v.rx_count(), 1u);
     CHECK_EQ(v.paced_waiting(), 1u);
     // One that doesn't honour it sends anyway.
     U w;
     setup(w, U::FCR_ENABLE, U::MCR_DTR | U::MCR_OUT2);
-    w.send_paced("XY", 1000);
-    w.tick(2000);
+    w.send_paced("XY", 1000 * CYCLE);
+    tick(w, 2000);
     CHECK_EQ(w.rx_count(), 2u);
 }
 
@@ -352,7 +369,7 @@ TEST(the_lpt_latches_on_strobe_holds_busy_then_pulses_ack_and_interrupts)
     using P = ParallelPort;
     CHECK_EQ(p.peek(P::STATUS) & (P::STATUS_SLCT | P::STATUS_NERROR), 0); // no printer
     std::vector<uint8_t> printed;
-    p.attach([&](uint8_t b) { printed.push_back(b); }, 100, 20);
+    p.attach([&](uint8_t b) { printed.push_back(b); }, 100 * CYCLE, 20 * CYCLE);
     CHECK_EQ(p.peek(P::STATUS), P::STATUS_NBUSY | P::STATUS_ACK | P::STATUS_SLCT | P::STATUS_NERROR | P::STATUS_IRQ);
     p.write(P::DATA, 'H');
     p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_IRQEN | P::CTRL_STROBE);
@@ -363,12 +380,12 @@ TEST(the_lpt_latches_on_strobe_holds_busy_then_pulses_ack_and_interrupts)
     p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_IRQEN | P::CTRL_STROBE); // while BUSY: ignored
     p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_IRQEN);
     CHECK_EQ(p.ignored(), 1u);
-    p.tick(100);
+    tick(p, 100);
     uint8_t st = p.peek(P::STATUS);
     CHECK(!(st & P::STATUS_ACK)); // ACK's pulse, BUSY to its end
     CHECK(!(st & P::STATUS_NBUSY));
     CHECK(!p.irq());
-    p.tick(20);
+    tick(p, 20);
     st = p.read(P::STATUS);
     CHECK(st & P::STATUS_NBUSY);
     CHECK(st & P::STATUS_ACK);
@@ -408,13 +425,13 @@ TEST(the_lpt_with_a_bare_cable_or_no_paper_reads_busy_and_prints_nothing)
     for (const P::Line line : {P::Line::NoCable, P::Line::PaperOut})
     {
         P p;
-        p.attach([&](uint8_t b) { printed.push_back(b); }, 100, 20);
+        p.attach([&](uint8_t b) { printed.push_back(b); }, 100 * CYCLE, 20 * CYCLE);
         p.set_line(line);
         CHECK_EQ(p.peek(P::STATUS) & ~P::STATUS_IRQ, line == P::Line::NoCable ? 0x78 : 0x70);
         p.write(P::DATA, 'H');
         p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_SLIN | P::CTRL_STROBE);
         p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_SLIN);
-        p.tick(200);
+        tick(p, 200);
         CHECK(!p.online());
     }
     CHECK(printed.empty());
@@ -428,13 +445,13 @@ TEST(a_printer_honouring_select_in_is_deselected_without_slin)
     using P = ParallelPort;
     std::vector<uint8_t> printed;
     P p;
-    p.attach([&](uint8_t b) { printed.push_back(b); }, 10, 2);
+    p.attach([&](uint8_t b) { printed.push_back(b); }, 10 * CYCLE, 2 * CYCLE);
     p.honour_select_in(true);
     auto strobe = [&](uint8_t ctrl, uint8_t b) {
         p.write(P::DATA, b);
         p.write(P::CONTROL, static_cast<uint8_t>(ctrl | P::CTRL_STROBE));
         p.write(P::CONTROL, ctrl);
-        p.tick(20);
+        tick(p, 20);
     };
     p.write(P::CONTROL, P::CTRL_INIT);
     CHECK_EQ(p.peek(P::STATUS) & P::STATUS_SLCT, 0);

@@ -64,7 +64,15 @@ namespace ooe::emu
         d.pos = 0;
     }
 
-    uint64_t Disk2Card::now() const { return decoder_ ? decoder_->now() : synced_; }
+    timebase::Tick Disk2Card::now() const { return decoder_ ? decoder_->now_tick() : synced_; }
+
+    uint64_t Disk2Card::steps_at(timebase::Tick t) const
+    {
+        if (clock_ == Clock::Native)
+            return anchor_steps_ + domain_.cycles_at(t - anchor_);
+        const uint64_t cycle = decoder_ ? decoder_->timeline().cycle_at(t) : anchor_cycle_;
+        return anchor_steps_ + STEPS_PER_CYCLE * (cycle - anchor_cycle_);
+    }
 
     unsigned Disk2Card::cell_length(const Drive &d) const { return d.disk ? d.disk->bit_timing() : 32; }
 
@@ -74,20 +82,11 @@ namespace ooe::emu
         return t ? t->bit_count : DiskImage::BLANK_TRACK_BITS;
     }
 
-    void Disk2Card::catch_up(uint64_t cycle)
+    void Disk2Card::catch_up(timebase::Tick t)
     {
-        if (cycle <= synced_)
+        if (t <= synced_)
             return;
-        uint64_t steps = (cycle - synced_) * STEPS_PER_CYCLE;
-        if (clock_ == Clock::Native)
-        {
-            // cycles x (OSC / 7) / cpu_hz_, OSC being NATIVE_HZ x NUM / DEN (oo1_clock.h): in units of
-            // 1 / (7 x DEN x cpu_hz_) steps, carried. At NATIVE_HZ, 2 steps in 7 cycles at 7.16 MHz, 1 in 4 at 8.18.
-            const uint64_t per = 7 * clock::NATIVE_OSC_DEN * uint64_t{cpu_hz_};
-            const uint64_t units = (cycle - synced_) * clock::NATIVE_HZ * clock::NATIVE_OSC_NUM + rest_;
-            steps = units / per;
-            rest_ = units % per;
-        }
+        const uint64_t steps = steps_at(t) - steps_;
         if (spinning_ && !motor_ && steps_ + steps >= stops_at_)
         {
             if (stops_at_ > steps_)
@@ -97,22 +96,19 @@ namespace ooe::emu
         else if (spinning_)
             run(steps);
         steps_ += steps;
-        synced_ = cycle;
-    }
-
-    void Disk2Card::set_cpu_hz(uint32_t hz)
-    {
-        catch_up(now()); // the cycles so far at the old speed
-        rest_ = 0;
-        cpu_hz_ = hz ? hz : clock::NATIVE_HZ;
+        synced_ = t;
     }
 
     void Disk2Card::set_clock(Clock c)
     {
-        catch_up(now());
-        if (c != clock_)
-            rest_ = 0;
-        clock_ = c;
+        const timebase::Tick t = now();
+        catch_up(t);
+        if (c == clock_)
+            return;
+        clock_ = c; // the new clock's steps count from here
+        anchor_ = t;
+        anchor_cycle_ = decoder_ ? decoder_->timeline().cycle_at(t) : 0;
+        anchor_steps_ = steps_;
     }
 
     void Disk2Card::run(uint64_t steps)
@@ -233,8 +229,10 @@ namespace ooe::emu
         n &= 0x0F;
         if (!effects)
             return n & 1 ? FLOATING : data_;
-        const uint64_t cycle = now();
-        catch_up(cycle ? cycle - 1 : 0); // up to this access
+        const timebase::Tick t = now();
+        if (decoder_ && decoder_->now())
+            catch_up(decoder_->timeline().tick_of(decoder_->now() - 1)); // up to this access
+
         if (write)
             bus_ = data;
         switch (n >> 1)
@@ -271,7 +269,7 @@ namespace ooe::emu
             q7_ = n & 1;
             break;
         }
-        catch_up(cycle); // this cycle, as switched
+        catch_up(t); // this cycle, as switched
         return n & 1 ? FLOATING : data_;
     }
 

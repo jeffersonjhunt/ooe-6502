@@ -19,8 +19,9 @@ flash at start: the one clock change the app has is Apple II mode's, and
 there the CPU's addresses reach the IIe image's copy in RAM, not the flash,
 so no flash command can be timed at 1.02 MHz, and leaving the mode puts
 --clock back, the start's clock again. The app sets the clock at start
-and in on_clock_change by one call, Machine::set_cpu_hz; that a change
-reaches every flash is test_machine's set_cpu_hz_tells_every_flash_the_clock.
+and in on_clock_change by one call, the bus's set_cpu_rate (the CPU's
+clock domain); that a change moves every flash's cycles is test_machine's
+set_cpu_rate_moves_every_flash_s_cycles.
 Bad --load and --break arguments,
 an option missing its value or given twice, stop the app before the
 terminal goes raw.

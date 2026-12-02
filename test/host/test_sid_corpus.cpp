@@ -274,8 +274,7 @@ namespace
         const auto plan = plan_sid(f, 0, r.error);
         if (!plan)
             return r;
-        SoundCard card;
-        card.set_cpu_hz(f.ntsc() ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ);
+        SoundCard card; // run by its own clocks (advance_clocks()): a host's at the tune's crystal
         card.set_audio_rate(RATE);
         Watch watch(card, plan->returned);
         watch.rec = rec, watch.file = &f;
@@ -292,7 +291,7 @@ namespace
         uint64_t t = 0;
         for (; (t < r.from + on_time || (!r.sounded && t < most)) && !r.jammed; t += 256)
         {
-            card.tick(256);
+            card.advance_clocks(256);
             if (card.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST)
             {
                 card.read(SoundCard::MBIN);
@@ -347,21 +346,21 @@ namespace
             return r;
         const uint32_t hz = f.ntsc() ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ;
         SoundCard3 dev;
-        dev.set_cpu_hz(hz);
+        BareClock host(hz); // a host whose cycle is a SID clock
         dev.set_adc_rate(RATE); // the chips' samples at the recorder's rate, as play()'s card makes them
         dev.set_audio_rate(RATE);
         dev.set_adc_copy(rec != nullptr);
-        dev.tick(static_cast<uint64_t>(SoundFw::STARTUP_MS + 1) * hz / 1000);
+        host.run(dev, static_cast<uint64_t>(SoundFw::STARTUP_MS + 1) * hz / 1000);
         auto put = [&](std::initializer_list<uint8_t> rec_bytes) {
             for (const uint8_t b : rec_bytes)
                 dev.write(SoundCard3::CMD, b);
         };
         const uint32_t len = static_cast<uint32_t>(file.size());
         put({SoundFw::TUNE_LOAD, 4, 1, 0, static_cast<uint8_t>(len), static_cast<uint8_t>(len >> 8), static_cast<uint8_t>(len >> 16)});
-        dev.tick(hz / 1000);
+        host.run(dev, hz / 1000);
         for (const uint8_t b : file)
             dev.write(SoundCard3::DATA, b);
-        dev.tick(hz / 1000);
+        host.run(dev, hz / 1000);
         while (dev.read(SoundCard3::EVTLEN))
             dev.read(SoundCard3::EVT);
         SoundCard &card = dev.chips();
@@ -372,7 +371,7 @@ namespace
         const uint64_t starts = dev.tune_starts();
         put({SoundFw::TUNE_PLAY, 9, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0});
         for (int i = 0; i < 1000 && dev.tune_starts() == starts; ++i)
-            dev.tick(1);
+            host.run(dev, 1);
         if (dev.tune_starts() == starts)
         {
             r.error = "TUNE_PLAY didn't start it";
@@ -391,7 +390,7 @@ namespace
         uint64_t t = 0;
         for (; (t < r.from + on_time || (!r.sounded && t < most)) && !r.jammed; t += 256)
         {
-            dev.tick(256);
+            host.run(dev, 256);
             if (watch.mailbox != seen)
             {
                 seen = watch.mailbox;

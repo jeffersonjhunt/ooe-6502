@@ -14,6 +14,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "minimp3.h"
 #include "sound_card3.h"
@@ -36,7 +37,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint32_t HZ = clock::NATIVE_HZ;
+    constexpr uint32_t HZ = BARE_HZ; ///< the host's cycles: a bare bus's (BareClock)
 
     struct Event
     {
@@ -67,6 +68,7 @@ namespace
     struct Card
     {
         SoundCard3 card{128};
+        BareClock bare; ///< the host: a bare bus's cycles
         std::vector<Event> seen;         ///< every event, as read
         std::vector<uint8_t> statuses;   ///< every reply's status
         std::vector<uint8_t> data[2];
@@ -82,7 +84,6 @@ namespace
 
         explicit Card(uint32_t audio_rate = 0)
         {
-            card.set_cpu_hz(HZ);
             card.set_adc_rate(0); // no tune here: the SIDs needn't be made
             card.set_audio_rate(audio_rate);
             run_ms(SoundFw::STARTUP_MS + 1);
@@ -143,24 +144,24 @@ namespace
                 }
             }
         }
-        void run(uint64_t cycles) { card.tick(cycles); }
+        void run(uint64_t cycles) { bare.run(card, cycles); }
         /// Until the card has an event (a command's REPLY, say), a millisecond at most.
         void wait_event()
         {
             for (uint64_t i = 0; i < HZ / 1000 && !card.peek(SoundCard3::EVTLEN); ++i)
-                card.tick(1);
+                run(1);
         }
         /// Until the transfer a command opens is open (as a host waits for it before DATA), a millisecond at most.
         void wait_xfer()
         {
             for (int i = 0; i < 7200 && !(card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_XFER); ++i)
-                card.tick(1);
+                run(1);
         }
         void run_ms(unsigned ms)
         {
             for (unsigned i = 0; i < ms; ++i)
             {
-                card.tick(HZ / 1000);
+                run(HZ / 1000);
                 drain();
                 feed();
             }
@@ -401,7 +402,7 @@ TEST(the_same_at_rate_0_and_48000)
         std::vector<float> host(2 * 4096);
         for (uint64_t t = 0; t < HZ; t += step)
         {
-            c.card.tick(step);
+            c.run(step);
             while (c.card.take_audio(host.data(), 4096) > 0)
             {
             }
@@ -409,7 +410,7 @@ TEST(the_same_at_rate_0_and_48000)
         }
         return c.card.take_tap();
     };
-    const auto a = scene(0, clock::NATIVE_HZ / 1000), b = scene(48000, 7157), c = scene(22050, 1009);
+    const auto a = scene(0, HZ / 1000), b = scene(48000, 7157), c = scene(22050, 1009);
     const size_t n = std::min({a.size(), b.size(), c.size()});
     std::printf("  %zu, %zu, %zu frames\n", a.size() / 2, b.size() / 2, c.size() / 2);
     CHECK(n > 2 * 47000u);
@@ -696,7 +697,7 @@ TEST(an_mp3_fed_as_it_plays_decodes_as_the_whole_data_would)
             {
                 c.card.write(SoundCard3::DATA, data[at++]);
                 if (paced && i % 149 == 148)
-                    c.run(clock::NATIVE_HZ / 48000);
+                    c.run(HZ / 48000);
             }
         };
         piece(8192);
@@ -940,7 +941,7 @@ TEST(hostile_frames_cost_little_and_end_in_81)
         const double secs = host_seconds([&] { // the data's arrival too: the search starts as it comes
             c.give(bytes);
             for (uint64_t t = 0; t < HZ / 100; t += 4)
-                c.card.tick(4);
+                c.run(4);
         });
         std::printf("  %s: 10 ms emulated, %.3f s of host time, state $%02X\n",
                     bytes[1] == 0xF2 ? "free-format 4-byte frames" : "layer I frames", secs, c.state());
@@ -964,7 +965,7 @@ TEST(layer_iii_frames_that_make_nothing_end_in_81)
     const double secs = host_seconds([&] {
         c.give(bytes);
         for (uint64_t t = 0; t < HZ / 10; t += 4)
-            c.card.tick(4);
+            c.run(4);
     });
     std::printf("  100 ms emulated: %.3f s of host time, state $%02X\n", secs, c.state());
     CHECK(secs < 1.0);

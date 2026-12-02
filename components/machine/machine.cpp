@@ -31,6 +31,12 @@
 #include "via6522.h"
 #include "video_card.h"
 
+/// B-3b's one-time clock proof, test-only (the owner's, 2026-12-01: run once, never a tier): master ticks for the
+/// `cpu` domain of every machine that has one, in place of its file's; 0 (the default) changes nothing. Only the
+/// test harness sets it (harness.h, from EMU_TEST_CPU_TICKS: 40 is 7.16 MHz, 28 is 10.23 MHz); no app does.
+extern "C" uint64_t ooe_emu_test_cpu_ticks;
+uint64_t ooe_emu_test_cpu_ticks = 0;
+
 namespace ooe::emu
 {
     namespace
@@ -738,6 +744,8 @@ namespace ooe::emu
             if (m->disk2_card_ && !m->clocks_.count("disk2"))
                 return fail_at(disk2_line, "disk2: needs 'clock disk2' (its sequencer's clock)");
         }
+        if (ooe_emu_test_cpu_ticks && m->clocks_.count("cpu")) // the one-time clock proof's switch (test-only)
+            m->clocks_.insert_or_assign("cpu", *timebase::ClockDomain::locked(ooe_emu_test_cpu_ticks));
         // The serial card's VIA, for its INTSTAT: a via6522 on the card's module.
         if (m->serial_card_)
             for (const Mapping &map : m->bus_.mappings())
@@ -811,8 +819,7 @@ namespace ooe::emu
             return nullptr;
         }
         // The CPU's clock domains on the bus's timeline (B-3a): the file's `cpu` (without clock lines, the
-        // timeline's own 35 ticks, NATIVE_HZ as cpu_hz() says), and Apple II mode's `apple` while the bridge
-        // fixes it.
+        // timeline's own 35 ticks, as own_cpu_hz() says), and Apple II mode's `apple` while the bridge fixes it.
         if (const timebase::ClockDomain *cpu = m->clock("cpu"))
             m->bus_.set_cpu_domains(*cpu, m->clock("apple") ? std::optional(*m->clock("apple")) : std::nullopt);
         // The bridge counts the file's `osc`, and TBSUB the `cpu` domain's native cycles (both locked).
@@ -822,6 +829,12 @@ namespace ooe::emu
             bridge->set_clocks(osc && osc->kind() == timebase::ClockDomain::Kind::Locked ? osc->ticks_per_cycle().num : 20,
                                cpu && cpu->kind() == timebase::ClockDomain::Kind::Locked ? cpu->ticks_per_cycle().num
                                                                                         : Timeline::DEFAULT_TICKS);
+        }
+        // The Disk II's sequencer steps on the file's `disk2` (OSC / 7).
+        if (m->disk2_card_)
+        {
+            if (const timebase::ClockDomain *disk2 = m->clock("disk2"))
+                m->disk2_card_->set_domain(*disk2);
         }
         EMU_LOGI(TAG, "%s: %zu devices", origin.c_str(), m->devices_.size());
         return m;
@@ -838,20 +851,6 @@ namespace ooe::emu
         }
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         return build(text, path, options, error);
-    }
-
-    void Machine::set_cpu_hz(uint32_t hz)
-    {
-        cpu_hz_ = hz;
-        bus_.set_cpu_rate(hz); // the CPU's cycles on the master tick, for the cards that keep it
-        if (video_card_)
-            video_card_->set_cpu_hz(hz); // 0, flat out: the card keeps clock::NATIVE_HZ's time
-        if (usb_card_)
-            usb_card_->set_cpu_hz(hz); // key repeat and the paddles
-        if (sound_device_)
-            sound_device_->set_cpu_hz(hz); // the firmware keeps the card's own time
-        if (disk2_card_)
-            disk2_card_->set_cpu_hz(hz); // native mode's sequencer steps
     }
 
     Device *Machine::find(const std::string &name) const

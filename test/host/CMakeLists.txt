@@ -239,7 +239,7 @@ emu_add_test(test_flash) # the flash's two chips (step B5): commands, busy times
 emu_add_test(test_ds3231)
 emu_add_test(test_timebase) # the master tick and its clock domains (phase B, B-2a): header-only, emu_timebase
 target_link_libraries(test_timebase PRIVATE emu_timebase)
-emu_add_test(test_clock) # the one clock, the kit's clock lines and oo1_clock.h: its figures, and each card that keeps real time (phase 2, step 6)
+emu_add_test(test_clock) # the one clock, the kit's clock lines: its figures, and each card that keeps real time (phase 2, step 6)
 target_compile_definitions(test_clock PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}" EMU_BIOS_ROM="${EMU_BIOS_DIR}/bios.rom")
 emu_add_test(test_rtc)
 target_compile_definitions(test_rtc PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")

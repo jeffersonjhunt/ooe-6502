@@ -12,11 +12,11 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "sd_images.h"
 #include "test_time.h"
 
 #include "fat_volume.h"
-#include "oo1_clock.h"
 #include "sd_card.h"
 #include "sd_media.h"
 
@@ -33,7 +33,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = clock::NATIVE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
+    constexpr uint64_t HZ = BARE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
     /// A bare card's time on: `cycles` of that clock, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle).
     void tick(SdCard &card, uint64_t cycles) { card.advance_to(card.now() + cycles * Timeline::DEFAULT_TICKS); }
     constexpr uint64_t INIT = ms_ceil(SdCard::INIT_MS).at(HZ);

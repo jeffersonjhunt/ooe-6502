@@ -22,14 +22,6 @@ namespace ooe::emu
 
     SoundCard3::~SoundCard3() = default;
 
-    void SoundCard3::set_cpu_hz(uint32_t hz)
-    {
-        const uint32_t to = hz ? hz : clock::NATIVE_HZ;
-        phase_ = phase_ * to / host_hz_; // the part of a sample owed, rescaled
-        host_hz_ = to;
-        chips_.set_cpu_hz(hz);
-    }
-
     void SoundCard3::set_adc_rate(uint32_t rate)
     {
         std::vector<float> before;
@@ -136,35 +128,49 @@ namespace ooe::emu
         return n;
     }
 
-    void SoundCard3::run_chips(uint64_t cycles)
+    void SoundCard3::run_chips(timebase::Tick t)
     {
-        if (!cycles)
+        if (t <= chips_.time())
             return;
-        chips_.tick(cycles);
+        chips_.advance_to(t);
         if (chips_.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST)
             chips_.read(SoundCard::MBIN); // the stub's frame number: the play call is counted on the 6510's bus
     }
 
-    void SoundCard3::tick(uint64_t cycles)
+    void SoundCard3::advance_to(timebase::Tick t)
     {
         // The chips to each sample the firmware acts at, then the firmware; the samples between in one step.
-        while (cycles)
+        if (t <= now_)
+            return;
+        now_ = t;
+        if (t < next_sample_)
         {
-            const uint64_t n = fw_.next_action();
-            const uint64_t need = (n * host_hz_ - phase_ + SoundFw::RATE - 1) / SoundFw::RATE;
-            const uint64_t step = std::min(need, cycles);
-            run_chips(step);
-            cycles -= step;
-            phase_ += step * SoundFw::RATE;
-            const uint64_t samples = phase_ / host_hz_;
-            phase_ %= host_hz_;
-            if (samples)
-                fw_.advance(samples);
+            run_chips(t); // inside a sample: the firmware acts at its end; the chips run on
+            return;
         }
+        const uint64_t whole = CODEC.cycles_at(t); // the samples ended by t
+        while (samples_ < whole)
+        {
+            const uint64_t at = std::min(samples_ + fw_.next_action(), whole);
+            run_chips(CODEC.time_of(at));
+            fw_.advance(at - samples_);
+            samples_ = at;
+        }
+        next_sample_ = CODEC.time_of(samples_ + 1);
+        run_chips(t);
         take_edges();
     }
 
     void SoundCard3::catch_up() { take_edges(); }
+
+    uint32_t SoundCard3::sample_fraction() const
+    {
+        // now_ into its sample, in millionths: (now_ - the sample's exact start) / a sample's ticks.
+        const timebase::Rational per = CODEC.ticks_per_cycle(); // ticks a sample, num / den
+        using timebase::Wide;
+        const Wide into = Wide(now_) * per.den - Wide(samples_) * per.num; // in 1/den ticks
+        return static_cast<uint32_t>(into * 1'000'000 / per.num);
+    }
 
     void SoundCard3::take_edges()
     {
@@ -244,7 +250,7 @@ namespace ooe::emu
             ctrl_ = data & CTRL_DRQ;
             break;
         case CMD:
-            fw_.cmd_write(data, static_cast<uint32_t>(phase_ * 1'000'000 / host_hz_)); // the byte's place in its sample
+            fw_.cmd_write(data, sample_fraction()); // the byte's place in its sample
             break;
         case DATA:
             if (!fw_.data_write(data))

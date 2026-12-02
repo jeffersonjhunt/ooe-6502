@@ -319,16 +319,17 @@ TEST(a_record_runs_20_us_after_its_last_byte_wherever_in_a_sample_it_lands)
         uint32_t hz = 0; // the cards' clock
         for (unsigned offset = 0; offset < 160; offset += 7)
         {
-            SoundCard3 card; // alone, a tick a host cycle at the native clock
+            SoundCard3 card; // alone, run by a bare bus's cycles (BareClock)
+            BareClock bare;
             card.firmware().set_latency_us(latency);
-            hz = card.cpu_hz();
-            card.tick(cycles(ms(1), card) * (SoundFw::STARTUP_MS + 1) + offset); // whole ms of its clock
+            hz = BARE_HZ;
+            bare.run(card, ms(1).at(hz) * (SoundFw::STARTUP_MS + 1) + offset); // whole ms of its clock
             card.write(SoundCard3::CMD, SoundFw::NOP);
             card.write(SoundCard3::CMD, 0);
             card.write(SoundCard3::CMD, 1); // its last byte, now
             unsigned cycles = 0;
             while (!card.peek(SoundCard3::EVTLEN) && cycles < 5000)
-                card.tick(1), ++cycles;
+                bare.run(card, 1), ++cycles;
             soonest = std::min(soonest, cycles);
             latest = std::max(latest, cycles);
         }

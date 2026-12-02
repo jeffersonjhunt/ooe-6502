@@ -154,7 +154,7 @@ namespace ooe::emu
                 rtc_->power_off(); // it was the old machine's: the power went off around it
             rtc_ = b->rtc();
         }
-        clock_cards();
+        clock_cpu();
         if (SoundCard3 *d = machine_->sound_device())
             d->set_audio_rate(audio_rate_);
         if (UsbCard *u = machine_->usb_card())
@@ -198,7 +198,7 @@ namespace ooe::emu
     {
         machine_->bus().reset();
         cpu_->reset();
-        clock_cards(); // a hard reset leaves Apple II mode, and its clock
+        clock_cpu(); // a hard reset leaves Apple II mode, and its clock
         next_service_ = cpu_->cycles() + SERVICE_CYCLES;
     }
 
@@ -312,10 +312,10 @@ namespace ooe::emu
             sd->eject();
     }
 
-    void Session::set_cpu_hz(uint32_t hz)
+    void Session::set_cpu_rate(uint32_t hz)
     {
         cpu_hz_ = hz;
-        clock_cards();
+        clock_cpu();
     }
 
     void Session::set_joystick(unsigned n, uint8_t pressed)
@@ -453,19 +453,9 @@ namespace ooe::emu
         sid_warnings_.clear();
     }
 
-    void Session::clock_cards()
+    void Session::clock_cpu()
     {
         machine_->bus().set_cpu_rate(cpu_hz_); // the timeline: the caller's speed (the mode's the bus takes itself)
-        // The mode's clock if it fixes one (Apple II mode), else the caller's.
-        const uint32_t hz = machine_->bus().clock_hz() ? machine_->bus().clock_hz() : cpu_hz_;
-        if (VideoCard *video = machine_->video_card())
-            video->set_cpu_hz(hz);
-        if (UsbCard *usb = machine_->usb_card())
-            usb->set_cpu_hz(hz);
-        if (SoundCard3 *sound = machine_->sound_device())
-            sound->set_cpu_hz(hz); // the card's time is the CPU's cycles at this clock
-        if (Disk2Card *d = machine_->disk2_card())
-            d->set_cpu_hz(cpu_hz_); // native mode's steps; Apple II mode's it knows itself
     }
 
     void Session::set_rtc_time(const Ds3231::Time &t, unsigned ms)
@@ -524,7 +514,7 @@ namespace ooe::emu
             {
                 machine_->bus().pulse_reset();
                 cpu_->reset();
-                clock_cards(); // and its clock
+                clock_cpu(); // and its clock
             }
             if (card_ && card_->take_nmi())
                 cpu_->nmi();

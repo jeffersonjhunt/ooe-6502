@@ -28,9 +28,17 @@ namespace ooe::emu
         to_card_full_ = to_host_full_ = false;
         ddr_ = port_ = 0;
         cia_reset();
-        phase_ = 0;
         owed_ = 0;
         tune_clocks();
+        retime();
+    }
+
+    void SoundCard::retime()
+    {
+        sid_ = *timebase::ClockDomain::rational({sid_hz(), 1});
+        from_ = at_;
+        from_clocks_ = counted_;
+        next_clock_ = from_ + sid_.time_of(1);
     }
 
     void SoundCard::reset_for_tune(bool keep_b)
@@ -56,13 +64,18 @@ namespace ooe::emu
 
     // --- time ---------------------------------------------------------------
 
-    void SoundCard::tick(uint64_t cycles)
+    void SoundCard::advance_to(timebase::Tick t)
     {
-        // SID clocks = host cycles x SID Hz / host Hz, the remainder carried. In whole seconds of the host's
-        // clock and the rest, so a single tick of years doesn't overflow (cycles x SID Hz would past 29 days).
-        phase_ += cycles % host_hz_ * sid_hz();
-        const uint64_t due = cycles / host_hz_ * sid_hz() + phase_ / host_hz_;
-        phase_ %= host_hz_;
+        // The crystal's clocks whole by t, counted from where it was chosen: exact, nothing carried.
+        if (t <= at_)
+            return;
+        at_ = t;
+        if (t < next_clock_)
+            return; // inside a SID clock: nothing is due
+        const uint64_t whole = from_clocks_ + sid_.cycles_at(t - from_);
+        next_clock_ = from_ + sid_.time_of(whole - from_clocks_ + 1);
+        const uint64_t due = whole - counted_;
+        counted_ = whole;
         if (!(ctrl_ & CTRL_RUN))
         {
             clock_ += due; // the SIDs' clock runs on; they catch up when next touched
@@ -260,9 +273,13 @@ namespace ooe::emu
             if ((data ^ ctrl_) & CTRL_NTSC)
             {
                 catch_up(); // up to now on the old crystal
-                phase_ = 0; // a new crystal: the remainder was in the old one's clocks
             }
-            ctrl_ = static_cast<uint8_t>(data & ~CTRL_RESET); // RESET is a strobe
+            {
+                const bool crystal = (data ^ ctrl_) & CTRL_NTSC;
+                ctrl_ = static_cast<uint8_t>(data & ~CTRL_RESET); // RESET is a strobe
+                if (crystal)
+                    retime(); // a new crystal, counted from here: the part of a clock was the old one's
+            }
             tune_clocks();
             if (data & CTRL_RESET)
                 reset_cpu();

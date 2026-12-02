@@ -9,6 +9,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "scratch.h"
 #include "test_time.h"
 
@@ -353,12 +354,10 @@ TEST(a_flash_line_is_two_chips_and_takes_the_rom_override)
     CHECK(dynamic_cast<Flash *>(o->find("second")) == nullptr); // a rom line stays a Rom
 }
 
-// After B5: Machine::set_cpu_hz, the CLI's clock for its cards and chips at start and on each clock change
-// (apps/emu/main.cpp, on_clock_change), reaches every `flash` line's chips: their busy times are real time,
-// so a sector erase is 18 ms at whatever clock the CPU runs. test_app_debug checks the app's start clock in
-// the real app; this checks the change, which the app can't time (its docstring says why). Seen failing
-// with the flash loop left out of Machine::set_cpu_hz.
-TEST(set_cpu_hz_tells_every_flash_the_clock)
+// The CLI's clock (apps/emu/main.cpp, at start and on each change) is the bus's CPU domain, a speed picked
+// (Decoder::set_cpu_rate()); every `flash` line's chips keep real time on the master tick, so a sector erase is
+// 18 ms at whatever clock the CPU runs, in that clock's cycles.
+TEST(set_cpu_rate_moves_every_flash_s_cycles)
 {
     std::string error;
     auto m = build("flash 8000-800F - name=one\nflash 9000-900F - name=two\n", error);
@@ -367,15 +366,15 @@ TEST(set_cpu_hz_tells_every_flash_the_clock)
     const auto sector = [&m](size_t i) { return m->flashes()[i]->busy_cycles(Flash::Op::SectorErase); };
     const uint64_t native = cycles(ms_ceil(18), *m); // the machine's clock, never set: the native one
     CHECK_EQ(sector(0), native); // 18 ms at the native clock a chip assumes until told (128,864 at 7.16 MHz)
-    m->set_cpu_hz(1'000'000);      // the clock at start
+    m->bus().set_cpu_rate(1'000'000); // the clock at start
     CHECK_EQ(m->cpu_hz(), 1'000'000u); // what the tests' durations are converted at
     CHECK_EQ(sector(0), 18'000u);
     CHECK_EQ(sector(1), 18'000u);
-    m->set_cpu_hz(2'000'000);      // and changed
+    m->bus().set_cpu_rate(2'000'000); // and changed
     CHECK_EQ(sector(0), 36'000u);
     CHECK_EQ(sector(1), 36'000u);
     CHECK_EQ(m->flashes()[1]->busy_cycles(Flash::Op::Program), 28u);
-    m->set_cpu_hz(0);              // flat out: the native clock's time again
+    m->bus().set_cpu_rate(0);         // flat out: the machine's own clock again
     CHECK_EQ(sector(1), native);
 }
 
@@ -426,7 +425,7 @@ TEST(clock_lines_build_the_domains_and_errors_name_the_line)
     auto bare = build("ram 0000-00FF\n", error);
     REQUIRE(bare != nullptr);
     CHECK(bare->clocks().empty());
-    CHECK_EQ(bare->own_cpu_hz(), clock::NATIVE_HZ);
+    CHECK_EQ(bare->own_cpu_hz(), BARE_HZ);
 
     CHECK(starts_with(error_of("clock cpu\n"), "test.machine:1: clock: want"));
     CHECK(starts_with(error_of("clock cpu ticks=0\n"), "test.machine:1: clock cpu: ticks= wants"));

@@ -14,6 +14,7 @@
 #endif
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "sid_plan.h"
 #include "sound_flash.h"
@@ -815,13 +816,14 @@ namespace
     struct Dev
     {
         SoundCard3 card;
+        BareClock bare{SoundCard::PAL_HZ}; ///< the host's cycles: PAL SID clocks
         Dev()
         {
-            card.set_cpu_hz(SoundCard::PAL_HZ);
             ms(SoundFw::STARTUP_MS + 1);
             card.write(SoundCard3::ISR, 0xFF);
         }
-        void ms(unsigned n) { card.tick(static_cast<uint64_t>(n) * SoundCard::PAL_HZ / 1000); }
+        void ms(unsigned n) { tick(static_cast<uint64_t>(n) * SoundCard::PAL_HZ / 1000); }
+        void tick(uint64_t cycles) { bare.run(card, cycles); }
         void send(uint8_t cmd, uint8_t tag, const std::vector<uint8_t> &params = {})
         {
             card.write(SoundCard3::CMD, cmd);
@@ -1261,7 +1263,7 @@ namespace
         std::vector<float> host(2 * 4096);
         for (uint64_t t = 0; t < SoundCard::PAL_HZ; t += step)
         {
-            d.card.tick(step);
+            d.tick(step);
             while (d.card.take_audio(host.data(), 4096) > 0)
             {
             }
@@ -1314,7 +1316,7 @@ namespace
         std::vector<float> host(2 * 4096);
         for (uint64_t t = 0; t < SoundCard::PAL_HZ; t += 1000)
         {
-            d.card.tick(1000);
+            d.tick(1000);
             while (const size_t n = d.card.take_audio(host.data(), 4096))
             {
                 frames += n;

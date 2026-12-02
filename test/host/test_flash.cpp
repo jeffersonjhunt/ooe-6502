@@ -13,6 +13,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 #include "test_time.h"
 
 #include "backplane_bridge.h"
@@ -31,7 +32,7 @@ namespace
     constexpr uint16_t W1 = 0x4000; ///< where W1 shows its block
     /// The bus's own clock (no speed picked): its busy times are us_ceil() at it, rounded up as a chip
     /// counts them (14 us: 115 cycles at 8.18 MHz)
-    constexpr uint64_t HZ = clock::NATIVE_HZ;
+    constexpr uint64_t HZ = BARE_HZ;
 
     /// The bridge on a decoder with RAM and ROM A as a Flash, as backplane.machine wires them.
     struct Rig

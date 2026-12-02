@@ -66,10 +66,11 @@
  *
  * CTRL RESET resets the 6510 (its vector at $FFFC in the card's RAM), the
  * CIA and the frame (FRAMEEN clear, the frame starting over). The usual start: RUN = 0, load the code through RAMDATA, write the
- * reset vector, then CTRL = RUN | RESET. Time: the card is a timed device,
- * ticked in host CPU cycles; set_cpu_hz() says how fast those are (0: 7.16
- * MHz, also for a host run flat out), so the card keeps its own clock's
- * time against the host's.
+ * reset vector, then CTRL = RUN | RESET. Time (phase B, B-3b): the card is a
+ * timed device on the master tick (advance_to()); its crystal, PAL or NTSC
+ * (CTRL), is a clock domain of its own (timebase.h), counted from where it
+ * was last chosen, so the card keeps its own clock's time whatever the
+ * host's, with nothing carried; advance_clocks() runs it by its own clocks.
  *
  * SIDs. A host write to $00-$1C goes to SID A, unless CTRL RUN is set: the
  * card's 6510 owns the chips then, and the write is dropped. With CTRL BOTH,
@@ -121,7 +122,7 @@
 #include "bus.h"
 #include "cpu6502.h"
 #include "device.h"
-#include "oo1_clock.h"
+#include "timebase.h"
 #include "sid.h"
 
 namespace ooe::emu
@@ -167,13 +168,10 @@ namespace ooe::emu
         ~SoundCard() override;
         SoundCard(const SoundCard &) = delete;
         SoundCard &operator=(const SoundCard &) = delete;
-        /// The host CPU's clock, which tick()'s cycles run at (0: 7.16 MHz).
-        void set_cpu_hz(uint32_t hz)
-        {
-            const uint32_t to = hz ? hz : clock::NATIVE_HZ;
-            phase_ = phase_ * to / host_hz_; // the part of a SID clock owed carries over, rescaled
-            host_hz_ = to;
-        }
+        /// The master tick the card has been brought to.
+        timebase::Tick time() const { return at_; }
+        /// `n` of the card's own SID clocks on (a card on its own: a .sid player's, a test's).
+        void advance_clocks(uint64_t n) { advance_to(from_ + sid_.time_of(counted_ - from_clocks_ + n)); }
         /// /RESET: the 6510 stopped, the SIDs silent, the mailbox empty. RAM stays.
         void reset();
         void bus_reset() override { reset(); }
@@ -205,7 +203,7 @@ namespace ooe::emu
         /// A byte waiting in MBIN with IEN bit 2.
         bool irq() const override;
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override;
+        void advance_to(timebase::Tick t) override;
 
         // The card's side: what its 6510 reaches ($DE00, $DE01, $D400)
         /// $DE00 read: the host's byte, taking it; -1 if none is waiting.
@@ -381,8 +379,14 @@ namespace ooe::emu
 
         CardBus bus_{*this};
         Cpu6502 cpu_;
-        uint32_t host_hz_{clock::NATIVE_HZ};
-        uint64_t phase_{0}; ///< SID clocks x host Hz owed, below one SID clock
+        /// The crystal from now on (CTRL's NTSC, or reset): counted from here.
+        void retime();
+        timebase::Tick at_{0};       ///< the master tick the card has been brought to
+        timebase::ClockDomain sid_{*timebase::ClockDomain::rational({PAL_HZ, 1})}; ///< the crystal
+        timebase::Tick from_{0};     ///< where it was chosen
+        uint64_t from_clocks_{0};    ///< SID clocks counted by then
+        uint64_t counted_{0};        ///< SID clocks counted, to at_
+        timebase::Tick next_clock_{0}; ///< the tick the next SID clock is whole at
         int64_t owed_{0};   ///< SID clocks the 6510 is behind (negative: ahead)
         uint64_t clock_{0}; ///< SID clocks passed, to the end of the 6510's last instruction
         uint64_t step_start_{0};

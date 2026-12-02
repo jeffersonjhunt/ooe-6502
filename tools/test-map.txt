@@ -35,7 +35,6 @@ components/timebase/                            timebase all
 components/devices/memory_devices.cpp           all
 components/devices/include/memory_devices.h     all
 components/devices/include/peripheral.h         all
-components/devices/include/oo1_clock.h          all
 components/devices/CMakeLists.txt               all
 CMakeLists.txt                                  all
 CMakePresets.json                               all

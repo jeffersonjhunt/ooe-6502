@@ -45,20 +45,27 @@
  * MWHEEL together, and in relative mode starts the next sums at 0.
  *
  * Game port. PTRIG starts the 558: each paddle's GAME bit is 1 for about
- * 11 us per count of its setting, in real time (set_cpu_hz()). PADDLE0-3 are
+ * 11 us per count of its setting, in real time (the master tick). PADDLE0-3 are
  * the settings themselves, as the RP2350 measures them. SPKR toggles the
  * speaker on any access (speaker_toggles() counts them).
  *
  * Speaker. A flip-flop driving a speaker, as on the Apple II: software makes
  * a tone by toggling it in a timed loop. With set_audio_rate(), the card
- * notes each toggle's CPU cycle and turns them into samples at that rate:
- * each sample is the flip-flop's level (+-SPEAKER_LEVEL) averaged over the
- * cycles it spans, then a high-pass at 20 Hz, as the speaker's coupling
+ * notes each toggle's master tick and turns them into samples at that rate
+ * (a clock domain of its own, so no sample drifts): each sample is the
+ * flip-flop's level (+-SPEAKER_LEVEL) averaged over the ticks it spans, then a high-pass at 20 Hz, as the speaker's coupling
  * capacitor lets a held level die away, so a speaker left on clicks once
  * and goes quiet. take_audio() collects them (mono), up to half a second
- * waiting, the oldest dropped first. A toggle lands on the cycle the card
- * has been brought up to, which the bus does before every instruction ends:
- * within an instruction's few cycles of the access.
+ * waiting, the oldest dropped first. A toggle lands on the tick the card
+ * has been brought up to: the start of the access's cycle on the bus (in
+ * Apple II mode, through apple_io.h, where the bus last caught it up: the
+ * end of the instruction before).
+ *
+ * Time (phase B, B-3b): the card keeps the master tick (advance_to(), the
+ * bus's timeline.h). Key repeat, the HID poll and the wait for a character
+ * to be taken are milliseconds, the paddles' timer microseconds, each
+ * rounded up to a tick, so they keep real time at any CPU clock; the bus
+ * catches the card up at every IRQ check, as before.
  *
  * Interrupts: a key event (a press or release, whether the FIFO has room for
  * it or not, or a repeat), mouse change, game button change or device change
@@ -79,7 +86,7 @@
 #include <vector>
 
 #include "device.h"
-#include "oo1_clock.h"
+#include "timebase.h"
 
 namespace ooe::emu
 {
@@ -131,8 +138,13 @@ namespace ooe::emu
         /// its reset value, interrupts off and the event FIFO empty. Keys held, Caps Lock, the
         /// mouse's position, the game port and the speaker are the host's, and run on.
         void bus_reset() override;
-        /// The CPU clock tick()'s cycles run at (0: 7.16 MHz), for key repeat and the paddle timer.
-        void set_cpu_hz(uint32_t hz) { cpu_hz_ = hz ? hz : clock::NATIVE_HZ; }
+        /// The card's time: the master tick it has been brought to.
+        timebase::Tick now() const { return now_; }
+        /// The card's times: n ms (us) in master ticks, rounded up to a tick.
+        static timebase::Tick ms(unsigned n) { return MS.time_of(n); }
+        static timebase::Tick us(uint64_t n) { return US.time_of(n); }
+        static constexpr timebase::ClockDomain MS = *timebase::ClockDomain::rational({1'000, 1});
+        static constexpr timebase::ClockDomain US = *timebase::ClockDomain::rational({1'000'000, 1});
 
         // The host side: what arrives over USB
         /// A key report, now.
@@ -180,7 +192,7 @@ namespace ooe::emu
         void write(uint32_t offset, uint8_t data) override;
         bool irq() const override { return (isr_ & ien_ & 0x0F) != 0; }
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override;
+        void advance_to(timebase::Tick t) override;
         bool drq() const override { return fifo_count_ != 0; }
         uint8_t dack_read(bool tc) override;
 
@@ -193,11 +205,9 @@ namespace ooe::emu
         void push_event(uint8_t usage, uint8_t flags);
         uint8_t pop_event();
         void strobe(uint8_t ascii);
-        uint64_t ms(unsigned n) const { return uint64_t{cpu_hz_} * n / 1000; }
         int clamp(int v, int max) const { return v < 0 ? 0 : v > max ? max : v; }
 
-        uint32_t cpu_hz_{clock::NATIVE_HZ};
-        uint64_t now_{0}; ///< cycles since reset
+        timebase::Tick now_{0}; ///< the master tick the card has been brought to
 
         // keyboard
         uint8_t key_{0}, mods_{0}, leds_{0}, repeat_{0x10}, kbcfg_{0};
@@ -205,11 +215,11 @@ namespace ooe::emu
         std::array<uint8_t, FIFO_BYTES> fifo_{};
         size_t fifo_head_{0}, fifo_count_{0};
         uint8_t held_{0};         ///< the usage that repeats, 0 for none
-        uint64_t next_repeat_{0}; ///< cycle of its next repeat
+        timebase::Tick next_repeat_{0}; ///< tick of its next repeat
         std::array<bool, 256> down_{};
         std::deque<std::pair<uint8_t, bool>> pending_; ///< queue_key()'s, not yet reported
-        uint64_t next_report_{0};
-        uint64_t strobed_at_{0}; ///< cycle KEY last got a character
+        timebase::Tick next_report_{0};
+        timebase::Tick strobed_at_{0}; ///< tick KEY last got a character
         /// The queue's next change is a character while KEY still holds one, not long held.
         bool waiting_to_be_taken() const;
 
@@ -224,18 +234,17 @@ namespace ooe::emu
         // game port and speaker
         std::array<uint8_t, 4> paddles_{};
         uint8_t game_buttons_{0};
-        uint64_t trigger_{0};
+        timebase::Tick trigger_{0};
         bool triggered_{false};
         uint64_t speaker_toggles_{0};
         void toggle_speaker();
-        /// Samples up to now_ + reset_base_: whole ones only.
+        /// Samples up to now_: whole ones only.
         void render();
-        uint64_t clock() const { return reset_base_ + now_; } ///< cycles since power on, through resets
-        uint64_t reset_base_{0};
         uint32_t audio_rate_{0};
-        std::deque<uint64_t> toggles_;   ///< not yet rendered, by clock()
-        uint64_t rendered_{0};           ///< the clock() samples have been made up to
-        uint64_t sample_phase_{0};       ///< CPU Hz owed to the next sample's length
+        timebase::ClockDomain sample_{*timebase::ClockDomain::locked(1)}; ///< the samples' clock: audio_rate_
+        std::deque<timebase::Tick> toggles_; ///< not yet rendered, by tick
+        timebase::Tick audio_from_{0};       ///< where set_audio_rate() started the samples
+        uint64_t samples_{0};                ///< samples made since
         bool level_{false};              ///< the flip-flop
         float hp_in_{0}, hp_out_{0}, hp_pole_{0};
         std::vector<float> audio_;

@@ -129,7 +129,7 @@ TEST(intstat_says_which_part_is_interrupting_the_via_included)
     CHECK_EQ(r.r(intstat), SerialCard::INT_COM2);
     r.r(CARD + 8 + U::RBR);
     std::vector<uint8_t> printed;
-    r.card().lpt().attach([&](uint8_t b) { printed.push_back(b); }, 50, 10);
+    r.card().lpt().attach([&](uint8_t b) { printed.push_back(b); }, 50 * Timeline::DEFAULT_TICKS, 10 * Timeline::DEFAULT_TICKS); // master ticks: 50 and 10 cycles
     r.w(CARD + 0x10, 'P');
     r.w(CARD + 0x12, ParallelPort::CTRL_INIT | ParallelPort::CTRL_IRQEN | ParallelPort::CTRL_STROBE);
     r.w(CARD + 0x12, ParallelPort::CTRL_INIT | ParallelPort::CTRL_IRQEN);
@@ -192,7 +192,8 @@ TEST(dma_from_memory_feeds_com2_s_transmitter_in_loopback)
     r.w(CARD + SerialCard::DMASEL3, SerialCard::SRC_COM2_TX);
     r.w(CARD + SerialCard::DMASTREAM, 1);
     r.channel3(0x6000, static_cast<uint16_t>(text.size()), DmaController::DEMAND | DmaController::TO_CARD);
-    r.run(static_cast<unsigned>(text.size() + 2) * static_cast<unsigned>((160ull * 6 * clock::NATIVE_HZ + 921'600) / 1'843'200));
+    r.run(static_cast<unsigned>(text.size() + 2) *
+          static_cast<unsigned>((160ull * 6 * U::UNITS_PER_CLOCK + U::UNITS_PER_TICK * 35 / 2) / (U::UNITS_PER_TICK * 35)));
     std::string got;
     while (r.r(CARD + 8 + U::LSR) & U::LSR_DR)
         got += static_cast<char>(r.r(CARD + 8 + U::RBR));
@@ -204,7 +205,7 @@ TEST(autostrobe_prints_a_buffer_by_dma_waiting_out_busy)
     Rig r;
     REQUIRE(r.m != nullptr);
     std::string printed;
-    r.card().lpt().attach([&](uint8_t b) { printed += static_cast<char>(b); }, 300, 40);
+    r.card().lpt().attach([&](uint8_t b) { printed += static_cast<char>(b); }, 300 * Timeline::DEFAULT_TICKS, 40 * Timeline::DEFAULT_TICKS);
     const std::string text = "PRINTED BY DMA\r\n";
     for (size_t i = 0; i < text.size(); ++i)
         r.bus().write_physical(static_cast<uint32_t>(0x7000 + i), static_cast<uint8_t>(text[i]));

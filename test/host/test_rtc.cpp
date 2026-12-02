@@ -11,6 +11,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "backplane_bridge.h"
 #include "cpu6502.h"
@@ -263,15 +264,15 @@ TEST(busy_takes_its_bits_at_the_cpu_clock)
     Rig r;
     r.bus().set_cpu_rate(0); // the native clock: 132 bits at 400 kHz are 2,363 cycles at 7.16 MHz
     r.bus().write(RTCREG, Ds3231::STATUS);
-    CHECK_EQ(r.settle(), uint64_t{(39 * clock::NATIVE_HZ + 399'999) / 400'000} - 1);
+    CHECK_EQ(r.settle(), uint64_t{(39 * BARE_HZ + 399'999) / 400'000} - 1);
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
-    CHECK_EQ(r.settle(), uint64_t{(112 * clock::NATIVE_HZ + 399'999) / 400'000} - 1);
+    CHECK_EQ(r.settle(), uint64_t{(112 * BARE_HZ + 399'999) / 400'000} - 1);
     // The clock changed mid-transaction: what's left of it takes the same time at the new clock.
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
     r.idle(1000); // SET's cycles less the write's and these: 2,005 - 1,001 = 1,004 at 7.16 MHz
     r.bus().set_cpu_rate(HZ);
-    const uint64_t left = (112 * uint64_t{clock::NATIVE_HZ} + 399'999) / 400'000 - 1001;
-    CHECK_EQ(r.settle(), (left * HZ + clock::NATIVE_HZ - 1) / clock::NATIVE_HZ);
+    const uint64_t left = (112 * uint64_t{BARE_HZ} + 399'999) / 400'000 - 1001;
+    CHECK_EQ(r.settle(), (left * HZ + BARE_HZ - 1) / BARE_HZ);
 }
 
 TEST(apple_ii_mode_hides_the_registers_and_the_clock_runs_on)
@@ -289,7 +290,7 @@ TEST(apple_ii_mode_hides_the_registers_and_the_clock_runs_on)
     CHECK_EQ(r.bridge->rtcctl(), 0x00);
     const unsigned was = r.rtc->time().second;
     // The CPU runs at the Apple clock, and the second is still a second.
-    for (uint32_t i = 0; i < clock::APPLE_HZ; ++i)
+    for (uint32_t i = 0; i < uint32_t{1'020'484}; ++i)
         r.bus().idle();
     r.bus().sync();
     CHECK_EQ(r.rtc->time().second, was + 1);

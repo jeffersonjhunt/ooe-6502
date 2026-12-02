@@ -5,9 +5,9 @@
     tools/clock_literals.py --list     the lines it finds, allowed or not
 
 The emulator's native clock is the machine file's `clock cpu` line (oo1/1.0/backplane.machine's, which the
-loader, the page and test_time.h's durations read through Machine::cpu_hz(); machine files aren't code, so not
-looked at here), and until the devices read it (phase B, B-3) components/devices/include/oo1_clock.h's
-(clock::NATIVE_HZ), which test_clock holds equal to it; the ROM's and OODOS's is HZ in oo-1's backplane/bios/backplane.inc.
+loader, the devices, the page and test_time.h's durations read through the domains and Machine::cpu_hz();
+machine files aren't code, so not looked at here). The OO-1's own record of it, oo1_clock.h, lives in oo-1
+(phase B, B-3b removed the emulator's copy); the ROM's and OODOS's is HZ in oo-1's backplane/bios/backplane.inc.
 Before step 6 each card had its own 7'159'090, and the suites their own 119'318 a frame and 7,159 a
 millisecond, so a clock change would have to find them all. This finds a new one: the old clock's figures
 and the new one's (7,159,090 and 8,181,818 Hz; a millisecond, 7,159 or 8,181; a 60th of a second, 119,318 or
@@ -32,7 +32,6 @@ SKIP = ["test/host/fixtures/", "third_party/"]
 CODE = {".h": "c", ".hpp": "c", ".cpp": "c", ".c": "c", ".ts": "c", ".mjs": "c", ".js": "c",
         ".py": "py", ".s": "asm", ".inc": "asm", ".cfg": "asm"}
 ALLOWED = {
-    "components/devices/include/oo1_clock.h": "the constant",
     "components/devices/include/es5503.h": "the ES5503's own clock (as on the IIgs), not the CPU's",
     "tools/clock_literals.py": "the figures it looks for, in its own docstring",
     "test/host/test_clock.cpp": "the pins of the constants",
@@ -139,8 +138,9 @@ def main():
     if args.list:
         return 0
     if bad:
-        print(f"clock_literals: {bad} clock figure(s) written as numbers; derive them from oo1_clock.h "
-              "(clock::NATIVE_HZ), test_time.h's durations or backplane.inc's HZ", file=sys.stderr)
+        print(f"clock_literals: {bad} clock figure(s) written as numbers; derive them from the machine's clock "
+              "domains (Machine::cpu_hz(), BARE_HZ in tests), test_time.h's durations or backplane.inc's HZ",
+              file=sys.stderr)
         return 1
     print("clock_literals: no clock figure outside the constants")
     return 0

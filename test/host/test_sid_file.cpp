@@ -101,11 +101,10 @@ namespace
             CHECK_EQ(error, std::string());
             if (!plan)
                 return;
-            card.set_cpu_hz(f.ntsc() ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ);
             start_sid(card, *plan);
             for (uint64_t t = 0; t < clocks; t += 64)
             {
-                card.tick(64);
+                card.advance_clocks(64);
                 if (card.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST)
                 {
                     CHECK_EQ(card.read(SoundCard::MBIN), static_cast<uint8_t>(frames + 1));
@@ -472,15 +471,14 @@ TEST(an_rsid_after_a_psid_on_the_same_card_reads_ff_and_gets_no_frames)
     h.play = 0x100D;
     std::string error;
     SoundCard card;
-    card.set_cpu_hz(SoundCard::PAL_HZ);
     start_sid(card, *plan_sid(parsed(h, code), 0, error));
-    card.tick(3 * PAL_FRAME);
+    card.advance_clocks(3 * PAL_FRAME);
     CHECK(card.frame_enabled());
     CHECK(card.raster_shown());
     CHECK(card.ram()[0xC002] != 0xFF);
     h.rsid = true, h.play = 0;
     start_sid(card, *plan_sid(parsed(h, code), 0, error));
-    card.tick(3 * PAL_FRAME);
+    card.advance_clocks(3 * PAL_FRAME);
     CHECK_EQ(card.ram()[0xC001], 0xFF);
     CHECK_EQ(card.ram()[0xC002], 0xFF);
     CHECK(!card.frame_enabled());
@@ -529,12 +527,11 @@ uint64_t period(const SidFile &f, unsigned song = 0)
     if (!plan)
         return 0;
     SoundCard card;
-    card.set_cpu_hz(f.ntsc() ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ);
     start_sid(card, *plan);
     std::vector<uint64_t> at;
     for (uint64_t t = 1; at.size() < 5 && t < 6 * PAL_FRAME; ++t)
     {
-        card.tick(1);
+        card.advance_clocks(1);
         if (card.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST)
         {
             card.read(SoundCard::MBIN);
@@ -671,7 +668,7 @@ TEST(a_second_tune_starts_clean)
     start_sid(p.card, *plan); // over the running one
     CHECK_EQ(p.card.sid(0)[0x00], 0);
     CHECK_EQ(p.card.sid(0)[0x18], 0);
-    p.card.tick(5 * PAL_FRAME + SLACK);
+    p.card.advance_clocks(5 * PAL_FRAME + SLACK);
     CHECK_EQ(p.card.sid(0)[0x00], 5);
 }
 

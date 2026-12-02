@@ -199,7 +199,6 @@
 #include "device.h"
 #include "dma_controller.h"
 #include "ds3231.h"
-#include "oo1_clock.h"
 
 namespace ooe::emu
 {
@@ -329,7 +328,13 @@ namespace ooe::emu
         void vector_fetch(uint16_t addr, uint8_t last_write) override;
         /// Apple II mode's clock: 14.31818 MHz / 14, with the long cycle every 65th: 65 cycles in 912 master clocks.
         /// The decoder takes it as the CPU's domain (`clock apple`) while it isn't 0.
-        uint32_t clock_hz() const override { return apple() ? clock::APPLE_HZ : 0; }
+        uint32_t clock_hz() const override
+        {
+            // 65 cycles in 912 OSC clocks, whole Hz: 1,020,484 for the OO-1.
+            return apple() ? static_cast<uint32_t>(timebase::MASTER_HZ.num * 65 /
+                                                   (timebase::MASTER_HZ.den * 912 * osc_ticks_))
+                           : 0;
+        }
 
         /// In Apple II mode: the IIe's map, and the run loop's Apple clock.
         bool apple() const { return (mode_ & MODE_APPLE) != 0; }

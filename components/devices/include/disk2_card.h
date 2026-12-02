@@ -47,26 +47,25 @@
  * switched off. Two drives, each with its own head and disk; the one not
  * selected is stopped.
  *
- * The card keeps its own time against the bus's cycle count (attach()): it
- * catches up whenever it is touched or looked at, so a spinning disk costs
- * nothing between accesses. A long gap in read mode skips to the end,
- * since nothing read in it was taken.
+ * The card keeps its own time on the bus's master tick (attach(),
+ * timeline.h): it catches up whenever it is touched or looked at, so a
+ * spinning disk costs nothing between accesses. A long gap in read mode
+ * skips to the end, since nothing read in it was taken.
  *
- * The clock (set_clock()): the sequencer runs from OSC / 7 in both modes,
- * whatever the CPU's speed. Apple II mode's CPU runs at OSC / 14, two steps
- * a cycle (as above); native mode's at OSC x NATIVE_OSC_DEN / NATIVE_OSC_NUM
- * (oo1_clock.h): at 7.16 MHz OSC / 2, so two steps every seven cycles, 3.5 a
- * step, and a disk byte (64 steps) is 224 cycles. When the
- * emulator runs native mode's CPU at another speed (set_cpu_hz(), as the
- * WebUI's settings do), a cycle is that much longer and the steps are
- * cycles x (OSC / 7) / that speed, so the disk turns at its own speed in
- * real time; at 7.16 MHz that is exactly two in seven. The remainder is
- * carried. A card on its own (a test's) has Apple II mode's clock until
- * told; the backplane's bridge tells it at power-on, at each reset and when
- * MODE changes, and the card catches up to that moment at the clock it had
- * first. The motor's run-on is counted in steps, RUN_ON_STEPS, 1 s of Apple
- * II mode's cycles at two a cycle: the same second in Apple II mode as
- * before, 0.998 s (the long cycle's absence) in native mode at any speed.
+ * The clock (set_clock(), phase B, B-3b): the sequencer runs from OSC / 7,
+ * the machine file's `disk2` domain (set_domain(), 140 master ticks a step
+ * for the OO-1), whatever the CPU's speed. In native mode the steps are that
+ * domain's, counted from the moment native mode began: at 8.18 MHz one every
+ * four cycles, and at any speed the emulator runs the CPU at the disk turns at
+ * its own speed in real time. In Apple II mode the card counts two steps a CPU
+ * cycle, the long cycle every 65th included (hw/design.md: the Apple's long
+ * cycle is left out, 0.2%, well inside a drive's speed tolerance). A card on
+ * its own (a test's) has Apple II mode's clock until told; the backplane's
+ * bridge tells it at power-on, at each reset and when MODE changes, and the
+ * card catches up to that moment at the clock it had first. The motor's
+ * run-on is counted in steps, RUN_ON_STEPS, 1 s of Apple II mode's cycles at
+ * two a cycle: the same second in Apple II mode as before, 0.998 s (the long
+ * cycle's absence) in native mode at any speed.
  */
 
 #include <array>
@@ -76,7 +75,7 @@
 
 #include "device.h"
 #include "disk_image.h"
-#include "oo1_clock.h"
+#include "timebase.h"
 
 namespace ooe::emu
 {
@@ -96,14 +95,14 @@ namespace ooe::emu
         enum class Clock : uint8_t
         {
             Apple,  ///< OSC / 14: two steps a cycle
-            Native, ///< clock::NATIVE_HZ: two steps every seven cycles at 7.16 MHz
+            Native, ///< the `disk2` domain's steps (OSC / 7), whatever the CPU's speed
         };
         /// Catch up to now at the clock it had, then count by `c`.
         void set_clock(Clock c);
         Clock clock() const { return clock_; }
-        /// The speed the emulator runs native mode's CPU at, in Hz (0: clock::NATIVE_HZ): native mode's steps
-        /// are counted against it, so the disk keeps its own time. Apple II mode's are two a cycle, whatever it is.
-        void set_cpu_hz(uint32_t hz);
+        /// The sequencer's clock, the machine file's `disk2` domain (OSC / 7: 140 master ticks for the OO-1, the
+        /// default): native mode's steps. Set before the card runs.
+        void set_domain(const timebase::ClockDomain &d) { domain_ = d; }
 
         /// The bus whose cycle count is the card's clock. Not owned.
         void attach(const Decoder *decoder) { decoder_ = decoder; }
@@ -165,8 +164,11 @@ namespace ooe::emu
             uint32_t pos{0};     ///< the bit under the head
         };
 
-        uint64_t now() const;
-        void catch_up(uint64_t cycle);
+        /// The master tick now (the bus's), or where the card was left without one.
+        timebase::Tick now() const;
+        /// The sequencer's steps whole by tick `t`, at the clock it has.
+        uint64_t steps_at(timebase::Tick t) const;
+        void catch_up(timebase::Tick t);
         void run(uint64_t steps);
         void step();
         void move_head();
@@ -175,7 +177,7 @@ namespace ooe::emu
         bool noise();
 
         const Decoder *decoder_{nullptr};
-        uint64_t synced_{0};
+        timebase::Tick synced_{0}; ///< the tick the card has been caught up to
         std::array<uint8_t, 256> boot_{}, sequencer_{};
         bool has_boot_{false}, has_sequencer_{false};
         std::array<Drive, DRIVES> drives_{};
@@ -185,8 +187,10 @@ namespace ooe::emu
         uint64_t steps_{0};    ///< the sequencer's steps so far (Status::steps)
         uint64_t stops_at_{0}; ///< the step the motor stops at, once switched off
         Clock clock_{Clock::Apple};
-        uint64_t rest_{0}; ///< native mode: cycles x (OSC / 7) not yet a whole step (below 7 x DEN x cpu_hz_)
-        uint32_t cpu_hz_{clock::NATIVE_HZ}; ///< native mode's CPU clock
+        timebase::ClockDomain domain_{*timebase::ClockDomain::locked(140)}; ///< the sequencer's: OSC / 7
+        timebase::Tick anchor_{0};    ///< where the clock was last set (set_clock()): the tick
+        uint64_t anchor_cycle_{0};    ///< and the CPU's cycle there (Apple II mode counts from it)
+        uint64_t anchor_steps_{0};    ///< and the steps made by then
         bool q6_{false}, q7_{false};
         uint8_t data_{0}, bus_{0}, state_{0};
         unsigned cell_{0};     ///< 125 ns units into the bit cell
