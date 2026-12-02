@@ -13,7 +13,7 @@
  * and listeners.
  */
 
-import { CLOCKS_HZ, mhz, NATIVE_HZ, type Clock, type FrameState, type MachinePort } from "../port/machine-port";
+import { CLOCKS_HZ, mhz, type Clock, type FrameState, type MachinePort } from "../port/machine-port";
 import { h, prefs, segmented } from "./dom";
 import { icon } from "./icons";
 import type { PanelState } from "./panel-state";
@@ -31,7 +31,7 @@ export interface ToolbarHooks {
   home?: string;
 }
 
-const CLOCK_TEXT = ["1.02", "1.79", "3.58", mhz(NATIVE_HZ)];
+const CLOCK_TEXT = ["1.02", "1.79", "3.58"];
 
 /** A button whose text hides on a phone, leaving the icon (and the name, for a screen reader). */
 function toggle(name: "settings" | "debugger", text: string, title: string) {
@@ -62,19 +62,22 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
   stepInst.addEventListener("click", () => panel.step());
 
   const savedClock = prefs.get("clock");
-  const clock: Clock = savedClock === "max" ? "max" : CLOCKS_HZ.find((c) => String(c) === savedClock) ?? CLOCKS_HZ[3];
+  // The machine's own clock ("native") unless another was picked; a pick of a native clock by its Hz (before the
+  // machine's file said it) is native too.
+  const clock: Clock = savedClock === "max" ? "max" : CLOCKS_HZ.find((c) => String(c) === savedClock) ?? "native";
   port.setClock(clock);
   let picked = String(clock); // the user's pick, shown again when nothing fixes the clock
   const clocks = segmented<string>(
     "Clock",
     [
       ...CLOCKS_HZ.map((hz, i) => ({ value: String(hz), text: CLOCK_TEXT[i], title: `${(hz / 1e6).toFixed(5)} MHz` })),
+      { value: "native", text: "Native", title: "The machine's own clock" },
       { value: "max", text: "Max", title: "As fast as this machine can" },
     ],
     String(clock),
     (v) => {
       picked = v;
-      port.setClock(v === "max" ? "max" : Number(v));
+      port.setClock(v === "max" || v === "native" ? v : Number(v));
       prefs.set("clock", v);
     },
   );
@@ -178,5 +181,12 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
     if (menu.contains(button) && menu.hidden) return more;
     return button;
   };
-  return { element, update, setCapsEnabled, settings, debug, focusBack };
+  /** The machine's own clock, once connect() has said it: the native button shows it. */
+  const nativeClock = (hz: number) => {
+    const b = clocks.element.querySelector<HTMLButtonElement>('[data-value="native"]');
+    if (!b) return;
+    b.textContent = mhz(hz);
+    b.title = `${(hz / 1e6).toFixed(5)} MHz: the machine's own`;
+  };
+  return { element, update, setCapsEnabled, settings, debug, focusBack, nativeClock };
 }

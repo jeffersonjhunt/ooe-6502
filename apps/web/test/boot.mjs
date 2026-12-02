@@ -23,9 +23,6 @@ if (process.argv.length !== 3) {
 }
 const { default: createOO1 } = await import(pathToFileURL(process.argv[2]).href);
 const oo1 = await createOO1();
-const FRAME = Math.floor(oo1.nativeHz() / 60); // a 60th of a second of native cycles (oo1_clock.h)
-const SPLASH_TIME = Math.floor((oo1.nativeHz() * 51) / 10); // cycles: the boot splash's 5 s (300 frames), and 0.1 s (test_bios)
-const MHZ = oo1.nativeHz() / 1e6;
 // The BIOS's labels, embedded beside it (ld65's "al 00C9BA .ECHO"): its code moves.
 const labels = new Map(
   oo1.FS.readFile("/roms/bios.rom.lbl", { encoding: "utf8" })
@@ -48,6 +45,10 @@ if (!m.open("/machines/backplane.machine", "/roms/bios.rom", "/roms/bios.rom.lbl
   console.log(`NOT OK: cannot open the embedded machine: ${m.error()}`);
   process.exit(1);
 }
+// The machine's own clock, its file's `clock cpu` line (nativeHz()): native mode's, which the budgets are in.
+const FRAME = Math.floor(m.nativeHz() / 60); // a 60th of a second of native cycles
+const SPLASH_TIME = Math.floor((m.nativeHz() * 51) / 10); // cycles: the boot splash's 5 s (300 frames), and 0.1 s (test_bios)
+const MHZ = m.nativeHz() / 1e6;
 check("the backplane has its Console card", m.hasCard());
 
 function runUntil(want, frames = 60) {

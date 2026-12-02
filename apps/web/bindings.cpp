@@ -14,7 +14,7 @@
  *   const oo1 = await createOO1();
  *   const m = new oo1.Machine();
  *   if (!m.open("/machines/backplane.machine", "/roms/bios.rom", "/roms/bios.rom.lbl")) throw m.error();
- *   m.run(Math.floor(oo1.nativeHz() / 60));  m.takeOutput();  m.send("C680.C684\r");
+ *   m.run(Math.floor(m.nativeHz() / 60));  m.takeOutput();  m.send("C680.C684\r");
  *
  * open() first: every other call needs an open machine. Everything is
  * plain numbers and strings, so it can sit behind the UI's
@@ -137,7 +137,6 @@
 #include <string>
 #include <vector>
 
-#include "oo1_clock.h"
 #include "session.h"
 
 namespace
@@ -313,6 +312,9 @@ namespace
                 v->card_poke(addr & 0xFFFFFF, static_cast<uint8_t>(data));
         }
         void set_clock(double hz) { session_->set_cpu_hz(static_cast<uint32_t>(hz)); }
+        /// The machine's own CPU rate in whole Hz, its file's `clock cpu` line's (Session::own_cpu_hz()): native
+        /// mode's clock, which the page offers and paces by.
+        double native_hz() const { return session_->own_cpu_hz(); }
         /// The clock the machine's mode fixes (Apple II mode), or 0: pace by it then.
         double fixed_hz() const { return session_->fixed_hz(); }
         /// @return false, with error(), if it does not fit; the old cartridge and the flash stay
@@ -676,8 +678,6 @@ namespace
 EMSCRIPTEN_BINDINGS(oo1)
 {
     using namespace emscripten;
-    // Native mode's clock in whole Hz (oo1_clock.h): the page's NATIVE_HZ is held to it.
-    function("nativeHz", +[] { return double{ooe::emu::clock::NATIVE_HZ}; });
     value_object<Regs>("Regs")
         .field("pc", &Regs::pc)
         .field("a", &Regs::a)
@@ -772,6 +772,7 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("vramPeek", &WebMachine::vram_peek)
         .function("vramPoke", &WebMachine::vram_poke)
         .function("setClock", &WebMachine::set_clock)
+        .function("nativeHz", &WebMachine::native_hz)
         .function("fixedHz", &WebMachine::fixed_hz)
         .function("loadCartridge", &WebMachine::load_cartridge)
         .function("appleMode", &WebMachine::apple_mode)

@@ -263,6 +263,9 @@ namespace ooe::emu
         /// The rate the CPU's cycles keep time at, as the cards are told it: the mode's fixed clock, else the
         /// caller's (set_cpu_hz()), else the machine's own (Machine::cpu_hz()). Read-only, for the tests' time helpers.
         uint32_t cpu_hz() const { return cpu_hz_ && !fixed_hz() ? cpu_hz_ : machine_->cpu_hz(); }
+        /// The machine's own CPU rate, whole Hz (Machine::own_cpu_hz(): its file's `clock cpu`), whatever the caller
+        /// set: native mode's clock, as the page offers it.
+        uint32_t own_cpu_hz() const { return machine_->own_cpu_hz(); }
         /// In Apple II mode (the north bridge's MODE).
         bool apple_mode() const
         {

@@ -57,7 +57,6 @@ import type {
   VideoFrame,
   VideoRegs,
 } from "./machine-port";
-import { CLOCKS_HZ } from "./machine-port";
 
 /** The embind class from bindings.cpp. */
 export interface CoreMachine {
@@ -102,6 +101,8 @@ export interface CoreMachine {
   soundSids(): Uint8Array;
   takeAudio(): Float32Array;
   setClock(hz: number): void;
+  /** The machine's own CPU clock in whole Hz: its file's `clock cpu` line (native mode's). */
+  nativeHz(): number;
   fixedHz(): number;
   loadCartridge(rom: string, chars: string, boot: string, sequencer: string): boolean;
   insertDisk(drive: number, bytes: string, name: string): boolean;
@@ -259,7 +260,7 @@ export class WasmPort implements MachinePort {
   private wasHidden = false;
   private readonly onVisibility = () => void (this.wasHidden = true);
   private page = 0; // the page's time between frames, smoothed
-  private clock: Clock = CLOCKS_HZ[3];
+  private clock: Clock = "native";
   private powered = true;
   private lightsOn = false;
   private regsOn = false;
@@ -288,7 +289,7 @@ export class WasmPort implements MachinePort {
     this.powered = options.powered ?? true;
   }
 
-  async connect(): Promise<{ machine: string; bios?: string }> {
+  async connect(): Promise<{ machine: string; bios?: string; hz: number }> {
     const core = await this.load();
     let rom = this.files.rom;
     let symbols = this.files.symbols;
@@ -318,7 +319,7 @@ export class WasmPort implements MachinePort {
     } catch {
       /* no version to show: fine */
     }
-    return { machine: this.files.machine, bios };
+    return { machine: this.files.machine, bios, hz: m.nativeHz() };
   }
 
   close(): void {
@@ -375,7 +376,7 @@ export class WasmPort implements MachinePort {
 
     let ran = 0;
     const fixed = this.powered ? m.fixedHz() : 0; // Apple II mode: the clock card follows the mode
-    const clock: Clock = fixed || this.clock;
+    const clock: number | "max" = fixed || this.rate(this.clock);
     if (this.powered) {
       const budget = clock === "max" ? Infinity : Math.round((clock * dt) / 1000);
       const gap = Math.min(Math.max(now - this.ranUntil, 0), MAX_FRAME_MS); // drawing, the listeners, the browser, the wait for vsync
@@ -482,7 +483,15 @@ export class WasmPort implements MachinePort {
 
   setClock(clock: Clock): void {
     this.clock = clock;
-    this.m?.setClock(clock === "max" ? 0 : clock); // "max": the card keeps native mode's time
+    if (this.m) {
+      const rate = this.rate(clock);
+      this.m.setClock(rate === "max" ? 0 : rate); // "max": the card keeps native mode's time
+    }
+  }
+
+  /** A clock in Hz: "native" is the open machine's own (its file's `clock cpu`); "max" stays as it is. */
+  private rate(clock: Clock): number | "max" {
+    return clock === "native" ? (this.m?.nativeHz() ?? 0) : clock;
   }
 
   setPower(on: boolean): void {

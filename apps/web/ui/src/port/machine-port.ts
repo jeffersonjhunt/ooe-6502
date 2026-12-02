@@ -351,15 +351,15 @@ export const STICK = { UP: 0x01, DOWN: 0x02, LEFT: 0x04, RIGHT: 0x08, FIRE: 0x10
 export type PanelKey = "load" | "exam" | "dep" | "cont" | "start";
 
 /**
- * Native mode's clock in whole Hz: the emulator's clock::NATIVE_HZ (components/devices/include/oo1_clock.h),
- * which the core reports as nativeHz() and wasm-port.test.ts holds this to. The one copy in the page.
+ * The fixed speeds the toolbar offers: ~1.02 MHz (the Apple II's), 1.79 and 3.58. Native mode's own is "native",
+ * the machine's: its file's `clock cpu` line, which connect() reports (the core's nativeHz()). The page keeps no
+ * copy of it.
  */
-export const NATIVE_HZ = 8_181_818;
-/** The speeds the toolbar offers: ~1.02 MHz (the Apple II's), 1.79, 3.58 and native mode's own. */
-export const CLOCKS_HZ = [1_020_484, 1_789_773, 3_579_545, NATIVE_HZ] as const;
+export const CLOCKS_HZ = [1_020_484, 1_789_773, 3_579_545] as const;
 /** A clock as the toolbar and the status strip write it: "8.18 MHz". */
 export const mhz = (hz: number): string => `${(hz / 1e6).toFixed(2)} MHz`;
-export type Clock = number | "max";
+/** A speed in Hz, the machine's own ("native"), or as fast as the host can ("max"). */
+export type Clock = number | "native" | "max";
 
 /** Console card register offsets (hw/design.md, "Console registers"). */
 export const CARD = {
@@ -383,8 +383,11 @@ export const CARD = {
 export interface MachinePort {
   readonly caps: PortCaps;
 
-  /** Open the machine and start running. Rejects with a readable reason. `bios`: its version, if its ROM says ("0.13"). */
-  connect(): Promise<{ machine: string; bios?: string }>;
+  /**
+   * Open the machine and start running. Rejects with a readable reason. `bios`: its version, if its ROM says ("0.13");
+   * `hz`: the machine's own CPU clock in whole Hz, native mode's (what setClock("native") runs at).
+   */
+  connect(): Promise<{ machine: string; bios?: string; hz: number }>;
   /** Stop the frame loop and let go of the backend. */
   close(): void;
 

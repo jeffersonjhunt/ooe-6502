@@ -99,9 +99,12 @@ export class FakePort implements MachinePort {
     return this.calls.filter((c) => c[0] === name).map((c) => c.slice(1));
   }
 
-  async connect(): Promise<{ machine: string }> {
+  /** The fake machine's own CPU clock (its file's `clock cpu`, as connect() reports a real one's). */
+  nativeHz = 1_000_000;
+
+  async connect(): Promise<{ machine: string; hz: number }> {
     this.calls.push(["connect"]);
-    return { machine: "fake.machine" };
+    return { machine: "fake.machine", hz: this.nativeHz };
   }
   close(): void {
     this.calls.push(["close"]);
