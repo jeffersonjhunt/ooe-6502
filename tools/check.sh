@@ -13,8 +13,8 @@
 # changed: the paths that differ between BASE (main by default) and the working tree, from their merge
 #   base (git diff --no-renames: committed or not, but tracked: commit or add a new file first), mapped
 #   to labels by tools/test-map.txt (tools/test_map.py); it prints which path chose which labels and
-#   suites. Then the OO-1 kit's sums (tools/check_kit.py), the fast build and the suites chosen (ctest, the
-#   `fast` preset); the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and
+#   suites. Then the OO-1 kit's and the test ROMs' sums (tools/check_kit.py), the fast build and the
+#   suites chosen (ctest, the `fast` preset); the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and
 #   WebKit's smoke set if web is chosen. If a path is
 #   the emulator's C++ or its build, the chosen suites that are the emulator's own (label emu) under
 #   ASan/UBSan too (the `dev` preset), --jobs at once (default 4 here, not one a CPU). It fails on a
@@ -36,8 +36,7 @@
 # Needs: cmake, python3, git, node (npm ci done in apps/web/ui), Docker for
 # the WebAssembly build, and the fixtures (tools/fetch_fixtures.py; without
 # them, tests skip: the e2e line says how many). The Apple-1 and Eater suites
-# skip unless EMU_APPLE1_SRC or EMU_EATER_SRC names a 6502 checkout when the
-# build is configured (README.md). The WebAssembly build bind-mounts the
+# run the committed test ROMs (test/host/roms). The WebAssembly build bind-mounts the
 # checkout, and a bind mount resolves on the Docker daemon's host: from inside
 # a container, set HOSTPATH to a command that maps a local path to the host's,
 # as tools/web_build.sh takes it.
@@ -220,8 +219,7 @@ changed_select() {
     needs
 }
 # needs: the tools what was chosen will run, there before anything runs: docker for the WebAssembly build.
-# (The ROM comes in the kit, so no suite needs cc65; the Apple-1 and Eater suites skip without a 6502 checkout,
-# and the summary names their skips.)
+# (The ROMs come in the kit and test/host/roms, so no suite needs cc65.)
 needs() {
     lack=
     if grep -qx web "$logs/select/steps" && ! docker version >/dev/null 2>&1; then

@@ -304,57 +304,23 @@ emu_add_test(test_pacing) # the terminal app's arithmetic, header-only
 target_include_directories(test_pacing PRIVATE "${PROJECT_SOURCE_DIR}/apps/emu")
 
 
-# --- Apple-1 ROMs ------------------------------------------------------------
+# --- the test ROMs -------------------------------------------------------------
 #
-# Assembled here from the 6502 archive's apple1/src, into the build tree, so the boot tests run
-# against the sources rather than whatever .rom happens to be lying in apple1/src. Mirrors
-# apple1/src/Makefile, including the ld65 -Ln label files (<rom>.lbl), with every label since ca65
-# gets -g. The sources stayed in 6502 at the split (the owner's question 4): EMU_APPLE1_SRC names a 6502
-# checkout (a cache variable, or the environment when configuring). Without it, or without cc65,
-# test_rom_boot, test_app_tty and test_app_debug skip.
+# Our own small programs for the Apple-1 and Eater machines (roms/: a monitor on the 6821 and on the 6551,
+# the LCD on 8 and 4 lines, a PS/2 keyboard onto the LCD, a walking bit on a 6522's port), committed built,
+# with their sums in roms/MANIFEST (tools/check_kit.py). The suites run the committed images, so no cc65 is
+# needed; `make -C test/host/roms check` reassembles them and compares.
 
-find_program(EMU_CA65 ca65)
-find_program(EMU_LD65 ld65)
-set(EMU_APPLE1_SRC "$ENV{EMU_APPLE1_SRC}" CACHE PATH "A 6502 checkout, for the Apple-1 ROMs' sources (apple1/src)")
-set(APPLE1_SRC "${EMU_APPLE1_SRC}/apple1/src")
-set(ROM_DIR "${CMAKE_CURRENT_BINARY_DIR}/roms")
-
-if(NOT EMU_APPLE1_SRC OR NOT EXISTS "${APPLE1_SRC}/wozmon.s")
-    message(STATUS "emu: no EMU_APPLE1_SRC (a 6502 checkout) — the Apple-1 ROM tests will skip")
-elseif(EMU_CA65 AND EMU_LD65)
-    file(MAKE_DIRECTORY "${ROM_DIR}")
-    foreach(src wozmon applesoft io ibasic)
-        add_custom_command(
-                OUTPUT "${ROM_DIR}/${src}.o"
-                COMMAND "${EMU_CA65}" -g -I "${APPLE1_SRC}" -o "${ROM_DIR}/${src}.o" "${APPLE1_SRC}/${src}.s"
-                DEPENDS "${APPLE1_SRC}/${src}.s" "${APPLE1_SRC}/zeropage.s" "${APPLE1_SRC}/macros.s"
-                VERBATIM)
-    endforeach()
-    add_custom_command(
-            OUTPUT "${ROM_DIR}/applesoft.rom" "${ROM_DIR}/applesoft.rom.lbl"
-            COMMAND "${EMU_LD65}" -C "${APPLE1_SRC}/apple1.cfg" -o "${ROM_DIR}/applesoft.rom" -Ln "${ROM_DIR}/applesoft.rom.lbl"
-                    "${ROM_DIR}/applesoft.o" "${ROM_DIR}/io.o" "${ROM_DIR}/wozmon.o"
-            DEPENDS "${ROM_DIR}/applesoft.o" "${ROM_DIR}/io.o" "${ROM_DIR}/wozmon.o" "${APPLE1_SRC}/apple1.cfg"
-            VERBATIM)
-    add_custom_command(
-            OUTPUT "${ROM_DIR}/ibasic.rom" "${ROM_DIR}/ibasic.rom.lbl"
-            COMMAND "${EMU_LD65}" -C "${APPLE1_SRC}/apple1.cfg" -o "${ROM_DIR}/ibasic.rom" -Ln "${ROM_DIR}/ibasic.rom.lbl"
-                    "${ROM_DIR}/ibasic.o" "${ROM_DIR}/wozmon.o"
-            DEPENDS "${ROM_DIR}/ibasic.o" "${ROM_DIR}/wozmon.o" "${APPLE1_SRC}/apple1.cfg"
-            VERBATIM)
-    add_custom_target(apple1_roms ALL DEPENDS "${ROM_DIR}/applesoft.rom" "${ROM_DIR}/ibasic.rom")
-else()
-    message(STATUS "emu: ca65/ld65 not found — Apple-1 ROM tests will skip")
-endif()
+set(EMU_TEST_ROMS "${CMAKE_CURRENT_LIST_DIR}/roms")
 
 target_compile_definitions(test_disasm PRIVATE EMU_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
+find_program(EMU_CA65 ca65)
+find_program(EMU_LD65 ld65)
 if(EMU_CA65 AND EMU_LD65)
     target_compile_definitions(test_disasm PRIVATE EMU_CA65="${EMU_CA65}" EMU_LD65="${EMU_LD65}")
 endif()
 
-target_compile_definitions(test_rom_boot PRIVATE
-        EMU_IBASIC_ROM="${ROM_DIR}/ibasic.rom"
-        EMU_APPLESOFT_ROM="${ROM_DIR}/applesoft.rom")
+target_compile_definitions(test_rom_boot PRIVATE EMU_A1MON_ROM="${EMU_TEST_ROMS}/a1mon.rom")
 
 # --- the backplane BIOS -----------------------------------------------------
 #
@@ -400,38 +366,8 @@ target_compile_definitions(test_iie PRIVATE
         EMU_BIOS_ROM="${BIOS_DIR}/bios.rom"
         EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 
-# --- Ben Eater's ROMs -------------------------------------------------------
-#
-# Assembled from the 6502 archive's eater/src with vasm, as eater/Makefile does (same flags), so
-# the Eater machines run the programs written for the board. vasm is looked
-# for where that Makefile expects it. The sources stayed in 6502 at the split: EMU_EATER_SRC names a
-# 6502 checkout. Without it, or without vasm, test_eater and test_app_eater skip.
-
-set(EMU_EATER_SRC "$ENV{EMU_EATER_SRC}" CACHE PATH "A 6502 checkout, for Ben Eater's programs' sources (eater/src)")
-set(EATER_SRC "${EMU_EATER_SRC}/eater/src")
-set(EATER_ROM_DIR "${CMAKE_CURRENT_BINARY_DIR}/eater")
-find_program(EMU_VASM vasm6502_oldstyle HINTS "$ENV{HOME}/.local/bin/vbcc/bin")
-if(NOT EMU_EATER_SRC OR NOT EXISTS "${EATER_SRC}/wozmon.s")
-    message(STATUS "emu: no EMU_EATER_SRC (a 6502 checkout) — the Eater ROM tests will skip")
-elseif(EMU_VASM)
-    file(MAKE_DIRECTORY "${EATER_ROM_DIR}")
-    set(eater_roms)
-    foreach(prog blink hello-world hello-world-4pin hello-world-final keyboard wozmon)
-        add_custom_command(
-                OUTPUT "${EATER_ROM_DIR}/${prog}.rom"
-                COMMAND "${EMU_VASM}" -Fbin -dotdir -wdc02 -quiet -o "${EATER_ROM_DIR}/${prog}.rom"
-                        "${EATER_SRC}/${prog}.s"
-                DEPENDS "${EATER_SRC}/${prog}.s"
-                VERBATIM)
-        list(APPEND eater_roms "${EATER_ROM_DIR}/${prog}.rom")
-    endforeach()
-    add_custom_target(eater_roms ALL DEPENDS ${eater_roms})
-else()
-    message(STATUS "emu: vasm6502_oldstyle not found — Eater ROM tests will skip")
-endif()
-
 target_compile_definitions(test_eater PRIVATE
-        EMU_EATER_ROM_DIR="${EATER_ROM_DIR}"
+        EMU_TEST_ROMS="${EMU_TEST_ROMS}"
         EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 
 # --- the app itself ----------------------------------------------------------
@@ -443,16 +379,16 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_FOUND)
     add_test(NAME test_app_tty
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_app_tty.py"
-                     $<TARGET_FILE:emulator> "${ROM_DIR}/ibasic.rom")
+                     $<TARGET_FILE:emulator> "${EMU_TEST_ROMS}/a1mon.rom")
     set_tests_properties(test_app_tty PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME test_app_debug
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_app_debug.py"
-                     $<TARGET_FILE:emulator> "${ROM_DIR}/ibasic.rom" "${ROM_DIR}/ibasic.rom.lbl"
+                     $<TARGET_FILE:emulator> "${EMU_TEST_ROMS}/a1mon.rom" "${EMU_TEST_ROMS}/a1mon.lbl"
                      "${PROJECT_SOURCE_DIR}/tools/trace_diff.py" "${EMU_MACHINES_DIR}")
     set_tests_properties(test_app_debug PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME test_app_eater
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_app_eater.py"
-                     $<TARGET_FILE:emulator> "${EMU_MACHINES_DIR}" "${EATER_ROM_DIR}")
+                     $<TARGET_FILE:emulator> "${EMU_MACHINES_DIR}" "${EMU_TEST_ROMS}")
     set_tests_properties(test_app_eater PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME test_fetch_fixtures # a fake download into a scratch directory: never fixtures/
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_fetch_fixtures.py"

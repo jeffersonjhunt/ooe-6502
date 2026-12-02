@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """The Eater machine in the real app, in a pseudo-terminal.
 
-  test_app_eater.py <emulator binary> <machines dir> <eater rom dir>
+  test_app_eater.py <emulator binary> <machines dir> <test rom dir>
 
-What only the app can show: the host terminal driving Woz Monitor over the
-6551 (keys in as bytes, CR out as a new line), and keyboard.s typing through
-the PS/2 keyboard onto the LCD, which the terminal draws as a box. A machine
+What only the app can show: the host terminal driving our test monitor
+(roms/sermon.rom) over the 6551 (keys in as bytes, CR out as a new line),
+and roms/kbd.rom typing through the PS/2 keyboard onto the LCD, which the
+terminal draws as a box. A machine
 with nothing to talk through is refused before the terminal goes raw.
 
 The pty helpers are test_app_tty.py's, loaded by path (python -I does not
@@ -18,7 +19,6 @@ import sys
 import tempfile
 import termios
 
-SKIP = 77
 LFLAG = 3
 
 sys.dont_write_bytecode = True  # no __pycache__ in the source tree
@@ -59,27 +59,27 @@ def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
     binary, machines, roms = sys.argv[1:]
-    wozmon, keyboard = os.path.join(roms, "wozmon.rom"), os.path.join(roms, "keyboard.rom")
-    if not os.path.exists(wozmon):
-        print(f"SKIP: {wozmon} not built (needs vasm)")
-        return SKIP
+    monitor, keyboard = os.path.join(roms, "sermon.rom"), os.path.join(roms, "kbd.rom")
+    if not os.path.exists(monitor) or not os.path.exists(keyboard):
+        print(f"FAIL: {monitor} or {keyboard} is not there (they are committed: test/host/roms)")
+        return 1
     eater = os.path.join(machines, "eater.machine")
 
     failures = []
     with tempfile.TemporaryDirectory() as cwd:
-        rc, lost, seen = session(binary, ["--machine", eater, wozmon], cwd,
-                                 [(b"", b"\\"), (b"FF00.FF03\r", b"FF00: A9 1F 8D 03")])
-        if b"\\" not in seen[0]:
-            failures.append(f"wozmon: no prompt (got {seen[0][-200:]!r})")
-        if b"FF00: A9 1F 8D 03" not in seen[1]:
-            failures.append(f"wozmon: no examine output (got {seen[1][-300:]!r})")
-        if b"\n" not in seen[1].split(b"FF00:")[0]:  # (the pty itself turns \n into \r\n)
-            failures.append(f"wozmon: echoed CR not shown as a new line (got {seen[1][-300:]!r})")
+        rc, lost, seen = session(binary, ["--machine", eater, monitor], cwd,
+                                 [(b"", b"#"), (b"M FF00\r", b"FF00=D8")])
+        if b"#" not in seen[0]:
+            failures.append(f"monitor: no prompt (got {seen[0][-200:]!r})")
+        if b"FF00=D8" not in seen[1]:
+            failures.append(f"monitor: no examine output (got {seen[1][-300:]!r})")
+        if b"\n" not in seen[1].split(b"FF00=")[0]:  # (the pty itself turns \n into \r\n)
+            failures.append(f"monitor: echoed CR not shown as a new line (got {seen[1][-300:]!r})")
         if rc != 0 or lost:
-            failures.append(f"wozmon: rc={rc} lost={lost}")
+            failures.append(f"monitor: rc={rc} lost={lost}")
 
-        # keyboard.s zeroes its key buffer pointers after setting up the LCD,
-        # so a key in its first ~2 ms is lost (on the board too): wait first.
+        # The keyboard is the program's once it enables CA1's interrupt, after
+        # setting up the LCD: a key before that isn't offered. Wait first.
         rc, lost, seen = session(binary, ["--machine", eater, keyboard], cwd,
                                  [(b"", b"+----------------+"), (b"hi", b"|hi    ")], settle=0.5)
         if b"|hi              |" not in seen[1]:

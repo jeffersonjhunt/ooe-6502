@@ -1,16 +1,18 @@
 /**
  * @file test_rom_boot.cpp
- * @brief Boot the Apple-1 ROMs headless, type at them, read the screen.
+ * @brief Boot the Apple-1 headless on our test monitor, type at it, read the screen.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  * End to end through what the app uses: the built-in Apple-1 description,
  * the decoder and devices, the core, and apple1::Io for the keyboard and
  * screen. Only the host terminal is swapped, for a scripted keyboard and a
- * captured screen. This is the test for "the Applesoft ROM does not work":
- * it hung at $FCE8 sizing RAM, and printed nothing after E000R.
+ * captured screen.
  *
- * ROMs are assembled from apple1/src by this test build when ca65 is on the
- * PATH; without it the cases skip.
+ * The ROM is our own test monitor (roms/mon.s, committed built as
+ * roms/a1mon.rom): reset at $FF00, a banner, a '#' prompt, and M (show a
+ * byte), W (write bytes) and G (call) over the 6821. What is checked is the
+ * emulator: the reset path, the PIA's keyboard and display handshakes, and
+ * the CPU and bus running a program typed in, on both CPUs.
  */
 
 #include "harness.h"
@@ -20,7 +22,6 @@
 #include "machine.h"
 #include "pia6821.h"
 
-#include <fstream>
 #include <memory>
 #include <string>
 
@@ -45,8 +46,8 @@ namespace
     }
 
     /// Run `m` from reset, typing `keys` (CR as '\r'); return the screen text.
-    /// The screen is serviced throughout: without that the ROM blocks in ECHO
-    /// on its first character and nothing after it is exercised.
+    /// The screen is serviced throughout: without that the ROM waits on the display's
+    /// busy bit at its first character and nothing after it is exercised.
     ///
     /// Stops after `max_steps` instructions, or once every key is consumed and
     /// `settle` more instructions have run with nothing new printed.
@@ -88,11 +89,6 @@ namespace
         return m ? session(*m, keys, max_steps, settle) : "<build failed>";
     }
 
-    bool have(const char *path)
-    {
-        return static_cast<bool>(std::ifstream(path));
-    }
-
     /// True if `screen` contains `needle`; if not, prints the screen so the
     /// failure shows what the ROM did instead.
     bool contains(const std::string &screen, const char *needle)
@@ -102,87 +98,61 @@ namespace
         std::printf("  --- screen (wanted \"%s\") ---\n%s\n  ---\n", needle, screen.c_str());
         return false;
     }
-
-    int skipped = 0;
 } // namespace
 
-TEST(woz_monitor_examines_memory)
+TEST(boots_to_the_prompt)
 {
-    if (!have(EMU_IBASIC_ROM))
-        return void(++skipped);
-    // FF00 is the first byte of Woz Monitor itself: CLD.
-    const std::string screen = session(EMU_IBASIC_ROM, "FF00\r", 2'000'000, 200'000);
-    CHECK(contains(screen, "FF00: D8"));
+    const std::string screen = session(EMU_A1MON_ROM, "", 400'000, 200'000);
+    CHECK(contains(screen, "OOE TEST ROM (6821)\n#"));
+}
+
+TEST(monitor_examines_memory)
+{
+    // FF00 is the reset entry's first byte: CLD.
+    const std::string screen = session(EMU_A1MON_ROM, "M FF00\r", 2'000'000, 200'000);
+    CHECK(contains(screen, "#M FF00\nFF00=D8\n#"));
 }
 
 TEST(no_phantom_key_at_reset)
 {
-    if (!have(EMU_IBASIC_ROM))
-        return void(++skipped);
-    // Woz Monitor stores $A7 to KBDCR at reset. If that sets key-ready, the
-    // monitor reads a $00 "key" into its input buffer before any typing.
-    // (The first version of this case never serviced the display, so the
-    // monitor sat in ECHO and the case passed with the bug present.)
-    auto m = apple1_with(EMU_IBASIC_ROM);
+    // The monitor writes its control registers with bit 7 (read-only, "a key
+    // has come") set. If that write set key-ready, the monitor would read a
+    // $00 "key" into its line at $0200 before any typing.
+    auto m = apple1_with(EMU_A1MON_ROM);
     REQUIRE(m != nullptr);
     m->bus().poke(0x0200, 0xEE);
     const std::string screen = session(*m, "", 400'000, 200'000);
-    REQUIRE(contains(screen, "\\\n")); // reached the prompt, so input was polled
+    REQUIRE(contains(screen, "\n#")); // reached the prompt, so input was polled
     CHECK_EQ(m->bus().read(0x0200), 0xEE);
 }
 
-TEST(integer_basic_runs_a_program)
+TEST(lower_case_keys_arrive_upper_case)
 {
-    if (!have(EMU_IBASIC_ROM))
-        return void(++skipped);
-    const std::string screen = session(EMU_IBASIC_ROM, "E000R\r10 PRINT 2+3\r20 END\rRUN\r");
-    CHECK(contains(screen, "RUN\n5\n"));
+    // The keyboard is upper case only: apple1::Io raises what the host types.
+    const std::string screen = session(EMU_A1MON_ROM, "m ff00\r", 2'000'000, 200'000);
+    CHECK(contains(screen, "#M FF00\nFF00=D8\n#"));
 }
 
-TEST(integer_basic_error_message_is_complete)
+TEST(a_program_typed_in_runs)
 {
-    if (!have(EMU_IBASIC_ROM))
-        return void(++skipped);
-    // Each message's last character is stored without bit 7; it used to vanish.
-    const std::string screen = session(EMU_IBASIC_ROM, "E000R\r10 PRINT 1\rRUN\r");
-    CHECK(contains(screen, "END ERR"));
+    // LDA #$5A; STA $0310; RTS, written and called through the monitor.
+    auto m = apple1_with(EMU_A1MON_ROM);
+    REQUIRE(m != nullptr);
+    const std::string screen = session(*m, "W 0300 A9 5A 8D 10 03 60\rG 0300\rM 0310\r", 4'000'000, 200'000);
+    CHECK(contains(screen, "0310=5A\n#"));
+    CHECK_EQ(m->bus().read(0x0310), 0x5A);
 }
 
-TEST(applesoft_starts_and_evaluates)
-{
-    if (!have(EMU_APPLESOFT_ROM))
-        return void(++skipped);
-    // Applesoft prints no leading space for positives (unlike Commodore's).
-    const std::string screen = session(EMU_APPLESOFT_ROM, "E000R\rPRINT 2+3\r");
-    CHECK(contains(screen, "]PRINT 2+3\n5\n"));
-}
-
-TEST(applesoft_runs_floating_point)
-{
-    if (!have(EMU_APPLESOFT_ROM))
-        return void(++skipped);
-    const std::string screen = session(EMU_APPLESOFT_ROM, "E000R\r10 PRINT SQR(2)\rRUN\r");
-    CHECK(contains(screen, "1.41421356"));
-}
-
-TEST(both_basics_run_on_the_w65c02s)
+TEST(runs_on_the_w65c02s)
 {
     // NMOS code on the real board's CPU: the Replica-1 configuration.
-    if (!have(EMU_IBASIC_ROM) || !have(EMU_APPLESOFT_ROM))
-        return void(++skipped);
-    const std::string ib = session(EMU_IBASIC_ROM, "E000R\r10 PRINT 2+3\r20 END\rRUN\r", 40'000'000, 2'000'000, true);
-    CHECK(contains(ib, "RUN\n5\n"));
-    const std::string as = session(EMU_APPLESOFT_ROM, "E000R\r10 PRINT SQR(2)\rRUN\r", 40'000'000, 2'000'000, true);
-    CHECK(contains(as, "1.41421356"));
+    const std::string screen =
+        session(EMU_A1MON_ROM, "W 0300 A9 5A 8D 10 03 60\rG 0300\rM 0310\r", 4'000'000, 200'000, true);
+    CHECK(contains(screen, "OOE TEST ROM (6821)\n#"));
+    CHECK(contains(screen, "0310=5A\n#"));
 }
 
 int main()
 {
-    const int rc = run_all();
-    if (rc == 0 && skipped == static_cast<int>(ooe::test::registry().size()))
-    {
-        std::printf("SKIP: ROMs not built (needs ca65/ld65 on PATH at configure time)\n");
-        return SKIP;
-    }
-    return rc;
+    return run_all();
 }

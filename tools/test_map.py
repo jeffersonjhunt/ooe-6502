@@ -441,8 +441,8 @@ def selftest_cmake_blocks():
          {"test_trace_diff"}, "test_trace_diff's labels")
     edit([("emu_add_test(test_lcd)\n", "emu_add_test(test_lcd)\nemu_add_test(test_lcd2)\n")], {"test_lcd2"},
          "a suite registered")
-    # Shared lines: emu_add_test's body (alone, and with one suite's line), the web preset's block, the Apple-1
-    # ROMs' build, the labels table's head, a parenthesis left open.
+    # Shared lines: emu_add_test's body (alone, and with one suite's line), the web preset's block, the
+    # test ROMs' folder, the labels table's head, a parenthesis left open.
     edit([body], None, "emu_add_test's body")
     edit([body, demos], None, "emu_add_test's body and test_oodos_e2e's TIMEOUT")
     edit([("    target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR=",
@@ -451,7 +451,7 @@ def selftest_cmake_blocks():
     edit([("    target_compile_definitions(test_disasm PRIVATE EMU_CA65=",
            "    target_compile_definitions(test_disasm PRIVATE EMU_X=1 EMU_CA65=")], None,
          "test_disasm's line inside an if (the tools it needs found or not)")
-    edit([("add_custom_target(apple1_roms ALL", "add_custom_target(apple1_roms  ALL")], None, "the Apple-1 ROMs' build")
+    edit([('set(EMU_TEST_ROMS "', 'set(EMU_TEST_ROMS  "')], None, "the test ROMs' folder")
     edit([("set(EMU_TEST_LABELS\n", "set(EMU_TEST_LABELS # the table\n")], None, "the labels table's head")
     edit([("emu_add_test(test_lcd)\n", "emu_add_test(test_lcd\n")], None, "a parenthesis left open")
     # Above the end of the if(EMSCRIPTEN) block the web preset reads too: a suite's line there is shared.

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """The Phase 5 bring-up tools in the real app, in a pseudo-terminal.
 
-  test_app_debug.py <emulator binary> <ibasic.rom> <ibasic.rom.lbl> <trace_diff.py> <machines dir>
+  test_app_debug.py <emulator binary> <a1mon.rom> <a1mon.lbl> <trace_diff.py> <machines dir>
+
+The ROM is our test monitor on the Apple-1 (roms/mon.s, built as
+roms/a1mon.rom, its ld65 labels in a1mon.lbl): reset at $FF00 (RESET: CLD;
+LDX #$FF; TXS), a '#' prompt, every key echoed through PUTCH.
 
 What only the app can show: Ctrl-] stops a running machine into the
 debugger and `r` resumes it; --halt, --break and --symbols work from the
@@ -49,6 +53,19 @@ tty = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tty)
 
 PROMPT = b"debug> "
+MONITOR = b"#"  # the test monitor's prompt
+RESET_BYTES = b"FF00  D8 A2 FF 9A"  # a fetch of the reset entry: CLD; LDX #$FF; TXS
+
+
+def labels(path):
+    """An ld65 -Ln file's labels: name -> address."""
+    found = {}
+    with open(path) as f:
+        for line in f:
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == "al":
+                found[parts[2].lstrip(".")] = int(parts[1], 16)
+    return found
 
 
 class Session:
@@ -102,36 +119,41 @@ def main():
         sys.exit(__doc__)
     binary, rom, lbl, trace_diff, machines = sys.argv[1:]
     if not os.path.exists(rom) or not os.path.exists(lbl):
-        print(f"SKIP: {rom} or {lbl} not built")
-        return SKIP
+        print(f"FAIL: {rom} or {lbl} is not there (they are committed: test/host/roms)")
+        return 1
+    syms = labels(lbl)
+    putch, readline = syms.get("PUTCH"), syms.get("READLINE")
+    if putch is None or readline is None:
+        print(f"FAIL: {lbl} has no PUTCH or READLINE")
+        return 1
 
     failures = []
     with tempfile.TemporaryDirectory() as cwd:
-        # Ctrl-] stops a running Woz Monitor; fetch looks at the ROM; r resumes it.
+        # Ctrl-] stops the running monitor; fetch looks at the ROM; r resumes it.
         s = Session(binary, [rom], cwd)
-        check(failures, "ctrl-]: no Woz prompt", b"\\" in s.expect(b"\\"))
+        check(failures, "ctrl-]: no monitor prompt", MONITOR in s.expect(MONITOR))
         out = s.send(b"\x1d")
         check(failures, "ctrl-]: not halted", b"halted (Ctrl-])" in out and PROMPT in out, text(out))
         out = s.send(b"f FF00 4\n")
-        check(failures, "fetch: Woz's first bytes", b"FF00  D8 58 A0 7F" in out, text(out))
+        check(failures, "fetch: the reset entry's first bytes", RESET_BYTES in out, text(out))
         out = s.send(b"r\n", until=b"running")
         check(failures, "run: not resumed", b"running" in out, text(out))
-        out = s.send(b"A", until=b"A")  # Woz echoes the key: the machine is running again
+        out = s.send(b"A", until=b"A")  # the monitor echoes the key: the machine is running again
         check(failures, "run: machine not running after r", b"A" in out, text(out))
         os.write(s.master, b"\x03")
         rc, lost = s.close()
         check(failures, "ctrl-] session: exit", rc == 0 and not lost, f"rc={rc} lost={lost}")
 
         # --halt + --symbols + --break by label; labels in the listing; q quits.
-        s = Session(binary, ["--symbols", lbl, "--break", "ECHO", "--halt", rom], cwd)
+        s = Session(binary, ["--symbols", lbl, "--break", "PUTCH", "--halt", rom], cwd)
         out = s.expect(PROMPT)
         check(failures, "--halt: not at the prompt at reset",
               b"halted (--halt)" in out and b"FF00  D8        RESET: cld" in out, text(out))
         out = s.send(b"r\n")
-        check(failures, "--break ECHO: not hit", b"halted (break)" in out and b"PC=FFEF" in out
-              and b"ECHO: bit $D012" in out, text(out))
-        out = s.send(b"l GETLINE 2\n")
-        check(failures, "list by label", b"FF1F" in out and b"GETLINE:" in out, text(out))
+        check(failures, "--break PUTCH: not hit", b"halted (break)" in out and b"PC=%04X" % putch in out
+              and b"PUTCH: bit $D012" in out, text(out))
+        out = s.send(b"l READLINE 2\n")
+        check(failures, "list by label", b"%04X" % readline in out and b"READLINE:" in out, text(out))
         os.write(s.master, b"q\n")
         rc, lost = s.close()
         check(failures, "q: exit", rc == 0 and not lost, f"rc={rc} lost={lost}")
@@ -310,7 +332,7 @@ def main():
         trace = os.path.join(cwd, "run.trace")
         s = Session(binary, ["--trace", trace, "--halt", rom], cwd)
         s.expect(PROMPT)
-        out = s.send(b"s 3\n")  # CLD CLI LDY #: 6 cycles after reset's 7
+        out = s.send(b"s 3\n")  # CLD LDX # TXS: 6 cycles after reset's 7
         out = s.send(b"t\n")
         check(failures, "trace command", b"trace on, 13 cycles written" in out, text(out))
         os.write(s.master, b"q\n")
@@ -344,7 +366,7 @@ def main():
         out = s.send(b"\x03")
         check(failures, "ctrl-c in a step: not cut short", b"interrupted after" in out and PROMPT in out, text(out))
         out = s.send(b"f FF00 4\n")
-        check(failures, "ctrl-c in a step: the prompt is gone", b"FF00  D8 58 A0 7F" in out, text(out))
+        check(failures, "ctrl-c in a step: the prompt is gone", RESET_BYTES in out, text(out))
         os.write(s.master, b"q\n")
         rc, lost = s.close()
         check(failures, "ctrl-c in a step: exit", rc == 0 and not lost, f"rc={rc} lost={lost} {text(s.log)}")

@@ -2,7 +2,7 @@
 """Diff two bus traces (docs/BUS_TRACE.md) and report the first difference.
 
   python3 tools/trace_diff.py board.trace emu.trace
-  python3 tools/trace_diff.py --from FF00 --symbols ibasic.lbl board.trace emu.trace
+  python3 tools/trace_diff.py --from FF00 --symbols a1mon.lbl board.trace emu.trace
 
 Cycles are compared relative to each trace's first line (after --from), so a
 capture and an emulator run need not start counting at the same number, but

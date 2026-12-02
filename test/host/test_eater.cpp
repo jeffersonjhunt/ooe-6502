@@ -1,25 +1,22 @@
 /**
  * @file test_eater.cpp
- * @brief Ben Eater's programs on the Eater machines, headless.
+ * @brief Our test ROMs on the Eater machines, headless.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
- * The programs in eater/src were written for the real breadboard, so
- * running them is the end-to-end check of the 6522, the 6551, the LCD and
- * the PS/2 keyboard together, through the machine files the app uses:
+ * Small programs of our own (roms/, committed built) run on the machine
+ * files the app uses, as the end-to-end check of the 6522, the 6551, the
+ * LCD and the PS/2 keyboard together:
  *
- * - hello-world.s and hello-world-final.s: the LCD on 8 lines, the second
+ * - lcd8.rom: the LCD on 8 lines (eater-lcd8.machine), every write after
  *   polling the busy flag through port B with DDRB switched to input.
- * - hello-world-4pin.s: 4-bit mode with E/RW/RS on PB7-5, a wiring no
- *   shipped machine has, so it is described inline.
- * - keyboard.s: PS/2 scan codes through CA1 interrupts into the LCD. Every
+ * - lcd4.rom: 4-bit mode with RS/RW/E on PB5-7, a wiring no shipped
+ *   machine has, so it is described inline; busy polled two nibbles a read.
+ * - kbd.rom: PS/2 scan codes through CA1 interrupts onto the LCD. Every
  *   printable character is typed and must come back off the LCD, which
- *   checks the scan code table against Eater's own keymap. (That found a
- *   bug in the keymap, not the table: Shift+3 and Shift+4 are swapped.)
- * - wozmon.s over the 6551: examine and store through the serial line.
- * - blink.s: the pattern on port B.
- *
- * The ROMs are assembled by this build with vasm, as eater/Makefile does;
- * without vasm the suite skips.
+ *   checks the keyboard's scan codes against the ROM's own set-2 keymap.
+ * - sermon.rom: the test monitor over the 6551: examine and store through
+ *   the serial line.
+ * - blink.rom: a bit walking up port B.
  */
 
 #include "harness.h"
@@ -41,7 +38,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    std::string rom(const char *name) { return std::string(EMU_EATER_ROM_DIR "/") + name + ".rom"; }
+    std::string rom(const char *name) { return std::string(EMU_TEST_ROMS "/") + name + ".rom"; }
 
     /// A machine, its console and CPU, reset and ready.
     struct Board
@@ -119,43 +116,37 @@ namespace
     constexpr uint64_t SECOND = 1'000'000; // at 1 MHz
 } // namespace
 
-TEST(hello_world_final_8_bit_busy_polling)
+TEST(lcd_8_bit_busy_polling)
 {
-    Board b = Board::from_file("eater-lcd8.machine", "hello-world-final");
+    Board b = Board::from_file("eater-lcd8.machine", "lcd8");
     CHECK(b.ok());
     b.run(SECOND / 10);
-    CHECK_EQ(b.lcd(0), std::string("Hello, world!   "));
+    CHECK_EQ(b.lcd(0), std::string("OOE TEST ROM    "));
+    CHECK_EQ(b.lcd(1), std::string("8-bit, busy read"));
 }
 
-TEST(hello_world_unrolled)
-{
-    Board b = Board::from_file("eater-lcd8.machine", "hello-world");
-    CHECK(b.ok());
-    b.run(SECOND / 10);
-    CHECK_EQ(b.lcd(0), std::string("Hello, world!   "));
-}
-
-TEST(hello_world_4pin_wiring_inline)
+TEST(lcd_4_bit_wiring_inline)
 {
     const std::string machine = "cpu w65c02s\n"
                                 "ram 0000-3FFF\n"
                                 "via6522 6000-7FFF name=via\n"
                                 "rom 8000-FFFF x.rom\n"
                                 "hd44780 name=lcd via=via data=PB0-3 rs=PB5 rw=PB6 e=PB7\n";
-    Board b(machine, "4pin.machine", rom("hello-world-4pin"));
+    Board b(machine, "4pin.machine", rom("lcd4"));
     CHECK(b.ok());
     b.run(SECOND / 10);
-    CHECK_EQ(b.lcd(0), std::string("Hello, world!   "));
+    CHECK_EQ(b.lcd(0), std::string("OOE TEST ROM    "));
+    CHECK_EQ(b.lcd(1), std::string("4-bit, busy read"));
 }
 
 TEST(keyboard_types_every_printable_character)
 {
-    Board b = Board::from_file("eater.machine", "keyboard");
+    Board b = Board::from_file("eater.machine", "kbd");
     CHECK(b.ok());
     b.run(SECOND / 10); // LCD set up, CA1 interrupt enabled
     b.run(SECOND, "Hi\nthere");
     CHECK_EQ(b.lcd(0), std::string("Hi              "));
-    CHECK_EQ(b.lcd(1), std::string("there           ")); // Enter: DDRAM $28, line 2 on the board
+    CHECK_EQ(b.lcd(1), std::string("there           ")); // Enter: the second line
 
     // Every printable character but '~' (an arrow in the LCD's ROM), 16 at a
     // time between Escapes (which clear the display).
@@ -166,51 +157,42 @@ TEST(keyboard_types_every_printable_character)
     {
         const std::string chunk = all.substr(at, 16);
         b.run(SECOND, "\x1b" + chunk);
-        // keyboard.s's shifted keymap has # and $ the wrong way round ($25
-        // is '4' unshifted but '#' shifted), so the board shows them swapped.
-        std::string want = chunk;
-        for (char &c : want)
-            c = c == '#' ? '$' : c == '$' ? '#' : c;
         const std::string shown = b.lcd(0).substr(0, chunk.size());
-        if (shown != want)
+        if (shown != chunk)
             std::printf("  typed '%s', LCD shows '%s'\n", chunk.c_str(), shown.c_str());
-        CHECK_EQ(shown, want);
+        CHECK_EQ(shown, chunk);
     }
 }
 
-TEST(wozmon_over_the_serial_port)
+TEST(monitor_over_the_serial_port)
 {
-    Board b = Board::from_file("eater.machine", "wozmon");
+    Board b = Board::from_file("eater.machine", "sermon");
     CHECK(b.ok());
     std::string out = b.run(SECOND / 10);
-    CHECK_EQ(out, std::string("\\\r")); // the prompt, then CR
-    out = b.run(SECOND, "FF00.FF07\r");
-    CHECK(out.find("FF00: A9 1F 8D 03 50 A9 0B 8D") != std::string::npos);
-    out = b.run(SECOND, "300: 12 34\r300.301\r");
-    CHECK(out.find("0300: 12 34") != std::string::npos);
+    CHECK_EQ(out, std::string("OOE TEST ROM (6551)\r#"));
+    out = b.run(SECOND, "M FF00\r");
+    CHECK_EQ(out, std::string("M FF00\rFF00=D8\r#")); // the keys echoed, then the byte: CLD
+    out = b.run(SECOND, "w 300 12 34\rm 301\r");
+    CHECK(out.find("0301=34") != std::string::npos);
+    CHECK_EQ(b.machine->bus().peek(0x0300), 0x12);
     CHECK_EQ(b.machine->bus().peek(0x0301), 0x34);
 }
 
-TEST(blink_rotates_port_b)
+TEST(blink_walks_port_b)
 {
     Board b = Board::from_file("eater-lcd8.machine", "blink");
     CHECK(b.ok());
     std::vector<uint8_t> seen;
     b.machine->find_as<Via6522>("via")->listen([&](Via6522::Port port, uint8_t out, uint8_t) {
-        if (port == Via6522::Port::B && seen.size() < 8)
+        if (port == Via6522::Port::B && seen.size() < 10)
             seen.push_back(out);
     });
     b.run(1000);
-    // DDRB first (ORB still 0), then $50 rotated right through carry (clear after reset).
-    CHECK(seen == (std::vector<uint8_t>{0x00, 0x50, 0x28, 0x14, 0x0A, 0x05, 0x02, 0x81}));
+    // DDRB first (ORB still 0), then one bit walking up, and round again.
+    CHECK(seen == (std::vector<uint8_t>{0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x01}));
 }
 
 int main()
 {
-    if (!std::ifstream(rom("wozmon")))
-    {
-        std::printf("SKIP: %s not built (needs vasm6502_oldstyle)\n", rom("wozmon").c_str());
-        return SKIP;
-    }
     return run_all();
 }
