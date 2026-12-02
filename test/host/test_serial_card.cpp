@@ -47,6 +47,14 @@ namespace
         SerialCard &card() { return *m->serial_card(); }
         void w(uint16_t a, uint8_t v) { bus().write(a, v); }
         uint8_t r(uint16_t a) { return bus().read(a); }
+        /// The CPU's cycles in `units` of the UART's time (U::UNITS_PER_TICK a master tick), to the nearest: the
+        /// machine's `clock cpu` ticks a cycle (35 at 8.18 MHz).
+        unsigned cycles_of_units(uint64_t units) const
+        {
+            const timebase::Rational t = m->clock("cpu")->ticks_per_cycle();
+            const uint64_t per = U::UNITS_PER_TICK * t.num; // units a cycle, times t.den
+            return static_cast<unsigned>((units * t.den + per / 2) / per);
+        }
         /// `n` CPU cycles.
         void run(unsigned n)
         {
@@ -192,8 +200,7 @@ TEST(dma_from_memory_feeds_com2_s_transmitter_in_loopback)
     r.w(CARD + SerialCard::DMASEL3, SerialCard::SRC_COM2_TX);
     r.w(CARD + SerialCard::DMASTREAM, 1);
     r.channel3(0x6000, static_cast<uint16_t>(text.size()), DmaController::DEMAND | DmaController::TO_CARD);
-    r.run(static_cast<unsigned>(text.size() + 2) *
-          static_cast<unsigned>((160ull * 6 * U::UNITS_PER_CLOCK + U::UNITS_PER_TICK * 35 / 2) / (U::UNITS_PER_TICK * 35)));
+    r.run(static_cast<unsigned>(text.size() + 2) * r.cycles_of_units(160ull * 6 * U::UNITS_PER_CLOCK)); // a character
     std::string got;
     while (r.r(CARD + 8 + U::LSR) & U::LSR_DR)
         got += static_cast<char>(r.r(CARD + 8 + U::RBR));
