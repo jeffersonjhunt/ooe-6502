@@ -455,6 +455,7 @@ namespace ooe::emu
 
     void Session::clock_cards()
     {
+        machine_->bus().set_cpu_rate(cpu_hz_); // the timeline: the caller's speed (the mode's the bus takes itself)
         // The mode's clock if it fixes one (Apple II mode), else the caller's.
         const uint32_t hz = machine_->bus().clock_hz() ? machine_->bus().clock_hz() : cpu_hz_;
         if (VideoCard *video = machine_->video_card())
@@ -465,8 +466,6 @@ namespace ooe::emu
             sound->set_cpu_hz(hz); // the card's time is the CPU's cycles at this clock
         if (SdCard *sd = machine_->sd_card())
             sd->set_cpu_hz(hz);
-        for (Flash *flash : machine_->flashes())
-            flash->set_cpu_hz(hz); // its busy times are real time
         if (BackplaneBridge *b = machine_->backplane_bridge())
             b->set_cpu_hz(cpu_hz_); // it knows Apple II mode's clock itself
         if (Disk2Card *d = machine_->disk2_card())

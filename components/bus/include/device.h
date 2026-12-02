@@ -4,8 +4,8 @@
  * @file device.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A chip on the bus: addressed by offset within its mapping.
- * @version 0.8.0
- * @date 2026-11-16
+ * @version 0.9.0
+ * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -14,12 +14,24 @@
  * `offset = physical address - mapping base`, so the same Pia6821 works at
  * $D010 on an Apple-1 and wherever the backplane's I/O module puts it.
  *
- * Time: a device that answers timed() gets tick() calls carrying CPU
- * cycles, in lockstep with the CPU. The decoder catches it up just before
- * each access to it, so a 6522 counter read mid-instruction is exact, and
- * before each IRQ check, so a timer interrupt is seen after the very
- * instruction it fired in. Untimed devices (RAM, ROM) are never ticked,
- * which keeps that free for them.
+ * Time (phase B, B-3a): the emulator keeps the master tick (timebase.h), and
+ * the bus's Timeline (timeline.h) says where each CPU cycle is on it. A
+ * device that answers timed() is brought up to a tick by advance_to(): the
+ * decoder catches it up just before each access to it, to the start of the
+ * access's cycle, so a 6522 counter read mid-instruction is exact, and at
+ * the IRQ check after each instruction, so a timer interrupt is seen after
+ * the very instruction it fired in. Untimed devices (RAM, ROM) are never
+ * caught up, which keeps that free for them.
+ *
+ * A device moves to the tick one at a time (B-3). Until it does, the
+ * adapter here keeps it as it was: the default advance_to() turns the ticks
+ * into the CPU's cycles on the timeline and calls the old tick(cycles), and
+ * the device is caught up at every IRQ check, as before. A device that keeps
+ * the tick itself answers scheduled(): it overrides advance_to() and says in
+ * next_event() when its state next changes without an access (a timer's
+ * expiry, a sector in, a millisecond tick), so the IRQ check catches it up
+ * only when that is due (the event queue, decoder.h); anything that moves
+ * that event outside an access to it (a card put in) calls reschedule().
  *
  * DMA: a card whose mapping is wired (Mapping::drq) raises drq() on the
  * shared /DREQ, and the DMA controller polls the cards and grants the
@@ -39,8 +51,23 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "timebase.h"
+#include "timeline.h"
+
 namespace ooe::emu
 {
+    class Device;
+
+    /// What a scheduled device tells when its next event moves outside an access to it (the decoder).
+    class Scheduler
+    {
+    public:
+        virtual void reschedule(const Device &device) = 0;
+
+    protected:
+        ~Scheduler() = default;
+    };
+
     class Device
     {
     public:
@@ -66,11 +93,53 @@ namespace ooe::emu
         /// Interrupt output, active high. Only reaches the CPU if the mapping wires it.
         virtual bool irq() const { return false; }
 
-        /// True if the device keeps time (tick() does something).
+        /// True if the device keeps time (advance_to() does something).
         virtual bool timed() const { return false; }
-        /// `cycles` CPU cycles have passed since the last tick. Only called
-        /// on timed devices.
+        /// The adapter's side (B-3): `cycles` CPU cycles have passed since the
+        /// last tick. Only a device not yet on the master tick has it.
         virtual void tick(uint64_t cycles) { (void)cycles; }
+
+        /// Time has reached master tick `t`: everything due at or before it has happened. Only called on
+        /// timed devices, and `t` never goes back. The default is the adapter: the timeline's cycles whole
+        /// by `t` since the last call, given to tick().
+        virtual void advance_to(timebase::Tick t)
+        {
+            if (!timeline_)
+                return;
+            const uint64_t c = timeline_->cycle_at(t);
+            if (c > adapted_)
+            {
+                tick(c - adapted_);
+                adapted_ = c;
+            }
+        }
+        /// True if the device keeps the master tick itself and says when its next event is: the IRQ check
+        /// then catches it up only when next_event() is due. False (the adapter): at every IRQ check.
+        virtual bool scheduled() const { return false; }
+        /// next_event()'s answer for a device waiting on nothing.
+        static constexpr timebase::Tick NO_EVENT = UINT64_MAX;
+        /// A scheduled device: the tick of its next change of state that no access makes (an interrupt
+        /// raised, a request pulled, a sector in), or NO_EVENT. Asked after each catch-up and access.
+        virtual timebase::Tick next_event() const { return NO_EVENT; }
+
+        /// The adapter as the decoder drives it: the timeline's cycle `cycle` is where advance_to()'s tick
+        /// falls (cycle_at(tick_of(cycle)) == cycle), so the cycles go to tick() without the round trip.
+        void adapt_to(uint64_t cycle)
+        {
+            if (cycle > adapted_)
+            {
+                tick(cycle - adapted_);
+                adapted_ = cycle;
+            }
+        }
+
+        /// The bus's timeline and scheduler, and its cycle now: from Decoder::map(), once.
+        void attach_time(const Timeline *timeline, Scheduler *scheduler, uint64_t cycle)
+        {
+            timeline_ = timeline;
+            scheduler_ = scheduler;
+            adapted_ = cycle;
+        }
 
         /// The card wants a DMA transfer: with its mapping wired (Mapping::drq) it pulls the
         /// backplane's /DREQ, pulls its module's data line in the DMA controller's poll, and in a
@@ -94,5 +163,20 @@ namespace ooe::emu
         virtual uint16_t dack_read_word(bool tc) { return static_cast<uint16_t>(0xFF00u | dack_read(tc)); }
         /// A word grant, memory to card. Default: a card with D0-D7 only takes the even byte, once.
         virtual void dack_write_word(uint16_t data, bool tc) { dack_write(static_cast<uint8_t>(data), tc); }
+
+    protected:
+        /// The bus's timeline, or nullptr off a bus.
+        const Timeline *timeline() const { return timeline_; }
+        /// next_event() moved outside an access (a card put in, a host's call): the scheduler asks again.
+        void reschedule() const
+        {
+            if (scheduler_)
+                scheduler_->reschedule(*this);
+        }
+
+    private:
+        const Timeline *timeline_{nullptr};
+        Scheduler *scheduler_{nullptr};
+        uint64_t adapted_{0}; ///< the adapter's cycles given to tick() so far
     };
 } // namespace ooe::emu

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <functional>
 
 #include "emu_log.h"
 
@@ -39,6 +40,7 @@ namespace ooe::emu
         if (master_)
             master_->reset();
         reset_cards();
+        check_clock(); // a hard reset leaves Apple II mode
     }
 
     void Decoder::pulse_reset()
@@ -47,6 +49,75 @@ namespace ooe::emu
         if (master_)
             master_->reset();
         reset_cards();
+        check_clock();
+    }
+
+    void Decoder::set_cpu_domains(const ClockDomain &own, const std::optional<ClockDomain> &mode)
+    {
+        own_ = own;
+        mode_ = mode;
+        retime_cpu();
+    }
+
+    void Decoder::set_cpu_rate(uint32_t hz)
+    {
+        rate_.reset();
+        if (hz && hz != own_.hz().floor())
+        {
+            // A whole number of ticks a cycle where the rate is one (the page's speeds), else a crystal of its own.
+            const timebase::Rational m = timebase::MASTER_HZ;
+            const uint64_t ticks = (m.num + m.den * hz / 2) / (m.den * hz);
+            if (ticks && m.num / (m.den * ticks) == hz)
+                rate_ = ClockDomain::locked(ticks);
+            else
+                rate_ = ClockDomain::rational({hz, 1});
+        }
+        retime_cpu();
+    }
+
+    void Decoder::retime_cpu()
+    {
+        const ClockDomain *d = rate_ ? &*rate_ : &own_;
+        std::optional<ClockDomain> fixed;
+        if (mode_hz_)
+        {
+            fixed = mode_ ? mode_ : ClockDomain::rational({mode_hz_, 1});
+            if (fixed)
+                d = &*fixed;
+        }
+        const ClockDomain &was = timeline_.domain();
+        if (d->kind() == was.kind() && d->hz() == was.hz() && d->ticks_per_cycle() == was.ticks_per_cycle())
+            return;
+        sync(); // every device up to the anchor, at its old time
+        timeline_.retime(*d, now_);
+    }
+
+    void Decoder::schedule(size_t i)
+    {
+        Slot &s = slots_[i];
+        if (!s.scheduled)
+            return;
+        const Tick ev = s.device->next_event();
+        if (ev == s.event)
+            return;
+        s.event = ev;
+        if (ev != Device::NO_EVENT)
+        {
+            events_.emplace_back(ev, i);
+            std::push_heap(events_.begin(), events_.end(), std::greater<Event>());
+        }
+    }
+
+    void Decoder::reschedule(const Device &device)
+    {
+        for (size_t i = 0; i < slots_.size(); ++i)
+        {
+            if (slots_[i].device == &device)
+            {
+                schedule(i);
+                return;
+            }
+        }
     }
 
     void Decoder::reset_cards()
@@ -71,11 +142,8 @@ namespace ooe::emu
             Slot &s = slots_[i];
             if (s.device != &device)
                 continue;
-            if (s.timed && s.synced + 1 < now_)
-            {
-                s.device->tick(now_ - 1 - s.synced);
-                s.synced = now_ - 1;
-            }
+            if (now_)
+                bring(s, now_ - 1);
             return;
         }
     }
@@ -184,6 +252,7 @@ namespace ooe::emu
         const uint32_t where = memory(physical);
         const Mapping *m = dma_cycle(where, cycles);
         data = m ? m->device->read(device_offset(*m, where)) : UNMAPPED_READ;
+        accessed(m);
         dma_seen(where, m, false, NO_MODULE, cycles, data, false);
         return cycles;
     }
@@ -195,6 +264,7 @@ namespace ooe::emu
         const Mapping *m = dma_cycle(where, cycles);
         if (m)
             m->device->write(device_offset(*m, where), data);
+        accessed(m);
         dma_seen(where, m, false, NO_MODULE, cycles, data, true);
         return cycles;
     }
@@ -231,6 +301,8 @@ namespace ooe::emu
                 v = m->device->read(off);
             card.dack_write(v, tc);
         }
+        accessed(m);
+        reschedule(card);
         dma_seen(where, m, true, module, cycles, v, to_memory);
         return cycles;
     }
@@ -257,6 +329,7 @@ namespace ooe::emu
         const uint32_t where = memory(physical);
         const Mapping *m = dma_cycle(where, cycles);
         data = m ? read_word(*m, where) : UNMAPPED_WORD;
+        accessed(m);
         dma_seen(where, m, false, NO_MODULE, cycles, static_cast<uint8_t>(data), false, true,
                  static_cast<uint8_t>(data >> 8));
         return cycles;
@@ -270,6 +343,7 @@ namespace ooe::emu
         const Mapping *m = dma_cycle(where, cycles);
         if (m)
             write_word(*m, where, data);
+        accessed(m);
         dma_seen(where, m, false, NO_MODULE, cycles, static_cast<uint8_t>(data), true, true,
                  static_cast<uint8_t>(data >> 8));
         return cycles;
@@ -308,6 +382,8 @@ namespace ooe::emu
                 v = read_word(*m, where);
             card.dack_write_word(v, tc);
         }
+        accessed(m);
+        reschedule(card);
         dma_seen(where, m, true, module, cycles, static_cast<uint8_t>(v), to_memory, true,
                  static_cast<uint8_t>(v >> 8));
         return cycles;
@@ -326,9 +402,14 @@ namespace ooe::emu
             ++slot;
         if (slot == slots_.size())
         {
-            slots_.push_back(Slot{m.device, now_, m.device->timed()});
-            if (m.device->timed())
+            const bool timed = m.device->timed(), scheduled = timed && m.device->scheduled();
+            slots_.push_back(Slot{m.device, now_, timed, scheduled, Device::NO_EVENT});
+            m.device->attach_time(&timeline_, this, now_);
+            if (timed)
                 timed_.push_back(slot);
+            if (timed && !scheduled)
+                every_.push_back(slot);
+            schedule(slot);
         }
         slot_of_.push_back(slot);
         if (m.irq_wired && std::find(irq_wired_.begin(), irq_wired_.end(), m.device) == irq_wired_.end())
@@ -383,14 +464,12 @@ namespace ooe::emu
         return m ? m->module : NO_MODULE;
     }
 
-    void Decoder::catch_up(const Mapping &m)
+    size_t Decoder::catch_up(const Mapping &m)
     {
-        Slot &s = slots_[slot_of_[static_cast<size_t>(&m - mappings_.data())]];
-        if (s.timed && s.synced + 1 < now_)
-        {
-            s.device->tick(now_ - 1 - s.synced);
-            s.synced = now_ - 1;
-        }
+        const size_t i = slot_of_[static_cast<size_t>(&m - mappings_.data())];
+        if (now_)
+            bring(slots_[i], now_ - 1);
+        return i;
     }
 
     const Mapping *Decoder::access(uint16_t addr, Route &r, bool write)
@@ -422,8 +501,10 @@ namespace ooe::emu
             EMU_LOGV(TAG, "%04X -> unmapped", addr);
             return UNMAPPED_READ;
         }
-        catch_up(*m);
+        const size_t slot = catch_up(*m);
         const uint8_t v = m->device->read(device_offset(*m, r.where));
+        if (slots_[slot].scheduled)
+            schedule(slot);
         EMU_LOGV(TAG, "%04X -> %02X", addr, v);
         return v;
     }
@@ -436,8 +517,10 @@ namespace ooe::emu
         EMU_LOGV(TAG, "%04X <- %02X%s", addr, data, !m ? " (unmapped)" : r.writable ? "" : " (read-only)");
         if (!m || !r.writable)
             return;
-        catch_up(*m);
+        const size_t slot = catch_up(*m);
         m->device->write(device_offset(*m, r.where), data);
+        if (slots_[slot].scheduled)
+            schedule(slot);
     }
 
     void Decoder::poke(uint16_t addr, uint8_t data)
@@ -493,18 +576,37 @@ namespace ooe::emu
     {
         for (const size_t i : timed_)
         {
-            Slot &s = slots_[i];
-            if (s.synced < now_)
-            {
-                s.device->tick(now_ - s.synced);
-                s.synced = now_;
-            }
+            bring(slots_[i], now_);
+            schedule(i);
         }
     }
 
     bool Decoder::irq()
     {
-        sync();
+        check_clock();
+        for (const size_t i : every_)
+            bring(slots_[i], now_);
+        if (!events_.empty())
+        {
+            const Tick t = timeline_.tick_of(now_);
+            due_.clear();
+            while (!events_.empty() && events_.front().first <= t)
+            {
+                std::pop_heap(events_.begin(), events_.end(), std::greater<Event>());
+                const Event e = events_.back();
+                events_.pop_back();
+                Slot &s = slots_[e.second];
+                if (s.event != e.first)
+                    continue; // moved since: a later entry stands for it
+                s.event = Device::NO_EVENT;
+                due_.push_back(e.second);
+            }
+            for (const size_t i : due_) // each once: an event its catch-up leaves due waits for the next check
+            {
+                bring(slots_[i], now_);
+                schedule(i);
+            }
+        }
         for (const Device *d : irq_wired_)
         {
             if (d->irq())

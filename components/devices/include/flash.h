@@ -4,8 +4,8 @@
  * @file flash.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's flash: two byte-wide chips side by side, even and odd bytes.
- * @version 0.1.0
- * @date 2026-11-16
+ * @version 0.2.0
+ * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -44,9 +44,11 @@
  * the status without flipping bit 6. The other chip goes on as normal.
  *
  * The busy times are the part's typical ones (14 us a byte, 18 ms a
- * sector, 70 ms the chip), counted in bus cycles at the CPU clock
- * (set_cpu_hz(), 7.16 MHz by default) from the decoder the Flash is
- * attached to, so nothing is ticked. Simplifications: the change lands in
+ * sector, 70 ms the chip), kept in master ticks (timebase.h, phase B) on the
+ * decoder the Flash is attached to (Decoder::now_tick()), so nothing is
+ * ticked and they are real time whatever the CPU's clock: a read in a cycle
+ * that starts before the time is up finds the chip busy, which is the whole
+ * cycles of the part's time rounded up. Simplifications: the change lands in
  * the array when the operation starts (a real part interrupted leaves a
  * half-done byte or sector), and there is no wear.
  *
@@ -60,7 +62,7 @@
 
 #include "decoder.h"
 #include "memory_devices.h"
-#include "oo1_clock.h"
+#include "timebase.h"
 
 namespace ooe::emu
 {
@@ -86,12 +88,13 @@ namespace ooe::emu
         /// `size` bytes of flash, even: each chip is half of it. Erased (all $FF) until loaded.
         explicit Flash(size_t size);
 
-        /// The clock busy times are counted on: the decoder's cycle count. nullptr: none, and
+        /// The clock busy times are counted on: the decoder's master tick. nullptr: none, and
         /// every operation is over as soon as it starts. Not owned.
         void attach(const Decoder *clock) { clock_ = clock; }
-        /// How fast those cycles are, in Hz (0: 7.16 MHz).
-        void set_cpu_hz(uint32_t hz) { hz_ = hz ? hz : clock::NATIVE_HZ; }
-        /// Bus cycles an operation keeps a chip busy, at the clock set_cpu_hz() gave.
+        /// Master ticks an operation keeps a chip busy: the part's time, rounded up to a tick.
+        timebase::Tick busy_ticks(Op op) const;
+        /// The CPU's cycles an operation keeps a chip busy, at the clock it runs at now (the decoder's
+        /// timeline; off a bus, 35 ticks a cycle): the cycles that start inside busy_ticks().
         uint64_t busy_cycles(Op op) const;
 
         uint8_t read(uint32_t offset) override;
@@ -112,7 +115,8 @@ namespace ooe::emu
             fault_offset_ = offset;
         }
         void clear_program_fault() { fault_on_ = false; }
-        /// Tests: busy times in bus cycles instead of the part's (0: the part's), as a slower part.
+        /// Tests: busy times in bus cycles at the CPU's clock instead of the part's (0: the part's), as a
+        /// slower part.
         void set_busy_cycles(uint64_t program, uint64_t sector, uint64_t chip)
         {
             busy_override_ = {program, sector, chip};
@@ -137,12 +141,16 @@ namespace ooe::emu
             Step step{Step::Read};
             bool id{false};
             Op op{Op::None};
-            uint64_t until{0}; ///< the cycle the operation ends
+            timebase::Tick until{0}; ///< the master tick the operation ends at
             uint8_t poll7{0};  ///< status bit 7 while busy
             bool toggle{false}; ///< status bit 6, flipped on every read while busy
         };
 
-        uint64_t now() const { return clock_ ? clock_->now() : UINT64_MAX; }
+        timebase::Tick now() const { return clock_ ? clock_->now_tick() : UINT64_MAX; }
+        /// The CPU's domain now: the decoder's timeline's, or 35 ticks a cycle off a bus.
+        timebase::ClockDomain cpu() const;
+        /// The test override's cycles for `op`, or 0.
+        uint64_t override_cycles(Op op) const;
         bool busy_now(const Chip &c) const { return c.op != Op::None && now() < c.until; }
         uint8_t status(const Chip &c, uint32_t offset) const;
         void command(unsigned chip, uint32_t address, uint8_t data);
@@ -150,7 +158,6 @@ namespace ooe::emu
 
         std::array<Chip, 2> chips_{};
         const Decoder *clock_{nullptr};
-        uint32_t hz_{clock::NATIVE_HZ};
 #ifdef EMU_FAULT_HOOKS
         bool fault_on_{false};
         uint32_t fault_offset_{0};

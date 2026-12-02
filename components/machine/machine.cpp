@@ -810,6 +810,11 @@ namespace ooe::emu
             error = origin + ": has no rom line for " + options.rom_override + " to replace";
             return nullptr;
         }
+        // The CPU's clock domains on the bus's timeline (B-3a): the file's `cpu` (without clock lines, the
+        // timeline's own 35 ticks, NATIVE_HZ as cpu_hz() says), and Apple II mode's `apple` while the bridge
+        // fixes it.
+        if (const timebase::ClockDomain *cpu = m->clock("cpu"))
+            m->bus_.set_cpu_domains(*cpu, m->clock("apple") ? std::optional(*m->clock("apple")) : std::nullopt);
         EMU_LOGI(TAG, "%s: %zu devices", origin.c_str(), m->devices_.size());
         return m;
     }
@@ -830,6 +835,7 @@ namespace ooe::emu
     void Machine::set_cpu_hz(uint32_t hz)
     {
         cpu_hz_ = hz;
+        bus_.set_cpu_rate(hz); // the CPU's cycles on the master tick, for the cards that keep it
         if (video_card_)
             video_card_->set_cpu_hz(hz); // 0, flat out: the card keeps clock::NATIVE_HZ's time
         if (usb_card_)
@@ -842,8 +848,6 @@ namespace ooe::emu
             bridge->set_cpu_hz(hz); // the DS3231's second
         if (disk2_card_)
             disk2_card_->set_cpu_hz(hz); // native mode's sequencer steps
-        for (Flash *flash : flashes_)
-            flash->set_cpu_hz(hz); // its busy times are real time
     }
 
     Device *Machine::find(const std::string &name) const
