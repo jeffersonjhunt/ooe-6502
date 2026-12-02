@@ -25,12 +25,16 @@
  * same; a fix to one belongs in both.
  */
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 #include <type_traits>
 #include <vector>
+
+/// The machine loader's test-only CPU override (machine.cpp), weak so a suite without the loader links too.
+extern "C" uint64_t ooe_emu_test_cpu_ticks __attribute__((weak));
 
 namespace ooe::test
 {
@@ -181,6 +185,10 @@ namespace ooe::test
                 std::printf("case %s\n", c.name);
             return 0;
         }
+        // B-3b's one-time clock proof (never a tier): EMU_TEST_CPU_TICKS=40 or 28 runs every machine's CPU at
+        // 7.16 or 10.23 MHz in place of its file's clock.
+        if (const char *t = std::getenv("EMU_TEST_CPU_TICKS"); t != nullptr && *t != '\0' && &ooe_emu_test_cpu_ticks)
+            ooe_emu_test_cpu_ticks = std::strtoull(t, nullptr, 10);
         int failed_cases = 0;
         for (const auto &c : registry())
         {

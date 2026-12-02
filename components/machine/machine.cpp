@@ -31,6 +31,12 @@
 #include "via6522.h"
 #include "video_card.h"
 
+/// B-3b's one-time clock proof, test-only (the owner's, 2026-12-01: run once, never a tier): master ticks for the
+/// `cpu` domain of every machine that has one, in place of its file's; 0 (the default) changes nothing. Only the
+/// test harness sets it (harness.h, from EMU_TEST_CPU_TICKS: 40 is 7.16 MHz, 28 is 10.23 MHz); no app does.
+extern "C" uint64_t ooe_emu_test_cpu_ticks;
+uint64_t ooe_emu_test_cpu_ticks = 0;
+
 namespace ooe::emu
 {
     namespace
@@ -738,6 +744,8 @@ namespace ooe::emu
             if (m->disk2_card_ && !m->clocks_.count("disk2"))
                 return fail_at(disk2_line, "disk2: needs 'clock disk2' (its sequencer's clock)");
         }
+        if (ooe_emu_test_cpu_ticks && m->clocks_.count("cpu")) // the one-time clock proof's switch (test-only)
+            m->clocks_.insert_or_assign("cpu", *timebase::ClockDomain::locked(ooe_emu_test_cpu_ticks));
         // The serial card's VIA, for its INTSTAT: a via6522 on the card's module.
         if (m->serial_card_)
             for (const Mapping &map : m->bus_.mappings())
