@@ -25,8 +25,7 @@ namespace ooe::emu
 
     void SdCard::reset()
     {
-        now_ = 0;
-        ready_at_ = us(uint64_t{INIT_MS} * 1000);
+        ready_at_ = now_ + US.time_of(uint64_t{INIT_MS} * 1000);
         abandon();
         unmount_all(); // the RP2350 starts afresh
         ctrl_ = status_err_ = error_ = unit_ = ien_ = isr_ = 0;
@@ -50,30 +49,40 @@ namespace ooe::emu
 
     void SdCard::insert(std::shared_ptr<SdMedia> media, bool changed)
     {
+        catch_up_self(); // the host's call: the card's time is now's
         if (op_ != Op::None)
             fail(ERR_NO_CARD); // the old card went with it
         unmount_all();
         media_ = std::move(media);
-        ready_at_ = now_ + us(uint64_t{INIT_MS} * 1000);
+        ready_at_ = now_ + US.time_of(uint64_t{INIT_MS} * 1000);
         if (changed)
             isr_ = static_cast<uint8_t>(isr_ | IRQ_CARD);
+        reschedule();
     }
 
     void SdCard::eject()
     {
         if (!media_)
             return;
+        catch_up_self();
         if (op_ != Op::None)
             fail(ERR_NO_CARD);
         unmount_all();
         media_.reset();
         isr_ = static_cast<uint8_t>(isr_ | IRQ_CARD);
+        reschedule();
     }
 
-    void SdCard::tick(uint64_t cycles)
+    void SdCard::advance_to(timebase::Tick t)
     {
-        now_ += cycles;
+        if (t > now_)
+            now_ = t;
         advance();
+    }
+
+    timebase::Tick SdCard::next_event() const
+    {
+        return op_ != Op::None && working_ ? due_tick() : NO_EVENT;
     }
 
     bool SdCard::data_ready() const
@@ -146,7 +155,7 @@ namespace ooe::emu
         case FLUSH:
             op_ = Op::Work;
             working_ = true;
-            due_ = now_ + us(ACCESS_US);
+            chain(ACCESS_US);
             return;
         case UNMOUNT:
             if (!units_[op_unit_].mounted)
@@ -156,11 +165,11 @@ namespace ooe::emu
             }
             op_ = Op::Work;
             working_ = true;
-            due_ = now_ + us(ACCESS_US);
+            chain(ACCESS_US);
             return;
         case IDENTIFY:
             identify();
-            reply(us(ACCESS_US));
+            reply(ACCESS_US);
             return;
         case MOUNT:
         case LIST:
@@ -196,7 +205,7 @@ namespace ooe::emu
         }
         op_ = Op::Read;
         working_ = true;
-        due_ = now_ + us(ACCESS_US);
+        chain(ACCESS_US);
     }
 
     void SdCard::reply(uint64_t after)
@@ -208,7 +217,7 @@ namespace ooe::emu
         full_ = head_ = 0;
         pos_ = 0;
         working_ = true;
-        due_ = now_ + after;
+        chain(after);
     }
 
     bool SdCard::card_sector(uint64_t lba, uint64_t &out) const
@@ -232,7 +241,7 @@ namespace ooe::emu
 
     void SdCard::advance()
     {
-        while (op_ != Op::None && working_ && now_ >= due_)
+        while (op_ != Op::None && working_ && now_ >= due_tick())
         {
             if (!media_)
             {
@@ -256,7 +265,7 @@ namespace ooe::emu
                 ++worked_;
                 ++media_lba_;
                 working_ = worked_ < total_ && full_ < 2;
-                due_ += us(SECTOR_US);
+                due_ += SECTOR_US;
                 break;
             }
             case Op::Write:
@@ -275,7 +284,7 @@ namespace ooe::emu
                     return;
                 }
                 working_ = full_ > 0;
-                due_ += us(SECTOR_US);
+                due_ += SECTOR_US;
                 break;
             case Op::Work:
                 work(); // may go on to a reply, which this loop then fetches
@@ -418,7 +427,7 @@ namespace ooe::emu
         else if (!working_ && worked_ < total_)
         {
             working_ = true; // a buffer is free again: fetch into it
-            due_ = now_ + us(SECTOR_US);
+            chain(SECTOR_US);
         }
         return v;
     }
@@ -435,14 +444,14 @@ namespace ooe::emu
         {
             op_ = Op::Work; // MOUNT's or LIST's sector, in buf_[head_]
             working_ = true;
-            due_ = now_ + us(ACCESS_US);
+            chain(ACCESS_US);
             return;
         }
         ++full_;
         if (!working_)
         {
             working_ = true;
-            due_ = now_ + us(SECTOR_US);
+            chain(SECTOR_US);
         }
     }
 
@@ -527,7 +536,7 @@ namespace ooe::emu
             if (data & CTRL_RESET)
             {
                 abandon();
-                ready_at_ = now_ + us(uint64_t{INIT_MS} * 1000);
+                ready_at_ = now_ + US.time_of(uint64_t{INIT_MS} * 1000);
             }
             break;
         case CMD:

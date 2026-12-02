@@ -4,8 +4,8 @@
  * @file sd_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's mass storage card (module ID 7): an SD card behind an RP2350.
- * @version 0.2.0
- * @date 2026-10-25
+ * @version 0.3.0
+ * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -66,7 +66,10 @@
  * the command done once the last one is. Writes go to the media as each
  * sector is programmed. FLUSH, UNMOUNT, and MOUNT and LIST once their
  * sector is in, take ACCESS_US; a listing's sectors then follow, SECTOR_US
- * apart.
+ * apart. The times are real time on the master tick (timebase.h, phase B):
+ * the firmware's microseconds are a clock of their own, counted from where
+ * each chain of work starts so a long transfer doesn't drift, and the CPU
+ * sees each step from the first of its cycles that starts at or after it.
  *
  * IDENTIFY's sector: $000-$003 the card's sectors, $004 its type (0 none,
  * 1 SDSC up to 2 GB, 2 SDHC up to 32 GB, 3 SDXC), $005 flags (bit 0
@@ -95,7 +98,7 @@
 
 #include "device.h"
 #include "fat_volume.h"
-#include "oo1_clock.h"
+#include "timebase.h"
 #include "sd_media.h"
 
 namespace ooe::emu
@@ -169,8 +172,8 @@ namespace ooe::emu
         SdCard() { reset(); }
         /// Power-up: the registers cleared and the card (if any) starting up.
         void reset();
-        /// The CPU clock tick()'s cycles run at (0: 7.16 MHz).
-        void set_cpu_hz(uint32_t hz) { cpu_hz_ = hz ? hz : clock::NATIVE_HZ; }
+        /// The card's time: the master tick it has been brought to.
+        timebase::Tick now() const { return now_; }
 
         // The slot
         /// Put a card in (replacing any): ISR bit 1, then it starts up. `changed` false: it
@@ -191,7 +194,9 @@ namespace ooe::emu
         void bus_reset() override;
         bool irq() const override { return (isr_ & ien_ & (IRQ_DONE | IRQ_CARD)) != 0; }
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override;
+        bool scheduled() const override { return true; }
+        void advance_to(timebase::Tick t) override;
+        timebase::Tick next_event() const override;
         bool drq() const override { return (ctrl_ & CTRL_DMA) && data_ready(); }
         uint8_t dack_read(bool tc) override;
         void dack_write(uint8_t data, bool tc) override;
@@ -205,7 +210,15 @@ namespace ooe::emu
             Work,   ///< the firmware busy for ACCESS_US: FLUSH, UNMOUNT, or MOUNT or LIST with their sector in
         };
 
-        uint64_t us(uint64_t n) const { return uint64_t{cpu_hz_} * n / 1'000'000; }
+        /// The firmware's microseconds as master ticks: n us is US.time_of(n) ticks, rounded up to a tick.
+        static constexpr timebase::ClockDomain US = *timebase::ClockDomain::rational({1'000'000, 1});
+        /// Start a chain of work at now_: its first step `after` us on.
+        void chain(uint64_t after)
+        {
+            base_ = now_;
+            due_ = after;
+        }
+        timebase::Tick due_tick() const { return base_ + US.time_of(due_); }
         bool ready() const { return media_ && now_ >= ready_at_; }
         bool data_ready() const;
         void start(uint8_t command);
@@ -218,7 +231,7 @@ namespace ooe::emu
         void work();    ///< the firmware's part, once ACCESS_US is up
         void mount(const uint8_t *param);
         void list(const uint8_t *param);
-        /// Send reply_ out through DATA: its sectors, the first ready after `after` cycles.
+        /// Send reply_ out through DATA: its sectors, the first ready after `after` us.
         void reply(uint64_t after);
         bool card_sector(uint64_t lba, uint64_t &out) const; ///< op_unit_'s sector, on the card
         uint8_t take_byte();
@@ -226,10 +239,9 @@ namespace ooe::emu
         void identify();
         uint32_t sectors_left() const { return count_ ? count_ : 0x10000; }
 
-        uint32_t cpu_hz_{clock::NATIVE_HZ};
-        uint64_t now_{0};
+        timebase::Tick now_{0};
         std::shared_ptr<SdMedia> media_;
-        uint64_t ready_at_{0};            ///< cycle the card has started up
+        timebase::Tick ready_at_{0};      ///< the tick the card has started up
         std::array<Unit, UNITS> units_{}; ///< [0] unused: unit 0 is the card
         uint64_t commands_{0};
 
@@ -248,7 +260,8 @@ namespace ooe::emu
         uint64_t passed_{0};    ///< through DATA
         uint64_t worked_{0};    ///< fetched or programmed
         uint64_t media_lba_{0}; ///< the next sector the card fetches or programs, in op_unit_
-        uint64_t due_{0};       ///< cycle the fetch, program or work under way finishes
+        timebase::Tick base_{0}; ///< where the chain of work under way started
+        uint64_t due_{0};       ///< the us after base_ the fetch, program or work under way finishes
         bool working_{false};   ///< one is under way
         std::array<std::array<uint8_t, SECTOR>, 2> buf_{};
         unsigned head_{0};      ///< the buffer DATA reads or (writing) the card programs next

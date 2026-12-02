@@ -464,8 +464,6 @@ namespace ooe::emu
             usb->set_cpu_hz(hz);
         if (SoundCard3 *sound = machine_->sound_device())
             sound->set_cpu_hz(hz); // the card's time is the CPU's cycles at this clock
-        if (SdCard *sd = machine_->sd_card())
-            sd->set_cpu_hz(hz);
         if (BackplaneBridge *b = machine_->backplane_bridge())
             b->set_cpu_hz(cpu_hz_); // it knows Apple II mode's clock itself
         if (Disk2Card *d = machine_->disk2_card())

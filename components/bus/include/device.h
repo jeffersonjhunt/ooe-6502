@@ -63,6 +63,8 @@ namespace ooe::emu
     {
     public:
         virtual void reschedule(const Device &device) = 0;
+        /// Bring `device` up to now, before a host's call changes it between instructions (a card put in).
+        virtual void bring_up(const Device &device) = 0;
 
     protected:
         ~Scheduler() = default;
@@ -167,6 +169,12 @@ namespace ooe::emu
     protected:
         /// The bus's timeline, or nullptr off a bus.
         const Timeline *timeline() const { return timeline_; }
+        /// Before a host's call changes the device between instructions: catch it up to now (on a bus).
+        void catch_up_self() const
+        {
+            if (scheduler_)
+                scheduler_->bring_up(*this);
+        }
         /// next_event() moved outside an access (a card put in, a host's call): the scheduler asks again.
         void reschedule() const
         {

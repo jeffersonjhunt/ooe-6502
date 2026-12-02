@@ -433,6 +433,8 @@ namespace ooe::emu
         void set_cpu_rate(uint32_t hz);
         /// Scheduler: `device`'s next event moved.
         void reschedule(const Device &device) override;
+        /// Scheduler: `device` up to now(), for a host's call between instructions.
+        void bring_up(const Device &device) override;
 
         const std::vector<Mapping> &mappings() const { return mappings_; }
 

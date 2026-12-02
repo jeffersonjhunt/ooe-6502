@@ -29,9 +29,11 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = clock::NATIVE_HZ; ///< a bare card's clock (set_cpu_hz() never called)
-    constexpr uint64_t INIT = ms(SdCard::INIT_MS).at(HZ);
-    constexpr uint64_t ACCESS = us(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us(SdCard::SECTOR_US).at(HZ);
+    constexpr uint64_t HZ = clock::NATIVE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
+    /// A bare card's time on: `cycles` of that clock, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle).
+    void tick(SdCard &card, uint64_t cycles) { card.advance_to(card.now() + cycles * Timeline::DEFAULT_TICKS); }
+    constexpr uint64_t INIT = ms_ceil(SdCard::INIT_MS).at(HZ);
+    constexpr uint64_t ACCESS = us_ceil(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us_ceil(SdCard::SECTOR_US).at(HZ);
 
     /// Sector n's byte i: different in every sector.
     uint8_t pattern(uint64_t n, size_t i) { return static_cast<uint8_t>(n * 31 + i * 7 + (i >> 8)); }
@@ -53,7 +55,7 @@ namespace
         {
             card.insert(media, false);
             if (started)
-                card.tick(INIT);
+                tick(card, INIT);
         }
         uint8_t reg(uint8_t r) { return card.read(r); }
         void set(uint8_t r, uint8_t v) { card.write(r, v); }
@@ -114,13 +116,13 @@ TEST(a_card_starts_up_in_init_ms_and_a_command_before_then_fails)
 {
     Rig r(64, false);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT);
-    r.card.tick(INIT - 1);
+    tick(r.card, INIT - 1);
     CHECK(!r.has(SdCard::READY));
     r.command(SdCard::READ, 0, 1);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::ERR);
     CHECK_EQ(r.reg(SdCard::ERROR), SdCard::ERR_NO_CARD);
     CHECK_EQ(r.reg(SdCard::ISR), SdCard::IRQ_DONE);
-    r.card.tick(1);
+    tick(r.card, 1);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY | SdCard::ERR); // ERR stays until the next command
     r.command(SdCard::READ, 0, 1);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY | SdCard::BUSY);
@@ -130,7 +132,7 @@ TEST(a_card_starts_up_in_init_ms_and_a_command_before_then_fails)
 TEST(an_empty_slot_fails_every_command_with_no_card)
 {
     SdCard card;
-    card.tick(INIT);
+    tick(card, INIT);
     CHECK_EQ(card.read(SdCard::STATUS), 0);
     card.write(SdCard::CMD, SdCard::IDENTIFY);
     CHECK_EQ(card.read(SdCard::STATUS), SdCard::ERR);
@@ -141,12 +143,12 @@ TEST(ctrl_reset_abandons_the_command_and_starts_the_card_up_again)
 {
     Rig r;
     r.command(SdCard::READ, 0, 4);
-    r.card.tick(ACCESS);
+    tick(r.card, ACCESS);
     CHECK(r.has(SdCard::BUSY | SdCard::DATA_READY));
     r.set(SdCard::CTRL, SdCard::CTRL_RESET);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT);
     CHECK_EQ(r.reg(SdCard::ISR), 0); // abandoned, not done
-    r.card.tick(INIT);
+    tick(r.card, INIT);
     CHECK(r.has(SdCard::READY));
 }
 
@@ -156,10 +158,10 @@ TEST(a_read_comes_through_data_with_lba_and_count_advancing)
     r.command(SdCard::READ, 10, 3);
     CHECK_EQ(r.count(), 3u);
     CHECK_EQ(r.reg(SdCard::DATA), 0xFF); // nothing yet
-    r.card.tick(ACCESS);
+    tick(r.card, ACCESS);
     for (uint64_t n = 10; n < 13; ++n)
     {
-        r.card.tick(SECTOR_TIME); // the next one into the spare buffer, the last into the freed one
+        tick(r.card, SECTOR_TIME); // the next one into the spare buffer, the last into the freed one
         CHECK(r.has(SdCard::BUSY | SdCard::DATA_READY));
         CHECK_EQ(r.lba(), static_cast<uint32_t>(n));
         CHECK_EQ(r.count(), static_cast<unsigned>(13 - n));
@@ -176,25 +178,26 @@ TEST(the_first_sector_takes_access_us_and_the_spare_buffer_fills_sector_us_later
 {
     Rig r;
     r.command(SdCard::READ, 0, 4);
-    r.card.tick(ACCESS - 1);
+    tick(r.card, ACCESS - 1);
     CHECK(!r.has(SdCard::DATA_READY));
-    r.card.tick(1);
+    tick(r.card, 1);
     CHECK(r.has(SdCard::DATA_READY));
     CHECK_EQ(r.read_sector(0), size_t{0});
     CHECK(!r.has(SdCard::DATA_READY)); // read at once: sector 1 is still on its way
-    r.card.tick(SECTOR_TIME - 1);
+    // Sector 1 comes ACCESS_US + SECTOR_US after the command, exactly (the chain doesn't round each step)
+    tick(r.card, us_ceil(SdCard::ACCESS_US + SdCard::SECTOR_US).at(HZ) - ACCESS - 1);
     CHECK(!r.has(SdCard::DATA_READY));
-    r.card.tick(1);
+    tick(r.card, 1);
     CHECK(r.has(SdCard::DATA_READY));
     // Both buffers full: the card waits for the bus, then fetches into the freed one.
-    r.card.tick(10 * SECTOR_TIME);
+    tick(r.card, 10 * SECTOR_TIME);
     CHECK_EQ(r.read_sector(1), size_t{0});
     CHECK(r.has(SdCard::DATA_READY)); // sector 2, fetched while 1 waited
     CHECK_EQ(r.read_sector(2), size_t{0});
     CHECK(!r.has(SdCard::DATA_READY));
-    r.card.tick(SECTOR_TIME - 1); // sector 3 started when sector 1 freed its buffer
+    tick(r.card, SECTOR_TIME - 1); // sector 3 started when sector 1 freed its buffer
     CHECK(!r.has(SdCard::DATA_READY));
-    r.card.tick(1);
+    tick(r.card, 1);
     CHECK_EQ(r.read_sector(3), size_t{0});
     CHECK(!r.has(SdCard::BUSY));
 }
@@ -203,13 +206,13 @@ TEST(the_last_sector_reads_and_nothing_past_the_command_is_fetched)
 {
     Rig r;
     r.command(SdCard::READ, 62, 2);
-    r.card.tick(ACCESS + 10 * SECTOR_TIME);
+    tick(r.card, ACCESS + 10 * SECTOR_TIME);
     CHECK_EQ(r.read_sector(62), size_t{0});
-    r.card.tick(10 * SECTOR_TIME); // with a buffer free: but the command has no more
+    tick(r.card, 10 * SECTOR_TIME); // with a buffer free: but the command has no more
     CHECK_EQ(r.read_sector(63), size_t{0});
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY);
     r.command(SdCard::READ, 63, 1);
-    r.card.tick(ACCESS + 10 * SECTOR_TIME);
+    tick(r.card, ACCESS + 10 * SECTOR_TIME);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY | SdCard::BUSY | SdCard::DATA_READY);
     CHECK_EQ(r.read_sector(63), size_t{0});
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY);
@@ -220,7 +223,7 @@ TEST(power_up_starts_a_card_in_the_slot_up_again)
     Rig r;
     r.card.reset();
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT);
-    r.card.tick(INIT);
+    tick(r.card, INIT);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY);
 }
 
@@ -238,12 +241,12 @@ TEST(a_host_error_is_a_timeout)
     {
         SdCard card;
         card.insert(std::make_shared<Failing>(), false);
-        card.tick(INIT);
+        tick(card, INIT);
         card.write(SdCard::COUNT, 1);
         card.write(SdCard::CMD, cmd);
         for (size_t i = 0; i < SdCard::SECTOR; ++i)
             card.write(SdCard::DATA, 0); // the write's sector (dropped otherwise)
-        card.tick(ACCESS + SECTOR_TIME);
+        tick(card, ACCESS + SECTOR_TIME);
         CHECK_EQ(card.read(SdCard::STATUS), SdCard::PRESENT | SdCard::READY | SdCard::ERR);
         CHECK_EQ(card.read(SdCard::ERROR), SdCard::ERR_TIMEOUT);
         CHECK_EQ(card.read(SdCard::ISR), SdCard::IRQ_DONE);
@@ -263,12 +266,12 @@ TEST(a_write_goes_to_the_media_as_each_sector_is_programmed)
     CHECK_EQ(r.lba(), 22u);
     CHECK(r.has(SdCard::BUSY));
     CHECK(!r.media->dirty());
-    r.card.tick(SECTOR_TIME);
+    tick(r.card, SECTOR_TIME);
     CHECK(r.media->dirty());
     CHECK_EQ(r.media->bytes()[20 * 512 + 5], 0xA5);
     CHECK_EQ(r.media->bytes()[21 * 512 + 5], pattern(21, 5)); // not yet
     CHECK(r.has(SdCard::BUSY));
-    r.card.tick(SECTOR_TIME);
+    tick(r.card, SECTOR_TIME);
     CHECK_EQ(r.media->bytes()[21 * 512 + 5], 0xA6);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY);
     CHECK_EQ(r.reg(SdCard::ISR), SdCard::IRQ_DONE);
@@ -284,11 +287,11 @@ TEST(a_write_waits_for_a_buffer_when_both_are_full)
     CHECK(!r.has(SdCard::DATA_READY));
     r.set(SdCard::DATA, 0x22); // dropped: no room
     CHECK_EQ(r.reg(SdCard::BUFPTR), 0);
-    r.card.tick(SECTOR_TIME);
+    tick(r.card, SECTOR_TIME);
     CHECK(r.has(SdCard::DATA_READY));
     for (size_t i = 0; i < SdCard::SECTOR; ++i)
         r.set(SdCard::DATA, 0x33);
-    r.card.tick(2 * SECTOR_TIME);
+    tick(r.card, 2 * SECTOR_TIME);
     CHECK(!r.has(SdCard::BUSY));
     CHECK_EQ(r.media->bytes()[0], 0x11);
     CHECK_EQ(r.media->bytes()[511], 0x11);
@@ -341,7 +344,7 @@ TEST(count_zero_is_65536_sectors)
     Rig r(0x10000);
     r.command(SdCard::READ, 0, 0);
     CHECK(r.has(SdCard::BUSY));
-    r.card.tick(ACCESS);
+    tick(r.card, ACCESS);
     CHECK_EQ(r.read_sector(0), size_t{0});
     CHECK_EQ(r.count(), 0xFFFFu);
 }
@@ -350,7 +353,7 @@ TEST(bufptr_jumps_within_the_sector)
 {
     Rig r;
     r.command(SdCard::READ, 3, 2);
-    r.card.tick(ACCESS + SECTOR_TIME);
+    tick(r.card, ACCESS + SECTOR_TIME);
     r.set(SdCard::BUFPTR, 0x10);
     r.set(SdCard::BUFPTR + 1, 0x01);
     CHECK_EQ(r.reg(SdCard::BUFPTR), 0x10);
@@ -377,11 +380,11 @@ TEST(identify_describes_the_card)
     auto big = std::make_shared<Big>();
     big->set_write_protected(true);
     r.card.insert(big, false);
-    r.card.tick(INIT);
+    tick(r.card, INIT);
     r.command(SdCard::IDENTIFY, 99, 7, 3); // LBA, COUNT and UNIT don't matter
-    r.card.tick(ACCESS - 1);
+    tick(r.card, ACCESS - 1);
     CHECK(!r.has(SdCard::DATA_READY));
-    r.card.tick(1);
+    tick(r.card, 1);
     std::vector<uint8_t> id(SdCard::SECTOR);
     for (uint8_t &b : id)
         b = r.reg(SdCard::DATA);
@@ -399,7 +402,7 @@ TEST(identify_describes_the_card)
     CHECK_EQ(r.lba(), 99u);     // IDENTIFY moves nothing
     Rig small(64);
     small.command(SdCard::IDENTIFY, 0, 1);
-    small.card.tick(ACCESS);
+    tick(small.card, ACCESS);
     for (unsigned i = 0; i < 4; ++i)
         small.reg(SdCard::DATA);
     CHECK_EQ(small.reg(SdCard::DATA), 1); // SDSC
@@ -412,7 +415,7 @@ TEST(a_command_written_while_busy_is_ignored)
     CHECK_EQ(r.card.commands(), uint64_t{1});
     r.command(SdCard::WRITE, 5, 1);
     CHECK_EQ(r.card.commands(), uint64_t{1}); // ignored: not counted
-    r.card.tick(ACCESS);
+    tick(r.card, ACCESS);
     CHECK_EQ(r.lba(), 5u); // the registers took the writes
     CHECK_EQ(r.read_sector(0), size_t{0}); // but the read went on
     CHECK(!r.has(SdCard::BUSY));
@@ -423,9 +426,9 @@ TEST(flush_takes_access_us)
     Rig r;
     r.command(SdCard::FLUSH, 0, 0);
     CHECK(r.has(SdCard::BUSY));
-    r.card.tick(ACCESS - 1);
+    tick(r.card, ACCESS - 1);
     CHECK(r.has(SdCard::BUSY));
-    r.card.tick(1);
+    tick(r.card, 1);
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY);
     CHECK_EQ(r.reg(SdCard::ISR), SdCard::IRQ_DONE);
 }
@@ -436,7 +439,7 @@ TEST(taking_the_card_out_fails_the_command_and_both_changes_interrupt)
     r.set(SdCard::IEN, SdCard::IRQ_CARD);
     CHECK(!r.card.irq());
     r.command(SdCard::READ, 0, 2);
-    r.card.tick(ACCESS);
+    tick(r.card, ACCESS);
     r.card.eject();
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::ERR);
     CHECK_EQ(r.reg(SdCard::ERROR), SdCard::ERR_NO_CARD);
@@ -448,7 +451,7 @@ TEST(taking_the_card_out_fails_the_command_and_both_changes_interrupt)
     r.card.insert(r.media);
     CHECK(r.card.irq());
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::ERR);
-    r.card.tick(INIT);
+    tick(r.card, INIT);
     CHECK(r.has(SdCard::READY));
 }
 
@@ -460,7 +463,7 @@ TEST(bus_reset_abandons_the_command_and_keeps_the_card_started)
     r.command(SdCard::WRITE, 0, 2);
     for (size_t i = 0; i < SdCard::SECTOR; ++i)
         r.set(SdCard::DATA, 0x5A);
-    r.card.tick(SECTOR_TIME);
+    tick(r.card, SECTOR_TIME);
     r.card.bus_reset();
     CHECK_EQ(r.reg(SdCard::STATUS), SdCard::PRESENT | SdCard::READY);
     CHECK_EQ(r.reg(SdCard::CTRL), 0);
@@ -474,7 +477,7 @@ TEST(drq_follows_data_only_with_ctrl_dma)
 {
     Rig r;
     r.command(SdCard::READ, 0, 1);
-    r.card.tick(ACCESS);
+    tick(r.card, ACCESS);
     CHECK(!r.card.drq());
     r.set(SdCard::CTRL, SdCard::CTRL_DMA);
     CHECK(r.card.drq());
@@ -488,7 +491,7 @@ TEST(drq_follows_data_only_with_ctrl_dma)
     for (size_t i = 0; i < SdCard::SECTOR; ++i)
         r.card.dack_write(0x77, i + 1 == SdCard::SECTOR);
     CHECK(!r.card.drq());
-    r.card.tick(SECTOR_TIME);
+    tick(r.card, SECTOR_TIME);
     CHECK_EQ(r.media->bytes()[512], 0x77);
 }
 
