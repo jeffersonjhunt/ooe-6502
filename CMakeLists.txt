@@ -49,6 +49,7 @@ if(EMU_BUILD_TESTS)
 endif()
 
 add_subdirectory(components/emu_log)
+add_subdirectory(components/timebase)
 add_subdirectory(components/bus)
 add_subdirectory(components/cpu6502)
 add_subdirectory(components/devices)

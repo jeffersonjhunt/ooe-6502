@@ -13,6 +13,10 @@
  * the flash's byte program, the serial card's character, the Disk II's sequencer, the north bridge's tick and
  * TBSUB, and the video card's frame. A card that kept a clock of its own, or the bridge's OSC ratio left behind,
  * fails here. The switch to 8.18 MHz (U3) changed the native figures here and nothing else in this suite.
+ *
+ * Phase B, B-2b: the clock is the machine file's now (its `clock` lines, in the master tick). The kit's lines are
+ * pinned to the same figures, and held equal to oo1_clock.h's, which the devices keep until B-3; the bridge's
+ * cases run on the kit's lines and read their ratios from them, to the cycle.
  */
 
 #include "harness.h"
@@ -32,7 +36,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 
 using namespace ooe::test;
@@ -49,6 +55,29 @@ namespace
     constexpr uint32_t PIN_UART_19200 = 4'261;   ///< 19,200 baud 8-N-1: 160 x 6 crystal clocks (4,261.4)
     constexpr uint64_t PIN_DISK_STEPS = 1, PIN_DISK_CYCLES = 4; ///< the sequencer's steps in native cycles
     constexpr uint64_t PIN_VIDEO_FRAME = 136'499; ///< 800 x 525 pixel clocks at 25.175 MHz, to the nearest
+
+    /// The OO-1 1.0 kit's machine file (oo1/1.0/backplane.machine, as the build copies it).
+    std::string kit_text()
+    {
+        std::ifstream in(EMU_MACHINE_DIR "/backplane.machine");
+        std::ostringstream text;
+        text << in.rdbuf();
+        return text.str();
+    }
+
+    /// The kit's `clock` lines alone, for a machine of the tests' own on the kit's clocks.
+    std::string kit_clock_lines()
+    {
+        std::istringstream lines(kit_text());
+        std::string line, out;
+        while (std::getline(lines, line))
+            if (line.compare(0, 6, "clock ") == 0)
+                out += line + "\n";
+        return out;
+    }
+
+    /// The ticks a cycle of a locked domain (the master's ticks; num of ticks_per_cycle(), its den 1).
+    uint64_t ticks(const timebase::ClockDomain &d) { return d.ticks_per_cycle().num; }
 } // namespace
 
 TEST(the_clock_s_figures)
@@ -59,6 +88,46 @@ TEST(the_clock_s_figures)
     CHECK_EQ(clock::APPLE_HZ, 1'020'484u); // Apple II mode's, the same at either native clock
     CHECK_EQ(clock::OSC_NUM, 315'000'000u);
     CHECK_EQ(clock::OSC_DEN, 22u);
+}
+
+TEST(the_kit_s_clock_lines_are_the_clock)
+{
+    // The kit's machine file, loaded as the suites and the page load it: its clock lines give the same figures as
+    // oo1_clock.h, which the devices keep until B-3. A line changed in the file (35 ticks to 40: 7.16 MHz) or a
+    // loader that read it wrong fails here.
+    MachineOptions opt;
+    opt.rom_override = EMU_BIOS_ROM;
+    std::string error;
+    auto m = Machine::load(EMU_MACHINE_DIR "/backplane.machine", opt, error);
+    if (!m)
+        std::printf("  %s\n", error.c_str());
+    REQUIRE(m != nullptr);
+    const timebase::ClockDomain *osc = m->clock("osc"), *cpu = m->clock("cpu"), *apple = m->clock("apple"),
+                                *disk2 = m->clock("disk2");
+    REQUIRE(osc && cpu && apple && disk2);
+    CHECK_EQ(m->own_cpu_hz(), PIN_HZ);
+    CHECK_EQ(m->cpu_hz(), PIN_HZ); // nothing set: the machine's own
+    CHECK(cpu->hz().floor() == clock::NATIVE_HZ);
+    CHECK(apple->hz().floor() == 1'020'484u);
+    CHECK(apple->hz().floor() == clock::APPLE_HZ);
+    CHECK(osc->hz() == (timebase::Rational{clock::OSC_NUM, clock::OSC_DEN}));
+    // Native mode's 7 OSC clocks in 4 cycles; the Disk II's sequencer OSC / 7; Apple II mode's 912 OSC in 65.
+    CHECK(cpu->kind() == timebase::ClockDomain::Kind::Locked && osc->kind() == timebase::ClockDomain::Kind::Locked);
+    CHECK_EQ(ticks(*cpu) * clock::NATIVE_OSC_DEN, ticks(*osc) * clock::NATIVE_OSC_NUM);
+    CHECK_EQ(ticks(*disk2), 7 * ticks(*osc));
+    CHECK_EQ(apple->time_of(65), 912 * ticks(*osc));
+    // A backplane machine with no clock lines (the suites' own inline ones) gets the same domains (deprecated).
+    auto bare = Machine::build("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n",
+                               "bare.machine", {}, error);
+    REQUIRE(bare != nullptr);
+    for (const char *name : {"osc", "cpu", "apple", "disk2"})
+    {
+        const timebase::ClockDomain *a = m->clock(name), *b = bare->clock(name);
+        REQUIRE(b != nullptr);
+        CHECK(a->hz() == b->hz());
+        CHECK(a->ticks_per_cycle() == b->ticks_per_cycle());
+        CHECK_EQ(a->time_of(65 * 1000 + 7), b->time_of(65 * 1000 + 7));
+    }
 }
 
 TEST(the_test_time_helpers_convert_at_the_rate_they_are_given)
@@ -130,8 +199,8 @@ TEST(the_bridge_s_tick_and_tbsub_are_in_the_clock_s_cycles)
     MachineOptions opt;
     opt.rtc = std::make_shared<Ds3231>(Ds3231::Time{2026, 11, 28, 12, 0, 0, 6});
     std::string error;
-    auto m = Machine::build("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n", "clock.machine",
-                            opt, error);
+    auto m = Machine::build(kit_clock_lines() + "cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n",
+                            "clock.machine", opt, error);
     REQUIRE(m != nullptr);
     BackplaneBridge *bridge = m->backplane_bridge();
     REQUIRE(bridge != nullptr);
@@ -161,8 +230,8 @@ namespace
         MachineOptions opt;
         opt.rtc = std::make_shared<Ds3231>(Ds3231::Time{2026, 11, 28, 12, 0, 0, 6});
         std::string error;
-        auto m = Machine::build("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n", "clock.machine",
-                                opt, error);
+        auto m = Machine::build(kit_clock_lines() + "cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n",
+                                "clock.machine", opt, error);
         if (m)
             m->bus().reset();
         return m;
@@ -199,7 +268,7 @@ TEST(each_tick_is_8181_or_8182_cycles_and_tbsub_counts_them)
     }
     std::printf("  TBSUB's highest: %llu\n", static_cast<unsigned long long>(top));
     CHECK_EQ(wrong, 0u);
-    CHECK_EQ(top, 14'319 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM);
+    CHECK_EQ(top, 14'319 * ticks(*m->clock("osc")) / ticks(*m->clock("cpu"))); // the file's 20 and 35: 4 / 7
     CHECK(top >= lo && top <= hi);
     CHECK_EQ(bus.now() - 1, PIN_11MS * 100); // tick 1,100 seen from the cycle after 1.1 s
 }
@@ -213,13 +282,16 @@ TEST(apple_ii_mode_s_cycle_is_912_osc_clocks_in_65_at_either_native_clock)
     BackplaneBridge *bridge = m->backplane_bridge();
     Decoder &bus = m->bus();
     bus.write(0xC680 + BackplaneBridge::MODE, BackplaneBridge::MODE_APPLE);
-    REQUIRE(bus.clock_hz() == clock::APPLE_HZ);
+    const timebase::ClockDomain *apple = m->clock("apple");
+    REQUIRE(apple != nullptr);
+    REQUIRE(bus.clock_hz() == apple->hz().floor());
+    CHECK_EQ(m->cpu_hz(), bus.clock_hz()); // the tests' durations convert at Apple II mode's clock
     bus.sync();
     const uint64_t o0 = bridge->osc();
     for (unsigned i = 0; i < 65 * 1000; ++i)
         bus.idle();
     bus.sync();
-    CHECK_EQ(bridge->osc() - o0, uint64_t{912 * 1000});
+    CHECK_EQ(bridge->osc() - o0, apple->time_of(65 * 1000) / ticks(*m->clock("osc"))); // 912 x 1,000
 }
 
 TEST(the_video_card_s_frame_is_in_the_clock_s_cycles)

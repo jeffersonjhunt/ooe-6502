@@ -395,6 +395,57 @@ TEST(errors_name_the_line)
     CHECK(starts_with(error_of("# nothing\n"), "test.machine: describes no devices"));
 }
 
+// Phase B, B-2b: the clock lines (machine.h). They build the machine's domains in the master tick, and a line the
+// loader can't keep, or a clock a device needs and the file lacks, is refused naming the line.
+TEST(clock_lines_build_the_domains_and_errors_name_the_line)
+{
+    const std::string master = "clock master hz=6300000000/22\n";
+    const std::string oo1 = master + "clock osc ticks=20\nclock cpu ticks=35\nclock apple ticks=280 long=320/65\n";
+    std::string error;
+    auto m = build(oo1 + "clock disk2 ticks=140\nnorthbridge backplane\nram 00000-FFFFF\ndisk2 600-67F space=io\n", error);
+    if (!m)
+        std::printf("  %s\n", error.c_str());
+    REQUIRE(m != nullptr);
+    CHECK_EQ(m->clocks().size(), size_t{4});
+    REQUIRE(m->clock("apple") != nullptr);
+    CHECK(m->clock("apple")->kind() == timebase::ClockDomain::Kind::Patterned);
+    CHECK_EQ(m->clock("apple")->time_of(65), uint64_t{64 * 280 + 320});
+    CHECK_EQ(m->own_cpu_hz(), m->clock("cpu")->hz().floor());
+    // Eater's 1 MHz, a rate; the Apple-1's 14.31818 MHz / 14, 280 ticks.
+    auto eater = build("clock cpu hz=1000000\nram 0000-00FF\n", error);
+    REQUIRE(eater != nullptr);
+    CHECK(eater->clock("cpu")->kind() == timebase::ClockDomain::Kind::Rational);
+    CHECK_EQ(eater->own_cpu_hz(), 1'000'000u);
+    CHECK_EQ(eater->cpu_hz(), 1'000'000u);
+    MachineOptions opt;
+    opt.rom_override = image("rom_32k_clock.bin", 0x8000);
+    auto apple = Machine::build(apple1::default_machine(), "apple1.machine", opt, error);
+    REQUIRE(apple != nullptr);
+    CHECK_EQ(apple->own_cpu_hz(), 1'022'727u);
+    // No clock lines: no domains, and the rate as before them.
+    auto bare = build("ram 0000-00FF\n", error);
+    REQUIRE(bare != nullptr);
+    CHECK(bare->clocks().empty());
+    CHECK_EQ(bare->own_cpu_hz(), clock::NATIVE_HZ);
+
+    CHECK(starts_with(error_of("clock cpu\n"), "test.machine:1: clock: want"));
+    CHECK(starts_with(error_of("clock cpu ticks=0\n"), "test.machine:1: clock cpu: ticks= wants"));
+    CHECK(starts_with(error_of("clock cpu ticks=35 hz=1000000\n"), "test.machine:1: clock: want"));
+    CHECK(starts_with(error_of("clock cpu long=320/65\n"), "test.machine:1: clock: want"));
+    CHECK(starts_with(error_of("clock cpu ticks=280 long=320\n"), "test.machine:1: clock cpu: ticks= wants"));
+    CHECK(starts_with(error_of("clock cpu speed=fast\n"), "test.machine:1: clock: want"));
+    CHECK(starts_with(error_of("clock gpu ticks=4\n"), "test.machine:1: clock: unknown domain 'gpu'"));
+    CHECK(starts_with(error_of("clock master hz=1000\n"), "test.machine:1: clock master: the emulator's master tick"));
+    CHECK(starts_with(error_of("clock cpu hz=1000000\nclock cpu hz=1000000\n"), "test.machine:2: clock cpu: given twice"));
+    CHECK(starts_with(error_of("clock cpu hz=10000000000\n"), "test.machine:1: clock cpu: not a clock"));
+    CHECK(starts_with(error_of("ram 0-F\nclock cpu ticks=35\n"), "test.machine:2: clock: ticks= counts in the master"));
+    CHECK(starts_with(error_of(master + "ram 0-F\n"), "test.machine: clock: no 'clock cpu' line"));
+    CHECK(starts_with(error_of(master + "clock cpu ticks=35\nnorthbridge backplane\nram 0-F\n"),
+                      "test.machine:3: northbridge: needs 'clock osc'"));
+    CHECK(starts_with(error_of(oo1 + "northbridge backplane\nram 00000-FFFFF\ndisk2 600-67F space=io\n"),
+                      "test.machine:7: disk2: needs 'clock disk2'"));
+}
+
 TEST(via_acia_and_peripherals)
 {
     std::string error;
