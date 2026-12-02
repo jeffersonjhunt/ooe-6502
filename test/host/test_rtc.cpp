@@ -262,17 +262,18 @@ TEST(set_reads_0_so_a_read_modify_write_does_not_send_it_again)
 TEST(busy_takes_its_bits_at_the_cpu_clock)
 {
     Rig r;
-    r.bus().set_cpu_rate(0); // the native clock: 132 bits at 400 kHz are 2,363 cycles at 7.16 MHz
+    r.bus().set_cpu_rate(0); // the native clock: n bits at 400 kHz are ceil(n x its Hz / 400,000) cycles
+    const uint64_t hz = r.m->cpu_hz(); // the machine's own (8,181,818 at 8.18 MHz)
     r.bus().write(RTCREG, Ds3231::STATUS);
-    CHECK_EQ(r.settle(), uint64_t{(39 * BARE_HZ + 399'999) / 400'000} - 1);
+    CHECK_EQ(r.settle(), (39 * hz + 399'999) / 400'000 - 1);
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
-    CHECK_EQ(r.settle(), uint64_t{(112 * BARE_HZ + 399'999) / 400'000} - 1);
+    CHECK_EQ(r.settle(), (112 * hz + 399'999) / 400'000 - 1);
     // The clock changed mid-transaction: what's left of it takes the same time at the new clock.
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
-    r.idle(1000); // SET's cycles less the write's and these: 2,005 - 1,001 = 1,004 at 7.16 MHz
+    r.idle(1000); // SET's cycles less the write's and these: 2,291 - 1,001 = 1,290 at 8.18 MHz
     r.bus().set_cpu_rate(HZ);
-    const uint64_t left = (112 * uint64_t{BARE_HZ} + 399'999) / 400'000 - 1001;
-    CHECK_EQ(r.settle(), (left * HZ + BARE_HZ - 1) / BARE_HZ);
+    const uint64_t left = (112 * hz + 399'999) / 400'000 - 1001;
+    CHECK_EQ(r.settle(), (left * HZ + hz - 1) / hz);
 }
 
 TEST(apple_ii_mode_hides_the_registers_and_the_clock_runs_on)

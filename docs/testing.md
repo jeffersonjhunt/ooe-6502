@@ -516,7 +516,7 @@ case, and put back; the commits name them. The bridge is [design.md, "The north 
 | `a_4096_cycle_piece_holds_the_mirror_back` | the mirror starving a driver's channel | channel 7 granted ahead of 0-6 |
 | `the_mirror_takes_no_cpu_latch` | the mirror tearing the CPU's MS0 latch (the plan's risk 5) | the mirror taking MS0's latch |
 | `a_carry_at_00ffffff_is_written_whole` | a torn count in the area | the bytes read live |
-| `an_8192_cycle_piece_sets_mlate_and_the_mirror_writes_the_latest_count` | a stale count after a long piece | (MLATE's record) |
+| `a_piece_past_the_next_tick_sets_mlate_and_the_mirror_writes_the_latest_count` | a stale count after a long piece | (MLATE's record) |
 | `resets_and_apple_ii_mode` (extended) | a mirror left on across a reset or in Apple II mode | (the resets) |
 | `channel_7_starts_only_on_the_internal_line` (test_dma) | channel 7 granted for another card's /DREQ | channel 7 waiting on /DREQ |
 | `an_irq_saves_and_switches_the_windows_and_shexit_gives_them_back` | the windows lost at an interrupt | the fetch of `$FFFF` acting too |
@@ -684,6 +684,14 @@ under its mutant, on its own case, and put back.
 
 U1b's guard was byte identity: with `HZ` at 7,159,090, bios.rom, OODOS.SYS and every program built the same as
 main's (the .lib archives differ only in their objects' recorded times).
+
+**Any clock** (phase B's follow-up, 2026-12-02). The suites' figures follow the machine's rate: durations in
+test_time.h's units, a count of CPU cycles from the machine's `clock` domains (test_nb_timebase's ticks, TBSUB,
+the Disk II's steps, the UART's character), so a change of clock needs no edit. EMU_TEST_CPU_TICKS (harness.h,
+test-only, never a tier: 40 is 7.16 MHz, 28 is 10.23 MHz) runs every backplane machine's CPU off its file's clock,
+for a one-time proof (`EMU_TEST_CPU_TICKS=28 ctest`). What is one clock's by design says so and skips under it:
+test_clock and test_bios_diag by `run_all(Clocks::file_only)` (the clock's figures pinned; the ROM's diagnostics,
+timed for 8.18 MHz), and test_bios's SWAIT and $C818 cases by `FILE_CLOCK_ONLY()`.
 
 ## Open questions ##
 

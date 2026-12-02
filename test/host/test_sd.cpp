@@ -30,7 +30,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = BARE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
+    constexpr uint64_t HZ = BARE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle (the board's is its machine's)
     /// A bare card's time on: `cycles` of that clock, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle).
     void tick(SdCard &card, uint64_t cycles) { card.advance_to(card.now() + cycles * Timeline::DEFAULT_TICKS); }
     constexpr uint64_t INIT = ms_ceil(SdCard::INIT_MS).at(HZ);
@@ -559,6 +559,13 @@ namespace
             m->sd_card()->insert(media, false);
             ram = m->find("ram");
         }
+        /// The CPU's clock (Machine::cpu_hz()): what the board's durations are converted at.
+        uint32_t cpu_hz() const { return m->cpu_hz(); }
+        /// The card's start-up, first access and sector times in the board's CPU cycles (INIT, ACCESS and
+        /// SECTOR_TIME at 8.18 MHz).
+        uint64_t init() const { return cycles(ms_ceil(SdCard::INIT_MS), *this); }
+        uint64_t access() const { return cycles(us_ceil(SdCard::ACCESS_US), *this); }
+        uint64_t sector_time() const { return cycles(us_ceil(SdCard::SECTOR_US), *this); }
         /// Run `prog` at $0200 until STP. @return the cycle the card went BUSY, and the one the IRQ came
         void run(const std::vector<uint8_t> &prog, uint64_t &busy_at, uint64_t &irq_at)
         {
@@ -661,7 +668,7 @@ TEST(a_cpu_loop_reads_sectors_checking_data_once_a_sector)
     p.insert(p.end(), rest.begin(), rest.end());
     uint64_t busy_at = 0, irq_at = 0;
     b.run(p, busy_at, irq_at);
-    CHECK(busy_at >= INIT); // it waited for READY
+    CHECK(busy_at >= b.init()); // it waited for READY
     size_t differ = 0;
     for (uint64_t n = 0; n < 4; ++n)
         for (size_t i = 0; i < 512; ++i)
@@ -681,10 +688,10 @@ TEST(dma_channel_0_reads_four_sectors_at_a_byte_a_cycle)
             differ += b.ram->peek(static_cast<uint32_t>(0x20000 + n * 512 + i)) != pattern(5 + n, i);
     CHECK_EQ(differ, size_t{0});
     // The first sector after ACCESS_US, then the bus never waits: the spare buffer
-    // fills in 25 us while the DMA takes 72 us over a sector.
+    // fills in 25 us while the DMA takes 512 cycles over a sector (63 us at 8.18 MHz).
     const uint64_t took = irq_at - busy_at;
-    CHECK(took >= ACCESS + 2048);
-    CHECK(took < ACCESS + 2048 + 40);
+    CHECK(took >= b.access() + 2048);
+    CHECK(took < b.access() + 2048 + 40);
     CHECK_EQ(b.m->bus().peek(0xC40D) & 0x01, 0x01); // channel 0 reached terminal count (STATUS)
 }
 
@@ -702,10 +709,10 @@ TEST(dma_channel_0_writes_four_sectors)
     CHECK_EQ(b.media->bytes()[4 * 512 + 511], pattern(4, 511)); // either side untouched
     CHECK_EQ(b.media->bytes()[9 * 512], pattern(9, 0));
     // Two sectors go into the buffers at once; after that a sector waits for one to be
-    // programmed (25 us, 179 cycles, against 512 to fill), so the bus never waits either.
+    // programmed (25 us, 205 cycles at 8.18 MHz, against 512 to fill), so the bus never waits either.
     const uint64_t took = irq_at - busy_at;
-    CHECK(took >= 2048 + SECTOR_TIME);
-    CHECK(took < 2048 + SECTOR_TIME + 40);
+    CHECK(took >= 2048 + b.sector_time());
+    CHECK(took < 2048 + b.sector_time() + 40);
 }
 
 TEST(the_session_keeps_the_card_in_its_slot_through_a_power_cycle)

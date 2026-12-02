@@ -172,10 +172,28 @@ namespace ooe::test
         return true;
     }
 
+    /// The clock proof's switch (EMU_TEST_CPU_TICKS, never a tier) is set: backplane machines don't run at their
+    /// file's clock.
+    inline bool clock_switched()
+    {
+        const char *t = std::getenv("EMU_TEST_CPU_TICKS");
+        return t != nullptr && std::strtoull(t, nullptr, 10) != 0;
+    }
+
+    /// What a suite's cases are for: any clock (the default: their figures follow the machine's rate), or only
+    /// the machine file's (8.18 MHz) by design: the ROM's own timing, or the clock's figures pinned. A file-clock
+    /// suite skips itself (CTest's 77) under the clock proof's switch; a single such case says
+    /// FILE_CLOCK_ONLY() first.
+    enum class Clocks
+    {
+        any,
+        file_only,
+    };
+
     /// Runs the cases select_cases() keeps; with OOE_TEST_LIST set, prints their names instead, one a line
     /// after "case ", and runs none. test/host/check_split.py reads that, to hold a split suite's CTest
-    /// entries to every case.
-    inline int run_all()
+    /// entries to every case. `clocks`: Clocks::file_only skips the suite under the clock proof's switch.
+    inline int run_all(Clocks clocks = Clocks::any)
     {
         if (!select_cases())
             return 2;
@@ -185,8 +203,13 @@ namespace ooe::test
                 std::printf("case %s\n", c.name);
             return 0;
         }
-        // B-3b's one-time clock proof (never a tier): EMU_TEST_CPU_TICKS=40 or 28 runs every machine's CPU at
+        // The clock proof (never a tier): EMU_TEST_CPU_TICKS=40 or 28 runs every backplane machine's CPU at
         // 7.16 or 10.23 MHz in place of its file's clock.
+        if (clocks == Clocks::file_only && clock_switched())
+        {
+            std::printf("SKIP: the machine file's clock only (EMU_TEST_CPU_TICKS is set)\n");
+            return 77; // CTest's SKIP_RETURN_CODE (test_support.h's SKIP)
+        }
         if (const char *t = std::getenv("EMU_TEST_CPU_TICKS"); t != nullptr && *t != '\0' && &ooe_emu_test_cpu_ticks)
             ooe_emu_test_cpu_ticks = std::strtoull(t, nullptr, 10);
         int failed_cases = 0;
@@ -232,6 +255,17 @@ namespace ooe::test
     do {                                                                 \
         if ((a) == (b))                                                  \
             ::ooe::test::fail(__FILE__, __LINE__, #a " != " #b);         \
+    } while (0)
+
+/// First in a case whose figures are the machine file's clock's by design (the ROM's timing at 8.18 MHz): under
+/// the clock proof's switch it says so and ends the case, which counts as passed.
+#define FILE_CLOCK_ONLY()                                                \
+    do {                                                                 \
+        if (::ooe::test::clock_switched())                               \
+        {                                                                \
+            std::printf("  skipped: the machine file's clock only\n");  \
+            return;                                                      \
+        }                                                                \
     } while (0)
 
 /// Like CHECK, but abandons the rest of THIS case (other cases still run).

@@ -28,8 +28,6 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint32_t HZ = BARE_HZ; ///< a bare bus's clock: 35 master ticks a cycle
-
     /// What tools/atecc_crc.py says the CRC of `bytes` is, as the two bytes sent ("" if it couldn't run).
     std::string oracle(const std::vector<uint8_t> &bytes)
     {
@@ -165,6 +163,8 @@ namespace
             m->bus().reset();
         }
         Decoder &bus() { return m->bus(); }
+        /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
+        uint32_t cpu_hz() const { return m->cpu_hz(); }
         void idle(uint64_t n)
         {
             for (uint64_t i = 0; i < n; ++i)
@@ -179,7 +179,7 @@ namespace
                 bus().sync();
                 if (!(bridge->rngst() & BUSY))
                     return t;
-                idle(us(100).at(HZ));
+                idle(cycles(us(100), *this));
             }
             return limit_us + 1;
         }
@@ -239,7 +239,7 @@ TEST(an_unlocked_chip_is_never_drawn)
         CHECK_EQ(b.bus().read(RNGST), CHIP);
         CHECK_EQ(b.bus().read(RNGCNT), 0);
         b.bus().write(RNGST, BackplaneBridge::RNG_DRAW);
-        b.idle(us(50'000).at(HZ));
+        b.idle(cycles(us(50'000), b));
         CHECK_EQ(b.bus().read(RNGST), CHIP);
         REQUIRE(b.bridge->rng_chip() != nullptr);
         CHECK_EQ(b.bridge->rng_chip()->randoms(), 0u);
@@ -286,7 +286,7 @@ TEST(no_chip_no_hang)
         CHECK_EQ(b.bus().read(RNGST) & BUSY, 0);
         CHECK_EQ(b.bus().read(RNGDATA), 0x00);
         const uint8_t sec = b.bus().read(SEC);
-        b.idle(HZ + HZ / 10);
+        b.idle(cycles(ms(1'100), b));
         CHECK(b.bus().read(SEC) != sec);
     }
     Bridge b;
@@ -311,7 +311,7 @@ TEST(refill_after_the_last_byte)
     b.bridge->rng_chip()->corrupt_next(3);
     b.settle();
     REQUIRE((b.bus().read(RNGST) & FAULT) != 0);
-    b.idle(us(100'000).at(HZ));
+    b.idle(cycles(us(100'000), b));
     CHECK_EQ(b.bus().read(RNGST) & (READY | BUSY), 0); // no draw of its own after a FAULT
     b.bus().write(RNGST, BackplaneBridge::RNG_DRAW);
     CHECK_EQ(b.bus().read(RNGST) & (FAULT | BUSY), BUSY);
@@ -328,7 +328,7 @@ TEST(the_chip_is_woken_for_every_draw)
     b.take(32);
     CHECK(b.settle() <= 40'000);
     CHECK(!b.bridge->rng_chip()->awake());
-    b.idle(2 * HZ);
+    b.idle(cycles(seconds(2), b));
     b.take(32);
     CHECK(b.settle() <= 40'000);
     CHECK_EQ(b.bus().read(RNGST), READY | CHIP | LOCKED);
@@ -360,7 +360,7 @@ TEST(the_chip_is_polled)
     const uint64_t first = b.bridge->rng_counts().first_poll;
     std::printf("  the first poll %llu cycles after the command; %u polls in all\n",
                 static_cast<unsigned long long>(first), b.bridge->rng_counts().polls);
-    CHECK(first >= us(1'000).at(HZ) - 2 && first <= us(1'000).at(HZ) + 2);
+    CHECK(first >= cycles(us(1'000), b) - 2 && first <= cycles(us(1'000), b) + 2);
 }
 
 int main()
