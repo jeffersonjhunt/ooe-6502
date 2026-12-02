@@ -823,6 +823,12 @@ namespace ooe::emu
                                cpu && cpu->kind() == timebase::ClockDomain::Kind::Locked ? cpu->ticks_per_cycle().num
                                                                                         : Timeline::DEFAULT_TICKS);
         }
+        // The Disk II's sequencer steps on the file's `disk2` (OSC / 7).
+        if (m->disk2_card_)
+        {
+            if (const timebase::ClockDomain *disk2 = m->clock("disk2"))
+                m->disk2_card_->set_domain(*disk2);
+        }
         EMU_LOGI(TAG, "%s: %zu devices", origin.c_str(), m->devices_.size());
         return m;
     }
@@ -850,8 +856,6 @@ namespace ooe::emu
             usb_card_->set_cpu_hz(hz); // key repeat and the paddles
         if (sound_device_)
             sound_device_->set_cpu_hz(hz); // the firmware keeps the card's own time
-        if (disk2_card_)
-            disk2_card_->set_cpu_hz(hz); // native mode's sequencer steps
     }
 
     Device *Machine::find(const std::string &name) const

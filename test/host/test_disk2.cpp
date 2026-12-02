@@ -112,6 +112,11 @@ namespace
     constexpr unsigned MOTOR_ON = 0x9, MOTOR_OFF = 0x8, DRIVE1 = 0xA, DRIVE2 = 0xB, Q6L = 0xC, Q6H = 0xD, Q7L = 0xE,
                        Q7H = 0xF;
     unsigned phase(unsigned p, bool on) { return 2 * p + (on ? 1 : 0); }
+
+    /// The sequencer's step in master ticks (OSC / 7, the card's default `disk2` domain).
+    constexpr uint64_t STEP_TICKS = 140;
+    /// A bare bus's CPU clock (no machine file: Timeline::DEFAULT_TICKS a cycle), whole Hz.
+    const uint64_t BUS_HZ = timebase::ClockDomain::locked(Timeline::DEFAULT_TICKS)->hz().floor();
 } // namespace
 
 TEST(native_mode_has_the_sixteen_switches_and_the_id_byte)
@@ -181,10 +186,10 @@ TEST(native_mode_has_the_sixteen_switches_and_the_id_byte)
 
 TEST(native_mode_counts_steps_at_osc_over_7)
 {
-    // OSC / 7 against native mode's clock (oo1_clock.h: OSC x DEN / NUM), NUM / (7 DEN) steps a cycle: 2 every 7
-    // at 7.16 MHz, 1 every 4 at 8.18. 7,000 native cycles are 2,000 steps at 7.16 MHz, 1,750 at 8.18; 7,000 of Apple
-    // II mode's, 14,000. A change of clock catches up at the old one first, so the steps run on without a jump.
-    const auto steps = [](uint64_t cycles) { return cycles * clock::NATIVE_OSC_NUM / (7 * clock::NATIVE_OSC_DEN); };
+    // The sequencer's domain, 140 master ticks a step (OSC / 7), against the bus's CPU (a bare bus: 35 ticks a cycle,
+    // 8.18 MHz): one step every four cycles, so 7,000 native cycles are 1,750 steps; 7,000 of Apple II mode's, 14,000.
+    // A change of clock catches up at the old one first, so the steps run on without a jump.
+    const auto steps = [](uint64_t cycles) { return cycles * Timeline::DEFAULT_TICKS / STEP_TICKS; };
     Rig r;
     r.card.set_clock(Disk2Card::Clock::Native);
     uint64_t s0 = r.card.status().steps;
@@ -205,14 +210,14 @@ TEST(native_mode_counts_steps_at_osc_over_7)
     r.card.set_clock(Disk2Card::Clock::Apple);
     r.cycles(100);
     CHECK_EQ(r.card.status().steps - s0, steps(700) + 200);
-    // and the disk under the head moves by the steps: a byte (64 steps) is 224 native cycles at 7.16 MHz, 256 at 8.18
+    // and the disk under the head moves by the steps: a byte (64 steps) is 256 native cycles at 8.18 MHz
     Rig c(sequencer(tmp("test_disk2_ncount.rom"), [](In in) { return Out{0, in.q6 ? CLR : in.pulse ? SL1 : NOP}; }));
     c.card.set_clock(Disk2Card::Clock::Native);
     c.write(MOTOR_ON, 0);
     c.card.insert(0, disk_of("1"));
     c.write(Q6H, 0);
     c.write(Q6L, 0);
-    c.cycles(64 * 7 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM - 2);
+    c.cycles(64 * STEP_TICKS / Timeline::DEFAULT_TICKS - 2);
     CHECK_EQ(c.read(Q6L), 0xFF);          // eight cells' pulses, eight 1s
     std::remove(tmp("test_disk2_ncount.rom").c_str());
 }
@@ -225,8 +230,8 @@ TEST(native_mode_steps_keep_the_disks_time_at_any_cpu_speed)
     {
         Rig r;
         r.card.set_clock(Disk2Card::Clock::Native);
-        r.card.set_cpu_hz(hz);
-        const uint64_t f = hz ? hz : clock::NATIVE_HZ;
+        r.bus.set_cpu_rate(hz); // the CPU's domain: a speed picked
+        const uint64_t f = hz ? hz : BUS_HZ;
         const uint64_t s0 = r.card.status().steps;
         r.cycles(seconds(1).at(f));
         const uint64_t steps = r.card.status().steps - s0;
@@ -242,7 +247,7 @@ TEST(native_mode_steps_keep_the_disks_time_at_any_cpu_speed)
     }
     // Apple II mode's two a cycle, whatever the speed the emulator is told
     Rig a;
-    a.card.set_cpu_hz(1'789'772);
+    a.bus.set_cpu_rate(1'789'772);
     const uint64_t s0 = a.card.status().steps;
     a.cycles(1000);
     CHECK_EQ(a.card.status().steps - s0, uint64_t{2000});
@@ -254,10 +259,9 @@ TEST(the_run_on_is_a_second_in_native_mode_too)
     r.card.set_clock(Disk2Card::Clock::Native);
     r.write(MOTOR_ON, 0);
     r.write(MOTOR_OFF, 0);
-    constexpr uint64_t NATIVE_HZ = clock::NATIVE_HZ; // a bare card's clock (set_cpu_hz() never called)
-    r.cycles(ms(990).at(NATIVE_HZ));
+    r.cycles(ms(990).at(BUS_HZ));
     CHECK(r.card.status().spinning);      // 0.99 s: still turning
-    r.cycles(ms(20).at(NATIVE_HZ));
+    r.cycles(ms(20).at(BUS_HZ));
     CHECK(!r.card.status().spinning);     // 1.01 s: stopped
     // /RESET in native mode: the latch cleared, the motor running on
     r.write(MOTOR_ON, 0);

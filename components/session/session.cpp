@@ -464,8 +464,6 @@ namespace ooe::emu
             usb->set_cpu_hz(hz);
         if (SoundCard3 *sound = machine_->sound_device())
             sound->set_cpu_hz(hz); // the card's time is the CPU's cycles at this clock
-        if (Disk2Card *d = machine_->disk2_card())
-            d->set_cpu_hz(cpu_hz_); // native mode's steps; Apple II mode's it knows itself
     }
 
     void Session::set_rtc_time(const Ds3231::Time &t, unsigned ms)
