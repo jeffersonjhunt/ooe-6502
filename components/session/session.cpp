@@ -456,10 +456,6 @@ namespace ooe::emu
     void Session::clock_cards()
     {
         machine_->bus().set_cpu_rate(cpu_hz_); // the timeline: the caller's speed (the mode's the bus takes itself)
-        // The mode's clock if it fixes one (Apple II mode), else the caller's.
-        const uint32_t hz = machine_->bus().clock_hz() ? machine_->bus().clock_hz() : cpu_hz_;
-        if (VideoCard *video = machine_->video_card())
-            video->set_cpu_hz(hz);
     }
 
     void Session::set_rtc_time(const Ds3231::Time &t, unsigned ms)

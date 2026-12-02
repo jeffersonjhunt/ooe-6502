@@ -299,11 +299,12 @@ TEST(apple_ii_mode_s_cycle_is_912_osc_clocks_in_65_at_either_native_clock)
 
 TEST(the_video_card_s_frame_is_in_the_clock_s_cycles)
 {
-    // 60 frames' cycles make 60 frames: the first ends at line 480, the 61st past the end.
+    // 60 frames' cycles of the clock (35 master ticks each) make 60 frames: the first ends at line 480, the 61st
+    // past the end. The dot clock is a crystal of its own on the master tick.
     VideoCard v;
-    v.tick(60 * PIN_VIDEO_FRAME);
+    v.advance_to(60 * PIN_VIDEO_FRAME * Timeline::DEFAULT_TICKS);
     CHECK_EQ(v.frames(), 60u);
-    v.tick(1000 * PIN_VIDEO_FRAME);
+    v.advance_to(1060 * PIN_VIDEO_FRAME * Timeline::DEFAULT_TICKS);
     CHECK_EQ(v.frames(), 1060u);
 }
 

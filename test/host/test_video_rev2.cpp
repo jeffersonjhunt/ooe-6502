@@ -45,10 +45,13 @@ namespace
 
     struct Rig
     {
-        Rig()
+        /// `n` dot clocks on: the card brought to the tick they end at (its own clock, counted from power-on).
+        void tick(uint64_t n)
         {
-            card.set_cpu_hz(VideoCard::PIXEL_HZ); // one cycle, one pixel clock
+            dots += n;
+            card.advance_to(VideoCard::DOT.time_of(dots));
         }
+        uint64_t dots{0};
         void reg(uint8_t r, uint8_t v) { card.write(r, v); }
         void reg16(uint8_t r, uint16_t v)
         {
@@ -71,9 +74,9 @@ namespace
             card.card_poke(pal + 2 * index, static_cast<uint8_t>(rgb12));
             card.card_poke(pal + 2 * index + 1, static_cast<uint8_t>(rgb12 >> 8));
         }
-        void show() { card.tick(2 * FRAME); }
+        void show() { tick(2 * FRAME); }
         /// A whole frame from wherever the beam is.
-        void frames(unsigned n = 1) { card.tick(n * FRAME); }
+        void frames(unsigned n = 1) { tick(n * FRAME); }
         uint32_t px(unsigned x, unsigned y) const { return card.frame()[y * VideoCard::WIDTH + x]; }
 
         VideoCard card;
@@ -253,47 +256,53 @@ TEST(the_beam_runs_525_lines_of_800_clocks)
 {
     constexpr uint64_t LINE = VideoCard::LINE_CLOCKS, VBLANK_LINE = LINE * VideoCard::HEIGHT;
     Rig r;
-    r.card.tick(10 * LINE + 5);
+    r.tick(10 * LINE + 5);
     CHECK_EQ(r.card.peek(VideoCard::LINE), 10);
     CHECK_EQ(r.card.peek(VideoCard::STATUS), 0x00);
-    r.card.tick(VBLANK_LINE - 10 * LINE - 6);     // one clock before line 480
+    r.tick(VBLANK_LINE - 10 * LINE - 6);     // one clock before line 480
     CHECK_EQ(r.card.peek(VideoCard::STATUS), 0x00);
     CHECK_EQ(r.card.frames(), uint64_t{0});
-    r.card.tick(1);
+    r.tick(1);
     CHECK_EQ(r.card.peek(VideoCard::STATUS), VideoCard::IN_VBLANK);
     CHECK_EQ(r.card.frames(), uint64_t{1});
-    r.card.tick(44 * LINE);
+    r.tick(44 * LINE);
     CHECK_EQ(r.card.peek(VideoCard::LINE), 524 & 0xFF);
     CHECK_EQ(r.card.peek(VideoCard::LINE + 1), 524 >> 8);
-    r.card.tick(LINE);                            // round to line 0
+    r.tick(LINE);                            // round to line 0
     CHECK_EQ(r.card.peek(VideoCard::LINE), 0);
     CHECK_EQ(r.card.peek(VideoCard::STATUS), 0x00);
-    r.card.tick(FRAME);
+    r.tick(FRAME);
     CHECK_EQ(r.card.frames(), uint64_t{2});
 }
 
 TEST(at_the_native_clock_a_second_is_60_frames_however_it_is_ticked)
 {
+    // The dot clock is a crystal of its own on the master tick: a second is 60 frames, in one catch-up or in a
+    // bus's 7-cycle steps (35 ticks a cycle), and far past where the old 32.32 step overflowed, at any CPU clock.
     VideoCard whole, pieces;
-    whole.tick(clock::NATIVE_HZ);             // 7.16 MHz: one second
-    for (uint32_t done = 0; done < clock::NATIVE_HZ; done += 7)
-        pieces.tick(std::min<uint32_t>(7, clock::NATIVE_HZ - done)); // one instruction at a time
+    const timebase::Tick second = ticks(seconds(1));
+    whole.advance_to(second);
+    for (timebase::Tick t = 0; t < second;)
+    {
+        t = std::min<timebase::Tick>(t + 7 * Timeline::DEFAULT_TICKS, second); // one instruction at a time
+        pieces.advance_to(t);
+    }
     CHECK_EQ(whole.frames(), uint64_t{60});       // 59.94 Hz: the 60th vertical blank is inside the second
     CHECK_EQ(pieces.frames(), whole.frames());
     CHECK_EQ(pieces.beam_line(), whole.beam_line());
-    VideoCard big;                                // past where cycles x step would overflow 64 bits
-    const uint64_t huge = 1'300'000'000;          // 3 minutes at 7.16 MHz
-    big.tick(huge);
-    const double want = (double(huge) * VideoCard::PIXEL_HZ / clock::NATIVE_HZ - 480.0 * 800) / (525 * 800) + 1;
+    VideoCard big;
+    const uint64_t huge = 1'300'000'000;          // 2.6 minutes at 8.18 MHz
+    big.advance_to(huge * Timeline::DEFAULT_TICKS);
+    const double want = (double(huge) * VideoCard::PIXEL_HZ / BARE_HZ - 480.0 * 800) / (525 * 800) + 1;
     CHECK(big.frames() + 1 >= uint64_t(want) && big.frames() <= uint64_t(want) + 1);
     VideoCard slow;
-    slow.set_cpu_hz(1'020'484);                   // the panel's slowest clock
-    slow.tick(1'020'484);
+    BareClock panel(1'020'484);                   // the panel's slowest clock
+    panel.run(slow, 1'020'484);
     CHECK_EQ(slow.frames(), uint64_t{60});        // still 60 a second
-    VideoCard apple;                              // the Apple clock: a bigger step, so a smaller safe chunk
-    apple.set_cpu_hz(1'020'484);
-    const uint64_t ages = (uint64_t{1} << 28) + 1; // 4 minutes in one tick
-    apple.tick(ages);
+    VideoCard apple;
+    BareClock apple_clock(1'020'484);
+    const uint64_t ages = (uint64_t{1} << 28) + 1; // 4 minutes in one catch-up
+    apple_clock.run(apple, ages);
     const double frames = (double(ages) * VideoCard::PIXEL_HZ / 1'020'484 - 480.0 * 800) / (525 * 800) + 1;
     CHECK(apple.frames() + 1 >= uint64_t(frames) && apple.frames() <= uint64_t(frames) + 1);
 }
@@ -302,7 +311,7 @@ TEST(vertical_blank_and_line_interrupts_pend_whatever_ien_says)
 {
     constexpr uint64_t LINE = VideoCard::LINE_CLOCKS, VBLANK_LINE = LINE * VideoCard::HEIGHT;
     Rig r;
-    r.card.tick(VBLANK_LINE);
+    r.tick(VBLANK_LINE);
     CHECK_EQ(r.card.peek(VideoCard::ISR), VideoCard::VBLANK);
     CHECK(!r.card.irq());                         // pending, not enabled
     r.reg(VideoCard::IEN, VideoCard::VBLANK);
@@ -314,9 +323,9 @@ TEST(vertical_blank_and_line_interrupts_pend_whatever_ien_says)
     r.reg(VideoCard::LINE, 100 & 0xFF);
     r.reg(VideoCard::LINE + 1, 0xFC);             // only bits 0-1 count: line 100
     r.reg(VideoCard::IEN, VideoCard::LINE_MATCH);
-    r.card.tick(FRAME - VBLANK_LINE + 100 * LINE - 1); // one clock before line 100 starts
+    r.tick(FRAME - VBLANK_LINE + 100 * LINE - 1); // one clock before line 100 starts
     CHECK(!r.card.irq());
-    r.card.tick(1);
+    r.tick(1);
     CHECK(r.card.irq());
     CHECK_EQ(r.card.peek(VideoCard::ISR), VideoCard::LINE_MATCH);
     CHECK_EQ(r.card.peek(VideoCard::LINE), 100);  // a read is the beam, not the match
@@ -327,7 +336,7 @@ TEST(bus_reset_drops_the_interrupt_and_the_beam_runs_on)
     constexpr uint64_t LINE = VideoCard::LINE_CLOCKS;
     Rig r;
     r.reg(VideoCard::IEN, VideoCard::VBLANK);
-    r.card.tick(LINE * VideoCard::HEIGHT + 5 * LINE);
+    r.tick(LINE * VideoCard::HEIGHT + 5 * LINE);
     REQUIRE(r.card.irq());
     r.card.bus_reset();                           // START, Ctrl-Reset, entering Apple II mode
     CHECK(!r.card.irq());
@@ -345,10 +354,10 @@ TEST(frame_is_the_last_finished_frame_never_one_being_drawn)
     r.reg(VideoCard::CTRL, VideoCard::DISPLAY);
     r.show();
     r.colour(0, 3, 0xF00);
-    r.card.tick(300 * uint64_t{VideoCard::LINE_CLOCKS}); // 300 lines drawn red, not finished
+    r.tick(300 * uint64_t{VideoCard::LINE_CLOCKS}); // 300 lines drawn red, not finished
     CHECK_EQ(r.px(0, 0), rgba(0xFFF));
     CHECK_EQ(r.px(0, 479), rgba(0xFFF));
-    r.card.tick(FRAME);
+    r.tick(FRAME);
     CHECK_EQ(r.px(0, 0), rgba(0xF00));
     CHECK_EQ(r.px(0, 479), rgba(0xF00));
 }
@@ -687,16 +696,16 @@ TEST(scroll_waits_for_the_vertical_blank_card_memory_does_not)
     r.show();
     CHECK_EQ(r.px(0, 300), rgba(0x000));
     CHECK_EQ(r.px(8, 300), rgba(0xFFF));
-    r.card.tick(100 * LINE);                      // the beam at line 100
+    r.tick(100 * LINE);                      // the beam at line 100
     r.reg16(L0 + R2::HSCROLL, 8);                 // one column left
     CHECK_EQ(r.card.peek(L0 + R2::HSCROLL), 8);   // reads back at once
-    r.card.tick(FRAME - 100 * LINE);              // this frame: not yet, below the write
+    r.tick(FRAME - 100 * LINE);              // this frame: not yet, below the write
     CHECK_EQ(r.px(0, 300), rgba(0x000));
     r.frames();                                   // after the vertical blank
     CHECK_EQ(r.px(0, 300), rgba(0xFFF));
-    r.card.tick(100 * LINE);
+    r.tick(100 * LINE);
     r.reg16(L0 + R2::VSCROLL, 16);                // one row up: lines 272-287
-    r.card.tick(FRAME - 100 * LINE);
+    r.tick(FRAME - 100 * LINE);
     CHECK_EQ(r.px(0, 280), rgba(0x000));
     CHECK_EQ(r.px(0, 300), rgba(0xFFF));
     r.frames();
@@ -707,9 +716,9 @@ TEST(scroll_waits_for_the_vertical_blank_card_memory_does_not)
     r.reg(VideoCard::BORDER, 3);
     r.reg(VideoCard::CTRL, VideoCard::DISPLAY);
     r.show();
-    r.card.tick(240 * LINE);                      // the beam starts line 240...
+    r.tick(240 * LINE);                      // the beam starts line 240...
     r.colour(0, 3, 0x0F0);                        // ...and the palette changes
-    r.card.tick(FRAME - 240 * LINE);
+    r.tick(FRAME - 240 * LINE);
     CHECK_EQ(r.px(0, 239), rgba(0x888));
     CHECK_EQ(r.px(0, 240), rgba(0x0F0));
 }
@@ -729,9 +738,9 @@ TEST(the_sprite_table_moves_at_the_vertical_blank)
     r.reg(VideoCard::CTRL, VideoCard::DISPLAY | VideoCard::SPRITES_ON);
     r.show();
     CHECK_EQ(r.px(0, 400), rgba(0xF00));
-    r.card.tick(100 * LINE);
+    r.tick(100 * LINE);
     r.reg16(R2::SPRBASE, 0x0401);                 // an empty table one unit on, mid-frame
-    r.card.tick(FRAME - 100 * LINE);
+    r.tick(FRAME - 100 * LINE);
     CHECK_EQ(r.px(0, 400), rgba(0xF00));          // the rest of that frame: still the old table
     r.frames();
     CHECK_EQ(r.px(0, 400), rgba(0x000));
@@ -989,7 +998,7 @@ TEST(revision_2_apple_text_reads_the_character_rom_from_card_1e0000)
     bus.pulse_reset();
     bus.write(0x0400, 0xC1);                                // row 0, column 0
     bus.write(0x0400 + 0x28 * 2 + 0x80 * 7 + 39, 0x2A);     // row 23, column 39 (inverse)
-    card->tick(video_frames(2).at(clock::NATIVE_HZ));       // two frames at the card's clock (never told another)
+    card->advance_to(card->now() + ticks(video_frames(2))); // two frames of the card's clock
     auto dot = [&](unsigned x, unsigned y) { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; };
     auto lit = [](unsigned code, unsigned r, unsigned b) { return !(((code ^ r) >> b) & 1); };
     const uint32_t white = rgba(0xFFF), black = rgba(0x000);
@@ -1036,7 +1045,7 @@ namespace
         }
         bool ok() const { return card != nullptr; }
         Decoder &bus() { return m->bus(); }
-        void show() { card->tick(video_frames(2).at(clock::NATIVE_HZ)); } // two frames at the card's clock
+        void show() { card->advance_to(card->now() + ticks(video_frames(2))); } // two frames of the card's clock
         /// The screen pixel of Apple dot (x, y): its top left (40-column text and graphics are 2x2).
         uint32_t dot(unsigned x, unsigned y) const { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; }
         uint32_t px(unsigned x, unsigned y) const { return card->frame()[y * 640 + x]; }
@@ -1063,7 +1072,7 @@ TEST(apple_flashing_and_the_alternate_set)
                        a.dot(1, 0) == (AppleScreen::lit(0x01, 0, 1) ? A_WHITE : A_BLACK);
     CHECK(first);                                // inverse first: code & $3F
     while (a.card->frames() < 18)
-        a.card->tick(video_frames(1).at(clock::NATIVE_HZ));
+        a.card->advance_to(a.card->now() + ticks(video_frames(1)));
     size_t as_normal = 0;
     for (unsigned b = 0; b < 7; ++b)
         as_normal += a.dot(b, 3) == (AppleScreen::lit(0x81, 3, b) ? A_WHITE : A_BLACK);
@@ -1531,14 +1540,14 @@ TEST(the_bases_high_bytes_latch_at_line_480)
         }
         r.show();
         CHECK_EQ(r.px(c.x, 300), rgba(c.before));
-        r.card.tick(100 * LINE);                            // the beam at line 100
+        r.tick(100 * LINE);                            // the beam at line 100
         r.reg(c.reg, c.value);
         CHECK_EQ(r.card.peek(c.reg), c.value);              // reads back at once
-        r.card.tick(FRAME - 100 * LINE);                    // this frame: still the old base
+        r.tick(FRAME - 100 * LINE);                    // this frame: still the old base
         if (r.px(c.x, 300) != rgba(c.before))
             std::printf("  %s moved before line 480\n", c.what);
         CHECK_EQ(r.px(c.x, 300), rgba(c.before));
-        r.card.tick(FRAME);                                 // after the vertical blank
+        r.tick(FRAME);                                 // after the vertical blank
         if (r.px(c.x, 300) != rgba(c.after))
             std::printf("  %s didn't take effect at line 480\n", c.what);
         CHECK_EQ(r.px(c.x, 300), rgba(c.after));
@@ -1653,11 +1662,11 @@ TEST(type_7_draws_every_12_bit_colour_directly)
     r.reg(VideoCard::CTRL, VideoCard::DISPLAY | VideoCard::LAYER0_ON);
     r.show();
     CHECK_EQ(frame_differs(r, [&](unsigned x, unsigned y) { return rgba(colour(x, y, 0)); }), 0u);
-    r.card.tick(100 * VideoCard::LINE_CLOCKS); // the beam at line 100
+    r.tick(100 * VideoCard::LINE_CLOCKS); // the beam at line 100
     r.reg16(L0 + R2::MAPBASE, static_cast<uint16_t>(b >> 8));
-    r.card.tick(FRAME - 100 * VideoCard::LINE_CLOCKS); // this frame: still A
+    r.tick(FRAME - 100 * VideoCard::LINE_CLOCKS); // this frame: still A
     CHECK_EQ(frame_differs(r, [&](unsigned x, unsigned y) { return rgba(colour(x, y, 0)); }), 0u);
-    r.card.tick(FRAME); // after the vertical blank: B, whole
+    r.tick(FRAME); // after the vertical blank: B, whole
     CHECK_EQ(frame_differs(r, [&](unsigned x, unsigned y) { return rgba(colour(x, y, 1234)); }), 0u);
 }
 
@@ -2340,10 +2349,10 @@ TEST(sprctl_is_not_latched_a_write_shows_from_the_next_line)
         return rgba(entry_colour(0));
     };
     CHECK_EQ(frame_differs(r, [&](unsigned x, unsigned y) { return want(x, y, false); }), 0u); // doubled: 300-427
-    r.card.tick(200 * LINE);
+    r.tick(200 * LINE);
     CHECK_EQ(r.card.beam_line(), 200u); // lines 0-199 drawn, 200 not yet
     r.reg(R2::SPRCTL, R2::SPR_FULL);
-    r.card.tick(FRAME - 200 * LINE); // the rest of the frame, through its vertical blank
+    r.tick(FRAME - 200 * LINE); // the rest of the frame, through its vertical blank
     unsigned shown = 0;
     for (unsigned y = 200; y < 214; ++y)
         for (unsigned x = 101; x < 165; ++x)
@@ -2746,7 +2755,7 @@ TEST(splash_starts_at_the_next_vertical_blank_and_reset_stops_it)
     r.reg(VideoCard::SPLASH, 0xFF);
     CHECK_EQ(r.card.peek(VideoCard::SPLASH), VideoCard::SPLASH_ON); // only bit 0 is kept
     CHECK_EQ(r.card.splash_frame(), -1);                           // not until the vertical blank
-    r.card.tick(VBLANK_AT + 1);
+    r.tick(VBLANK_AT + 1);
     CHECK_EQ(r.card.splash_frame(), 0);
     r.frames();
     CHECK_EQ(r.card.splash_frame(), 1);
