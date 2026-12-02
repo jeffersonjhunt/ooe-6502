@@ -37,7 +37,7 @@ import { keyStrip } from "./crt/key-strip";
 import { screenKeys } from "./crt/screen-keys";
 import { typeText, UsbKeyboard } from "./crt/usb-keyboard";
 import { Terminal } from "./crt/terminal";
-import { mhz, NATIVE_HZ, type FrameState, type MachinePort } from "./port/machine-port";
+import { mhz, type FrameState, type MachinePort } from "./port/machine-port";
 import { coreUrl, WasmPort } from "./port/wasm-port";
 import { BEST_IN, chromium } from "./ui/browser";
 import { focusStop, h, prefs, segmented } from "./ui/dom";
@@ -394,7 +394,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   new ResizeObserver(() => document.body.style.setProperty("--tb-h", `${bar.element.offsetHeight}px`)).observe(bar.element);
   drawer_.restore(); // the debugger, if it was left open
 
-  let clockLabel = mhz(NATIVE_HZ);
+  let clockLabel = ""; // the machine's own clock, once connect() says it; then what it runs at
   let mirrored = "";
   let lastMirror = 0;
   let wasPowered = false; // the page starts the machine off
@@ -464,6 +464,8 @@ function start(root: HTMLElement, port: MachinePort): void {
     .connect()
     .then(async (opened) => {
       bios.connected(opened.bios);
+      bar.nativeClock(opened.hz); // the machine file's clock
+      clockLabel ||= mhz(opened.hz);
       sticks.connected(); // the machine says whether it has the joystick ports
       keyRow.show(onMouse()); // and whether it has the USB card
       settings.show("joysticks", port.caps.joysticks);

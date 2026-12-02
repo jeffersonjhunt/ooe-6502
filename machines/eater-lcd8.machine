@@ -5,6 +5,9 @@
 #   emulator --machine machines/eater-lcd8.machine $SIX/eater/src/hello-world-final.rom   ($SIX: a 6502 checkout)
 
 cpu       w65c02s
+# The clock: a 1 MHz can oscillator, a crystal of its own that the master tick doesn't divide, so a rate.
+# The CLI paces at its --clock (1 MHz unless given) all the same.
+clock     cpu  hz=1000000
 ram       0000-3FFF
 via6522   6000-7FFF  name=via  irq
 rom       8000-FFFF  hello-world-final.rom

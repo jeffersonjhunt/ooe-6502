@@ -4,8 +4,8 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.12.0
- * @date 2026-11-28
+ * @version 0.13.0
+ * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -84,10 +84,28 @@
  * `data=` is 4 or 8 consecutive pins of one port (8 for ps2kbd); joyports
  * takes the whole of both ports, at most one per machine. Errors
  * name the file and line.
+ *
+ * The machine's clocks (phase B, B-2b), counted in the emulator's master tick (timebase.h):
+ *
+ *   clock  master  hz=6300000000/22         stated, and checked: the emulator's, or the file is refused
+ *   clock  cpu     ticks=35                 locked: every cycle 35 master ticks (8,181,818 Hz)
+ *   clock  apple   ticks=280  long=320/65   patterned: every 65th cycle 320 ticks
+ *   clock  cpu     hz=1000000               rational: a crystal of its own (Eater's 1 MHz), N or N/D Hz
+ *
+ * `clock <domain> ticks=N [long=L/P] | hz=N[/D]`. The domains are master, cpu (the CPU's PHI2), osc (the
+ * OO-1's 14.31818 MHz crystal, the north bridge's timebase), apple (Apple II mode's CPU) and disk2 (the Disk
+ * II's sequencer), each at most once. A file with clock lines needs `cpu`, and `master` if any line counts in
+ * ticks; the backplane's north bridge needs `osc` and `apple`, a disk2 card `disk2`, the error naming the
+ * device's line. A file with none has no domains (cpu_hz() as before them), except that a `northbridge
+ * backplane` file with none gets the OO-1's five (OO1_CLOCKS, in machine.cpp): deprecated, kept for the
+ * machines the tests write inline, which the OO-1 1.0 kit's file (with its clock lines) doesn't need.
+ * Devices don't read the domains yet (B-3): they keep oo1_clock.h's figures, which test_clock holds equal
+ * to the kit's lines.
  */
 
 #include <array>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -106,6 +124,7 @@
 #include "device.h"
 #include "joystick_ports.h"
 #include "peripheral.h"
+#include "timebase.h"
 #include "usb_card.h"
 #include "video_card.h"
 
@@ -199,14 +218,34 @@ namespace ooe::emu
         /// one clock, as the CLI runs them, at its start and on each clock change; the Session has its
         /// own rule for Apple II mode's clock (Session::clock_cards).
         void set_cpu_hz(uint32_t hz);
-        /// The rate the CPU's cycles keep time at: the clock the north bridge's mode fixes (Apple II mode's), else
-        /// what set_cpu_hz() last gave, else (never given, or 0: flat out, the cards keeping native time)
-        /// clock::NATIVE_HZ. Read-only; the tests' time helpers (test/host/test_time.h) convert by it.
+        /// The rate the CPU's cycles keep time at: the clock the north bridge's mode fixes (Apple II mode's: the
+        /// `apple` domain's, else the bridge's own), else what set_cpu_hz() last gave, else (never given, or 0:
+        /// flat out, the cards keeping native time) the machine's own, own_cpu_hz(). Read-only; the tests' time
+        /// helpers (test/host/test_time.h) convert by it.
         uint32_t cpu_hz() const
         {
             if (const uint32_t fixed = bus_.clock_hz())
-                return fixed;
-            return cpu_hz_ ? cpu_hz_ : clock::NATIVE_HZ;
+            {
+                const timebase::ClockDomain *apple = clock("apple");
+                return apple ? static_cast<uint32_t>(apple->hz().floor()) : fixed;
+            }
+            return cpu_hz_ ? cpu_hz_ : own_cpu_hz();
+        }
+        /// The CPU's own rate in whole Hz, rounded down: the `cpu` domain's, whatever set_cpu_hz() says; without
+        /// one (a file with no clock lines), clock::NATIVE_HZ, as before the domains.
+        uint32_t own_cpu_hz() const
+        {
+            const timebase::ClockDomain *cpu = clock("cpu");
+            return cpu ? static_cast<uint32_t>(cpu->hz().floor()) : clock::NATIVE_HZ;
+        }
+
+        /// The machine's clock domains, by name (the `clock` lines; machine.h's header says which).
+        const std::map<std::string, timebase::ClockDomain> &clocks() const { return clocks_; }
+        /// The domain `name`, or nullptr if the machine has none by that name.
+        const timebase::ClockDomain *clock(const std::string &name) const
+        {
+            const auto it = clocks_.find(name);
+            return it == clocks_.end() ? nullptr : &it->second;
         }
 
         /// The device given `name=` in the description, or nullptr.
@@ -232,6 +271,7 @@ namespace ooe::emu
         Decoder bus_;
         std::string cpu_{"nmos6502"};
         uint32_t cpu_hz_{0}; ///< what set_cpu_hz() last gave (0: never, or flat out)
+        std::map<std::string, timebase::ClockDomain> clocks_; ///< the `clock` lines' domains
         std::vector<std::unique_ptr<Device>> devices_;
         std::unordered_map<std::string, Device *> named_;
         NorthBridge *bridge_{nullptr}; ///< the description's own, owned through devices_

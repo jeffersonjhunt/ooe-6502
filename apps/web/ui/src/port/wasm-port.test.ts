@@ -5,7 +5,7 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { NATIVE_HZ, STICK, type FrameState } from "./machine-port";
+import { STICK, type FrameState } from "./machine-port";
 import { typeText, usageFor } from "../crt/usb-keyboard";
 import { startApple, typeReset } from "../ui/apple-bar";
 import { fakeIIeRom } from "./fake-iie";
@@ -153,7 +153,7 @@ describe("the real-time clock", () => {
     step();
     clock.tick = 0;
     expect(await sec()).toBe(0x17); // Max isn't kept to this computer's clock
-    port.setClock(NATIVE_HZ);
+    port.setClock("native");
     step();
     expect(await sec()).toBe(0x27);
 
@@ -169,11 +169,23 @@ describe("the real-time clock", () => {
 });
 
 describe("the native clock", () => {
-  // The page's one copy of the clock (machine-port.ts) is the core's, oo1_clock.h's clock::NATIVE_HZ: the speed
-  // menu, the status strip and these tests' budgets follow it.
-  test("NATIVE_HZ is the core's nativeHz()", async () => {
-    const core = (await load()) as unknown as { nativeHz(): number };
-    expect(core.nativeHz()).toBe(NATIVE_HZ);
+  // The page keeps no copy of the clock: connect() reports the machine's own, the core's nativeHz(), which is its
+  // file's `clock cpu` line in the master tick. The speed menu, the status strip and these tests' budgets follow it.
+  test("the page shows the core's rate, the machine file's clock cpu line", async () => {
+    const m = await open();
+    const core = (await load()) as unknown as CoreModule & {
+      FS: { readFile(path: string, options: { encoding: "utf8" }): string };
+    };
+    const machine = new core.Machine();
+    expect(machine.open("/machines/backplane.machine", "/roms/bios.rom", "/roms/bios.rom.lbl")).toBe(true);
+    expect(m.connected.hz).toBe(machine.nativeHz());
+    // The file's own figures: the master's rate, and the CPU's cycle in its ticks.
+    const text = core.FS.readFile("/machines/backplane.machine", { encoding: "utf8" });
+    const master = /^clock\s+master\s+hz=(\d+)\/(\d+)/m.exec(text);
+    const cpu = /^clock\s+cpu\s+ticks=(\d+)/m.exec(text);
+    expect(master && cpu, "the machine file's clock master and clock cpu lines").toBeTruthy();
+    expect(m.connected.hz).toBe(Math.floor(Number(master![1]) / (Number(master![2]) * Number(cpu![1]))));
+    m.port.close();
   });
 });
 
@@ -193,7 +205,7 @@ describe("WasmPort", () => {
     const m = await open();
     const before = m.step().cycles;
     const after = m.step().cycles;
-    const budget = Math.round((NATIVE_HZ * FRAME_MS) / 1000);
+    const budget = Math.round((m.connected.hz * FRAME_MS) / 1000);
     expect(after - before).toBeGreaterThanOrEqual(budget);
     expect(after - before).toBeLessThan(budget + 16);
     expect(m.until(GREETING)).toBe(true);
@@ -204,8 +216,8 @@ describe("WasmPort", () => {
     const m = await open();
     const before = m.step().cycles;
     const after = m.step(60_000).cycles; // a minute in a background tab
-    expect(after - before).toBeGreaterThanOrEqual(Math.floor(NATIVE_HZ / 10)); // 100 ms
-    expect(after - before).toBeLessThan(Math.floor(NATIVE_HZ / 10) + 16);
+    expect(after - before).toBeGreaterThanOrEqual(Math.floor(m.connected.hz / 10)); // 100 ms
+    expect(after - before).toBeLessThan(Math.floor(m.connected.hz / 10) + 16);
   });
 
   test("the clock setting scales the budget", async () => {
@@ -229,22 +241,23 @@ describe("WasmPort", () => {
 
   test("a set clock the host can't keep up with gets 4/5 of the time, not the whole frame, and the status says how fast it really ran", async () => {
     const m = await open();
+    const native = m.connected.hz; // the machine's own clock
     let f = m.step(100);
     for (let i = 0; i < 12; ++i) f = m.step(100); // over a second at full speed: the measured clock is the set one
-    expect(Math.abs(f.hz - NATIVE_HZ) / NATIVE_HZ).toBeLessThan(0.01);
+    expect(Math.abs(f.hz - native) / native).toBeLessThan(0.01);
     // Each read of the clock "takes" 10 ms, so a 50,000-cycle slice runs at 5 MHz: too slow for 7.16.
     m.clock.tick = 10;
     // The page quick between frames: the machine stops at its share, behind the clock, rather than run the whole of each frame's time.
     for (let i = 0; i < 80; ++i) f = m.step(1); // long enough for the average page time to come down
     expect(f.hz).toBeGreaterThan(0);
-    expect(f.hz).toBeLessThan(NATIVE_HZ * 0.6);
+    expect(f.hz).toBeLessThan(native * 0.6);
     // The page slow between frames (200 ms of drawing): 4/5 of the time is more than the machine needs,
     // once the average has caught up with it.
     for (let i = 0; i < 20; ++i) m.step(200);
     const before = m.step(200).cycles;
     const after = m.step(200).cycles;
-    expect(after - before).toBeGreaterThanOrEqual(Math.floor(NATIVE_HZ / 10)); // 100 ms
-    expect(after - before).toBeLessThan(Math.floor(NATIVE_HZ / 10) + 16);
+    expect(after - before).toBeGreaterThanOrEqual(Math.floor(native / 10)); // 100 ms
+    expect(after - before).toBeLessThan(Math.floor(native / 10) + 16);
   }, 20_000);
 
   test("a slow host behind vsync settles at one frame rate, not swinging between two", async () => {
@@ -288,25 +301,27 @@ describe("WasmPort", () => {
 
   test("the real speed leaves out a background tab's gap and time halted", async () => {
     const m = await open();
+    const native = m.connected.hz; // the machine's own clock
     let f = m.step();
     for (let i = 0; i < 70; ++i) f = m.step(); // over a second
-    expect(Math.abs(f.hz - NATIVE_HZ) / NATIVE_HZ).toBeLessThan(0.01);
+    expect(Math.abs(f.hz - native) / native).toBeLessThan(0.01);
     m.step(60_000); // a minute in the background: 100 ms run
     for (let i = 0; i < 70; ++i) f = m.step();
-    expect(Math.abs(f.hz - NATIVE_HZ) / NATIVE_HZ).toBeLessThan(0.01);
+    expect(Math.abs(f.hz - native) / native).toBeLessThan(0.01);
     m.port.setPanel({ halt: true, busCycle: false });
     for (let i = 0; i < 120; ++i) f = m.step(); // two seconds halted
     m.port.setPanel({ halt: false, busCycle: false });
     m.port.press("cont");
     for (let i = 0; i < 70; ++i) f = m.step();
-    expect(Math.abs(f.hz - NATIVE_HZ) / NATIVE_HZ).toBeLessThan(0.01);
+    expect(Math.abs(f.hz - native) / native).toBeLessThan(0.01);
   });
 
   test("a host under 10 fps still measures its speed: a long frame is not a background tab", async () => {
     const m = await open();
+    const native = m.connected.hz; // the machine's own clock
     let f = m.step(250);
     for (let i = 0; i < 8; ++i) f = m.step(250); // 4 fps: each frame runs its 100 ms cap in 250 ms
-    expect(Math.abs(f.hz - NATIVE_HZ * 0.4) / NATIVE_HZ).toBeLessThan(0.01);
+    expect(Math.abs(f.hz - native * 0.4) / native).toBeLessThan(0.01);
   });
 
   test("a listener that throws is reported and the others still hear; the loop goes on", async () => {

@@ -30,8 +30,8 @@ components/machine/include/apple1.h             apple1 web
 components/machine/                             machine all
 components/session/                             machine all
 components/emu_log/                             all
-# The master tick (B-2a): only its suite reads it until the machine file's clock lines (B-2b) make it core.
-components/timebase/                            timebase
+# The master tick (B-2a): the machine's loader builds its clock lines' domains from it (B-2b), so it is core.
+components/timebase/                            timebase all
 components/devices/memory_devices.cpp           all
 components/devices/include/memory_devices.h     all
 components/devices/include/peripheral.h         all

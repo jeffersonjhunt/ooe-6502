@@ -6,6 +6,7 @@
 
 #include "machine.h"
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -109,6 +110,46 @@ namespace ooe::emu
                                 static_cast<unsigned>(local.tm_wday + 1)}; // 1 = Sunday
         }
 
+        /// A whole number, decimal, nonzero, that fits 64 bits.
+        bool parse_count(const std::string &s, uint64_t &out)
+        {
+            if (s.empty() || s.size() > 20 || s.find_first_not_of("0123456789") != std::string::npos)
+                return false;
+            errno = 0;
+            const unsigned long long v = std::strtoull(s.c_str(), nullptr, 10);
+            if (errno == ERANGE || v == 0)
+                return false;
+            out = v;
+            return true;
+        }
+
+        /// "N" or "N/D": a rate in Hz (hz=), or long=L/P's long cycle and period.
+        bool parse_ratio(const std::string &s, uint64_t &num, uint64_t &den)
+        {
+            const size_t slash = s.find('/');
+            den = 1;
+            if (slash == std::string::npos)
+                return parse_count(s, num);
+            return parse_count(s.substr(0, slash), num) && parse_count(s.substr(slash + 1), den);
+        }
+
+        /// The clock domains a machine file may name (machine.h).
+        bool known_domain(const std::string &name)
+        {
+            return name == "cpu" || name == "osc" || name == "apple" || name == "disk2";
+        }
+
+        /// The OO-1's clocks, for a `northbridge backplane` file with no clock lines (deprecated: machine.h). The
+        /// same as the OO-1 1.0 kit's lines: OSC 20 ticks, the CPU 35, Apple II mode 280 with every 65th 320, the
+        /// Disk II 140.
+        void oo1_clocks(std::map<std::string, timebase::ClockDomain> &clocks)
+        {
+            clocks.emplace("osc", *timebase::ClockDomain::locked(20));
+            clocks.emplace("cpu", *timebase::ClockDomain::locked(35));
+            clocks.emplace("apple", *timebase::ClockDomain::patterned(280, 65, 320));
+            clocks.emplace("disk2", *timebase::ClockDomain::locked(140));
+        }
+
         std::string strip_comment(const std::string &line)
         {
             const size_t hash = line.find('#');
@@ -202,8 +243,14 @@ namespace ooe::emu
         std::istringstream lines(text);
         std::string line;
 
+        int clock_lines = 0, ticks_line = 0, master_line = 0; // the clock lines: any, the first in ticks, master's
+        int bridge_line = 0, disk2_line = 0;                    // the devices that need a domain
         auto fail = [&](const std::string &what) {
             error = origin + ":" + std::to_string(lineno) + ": " + what;
+            return nullptr;
+        };
+        auto fail_at = [&](int at, const std::string &what) {
+            error = origin + ":" + std::to_string(at) + ": " + what;
             return nullptr;
         };
 
@@ -221,6 +268,68 @@ namespace ooe::emu
                 if (w.size() != 2 || (w[1] != "nmos6502" && w[1] != "w65c02s"))
                     return fail("cpu: want nmos6502 or w65c02s");
                 m->cpu_ = w[1];
+                continue;
+            }
+            if (type == "clock")
+            {
+                const std::string want = "clock: want 'clock NAME ticks=N [long=L/P]' or 'clock NAME hz=N[/D]'";
+                if (w.size() < 3)
+                    return fail(want);
+                const std::string &name = w[1];
+                if (name != "master" && !known_domain(name))
+                    return fail("clock: unknown domain '" + name + "' (want master, cpu, osc, apple or disk2)");
+                if ((name == "master" && master_line) || m->clocks_.count(name))
+                    return fail("clock " + name + ": given twice");
+                std::string ticks, hz, long_cycle;
+                for (size_t i = 2; i < w.size(); ++i)
+                {
+                    const size_t eq = w[i].find('=');
+                    const std::string key = eq == std::string::npos ? w[i] : w[i].substr(0, eq);
+                    std::string *slot = key == "ticks" ? &ticks : key == "hz" ? &hz : key == "long" ? &long_cycle : nullptr;
+                    if (!slot || eq == std::string::npos || !slot->empty() || eq + 1 == w[i].size())
+                        return fail(want + ", not '" + w[i] + "'");
+                    *slot = w[i].substr(eq + 1);
+                }
+                ++clock_lines;
+                if (name == "master")
+                {
+                    timebase::Rational rate;
+                    if (hz.empty() || !ticks.empty() || !long_cycle.empty() || !parse_ratio(hz, rate.num, rate.den))
+                        return fail("clock master: want 'clock master hz=N/D'");
+                    if (rate != timebase::MASTER_HZ)
+                        return fail("clock master: the emulator's master tick is " +
+                                    std::to_string(timebase::MASTER_HZ.num) + "/" +
+                                    std::to_string(timebase::MASTER_HZ.den) + " Hz, not " + hz);
+                    master_line = lineno;
+                    continue;
+                }
+                if (ticks.empty() == hz.empty() || (!long_cycle.empty() && ticks.empty()))
+                    return fail(want);
+                std::optional<timebase::ClockDomain> domain;
+                if (!ticks.empty())
+                {
+                    uint64_t n = 0, long_ticks = 0, period = 0;
+                    if (!parse_count(ticks, n) ||
+                        (!long_cycle.empty() &&
+                         (long_cycle.find('/') == std::string::npos || !parse_ratio(long_cycle, long_ticks, period))))
+                        return fail("clock " + name + ": ticks= wants a whole number of master ticks, long= L/P (every "
+                                    "Pth cycle L ticks)");
+                    domain = long_cycle.empty() ? timebase::ClockDomain::locked(n)
+                                                : timebase::ClockDomain::patterned(n, period, long_ticks);
+                    if (!ticks_line)
+                        ticks_line = lineno;
+                }
+                else
+                {
+                    timebase::Rational rate;
+                    if (!parse_ratio(hz, rate.num, rate.den))
+                        return fail("clock " + name + ": hz= wants a rate in Hz, N or N/D");
+                    domain = timebase::ClockDomain::rational(rate);
+                }
+                if (!domain)
+                    return fail("clock " + name + ": not a clock the master tick can count (faster than it, or too "
+                                                  "fine a fraction of it)");
+                m->clocks_.emplace(name, *domain);
                 continue;
             }
             if (type == "northbridge")
@@ -270,6 +379,7 @@ namespace ooe::emu
                 m->bus_.map(Mapping{bus_address(Space::Io, APPLE_IO), bus_address(Space::Io, APPLE_IO + 0xFFF),
                                     &bridge->apple_io(), BackplaneBridge::MODULE, false});
                 m->bridge_ = bridge.get();
+                bridge_line = lineno;
                 m->named_["northbridge"] = bridge.get();
                 m->devices_.push_back(std::move(bridge));
                 continue;
@@ -343,7 +453,7 @@ namespace ooe::emu
                 type != "dma" && type != "console" && type != "video" && type != "usb" && type != "disk2" &&
                 type != "sound" && type != "sd" && type != "aperture" && type != "serial")
                 return fail("unknown type '" + type +
-                            "' (want cpu, northbridge, ram, rom, flash, pia6821, via6522, acia6551, dma, console, video, "
+                            "' (want cpu, clock, northbridge, ram, rom, flash, pia6821, via6522, acia6551, dma, console, video, "
                             "aperture, usb, disk2, sound, sd, serial, hd44780, ps2kbd or joyports)");
 
             Mapping map;
@@ -523,6 +633,7 @@ namespace ooe::emu
                     if (m->disk2_card_)
                         return fail("disk2: only one per machine");
                     auto card = std::make_unique<Disk2Card>();
+                    disk2_line = lineno;
                     card->attach(&m->bus_);
                     m->disk2_card_ = card.get();
                     dev = std::move(card);
@@ -605,6 +716,27 @@ namespace ooe::emu
         {
             error = origin + ": describes no devices";
             return nullptr;
+        }
+        // The clocks: the OO-1's for a backplane file with none (deprecated), else what the lines give, whole.
+        if (!clock_lines && m->bridge_)
+            oo1_clocks(m->clocks_);
+        else if (clock_lines)
+        {
+            if (!m->clocks_.count("cpu"))
+            {
+                error = origin + ": clock: no 'clock cpu' line (the CPU's clock)";
+                return nullptr;
+            }
+            if (ticks_line && !master_line)
+                return fail_at(ticks_line, "clock: ticks= counts in the master tick: state it, 'clock master hz=" +
+                                               std::to_string(timebase::MASTER_HZ.num) + "/" +
+                                               std::to_string(timebase::MASTER_HZ.den) + "'");
+            for (const char *need : {"osc", "apple"})
+                if (m->bridge_ && !m->clocks_.count(need))
+                    return fail_at(bridge_line, std::string("northbridge: needs 'clock ") + need +
+                                                    "' (its timebase counts OSC; Apple II mode runs the CPU on apple)");
+            if (m->disk2_card_ && !m->clocks_.count("disk2"))
+                return fail_at(disk2_line, "disk2: needs 'clock disk2' (its sequencer's clock)");
         }
         // The serial card's VIA, for its INTSTAT: a via6522 on the card's module.
         if (m->serial_card_)
