@@ -10,34 +10,62 @@ namespace ooe::emu
 {
     Flash::Flash(size_t size) : Rom(size) { erase(); }
 
-    uint64_t Flash::busy_cycles(Op op) const
+    uint64_t Flash::override_cycles(Op op) const
+    {
+#ifdef EMU_FAULT_HOOKS
+        switch (op)
+        {
+        case Op::Program:
+            return busy_override_[0];
+        case Op::SectorErase:
+            return busy_override_[1];
+        case Op::ChipErase:
+            return busy_override_[2];
+        case Op::None:
+            break;
+        }
+#else
+        (void)op;
+#endif
+        return 0;
+    }
+
+    timebase::ClockDomain Flash::cpu() const
+    {
+        return clock_ ? clock_->timeline().domain() : *timebase::ClockDomain::locked(Timeline::DEFAULT_TICKS);
+    }
+
+    timebase::Tick Flash::busy_ticks(Op op) const
     {
         uint64_t ns = 0;
-        size_t which = 0;
         switch (op)
         {
         case Op::Program:
             ns = PROGRAM_NS;
-            which = 0;
             break;
         case Op::SectorErase:
             ns = SECTOR_NS;
-            which = 1;
             break;
         case Op::ChipErase:
             ns = CHIP_NS;
-            which = 2;
             break;
         case Op::None:
             return 0;
         }
-#ifdef EMU_FAULT_HOOKS
-        if (const uint64_t c = busy_override_[which])
+        if (const uint64_t c = override_cycles(op))
+            return cpu().time_of(c);
+        // ns x MASTER_HZ / 10^9, rounded up: a tick that starts inside the part's time is busy.
+        const timebase::Rational m = timebase::MASTER_HZ;
+        const timebase::Wide n = timebase::Wide(ns) * m.num, d = timebase::Wide(m.den) * 1'000'000'000u;
+        return static_cast<timebase::Tick>(n / d + (n % d != 0 ? 1 : 0));
+    }
+
+    uint64_t Flash::busy_cycles(Op op) const
+    {
+        if (const uint64_t c = override_cycles(op))
             return c;
-#else
-        (void)which;
-#endif
-        return (ns * hz_ + 999'999'999u) / 1'000'000'000u; // rounded up: never shorter than the part
+        const timebase::Tick t = busy_ticks(op);
+        return t ? cpu().cycles_at(t - 1) + 1 : 0; // the cycles starting before the time is up
     }
 
     bool Flash::busy(unsigned chip) const { return busy_now(chips_[chip & 1]); }
@@ -88,7 +116,7 @@ namespace ooe::emu
     void Flash::start(Chip &c, Op op, uint8_t data)
     {
         c.op = op;
-        c.until = clock_ ? clock_->now() + busy_cycles(op) : 0;
+        c.until = clock_ ? clock_->now_tick() + busy_ticks(op) : 0;
         c.poll7 = op == Op::Program ? static_cast<uint8_t>(~data & 0x80) : 0x00;
         c.toggle = false;
     }

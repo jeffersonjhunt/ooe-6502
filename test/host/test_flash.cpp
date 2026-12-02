@@ -29,7 +29,7 @@ namespace
 {
     constexpr uint16_t NB = 0xC680; ///< the north bridge's registers
     constexpr uint16_t W1 = 0x4000; ///< where W1 shows its block
-    /// A bare chip's clock (set_cpu_hz() never called): its busy times are us_ceil() at it, rounded up as a chip
+    /// The bus's own clock (no speed picked): its busy times are us_ceil() at it, rounded up as a chip
     /// counts them (14 us: 115 cycles at 8.18 MHz)
     constexpr uint64_t HZ = clock::NATIVE_HZ;
 
@@ -364,10 +364,10 @@ TEST(busy_times_are_the_parts_at_the_cpu_clock_and_the_change_lands_at_once)
     CHECK(s >= us_ceil(18'000).at(HZ) - 4 && s <= us_ceil(18'000).at(HZ));
     const uint64_t c = lasts([&r] { r.chip_erase(0); }, 0);
     CHECK(c >= us_ceil(70'000).at(HZ) - 7 && c <= us_ceil(70'000).at(HZ));
-    r.rom_a.set_cpu_hz(1'000'000);   // a slower clock: fewer cycles, the same time
+    r.bus.set_cpu_rate(1'000'000); // a slower clock: fewer cycles, the same time
     CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), 14u);
     CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::SectorErase), 18'000u);
-    r.rom_a.set_cpu_hz(0);
+    r.bus.set_cpu_rate(0);
     CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), us_ceil(14).at(HZ));
 }
 

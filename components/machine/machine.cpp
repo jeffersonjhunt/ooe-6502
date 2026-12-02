@@ -848,8 +848,6 @@ namespace ooe::emu
             bridge->set_cpu_hz(hz); // the DS3231's second
         if (disk2_card_)
             disk2_card_->set_cpu_hz(hz); // native mode's sequencer steps
-        for (Flash *flash : flashes_)
-            flash->set_cpu_hz(hz); // its busy times are real time
     }
 
     Device *Machine::find(const std::string &name) const
