@@ -600,11 +600,11 @@ namespace ooe::emu
     bool Decoder::irq()
     {
         check_clock();
+        const Tick t = timeline_.tick_of(now_);
         for (const size_t i : every_)
-            bring(slots_[i], now_);
+            bring(slots_[i], now_, t);
         if (!events_.empty())
         {
-            const Tick t = timeline_.tick_of(now_);
             due_.clear();
             while (!events_.empty() && events_.front().first <= t)
             {
@@ -619,7 +619,7 @@ namespace ooe::emu
             }
             for (const size_t i : due_) // each once: an event its catch-up leaves due waits for the next check
             {
-                bring(slots_[i], now_);
+                bring(slots_[i], now_, t);
                 schedule(i);
             }
         }

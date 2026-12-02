@@ -9,6 +9,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "cpu6502.h"
 #include "dma_controller.h"
@@ -25,7 +26,6 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t MS = 1000; // ticks a millisecond at 1 MHz
 
     // HID usages
     constexpr uint8_t A = 0x04, C = 0x06, Z = 0x1D, ONE = 0x1E, TWO = 0x1F, ENTER = 0x28, BACKSPACE = 0x2A,
@@ -33,9 +33,14 @@ namespace
                       PAUSE = 0x48, DEL = 0x4C, RIGHT = 0x4F, LEFT = 0x50, DOWN = 0x51, UP = 0x52, KP1 = 0x59,
                       KP0 = 0x62, LCTRL = 0xE0, LSHIFT = 0xE1, RSHIFT = 0xE5;
 
+    /// A card on its own, run by a CPU clock's cycles (1 MHz unless told).
     struct Card : UsbCard
     {
-        Card() { set_cpu_hz(1'000'000); }
+        explicit Card(uint32_t hz = 1'000'000) : bare(hz) {}
+        BareClock bare;
+        void run(uint64_t cycles) { bare.run(*this, cycles); }
+        /// `ticks` master ticks on: the card's own times (UsbCard::ms(), us()) exactly.
+        void wait(timebase::Tick ticks) { advance_to(now() + ticks); }
         /// Press and release: the character it made, strobe and all.
         uint8_t type(uint8_t usage)
         {
@@ -136,33 +141,33 @@ TEST(the_last_key_pressed_repeats_after_the_delay_at_the_rate)
     Card c;                                       // REPEAT $10: 500 ms, then every 33 ms
     c.key(A, true);
     c.read(UsbCard::KEYCLR);
-    c.tick(500 * MS - 1);
+    c.wait(UsbCard::ms(500) - 1);
     CHECK_EQ(c.peek(UsbCard::KEY) & 0x80, 0);
-    c.tick(1);
+    c.wait(1);
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'A');   // the first repeat
     c.read(UsbCard::KEYCLR);
-    c.tick(33 * MS - 1);
+    c.wait(UsbCard::ms(33) - 1);
     CHECK_EQ(c.peek(UsbCard::KEY) & 0x80, 0);
-    c.tick(1);
+    c.wait(1);
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'A');
     c.key(Z, true);                               // a second key takes over
     c.read(UsbCard::KEYCLR);
-    c.tick(500 * MS);
+    c.wait(UsbCard::ms(500));
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'Z');
     c.key(Z, false);
     c.read(UsbCard::KEYCLR);
-    c.tick(2000 * MS);
+    c.wait(UsbCard::ms(2000));
     CHECK_EQ(c.peek(UsbCard::KEY) & 0x80, 0);     // released: no more, though A is still down
     c.key(A, false);
     c.write(UsbCard::REPEAT, 0x3F);               // the slowest: 1 s, then every 528 ms
     c.key(ONE, true);
     c.read(UsbCard::KEYCLR);
-    c.tick(1000 * MS - 1);
+    c.wait(UsbCard::ms(1000) - 1);
     CHECK_EQ(c.peek(UsbCard::KEY) & 0x80, 0);
-    c.tick(1);
+    c.wait(1);
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | '1');
     c.read(UsbCard::KEYCLR);
-    c.tick(528 * MS);
+    c.wait(UsbCard::ms(528));
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | '1');
 }
 
@@ -175,16 +180,16 @@ TEST(host_keys_arrive_at_the_usb_polling_pace)
     c.queue_key(Z, false);
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'A');
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 2);
-    c.tick(8 * MS - 1);
+    c.wait(UsbCard::ms(8) - 1);
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 2);        // the next report: 8 ms on
-    c.tick(1);
+    c.wait(1);
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 4);        // A up
     c.read(UsbCard::KEYCLR);
-    c.tick(8 * MS);
+    c.wait(UsbCard::ms(8));
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'Z');   // Z, not lost behind A
-    c.tick(8 * MS);
+    c.wait(UsbCard::ms(8));
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 8);
-    c.tick(100 * MS);
+    c.wait(UsbCard::ms(100));
     c.queue_key(C, true);                         // quiet a while: at once again
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'C');
 }
@@ -198,30 +203,30 @@ TEST(a_queued_character_waits_for_the_last_to_be_taken)
         c.queue_key(u, false);
     }
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'A');
-    c.tick(8 * MS);                               // A up
-    c.tick(8 * MS);
-    c.tick(8 * MS);
+    c.wait(UsbCard::ms(8));                               // A up
+    c.wait(UsbCard::ms(8));
+    c.wait(UsbCard::ms(8));
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'A');   // Z waits: nobody has taken A
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 4);        // A down and up; everything behind Z waits too
     c.read(UsbCard::KEYCLR);
-    c.tick(1);
+    c.wait(1);
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'Z');   // taken: the next at once
-    c.tick(8 * MS);                               // Z up
-    c.tick(250 * MS - 8 * MS - 2);
+    c.wait(UsbCard::ms(8));                               // Z up
+    c.wait(UsbCard::ms(250) - UsbCard::ms(8) - 2);
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'Z');   // software that never takes it...
-    c.tick(2);
+    c.wait(2);
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'C');   // ...gets the next after 250 ms anyway
 
-    c.tick(8 * MS);                               // C up
-    c.tick(100 * MS);
+    c.wait(UsbCard::ms(8));                               // C up
+    c.wait(UsbCard::ms(100));
     c.queue_key(A, true);                         // a lone key, KEY still full: at once, as a person types
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'A');
     c.queue_key(A, false);
     c.queue_key(LCTRL, true);
     c.queue_key(DEL, true);                       // Ctrl-Reset in a burst: not held back
-    c.tick(8 * MS);
-    c.tick(8 * MS);
-    c.tick(8 * MS);
+    c.wait(UsbCard::ms(8));
+    c.wait(UsbCard::ms(8));
+    c.wait(UsbCard::ms(8));
     CHECK(c.take_reset());
 }
 
@@ -239,7 +244,7 @@ TEST(a_paste_stopped_drops_what_is_queued_and_lets_go_of_the_keys)
     CHECK_EQ(c.queued(), 0u);
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 4);        // A down, and up: nothing is left held
     c.read(UsbCard::KEYCLR);
-    c.tick(1000 * MS);
+    c.wait(UsbCard::ms(1000));
     CHECK_EQ(c.peek(UsbCard::KEY), 'A');          // no Z, no C, no repeat
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 4);
     c.queue_key(C, true);                         // the keyboard as before
@@ -335,11 +340,11 @@ TEST(the_558_paddles_time_11_us_a_count_buttons_and_the_speaker)
     CHECK_EQ(c.peek(UsbCard::GAME) & 0x0F, 0);    // not triggered
     c.write(UsbCard::PTRIG, 0);
     CHECK_EQ(c.peek(UsbCard::GAME) & 0x0F, 0x09); // 0 and 3 timing; 1 and 2 (at 0) already done
-    c.tick(1100 - 1);
+    c.wait(UsbCard::us(1100) - 1);
     CHECK_EQ(c.peek(UsbCard::GAME) & 0x0F, 0x09);
-    c.tick(1);
+    c.wait(1);
     CHECK_EQ(c.peek(UsbCard::GAME) & 0x0F, 0x08);
-    c.tick(2805 - 1100);
+    c.wait(UsbCard::us(2805) - UsbCard::us(1100));
     CHECK_EQ(c.peek(UsbCard::GAME) & 0x0F, 0x00);
     c.read(UsbCard::PTRIG);                       // a read triggers too, like $C070
     CHECK_EQ(c.peek(UsbCard::GAME) & 0x0F, 0x09);
@@ -385,7 +390,7 @@ TEST(a_key_interrupts_with_the_fifo_full_and_on_a_repeat)
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'Z');
     CHECK(c.irq());
     c.write(UsbCard::ISR, UsbCard::IRQ_KEY);
-    c.tick(500 * MS);                             // the repeat: a new character in KEY interrupts too
+    c.wait(UsbCard::ms(500));                             // the repeat: a new character in KEY interrupts too
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'Z');
     CHECK(c.irq());
 }
@@ -398,7 +403,7 @@ TEST(ctrl_at_is_nul_on_the_press_as_on_the_repeat)
     c.key(TWO, true);                             // Ctrl-@
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80);         // NUL, strobed
     c.read(UsbCard::KEYCLR);
-    c.tick(500 * MS);
+    c.wait(UsbCard::ms(500));
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80);         // and the same on the repeat
 }
 
@@ -511,16 +516,15 @@ namespace
     constexpr uint32_t APPLE_HZ = 1'020'484, RATE = 48'000;
 
     /// A card with the speaker's sound on, at the Apple's clock.
-    UsbCard speaker_card()
+    Card speaker_card()
     {
-        UsbCard u;
-        u.set_cpu_hz(APPLE_HZ);
+        Card u(APPLE_HZ);
         u.set_audio_rate(RATE);
         return u;
     }
 
     /// Toggle the speaker every `half` cycles, `toggles` times; then collect everything.
-    std::vector<float> square(UsbCard &u, unsigned half, unsigned toggles, uint64_t after = 0)
+    std::vector<float> square(Card &u, unsigned half, unsigned toggles, uint64_t after = 0)
     {
         std::vector<float> out, block(RATE);
         auto collect = [&] {
@@ -529,12 +533,12 @@ namespace
         };
         for (unsigned i = 0; i < toggles; ++i)
         {
-            u.tick(half);
+            u.run(half);
             u.read(UsbCard::SPKR);
             if (i % 100 == 0) // often: half a second waits at most
                 collect();
         }
-        u.tick(after);
+        u.run(after);
         collect();
         return out;
     }
@@ -550,7 +554,7 @@ namespace
 
 TEST(the_speaker_a_toggle_every_510_cycles_is_1_khz_at_its_level)
 {
-    UsbCard u = speaker_card();
+    Card u = speaker_card();
     const auto s = square(u, 510, 1000, APPLE_HZ / 4); // half a second, then a quarter of quiet
     const size_t tone = RATE / 2;
     const uint64_t want = (510'000 + APPLE_HZ / 4) * uint64_t{RATE} / APPLE_HZ; // whole samples of the cycles run
@@ -570,7 +574,7 @@ TEST(the_speaker_a_toggle_every_510_cycles_is_1_khz_at_its_level)
 
 TEST(the_speaker_one_toggle_is_one_click_and_two_on_a_cycle_are_none)
 {
-    UsbCard one = speaker_card();
+    Card one = speaker_card();
     auto s = square(one, 2'000, 1, APPLE_HZ / 10);
     size_t at = 0;
     for (size_t i = 0; i < s.size(); ++i)
@@ -578,11 +582,11 @@ TEST(the_speaker_one_toggle_is_one_click_and_two_on_a_cycle_are_none)
             at = i;
     CHECK(std::fabs(s[at]) > 0.35f); // the step: 0.4, high-passed
     CHECK(std::fabs(s.back()) < 0.01f); // gone again in 100 ms (20 Hz)
-    UsbCard two = speaker_card();
-    two.tick(2'000);
+    Card two = speaker_card();
+    two.run(2'000);
     two.read(UsbCard::SPKR);
     two.write(UsbCard::SPKR, 0); // the same cycle: back where it was
-    two.tick(APPLE_HZ / 10);
+    two.run(APPLE_HZ / 10);
     std::vector<float> out(RATE);
     out.resize(two.take_audio(out.data(), out.size()));
     CHECK(!out.empty());
@@ -592,30 +596,29 @@ TEST(the_speaker_one_toggle_is_one_click_and_two_on_a_cycle_are_none)
 TEST(the_speaker_averages_each_sample_so_a_tone_past_hearing_is_quiet)
 {
     // 46 kHz, toggled every 11 cycles: averaged over each 21-cycle sample it nearly cancels; sampled at a point it would alias loud.
-    UsbCard u = speaker_card();
+    Card u = speaker_card();
     const auto s = square(u, 11, 40'000);
     CHECK(rms(s, s.size() / 4, s.size()) < 0.06f);
 }
 
 TEST(the_speaker_makes_a_second_of_samples_a_second_at_any_clock_and_none_when_off)
 {
-    for (const uint32_t hz : {APPLE_HZ, clock::NATIVE_HZ})
+    for (const uint32_t hz : {APPLE_HZ, BARE_HZ})
     {
-        UsbCard u;
-        u.set_cpu_hz(hz);
+        Card u(hz);
         u.set_audio_rate(RATE);
         std::vector<float> block(RATE);
         size_t n = 0;
         for (int i = 0; i < 4; ++i) // in quarters: half a second waits at most
         {
-            u.tick(hz / 4);
+            u.run(hz / 4);
             n += u.take_audio(block.data(), block.size());
         }
         CHECK(n >= RATE - 1 && n <= RATE);
     }
-    UsbCard off;
+    Card off;
     off.read(UsbCard::SPKR);
-    off.tick(APPLE_HZ);
+    off.run(APPLE_HZ);
     std::vector<float> block(RATE);
     CHECK_EQ(off.take_audio(block.data(), block.size()), 0u);
     CHECK_EQ(off.speaker_toggles(), 1u);
@@ -623,18 +626,17 @@ TEST(the_speaker_makes_a_second_of_samples_a_second_at_any_clock_and_none_when_o
 
 TEST(the_speaker_keeps_half_a_second_and_its_place_while_nobody_listens)
 {
-    UsbCard u = speaker_card();
-    u.tick(2 * APPLE_HZ); // nobody collecting: the oldest go
+    Card u = speaker_card();
+    u.run(2 * APPLE_HZ); // nobody collecting: the oldest go
     std::vector<float> block(2 * RATE);
     CHECK_EQ(u.take_audio(block.data(), block.size()), size_t{RATE / 2});
     // Toggled with the sound off, the flip-flop still moves: high now, so the next toggle is a step down.
-    UsbCard v;
-    v.set_cpu_hz(APPLE_HZ);
+    Card v(APPLE_HZ);
     v.read(UsbCard::SPKR);
     v.set_audio_rate(RATE);
-    v.tick(1'000);
+    v.run(1'000);
     v.read(UsbCard::SPKR);
-    v.tick(APPLE_HZ / 100);
+    v.run(APPLE_HZ / 100);
     const size_t n = v.take_audio(block.data(), block.size());
     REQUIRE(n > 100);
     CHECK_EQ(block[0], 0.0f); // turned on at rest: no click
@@ -644,10 +646,10 @@ TEST(the_speaker_keeps_half_a_second_and_its_place_while_nobody_listens)
 
 TEST(the_speakers_time_runs_on_through_a_reset)
 {
-    UsbCard u = speaker_card();
-    u.tick(APPLE_HZ / 10);
+    Card u = speaker_card();
+    u.run(APPLE_HZ / 10);
     u.reset(); // Ctrl-Reset: the card's own clock starts again, the speaker's doesn't
-    u.tick(APPLE_HZ / 10);
+    u.run(APPLE_HZ / 10);
     std::vector<float> block(RATE);
     const size_t n = u.take_audio(block.data(), block.size());
     CHECK(n >= RATE / 5 - 1 && n <= RATE / 5);

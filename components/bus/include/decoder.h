@@ -469,10 +469,16 @@ namespace ooe::emu
         {
             if (s.timed && s.synced < cycle)
             {
-                if (s.scheduled)
-                    s.device->advance_to(timeline_.tick_of(cycle));
-                else
-                    s.device->adapt_to(cycle); // the adapter: advance_to(tick_of(cycle)), without the round trip
+                s.device->advance_to(timeline_.tick_of(cycle));
+                s.synced = cycle;
+            }
+        }
+        /// The same, with tick_of(cycle) known (the IRQ check's, once for every device).
+        void bring(Slot &s, uint64_t cycle, Tick t)
+        {
+            if (s.timed && s.synced < cycle)
+            {
+                s.device->advance_to(t);
                 s.synced = cycle;
             }
         }
