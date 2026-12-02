@@ -2300,5 +2300,5 @@ int main()
         std::printf("SKIP: %s not built (needs ca65/ld65)\n", EMU_BIOS_ROM);
         return SKIP;
     }
-    return run_all();
+    return run_all(Clocks::file_only); // the ROM's diagnostics, timed for 8.18 MHz
 }

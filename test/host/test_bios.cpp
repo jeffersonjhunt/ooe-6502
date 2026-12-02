@@ -1622,6 +1622,7 @@ namespace
 
 TEST(swait_s_millisecond_is_the_clock_s)
 {
+    FILE_CLOCK_ONLY(); // SWAIT's loop is timed for 8.18 MHz
     // The 8.18 MHz switch (phase 2, step 6): SWAIT (the sound card's waits, $C818's and the splash's) counts Y ms
     // of 256 passes each, a pass 1/256 ms of the clock to the nearest cycle (28 at 7.16 MHz, 32 at 8.18). With a
     // mask STATUS never meets (A = 0), Y = 10 takes 10 ms within 1%. Seen failing with the pass left at 28 cycles
@@ -1651,6 +1652,7 @@ TEST(swait_s_millisecond_is_the_clock_s)
 
 TEST(c818_beep_and_stopall)
 {
+    FILE_CLOCK_ONLY(); // $C818's time-outs are the ROM's loops, timed for 8.18 MHz
     // $C818's $A2, BEEP (800 Hz for A x 10 ms, A = 0 250 ms: the owner's answer 8), and $A3, STOPALL, on a revision
     // 3 card: back with carry clear once the card's REPLY is in, A, X, Y and the windows as they were; the beep at
     // its pitch for its length. With no card, carry set at once; with a card that never comes READY (250 ms) or never

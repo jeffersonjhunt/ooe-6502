@@ -298,5 +298,5 @@ TEST(the_video_card_s_frame_is_in_the_clock_s_cycles)
 
 int main()
 {
-    return run_all();
+    return run_all(Clocks::file_only); // the clock's figures, pinned
 }
