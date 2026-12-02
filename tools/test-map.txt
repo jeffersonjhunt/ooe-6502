@@ -110,6 +110,10 @@ test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session
+test/host/perf_ledger.h                         test_bios_diag test_session
+# The perf ledger (docs/testing.md, "The perf ledger"): figures compared, never asserted, so a change to them or
+# to the update tool fails nothing.
+test/perf.json                                  none
 test/host/sd/                                   sd oodos web
 test/host/mp3/                                  sound web
 test/host/fixtures/                             none
@@ -119,6 +123,7 @@ tools/fetch_fixtures.py                         test_fetch_fixtures
 tools/make_sd_images.sh                         sd
 tools/make_mp3_fixtures.sh                      sound
 tools/web_build.sh                              web
+tools/perf_ledger.py                            none
 
 # --- the OO-1 1.0 kit (frozen: tools/check_kit.py holds it to its MANIFEST) ---------------------------
 # The machine file builds every backplane suite's machine; the ROM is what they boot (its diagnostics the

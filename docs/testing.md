@@ -693,6 +693,25 @@ for a one-time proof (`EMU_TEST_CPU_TICKS=28 ctest`). What is one clock's by des
 test_clock and test_bios_diag by `run_all(Clocks::file_only)` (the clock's figures pinned; the ROM's diagnostics,
 timed for 8.18 MHz), and test_bios's SWAIT and $C818 cases by `FILE_CLOCK_ONLY()`.
 
+## The perf ledger ##
+
+Status: **built** (2026-12-02, `feat/perf-ledger`, phase B, B-6). What a code path costs is a record, not a guard:
+a suite says it with `perf_record("name", value, "unit")` (`test/host/perf_ledger.h`), which prints
+`PERF name value unit [case]` and compares it with `test/perf.json`, saying "as the ledger" or the difference, and
+never fails. When code changes a cost, `tools/perf_ledger.py update` (from `build/fast`, or `--build DIR`) reruns
+each case the ledger names, alone and at the machine file's clock, and rewrites the ledger; its diff is reviewed
+like any other change, and no test file is edited. A new `perf_record()` is taken in once with
+`--suite SUITE:CASE`. No suite asserts a measured cost (`measured + N`, a ceiling at a figure); what a suite asserts
+about time is a budget in time, holding at any clock, each agreed with the owner. Under EMU_TEST_CPU_TICKS a figure
+is printed, not compared.
+
+The ledger holds the emulator-level costs only (the owner, 2026-12-01: OODOS's costs stayed with its suites in the
+6502 archive): the diagnostics' quick run in cycles (test_bios_diag; it had a 30-75 s band, now to_result's 90 s
+budget alone) and the BIOS's boot to its greeting in frames (test_session; its 15-frame budget, a quarter second,
+stays). The emulator's own speed (emulated MHz) is not in it: it is the host's as much as the code's, so a figure in
+a reviewed file would change with every machine it ran on. The web build's "at least real time" (`boot.mjs`) is its
+budget, and `trace_probe SCENARIO --bench` measures it by hand.
+
 ## Open questions ##
 
 1. Is `full` still wanted at all, or are `changed` on each branch and `quick` before each release enough?

@@ -35,6 +35,7 @@
  */
 
 #include "harness.h"
+#include "perf_ledger.h"
 #include "test_support.h"
 
 #include "backplane_bridge.h"
@@ -334,10 +335,10 @@ TEST(switch_19_and_cont_enter_the_core_and_a_good_run_is_golden)
     CHECK(r.screen_has(PROMPT));
     r.panel()->press(ConsoleCard::CONT);
     const uint64_t from = r.cpu->cycles();
-    REQUIRE(to_result(r));
-    const double seconds = seconds_of(r.cpu->cycles() - from, r);
-    std::printf("  a quick run (stages 0-14): %.1f s at the native clock\n", seconds);
-    CHECK(seconds > 30 && seconds < 75); // hw/diag.md's table: about 40 s; D3b as built: 56.5 s (the serial line's pace)
+    REQUIRE(to_result(r)); // the run's budget in time: to_result's 90 s
+    const uint64_t took = r.cpu->cycles() - from;
+    std::printf("  a quick run (stages 0-14): %.1f s at the native clock\n", seconds_of(took, r));
+    perf_record("bios_diag.quick_run", took, "cycles"); // hw/diag.md's table: about 40 s; D3b as built: 56.5 s
     const std::string got = masked(report(r)); // the measurements' digits masked (D3b): their bounds are checked below
     const std::string want = read_text(golden_path());
     if (got != want)
