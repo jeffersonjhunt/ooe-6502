@@ -12,6 +12,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "dma_controller.h"
 #include "machine.h"
@@ -28,7 +29,10 @@ using namespace ooe::emu;
 namespace
 {
     constexpr uint8_t VOICE1_FREQ_LO = 0x00, VOICE1_CTRL = 0x04, MODE_VOL = 0x18;
-    constexpr uint64_t HOST_SECOND = clock::NATIVE_HZ;
+    /// A second of the host's time, in master ticks.
+    const timebase::Tick HOST_SECOND = ticks(seconds(1));
+    /// `n` of the host CPU's cycles in master ticks (a bare bus's: Timeline::DEFAULT_TICKS a cycle).
+    constexpr timebase::Tick host_cycles(uint64_t n) { return n * Timeline::DEFAULT_TICKS; }
 
     /// `code` at `addr` in the card's RAM, the reset vector at it, and the
     /// 6510 started: CTRL = RUN | RESET, plus `ctrl`.
@@ -42,12 +46,13 @@ namespace
         c.write(SoundCard::CTRL, static_cast<uint8_t>(SoundCard::CTRL_RUN | SoundCard::CTRL_RESET | ctrl));
     }
 
-    /// `cycles` host cycles, in the small steps the decoder ticks a card in.
-    void host(SoundCard &c, uint64_t cycles)
+    /// `t` master ticks of the host's time, in the small steps (7 host cycles) the decoder catches a card up in.
+    void host(SoundCard &c, timebase::Tick t)
     {
-        for (; cycles >= 7; cycles -= 7)
-            c.tick(7);
-        c.tick(cycles);
+        const timebase::Tick step = host_cycles(7);
+        for (; t >= step; t -= step)
+            c.advance_to(c.time() + step);
+        c.advance_to(c.time() + t);
     }
 
     constexpr std::initializer_list<uint8_t> SPIN = {0xE6, 0x10, 0x4C, 0x00, 0x10}; // INC $10; JMP $1000
@@ -223,11 +228,11 @@ TEST(the_6510_runs_at_the_sid_clock_against_the_hosts)
     CHECK(ntsc.cpu().cycles() - ntsc0 >= SoundCard::NTSC_HZ && ntsc.cpu().cycles() - ntsc0 < SoundCard::NTSC_HZ + 5);
     CHECK(pal.ram()[0x10] != 0); // and it was the program running
 
-    // An Apple-speed host at the NTSC clock: cycle for cycle.
-    slow.set_cpu_hz(SoundCard::NTSC_HZ);
+    // Run by its own clock (a .sid player's): clock for clock.
     start(slow, 0x1000, SPIN, SoundCard::CTRL_NTSC);
     const uint64_t slow0 = slow.cpu().cycles();
-    host(slow, 100'000);
+    for (unsigned n = 0; n < 100'000; n += 7)
+        slow.advance_clocks(std::min(7u, 100'000 - n));
     CHECK(slow.cpu().cycles() - slow0 >= 100'000 && slow.cpu().cycles() - slow0 < 100'005);
 }
 
@@ -235,13 +240,13 @@ TEST(run_off_holds_the_6510_where_it_is)
 {
     SoundCard c;
     start(c, 0x1000, SPIN);
-    host(c, 10'000);
+    host(c, host_cycles(10'000));
     c.write(SoundCard::CTRL, 0);
     const uint64_t at = c.cpu().cycles();
     host(c, HOST_SECOND);
     CHECK_EQ(c.cpu().cycles(), at);
     c.write(SoundCard::CTRL, SoundCard::CTRL_RUN); // on again, without a reset: it carries on
-    host(c, 1000);
+    host(c, host_cycles(1000));
     CHECK(c.cpu().cycles() > at);
     CHECK(c.cpu().regs().pc >= 0x1000 && c.cpu().regs().pc < 0x1005);
     CHECK_EQ(c.cpu_resets(), 1u);
@@ -276,7 +281,7 @@ TEST(the_6510s_map_port_sids_mailbox_and_the_rest_of_io)
               0x85, 0x32,       // STA $32
               0x02,             // JAM
           });
-    host(c, HOST_SECOND / 100);
+    host(c, ticks(ms(10)));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     CHECK_EQ(c.ram()[0xD400], 0x5A);
     CHECK_EQ(c.sid(0)[0x00], 0x00); // not the SID
@@ -302,7 +307,7 @@ TEST(the_6510s_map_port_sids_mailbox_and_the_rest_of_io)
               0x02,             // JAM
           },
           SoundCard::CTRL_SID_B_D500);
-    host(d, HOST_SECOND / 100);
+    host(d, ticks(ms(10)));
     CHECK_EQ(d.sid(1)[MODE_VOL], 0x0C);
     CHECK_EQ(d.sid(0)[MODE_VOL], 0x03);
 }
@@ -334,7 +339,7 @@ TEST(cia_timer_a_interrupts_the_6510_every_latch_plus_one_clocks)
           });
     CHECK_EQ(c.timer_latch(), 0xFFFF);
     // 100,000 SID clocks: 1,000 periods, less the setup's 30 cycles
-    host(c, 100'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);
+    host(c, ticks_of(100'000, SoundCard::PAL_HZ));
     CHECK_EQ(c.timer_latch(), 99);
     CHECK(c.timer_running());
     const unsigned irqs = c.ram()[0x20] | static_cast<unsigned>(c.ram()[0x21]) << 8;
@@ -354,7 +359,7 @@ TEST(the_6510s_interrupt_entry_takes_sid_clocks_too)
     start(c, 0x1000, {0xA9, 0x63, 0x8D, 0x04, 0xDC, 0xA9, 0x00, 0x8D, 0x05, 0xDC, 0xA9, 0x81, 0x8D, 0x0D, 0xDC, 0xA9,
                       0x01, 0x8D, 0x0E, 0xDC, 0x58, 0x4C, 0x15, 0x10});
     const uint64_t cpu0 = c.cpu().cycles(), sid0 = c.sid_clocks();
-    host(c, 10'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);
+    host(c, ticks_of(10'000, SoundCard::PAL_HZ));
     CHECK(c.ram()[0x20] >= 90); // about 100 interrupts
     CHECK_EQ(c.cpu().cycles() - cpu0, c.sid_clocks() - sid0);
 }
@@ -365,7 +370,6 @@ TEST(cia_timer_a_reloads_from_the_latch_a_new_latch_waits_and_load_strobes)
     // (taking effect at the next underflow); five more; then CRA = $11, LOAD
     // and start, which reloads at once. The host watches the counter jump up.
     SoundCard c;
-    c.set_cpu_hz(SoundCard::PAL_HZ); // a tick is a SID clock
     start(c, 0x1000,
           {
               0xA9, 0x63, 0x8D, 0x04, 0xDC, // LDA #99 STA $DC04
@@ -393,7 +397,7 @@ TEST(cia_timer_a_reloads_from_the_latch_a_new_latch_waits_and_load_strobes)
     unsigned last = c.timer();
     for (unsigned i = 0; i < 4000; ++i)
     {
-        c.tick(1);
+        c.advance_clocks(1); // a SID clock at a time
         if (c.timer() > last)
             jumps.push_back({c.sid_clocks(), last, c.timer()});
         last = c.timer();
@@ -441,7 +445,7 @@ TEST(cia_one_shot_stops_and_reading_icr_acknowledges)
               0x85, 0x41,       // STA $41
               0x02,             // JAM
           });
-    host(c, HOST_SECOND / 100);
+    host(c, ticks(ms(10)));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     CHECK_EQ(c.ram()[0x40], 0x01);
     CHECK_EQ(c.ram()[0x41], 0x00);
@@ -465,7 +469,7 @@ TEST(the_frame_interrupt_comes_once_a_frame_until_de03_is_cleared)
               ntsc ? SoundCard::CTRL_NTSC : 0);
         const uint32_t hz = ntsc ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ;
         const uint32_t frame = ntsc ? SoundCard::FRAME_NTSC : SoundCard::FRAME_PAL;
-        host(c, (100ull * frame + frame / 2) * clock::NATIVE_HZ / hz);
+        host(c, ticks_of(100ull * frame + frame / 2, hz));
         CHECK_EQ(c.ram()[0x20], 100);
         CHECK(c.frame_enabled());
         CHECK_EQ(c.timer_flags(), 0x00); // CIA 1 not involved
@@ -505,7 +509,7 @@ TEST(the_frame_latch_is_de03_bit_0_and_neither_cias_icr_nor_the_vic_reach_it)
               0x85, 0x43,       // STA $43
               0x02,             // JAM
           });
-    host(c, HOST_SECOND / 10);
+    host(c, ticks(ms(100)));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     CHECK(c.cpu().regs().pc != 0x1101); // not by an interrupt
     CHECK_EQ(c.ram()[0x40], 0x00);
@@ -541,7 +545,7 @@ TEST(d012_and_d011_bit_7_read_the_raster_line_with_frameen_bit_1)
                   0x02,             // JAM
               },
               ntsc ? SoundCard::CTRL_NTSC : 0);
-        host(c, HOST_SECOND / 10);
+        host(c, ticks(ms(100)));
         CHECK(c.cpu().state() == Cpu6502::State::Stopped);
         CHECK(c.ram()[0x40] <= 1);  // line 256 or 257, as the 4-cycle BIT lands
         CHECK(c.ram()[0x41] <= 1);  // line 0 or 1
@@ -567,7 +571,7 @@ TEST(without_frameen_bit_1_d011_and_d012_read_ff)
               0xD0, 0xEF,       // BNE to the LDA
               0x02,             // JAM
           });
-    host(c, HOST_SECOND / 10);
+    host(c, ticks(ms(100)));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     unsigned ff = 0;
     for (unsigned i = 0; i < 256; ++i)
@@ -581,7 +585,7 @@ TEST(the_raster_line_stays_in_the_frame_when_ctrl_changes_the_clock)
     // Early in a PAL frame (19,656 clocks), switch to NTSC (17,095) without RESET.
     SoundCard c;
     start(c, 0x1000, {0xA9, 0x02, 0x8D, 0x04, 0xDE, 0x4C, 0x05, 0x10}); // FRAMEEN = 2; JMP *
-    host(c, 2'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);
+    host(c, ticks_of(2'000, SoundCard::PAL_HZ));
     c.write(SoundCard::CTRL, SoundCard::CTRL_RUN | SoundCard::CTRL_NTSC);
     for (unsigned i = 0; i < 400; ++i)
     {
@@ -591,7 +595,7 @@ TEST(the_raster_line_stays_in_the_frame_when_ctrl_changes_the_clock)
         CHECK_EQ(seen, line);
         if (line >= SoundCard::LINES_NTSC)
             break;
-        host(c, 50 * 7);
+        host(c, host_cycles(50 * 7));
     }
 }
 
@@ -599,7 +603,7 @@ TEST(ctrl_reset_restarts_the_6510_and_the_cia)
 {
     SoundCard c;
     start(c, 0x1000, {0xA9, 0x01, 0x8D, 0x0E, 0xDC, 0x4C, 0x05, 0x10}); // start timer A; JMP *
-    host(c, 10'000);
+    host(c, host_cycles(10'000));
     CHECK(c.timer_running());
     c.write(SoundCard::CTRL, SoundCard::CTRL_RESET); // stopped, and reset
     CHECK(!c.timer_running());
@@ -611,7 +615,7 @@ TEST(ctrl_reset_clears_frameen_and_the_frame_latch)
 {
     SoundCard c;
     start(c, 0x1000, {0xA9, 0x03, 0x8D, 0x04, 0xDE, 0x4C, 0x05, 0x10}); // FRAMEEN = 3 (I set: no interrupt); JMP *
-    host(c, 30'000ull * clock::NATIVE_HZ / SoundCard::PAL_HZ);         // past a frame
+    host(c, ticks_of(30'000, SoundCard::PAL_HZ));         // past a frame
     CHECK(c.frame_enabled());
     CHECK(c.raster_shown());
     CHECK_EQ(c.frame_flags(), 0x01);
@@ -637,18 +641,18 @@ TEST(only_one_per_machine)
 
 TEST(a_single_tick_of_a_year_keeps_the_sid_clock_exact)
 {
-    // cycles x SID Hz passed 64 bits for a tick of about 29 days at 7.16 MHz. Counted in whole seconds and the
-    // rest, a year comes to exactly a year of SID clocks, at both clocks, with the remainder carried.
+    // The crystal is a clock domain on the master tick (128-bit arithmetic, nothing carried): a year in one step
+    // comes to exactly a year of SID clocks, at both clocks, and a second more in two steps to the same as one.
     for (const bool ntsc : {false, true})
     {
         SoundCard c;
         if (ntsc)
             c.write(SoundCard::CTRL, SoundCard::CTRL_NTSC);
         const uint64_t year = 365ull * 86'400;
-        c.tick(uint64_t{clock::NATIVE_HZ} * year);
+        c.advance_to(ticks(seconds(year)));
         CHECK_EQ(c.sid_clocks(), uint64_t{ntsc ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ} * year);
-        c.tick(clock::NATIVE_HZ / 2 + 1); // and half a second more, in two ticks, the same as one
-        c.tick(clock::NATIVE_HZ / 2 - 1);
+        c.advance_to(ticks(seconds(year)) + ticks(ms(500)) + 1); // and a second more, in two steps, the same as one
+        c.advance_to(ticks(seconds(year + 1)));
         CHECK_EQ(c.sid_clocks(), uint64_t{ntsc ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ} * (year + 1));
     }
 }
@@ -668,7 +672,7 @@ TEST(a_test_fault_in_the_cards_ram_reads_wrong_for_every_reader)
     CHECK_EQ(c.ram()[0x5678], 0x00); // what is stored is as written
     // The 6510: LDA $5678; STA $DE00 (to the host); JMP *.
     start(c, 0x1000, {0xAD, 0x78, 0x56, 0x8D, 0x00, 0xDE, 0x4C, 0x06, 0x10});
-    host(c, HOST_SECOND / 1000);
+    host(c, ticks(ms(1)));
     CHECK_EQ(c.read(SoundCard::MBIN), 0x04);
     c.set_ram_fault(0x5678, 0xFE, 0x00); // bit 0 stuck at 0
     c.ram()[0x5678] = 0xFF;
@@ -696,7 +700,7 @@ TEST(a_write_to_de02_stops_the_6510_itself)
     start(c, 0x1000, {0xE6, 0x10, 0xA5, 0x10, 0xC9, 0x05, 0xD0, 0xF8, // INC $10; LDA $10; CMP #5; BNE
                       0x8D, 0x02, 0xDE,                                  // STA $DE02
                       0xE6, 0x11, 0x4C, 0x0B, 0x10});                    // INC $11; JMP (back to INC)
-    host(c, HOST_SECOND / 100);
+    host(c, ticks(ms(10)));
     CHECK_EQ(c.ctrl() & SoundCard::CTRL_RUN, 0);
     CHECK_EQ(c.ram()[0x10], 5);
     CHECK_EQ(c.ram()[0x11], 0); // nothing after the write ran

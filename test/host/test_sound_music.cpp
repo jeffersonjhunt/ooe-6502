@@ -6,6 +6,7 @@
  */
 
 #include "harness.h"
+#include "test_support.h"
 
 #include "sound_card3.h"
 
@@ -39,10 +40,10 @@ namespace
     struct Dev
     {
         SoundCard3 card;
+        BareClock host{SoundCard::PAL_HZ}; ///< a host whose cycle is a PAL SID clock
         std::vector<Event> seen;
         Dev()
         {
-            card.set_cpu_hz(SoundCard::PAL_HZ);
             card.set_adc_rate(0);
             ms(SoundFw::STARTUP_MS + 1);
         }
@@ -50,7 +51,7 @@ namespace
         {
             for (unsigned i = 0; i < n; ++i)
             {
-                card.tick(SoundCard::PAL_HZ / 1000);
+                host.run(card, SoundCard::PAL_HZ / 1000);
                 drain();
             }
         }
@@ -78,7 +79,7 @@ namespace
         {
             const size_t from = seen.size();
             send(cmd, 0x42, p);
-            card.tick(100);
+            host.run(card, 100);
             drain();
             for (size_t i = from; i < seen.size(); ++i)
                 if (seen[i].kind == SoundFw::EV_REPLY && seen[i].body[0] == 0x42)
@@ -102,7 +103,7 @@ namespace
                 return r.size() < 2 ? 0xFF : r[1];
             for (const uint8_t b : block)
                 card.write(SoundCard3::DATA, b);
-            card.tick(100);
+            host.run(card, 100);
             drain();
             const auto done = of(SoundFw::EV_XFERDONE);
             if (done.empty() || done.back().body[6])

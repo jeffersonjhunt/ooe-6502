@@ -852,8 +852,6 @@ namespace ooe::emu
         bus_.set_cpu_rate(hz); // the CPU's cycles on the master tick, for the cards that keep it
         if (video_card_)
             video_card_->set_cpu_hz(hz); // 0, flat out: the card keeps clock::NATIVE_HZ's time
-        if (sound_device_)
-            sound_device_->set_cpu_hz(hz); // the firmware keeps the card's own time
     }
 
     Device *Machine::find(const std::string &name) const

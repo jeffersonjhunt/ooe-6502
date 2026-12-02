@@ -460,8 +460,6 @@ namespace ooe::emu
         const uint32_t hz = machine_->bus().clock_hz() ? machine_->bus().clock_hz() : cpu_hz_;
         if (VideoCard *video = machine_->video_card())
             video->set_cpu_hz(hz);
-        if (SoundCard3 *sound = machine_->sound_device())
-            sound->set_cpu_hz(hz); // the card's time is the CPU's cycles at this clock
     }
 
     void Session::set_rtc_time(const Ds3231::Time &t, unsigned ms)

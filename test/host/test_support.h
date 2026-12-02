@@ -39,6 +39,22 @@ namespace ooe::test
     inline constexpr uint32_t BARE_HZ = static_cast<uint32_t>(
         ooe::emu::timebase::ClockDomain::locked(ooe::emu::Timeline::DEFAULT_TICKS)->hz().floor());
 
+    /// A duration in master ticks, rounded up to a tick (a bare device's wait, exact to the tick). Not for
+    /// cpu_cycles(), which has no length in time.
+    inline ooe::emu::timebase::Tick ticks(const Duration &d)
+    {
+        using W = ooe::emu::timebase::Wide;
+        const W n = W(d.count) * d.num * ooe::emu::timebase::MASTER_HZ.num;
+        const W q = W(d.den ? d.den : 1) * ooe::emu::timebase::MASTER_HZ.den;
+        return static_cast<ooe::emu::timebase::Tick>((n + q - 1) / q);
+    }
+
+    /// n cycles of a `hz` clock in master ticks, rounded up (a crystal of its own, counted from its tick 0).
+    inline ooe::emu::timebase::Tick ticks_of(uint64_t n, uint32_t hz)
+    {
+        return ooe::emu::timebase::ClockDomain::rational({hz, 1})->time_of(n);
+    }
+
     /// A device or chip on its own, with no bus: the cycles of a CPU clock on the master tick, as a bus would
     /// count them. `hz` 0 is a bare bus's (Timeline::DEFAULT_TICKS a cycle); another rate is a domain of its own.
     class BareClock
