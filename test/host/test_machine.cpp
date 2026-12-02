@@ -16,6 +16,7 @@
 #include "acia6551.h"
 #include "backplane_bridge.h"
 #include "console_card.h"
+#include "cpu6502.h"
 #include "dma_controller.h"
 #include "flash.h"
 #include "apple1.h"
@@ -562,6 +563,39 @@ TEST(load_reports_a_missing_file)
     std::string error;
     CHECK(Machine::load("no_such.machine", {}, error) == nullptr);
     CHECK(starts_with(error, "no_such.machine: cannot open"));
+}
+
+TEST(a_new_machine_boots_from_its_file_alone)
+{
+    // The clock proof (phase B, B-4): machines/clock-proof, a CPU, RAM, an ACIA and a ROM of a few bytes, at a clock
+    // no other machine runs. Its ROM is found beside its file (the working directory is the build's), and its CPU
+    // keeps the time its `clock cpu` line gives: 28 master ticks a cycle, 10.23 MHz.
+    std::string error;
+    auto m = Machine::load(EMU_CLOCK_PROOF, {}, error);
+    REQUIRE(m != nullptr);
+    CHECK_EQ(m->own_cpu_hz(), 10'227'272u); // 6,300,000,000 / 22 / 28, floored
+    CHECK_EQ(m->cpu_hz(), m->own_cpu_hz());
+    auto console = make_console(*m, error);
+    REQUIRE(console != nullptr);
+    Cpu6502 cpu(m->bus(), Cpu6502::Model::W65C02S);
+    m->bus().reset();
+    cpu.reset();
+    const uint64_t c0 = cpu.cycles(), t0 = m->bus().now_tick();
+    const uint64_t second = cycles(seconds(1), *m);
+    while (cpu.cycles() - c0 < second)
+        cpu.step();
+    // A second of its time: every cycle 28 master ticks on the bus's timeline, so 10,227,272 cycles are a second
+    // to within one cycle.
+    const uint64_t ran = cpu.cycles() - c0, ticks = m->bus().now_tick() - t0;
+    CHECK_EQ(ticks, ran * 28);
+    CHECK(ticks * timebase::MASTER_HZ.den >= timebase::MASTER_HZ.num); // a whole second or more
+    CHECK(ticks * timebase::MASTER_HZ.den < timebase::MASTER_HZ.num + 28 * 8 * timebase::MASTER_HZ.den);
+    std::string out;
+    console->service();
+    for (uint8_t ch = 0; console->output(ch);)
+        out += static_cast<char>(ch);
+    CHECK(out == "OK\r\n"); // it booted and answered on its line
+    CHECK((m->bus().peek(0x00) | m->bus().peek(0x01) << 8) != 0); // and is counting
 }
 
 int main()

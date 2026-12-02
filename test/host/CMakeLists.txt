@@ -117,6 +117,8 @@ if(EMSCRIPTEN)
         target_link_options(${name} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB)
     endforeach()
     target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
+    target_compile_definitions(test_machine PRIVATE
+            EMU_CLOCK_PROOF="${PROJECT_SOURCE_DIR}/machines/clock-proof/clock-proof.machine")
     target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
     target_compile_definitions(test_rtc PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
     target_compile_definitions(test_joyports PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
@@ -229,6 +231,8 @@ emu_add_test(test_serial_card) # the card: its block, INTSTAT, DMA streams, AUTO
 emu_add_test(test_lcd)
 emu_add_test(test_decoder)
 emu_add_test(test_machine)
+# The clock proof (phase B, B-4): a machine built from its file alone, its ROM beside it.
+target_compile_definitions(test_machine PRIVATE EMU_CLOCK_PROOF="${PROJECT_SOURCE_DIR}/machines/clock-proof/clock-proof.machine")
 emu_add_test(test_loader)
 emu_add_test(test_rom_boot)
 emu_add_test(test_eater)

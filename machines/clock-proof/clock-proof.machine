@@ -1,0 +1,30 @@
+# The clock proof (phase B, B-4: machines as config): a machine the emulator was never told about, built from
+# its file and the models it already has, at a clock no other machine uses. Its CPU runs at 10.23 MHz because
+# the `clock cpu` line says so; nothing in the emulator names this machine, its clock or its ROM.
+# test_machine's `a_new_machine_boots_from_its_file_alone` boots it and holds it to that.
+#
+# Its kit is this folder: the ROM image resolves beside the file, so it needs no ROM argument:
+#
+#   emulator --machine machines/clock-proof/clock-proof.machine
+#
+# The ROM (clock-proof.rom, 256 bytes at FF00-FFFF, the rest $FF) says OK on the ACIA and then counts in
+# $00-$01 for ever:
+#
+#   FF00  A2 FF     LDX #$FF        FF15  E6 00     INC $00
+#   FF02  9A        TXS             FF17  D0 FC     BNE $FF15
+#   FF03  A9 0B     LDA #$0B        FF19  E6 01     INC $01
+#   FF05  8D 02 80  STA $8002       FF1B  80 F8     BRA $FF15
+#   FF08  A2 00     LDX #$00        FF1D  40        RTI          (NMI and IRQ)
+#   FF0A  BD 20 FF  LDA $FF20,X     FF20  "OK", CR, LF, 0
+#   FF0D  F0 06     BEQ $FF15       FFFA  1D FF  00 FF  1D FF    (NMI, RESET, IRQ)
+#   FF0F  8D 00 80  STA $8000
+#   FF12  E8        INX
+#   FF13  80 F5     BRA $FF0A
+
+cpu      w65c02s
+clock    master  hz=6300000000/22
+clock    cpu     ticks=28              # 10.23 MHz: every cycle 28 master ticks
+
+ram      0000-7FFF
+acia6551 8000-8003  name=terminal      # the console's line: DTR and the transmitter on ($0B), then the bytes
+rom      FF00-FFFF  clock-proof.rom
