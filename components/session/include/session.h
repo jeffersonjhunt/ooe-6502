@@ -260,6 +260,9 @@ namespace ooe::emu
         /// The clock the machine's mode fixes (Apple II mode's 1,020,484 Hz), or 0: the
         /// caller paces by it instead of its own choice. The cards follow it already.
         uint32_t fixed_hz() const { return machine_->bus().clock_hz(); }
+        /// The rate the CPU's cycles keep time at, as the cards are told it: the mode's fixed clock, else the
+        /// caller's (set_cpu_hz()), else the machine's own (Machine::cpu_hz()). Read-only, for the tests' time helpers.
+        uint32_t cpu_hz() const { return cpu_hz_ && !fixed_hz() ? cpu_hz_ : machine_->cpu_hz(); }
         /// In Apple II mode (the north bridge's MODE).
         bool apple_mode() const
         {

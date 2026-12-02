@@ -17,6 +17,7 @@
 
 #include "harness.h"
 #include "test_support.h"
+#include "test_time.h"
 
 #include "backplane_bridge.h"
 #include "decoder.h"
@@ -58,8 +59,31 @@ TEST(the_clock_s_figures)
     CHECK_EQ(clock::APPLE_HZ, 1'020'484u); // Apple II mode's, the same at either native clock
     CHECK_EQ(clock::OSC_NUM, 315'000'000u);
     CHECK_EQ(clock::OSC_DEN, 22u);
-    CHECK_EQ(VIDEO_FRAME, PIN_VIDEO_FRAME);
-    CHECK_EQ(SIXTIETH, uint64_t{PIN_HZ / 60});
+}
+
+TEST(the_test_time_helpers_convert_at_the_rate_they_are_given)
+{
+    // test_time.h: the suites' durations in cycles at 8.18 MHz, each rounded as the suites had it.
+    CHECK_EQ(ms(1).at(PIN_HZ), uint64_t{8'181});
+    CHECK_EQ(frames(1).at(PIN_HZ), uint64_t{136'363});
+    CHECK_EQ(frames(300).at(PIN_HZ), uint64_t{300 * 136'363}); // whole sixtieths, each floored
+    CHECK_EQ(video_frames(1).at(PIN_HZ), PIN_VIDEO_FRAME);
+    CHECK_EQ(video_frames(60).at(PIN_HZ), 60 * PIN_VIDEO_FRAME);
+    CHECK_EQ(us_ceil(14).at(PIN_HZ), PIN_FLASH_PROGRAM);
+    CHECK_EQ(us(14).at(PIN_HZ), PIN_FLASH_PROGRAM - 1);
+    CHECK_EQ(ms(5'100).at(PIN_HZ), uint64_t{PIN_HZ} * 51 / 10);
+    CHECK_EQ(seconds(1).at(1'020'484), uint64_t{1'020'484});
+    CHECK_EQ(cpu_cycles(17'030).at(PIN_HZ), uint64_t{17'030});
+    // And at the loaded machine's rate: native until set_cpu_hz() says otherwise.
+    std::string error;
+    auto m = Machine::build("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n", "time.machine",
+                            {}, error);
+    REQUIRE(m != nullptr);
+    CHECK_EQ(cycles(ms(1), *m), uint64_t{8'181});
+    m->set_cpu_hz(1'020'484);
+    CHECK_EQ(cycles(seconds(1), *m), uint64_t{1'020'484});
+    m->set_cpu_hz(0); // flat out: the cards keep native time
+    CHECK_EQ(cycles(frames(1), *m), uint64_t{136'363});
 }
 
 TEST(the_ds3231_s_second_is_the_clock)
