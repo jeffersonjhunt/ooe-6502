@@ -10,6 +10,7 @@
  */
 
 #include "harness.h"
+#include "perf_ledger.h"
 #include "scratch.h"
 #include "test_support.h"
 
@@ -99,7 +100,8 @@ TEST(boots_the_bios_in_frame_budgets)
         out += s->take_output();
     }
     CHECK_EQ(out, GREETING);
-    CHECK(taken < 15);                                      // ~1 M cycles: well under a quarter second
+    perf_record("session.boot_to_greeting", static_cast<uint64_t>(taken), "frames");
+    CHECK(taken < 15);                                      // the budget in time: a quarter second
     CHECK_EQ(s->take_output(), std::string());              // taken means gone
 }
 

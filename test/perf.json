@@ -1,0 +1,7 @@
+{
+  "about": "What code paths cost, recorded by the suites' perf_record() and compared, never asserted (docs/testing.md, \"The perf ledger\"). Written by tools/perf_ledger.py update; review its diff.",
+  "entries": [
+    {"name": "bios_diag.quick_run", "value": 443158557, "unit": "cycles", "suite": "test_bios_diag", "case": "switch_19_and_cont_enter_the_core_and_a_good_run_is_golden"},
+    {"name": "session.boot_to_greeting", "value": 4, "unit": "frames", "suite": "test_session", "case": "boots_the_bios_in_frame_budgets"}
+  ]
+}

@@ -32,7 +32,7 @@
  * came in a different step; either way the first digest that differs is at or before the move.
  *
  * --bench runs the scenario with no trace and says how fast it ran, in emulated MHz (the speed before and
- * after a change to the scheduler; B-6's ledger is the lasting record).
+ * after a change to the scheduler; by hand: the host's figure, so not in B-6's ledger, docs/testing.md).
  *
  * A developer's tool, not shipped: it is built with the tests (EMU_BUILD_TESTS) and not for the web. It goes
  * when B-3 is done (the plan's answers: trace_diff is B-3's safety net only).
