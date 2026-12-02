@@ -670,7 +670,7 @@ TEST(on_the_backplane_a_key_interrupt_is_irqh_bit_3)
     std::string error;
     auto m = backplane(error);
     REQUIRE(m != nullptr);
-    UsbCard *usb = m->usb_card();
+    UsbCard *usb = m->find<UsbCard>();
     REQUIRE(usb != nullptr);
     Decoder &bus = m->bus();
     CHECK_EQ(bus.peek(0xC5FF), 0xB1);
@@ -688,7 +688,7 @@ TEST(dma_drains_the_event_fifo_on_its_drq)
                             "dma 400-47F space=io name=dma irq\nusb 580-5FF space=io name=usb irq drq\n",
                             "usb.machine", {}, error);
     REQUIRE(m != nullptr);
-    UsbCard *usb = m->usb_card();
+    UsbCard *usb = m->find<UsbCard>();
     Decoder &bus = m->bus();
     usb->key(0x04, true);
     usb->key(0x04, false);

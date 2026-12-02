@@ -192,7 +192,7 @@ TEST(the_bridge_s_tick_and_tbsub_are_in_the_clock_s_cycles)
     auto m = Machine::build(kit_clock_lines() + "cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n",
                             "clock.machine", opt, error);
     REQUIRE(m != nullptr);
-    BackplaneBridge *bridge = m->backplane_bridge();
+    BackplaneBridge *bridge = m->find<BackplaneBridge>();
     REQUIRE(bridge != nullptr);
     Decoder &bus = m->bus();
     bus.reset();
@@ -238,7 +238,7 @@ TEST(each_tick_is_8181_or_8182_cycles_and_tbsub_counts_them)
     // 7,160 a tick), and with TBSUB left at OSC / 2 (7,159 at most).
     auto m = bridge_machine();
     REQUIRE(m != nullptr);
-    BackplaneBridge *bridge = m->backplane_bridge();
+    BackplaneBridge *bridge = m->find<BackplaneBridge>();
     Decoder &bus = m->bus();
     const uint64_t lo = PIN_HZ / 1000, hi = lo + 1;
     uint64_t last = 0, wrong = 0, top = 0;
@@ -270,7 +270,7 @@ TEST(apple_ii_mode_s_cycle_is_912_osc_clocks_in_65_at_either_native_clock)
     // a frame, whatever native mode's ratio. Seen failing with the native ratio used in Apple II mode.
     auto m = bridge_machine();
     REQUIRE(m != nullptr);
-    BackplaneBridge *bridge = m->backplane_bridge();
+    BackplaneBridge *bridge = m->find<BackplaneBridge>();
     Decoder &bus = m->bus();
     bus.write(0xC680 + BackplaneBridge::MODE, BackplaneBridge::MODE_APPLE);
     const timebase::ClockDomain *apple = m->clock("apple");

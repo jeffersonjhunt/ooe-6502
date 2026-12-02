@@ -48,6 +48,7 @@
 #include "machine.h"
 #include "bus_cycle.h"
 #include "sound_card.h"
+#include "usb_card.h"
 #include "sound_card3.h"
 #include "sound_fw.h"
 #include "video_card.h"
@@ -191,7 +192,7 @@ namespace
         /// Letters, digits, space, '.', ':' and CR. @return what the console printed
         std::string type_usb(const std::string &text, uint64_t gap = 25'000)
         {
-            UsbCard *usb = machine->usb_card();
+            UsbCard *usb = machine->find<UsbCard>();
             std::string out;
             for (const char ch : text)
             {
@@ -387,7 +388,7 @@ TEST(the_monitor_is_on_the_vga_screen_in_the_vga_font)
     REQUIRE(b.ok());
     b.reset();
     CHECK_EQ(b.run(BOOT), GREETING);       // the serial line is unchanged
-    const VideoCard *card = b.machine->video_card();
+    const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     CHECK_EQ(card->peek(VideoCard::CTRL), 0x03);
     const uint8_t l0 = VideoCard::LAYER0;
@@ -471,7 +472,7 @@ TEST(without_a_video_card_the_bios_still_runs_the_monitor)
 {
     Board b(false, false);
     REQUIRE(b.ok());
-    REQUIRE(b.machine->video_card() == nullptr);
+    REQUIRE(b.machine->find<VideoCard>() == nullptr);
     b.reset();
     CHECK_EQ(b.run(BOOT), GREETING);
     CHECK(has(b.run(BOOT, "C680.C684\r"), "C680: 00 01 02 7F 7F"));
@@ -534,7 +535,7 @@ namespace
         };
         auto type = [&](const std::string &keys) { return usb ? b.type_usb(keys) : b.run(video_frames(4), keys); };
         CHECK(type("C803R\r").find("C803: 4C\\") == std::string::npos); // C803 took the card
-        const VideoCard &card = *b.machine->video_card();
+        const VideoCard &card = *b.machine->find<VideoCard>();
         for (int f = 0; f < 60 && card.peek(VideoCard::CTRL) != 0x0F; ++f)
             b.run(FRAME);
         b.on_step = nullptr;
@@ -561,8 +562,8 @@ namespace
 namespace
 {
     /// The sound card (revision 3, the device, sound_card3.h) on a Board, and its firmware.
-    SoundCard3 &dev(Board &b) { return *b.machine->sound_device(); }
-    SoundFw &fw(Board &b) { return b.machine->sound_device()->firmware(); }
+    SoundCard3 &dev(Board &b) { return *b.machine->find<SoundCard3>(); }
+    SoundFw &fw(Board &b) { return b.machine->find<SoundCard3>()->firmware(); }
 
     /// A command record written to CMD from the host's side, as a bare-metal program writes one.
     void record(Board &b, uint8_t cmd, uint8_t tag, const std::vector<uint8_t> &params = {})
@@ -694,8 +695,8 @@ namespace
         b.run(BOOT);
         b.cpu->nmi();
         const bool prompt = has(b.run(BOOT), "\\");
-        const bool quiet = !b.machine->sound_device() || !fw(b).boot_sound_playing();
-        return prompt && b.machine->video_card()->splash_frame() == -1 && quiet;
+        const bool quiet = !b.machine->find<SoundCard3>() || !fw(b).boot_sound_playing();
+        return prompt && b.machine->find<VideoCard>()->splash_frame() == -1 && quiet;
     }
 
     /// The first record written to CMD: the splash's frame and the video card's STATUS at its first byte, and the
@@ -729,9 +730,9 @@ TEST(the_splash_sends_bootsound_at_frame_0_s_blank)
     // the monitor has the screen and the sound is over. Must fail with BOOTSOUND sent before the blank.
     Board b;
     REQUIRE(b.ok());
-    const VideoCard *card = b.machine->video_card();
+    const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
-    REQUIRE(b.machine->sound_device() != nullptr);
+    REQUIRE(b.machine->find<SoundCard3>() != nullptr);
     REQUIRE(dev(b).peek(SoundCard3::ID_REG) == 0xA3);
     dev(b).set_tap(true);
     CmdWatch watch;
@@ -781,7 +782,7 @@ TEST(break_during_the_boot_splash_stops_it_and_its_sound)
 {
     Board b;
     REQUIRE(b.ok());
-    const VideoCard *card = b.machine->video_card();
+    const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     b.reset();
     b.run(BOOT);
@@ -822,7 +823,7 @@ TEST(the_demos_end_stops_every_sound_on_the_card)
     REQUIRE(b.ok());
     REQUIRE(boot_past_splash(b));
     start_demo(b);
-    REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
+    REQUIRE(b.machine->find<VideoCard>()->peek(VideoCard::CTRL) == 0x0F);
     start_everything(b);
     b.run(video_frames(5));
     CHECK(any_sound(b));
@@ -866,7 +867,7 @@ TEST(the_demo_runs_from_c803_tiles_sprites_scroll_and_fade)
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    const VideoCard *card = b.machine->video_card();
+    const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     start_demo(b);
     b.run(video_frames(20));                           // past the fade
@@ -917,7 +918,7 @@ TEST(the_demos_ripple_is_sixteen_bitmaps_in_card_memory_flipped_by_mapbase)
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    VideoCard *card = b.machine->video_card();
+    VideoCard *card = b.machine->find<VideoCard>();
     start_demo(b);
     const std::string sine = demo_flash(label(bios_labels(), "SINE"), 256);
     auto stripe = [](unsigned x) { return static_cast<uint8_t>(80 + (x % 32 < 16 ? x % 32 : 31 - x % 32)); };
@@ -993,7 +994,7 @@ TEST(a_key_ends_the_demo_with_the_monitors_screen_as_it_was)
     b.run(BOOT);
     b.run(BOOT, "C680.C684\r");
     const std::string before = b.row(5);
-    VideoCard *card = b.machine->video_card();
+    VideoCard *card = b.machine->find<VideoCard>();
     const std::vector<std::pair<uint32_t, uint32_t>> kept_regions = {{0x000000, 0x040000}, {0x1C0000, 0x200000}};
     auto pattern = [](uint32_t a) { return static_cast<uint8_t>(a * 7 + (a >> 9) + 1); };
     std::vector<uint8_t> was;
@@ -1055,7 +1056,7 @@ TEST(printing_through_a_scroll_puts_back_slot_0_and_the_ports_settings)
     Board b;
     REQUIRE(b.ok());
     REQUIRE(boot_past_splash(b));
-    VideoCard *card = b.machine->video_card();
+    VideoCard *card = b.machine->find<VideoCard>();
     using R2 = VideoCard::Rev2;
     constexpr uint32_t TEXT = 0x002000;
     const std::string mark = "MARK";
@@ -1094,12 +1095,12 @@ TEST(the_monitor_takes_keys_from_the_usb_keyboard)
 {
     Board b;
     REQUIRE(b.ok());
-    REQUIRE(b.machine->usb_card() != nullptr);
+    REQUIRE(b.machine->find<UsbCard>() != nullptr);
     b.reset();
     b.run(BOOT);
-    CHECK_EQ(b.machine->usb_card()->peek(UsbCard::KBCFG), 0x80); // KINIT: Pause/Break breaks in
+    CHECK_EQ(b.machine->find<UsbCard>()->peek(UsbCard::KBCFG), 0x80); // KINIT: Pause/Break breaks in
     CHECK(has(b.type_usb("C680.C684\r"), "C680.C684\r\rC680: 00 01 02 7F 7F"));
-    UsbCard *usb = b.machine->usb_card();
+    UsbCard *usb = b.machine->find<UsbCard>();
     usb->key(0x39, true);                        // Caps Lock off: the BIOS makes capitals anyway
     usb->key(0x39, false);
     REQUIRE(!usb->caps_lock());
@@ -1114,7 +1115,7 @@ TEST(pause_break_on_the_usb_keyboard_enters_the_monitor)
     b.reset();
     b.run(BOOT);
     b.type_usb("C680");                          // half a line...
-    UsbCard *usb = b.machine->usb_card();
+    UsbCard *usb = b.machine->find<UsbCard>();
     usb->key(UsbCard::PAUSE, true);
     std::string out;
     for (int i = 0; i < 1000 && out.find("\\") == std::string::npos; ++i)
@@ -1141,10 +1142,10 @@ TEST(a_usb_key_ends_the_demo)
     b.run(BOOT);
     start_demo(b, true);
     b.run(video_frames(20));
-    REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
+    REQUIRE(b.machine->find<VideoCard>()->peek(VideoCard::CTRL) == 0x0F);
     const std::string out = b.type_usb(" ");
     CHECK(has(out, "\\"));
-    check_text_screen_registers(*b.machine->video_card());
+    check_text_screen_registers(*b.machine->find<VideoCard>());
     CHECK_EQ(b.bridge().window(1), 0x01);
 }
 
@@ -1197,7 +1198,7 @@ TEST(c806_without_a_video_card_says_so_and_stays_in_the_native_map)
     Board b(false, false, {rom});
     std::remove(rom.c_str());
     REQUIRE(b.ok());
-    REQUIRE(b.machine->video_card() == nullptr);
+    REQUIRE(b.machine->find<VideoCard>() == nullptr);
     b.reset();
     b.run(BOOT);
     Decoder &bus = b.machine->bus();
@@ -1318,14 +1319,14 @@ TEST(c806_puts_the_character_rom_in_card_memory_or_makes_one_from_the_vga_font)
     }
     // In the card's memory at $1E0000 (hw/video-rev2.md's layout), where it draws Apple text from.
     constexpr uint32_t CHARS = VideoCard::APPLE_CHARS;
-    const VideoCard &with_card = *with.machine->video_card();
+    const VideoCard &with_card = *with.machine->find<VideoCard>();
     size_t differ = 0;
     for (uint32_t i = 0; i < 0x800; ++i)
         differ += with_card.card_peek(CHARS + i) != static_cast<uint8_t>(i * 3 + 1);
     CHECK_EQ(differ, size_t{0});                                // set 0's, its first 2 KB
     // Without one: each glyph from the VGA font (flash block 30), 16 rows folded to 8,
     // 7 dots reversed, normal codes inverted. Check A both ways: $C1 normal, $01 inverse.
-    const VideoCard &card = *without.machine->video_card();
+    const VideoCard &card = *without.machine->find<VideoCard>();
     const std::string flash = read_file(EMU_BIOS_ROM);
     REQUIRE(flash.size() == 0x80000u);
     size_t wrong = 0;
@@ -1458,12 +1459,12 @@ TEST(c806_draws_with_the_images_own_set_or_the_vga_font_never_set_0)
     c806(with);
     c806(without);
     REQUIRE(with.bridge().apple() && without.bridge().apple());
-    const VideoCard &card = *with.machine->video_card();
+    const VideoCard &card = *with.machine->find<VideoCard>();
     size_t differ = 0;
     for (uint32_t i = 0; i < 0x800; ++i)
         differ += card.card_peek(VideoCard::APPLE_CHARS + i) != static_cast<uint8_t>(i * 5 + 3);
     CHECK_EQ(differ, size_t{0});                              // set 2's first 2 KB
-    CHECK_EQ(vga_a_wrong(*without.machine->video_card()), size_t{0}); // made from the VGA font, not set 0's
+    CHECK_EQ(vga_a_wrong(*without.machine->find<VideoCard>()), size_t{0}); // made from the VGA font, not set 0's
 }
 
 TEST(c806_with_no_good_image_of_the_four_says_so_with_w1_put_back)
@@ -1813,7 +1814,7 @@ TEST(break_during_the_demo_puts_the_windows_and_the_screen_back)
     b.run(BOOT);
     start_demo(b);
     b.run(video_frames(20));
-    const VideoCard *card = b.machine->video_card();
+    const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card->peek(VideoCard::CTRL) == 0x0F);
     b.cpu->nmi();                                // Pause/Break, mid-frame
     CHECK(has(b.run(BOOT), "\\"));
@@ -1880,7 +1881,7 @@ TEST(c800_puts_the_windows_and_the_screen_back_and_copies_the_flash_again)
     CHECK(has(b.run(BOOT, "C800R\r"), GREETING.c_str()));
     CHECK_EQ(b.bridge().window(1), 0x01);
     CHECK_EQ(b.bridge().window(3), 0x7F);
-    CHECK_EQ(reg16(*b.machine->video_card(), VideoCard::LAYER0 + VideoCard::Rev2::HSCROLL), 0);
+    CHECK_EQ(reg16(*b.machine->find<VideoCard>(), VideoCard::LAYER0 + VideoCard::Rev2::HSCROLL), 0);
 }
 
 TEST(the_cursor_stays_on_the_screen_whatever_is_in_its_zero_page)
@@ -1926,8 +1927,8 @@ TEST(the_demo_balls_bounce_off_the_bottom)
     b.run(BOOT);
     start_demo(b);
     b.run(video_frames(20));
-    REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
-    const VideoCard *card = b.machine->video_card();
+    REQUIRE(b.machine->find<VideoCard>()->peek(VideoCard::CTRL) == 0x0F);
+    const VideoCard *card = b.machine->find<VideoCard>();
     auto y = [&](unsigned n) { return int{card->card_peek(DEMO_SPR + n * 8 + 4)}; };
     std::vector<int> last;
     for (unsigned n = 0; n < 12; ++n)
@@ -1996,8 +1997,8 @@ TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
     b.reset();
     b.run(BOOT);
     Decoder &bus = b.machine->bus();
-    b.machine->usb_card()->key(0xE1, true);      // Shift: a USB key event, but no character
-    b.machine->usb_card()->key(0xE1, false);
+    b.machine->find<UsbCard>()->key(0xE1, true);      // Shift: a USB key event, but no character
+    b.machine->find<UsbCard>()->key(0xE1, false);
     const std::string keys = "C47E: 71\r"        // the master on
                              "C41D: 02\r"        // IEN: channel 1's terminal count interrupts...
                              "C418: 00 10 00\r"  // ...channel 1's block: a byte to $01000...
@@ -2010,12 +2011,12 @@ TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
     b.run(FRAME);
     REQUIRE(dev(b).irq());
     REQUIRE(bus.irq());
-    REQUIRE(b.machine->dma()->peek_channel(0, DmaController::CTRL) & 1);
+    REQUIRE(b.machine->find<DmaController>()->peek_channel(0, DmaController::CTRL) & 1);
     b.cpu->nmi();
     CHECK(has(b.run(BOOT), "\\"));
     CHECK(!bus.irq());
     CHECK_EQ(bus.peek(0xC40D), 0);               // no terminal count left (STATUS)
-    CHECK_EQ(b.machine->dma()->peek_channel(0, DmaController::CTRL) & 1, 0);    // channel 0 stopped
+    CHECK_EQ(b.machine->find<DmaController>()->peek_channel(0, DmaController::CTRL) & 1, 0);    // channel 0 stopped
     CHECK_EQ(bus.peek(0xC41D), 0);               // and channel 1's interrupt off (IEN)
     CHECK_EQ(bus.peek(0xC5B0), 0);
     CHECK_EQ(bus.peek(0xC50C), 0);               // the sound card's interrupt off (its RESET: IEN 0)
@@ -2074,7 +2075,7 @@ TEST(break_clears_a_front_panel_key_already_pending)
     b.reset();
     b.run(BOOT);
     Decoder &bus = b.machine->bus();
-    ConsoleCard *panel = b.machine->console_card();
+    ConsoleCard *panel = b.machine->find<ConsoleCard>();
     REQUIRE(panel != nullptr);
     b.run(BOOT, "C718: 01\r");          // IEN: a key interrupts
     panel->press(ConsoleCard::LOAD_ADRS);
@@ -2093,7 +2094,7 @@ TEST(break_clears_the_clocks_tick_and_the_time_runs_on)
     // The 1 Hz TICK is a flag (RTCCTL's TIE reads 0): Break's QUIET clears it, and the clock counts on.
     Board b;
     REQUIRE(b.ok());
-    BackplaneBridge *bridge = b.machine->backplane_bridge();
+    BackplaneBridge *bridge = b.machine->find<BackplaneBridge>();
     REQUIRE(bridge != nullptr);
     b.machine->bus().set_cpu_rate(1'000'000); // a second in a million cycles
     b.reset();
@@ -2211,7 +2212,7 @@ TEST(break_during_a_burst_limited_scroll_stops_it)
     b.run(BOOT, "C47E: 01\r");                   // a cycle back to the CPU every byte
     b.run(BOOT, "E3: 1D\r");                     // the cursor on the bottom row
     Decoder &bus = b.machine->bus();
-    const DmaController &dma = *b.machine->dma();
+    const DmaController &dma = *b.machine->find<DmaController>();
     REQUIRE(step_until(b, [&] { return (dma.peek_channel(1, DmaController::CTRL) & 1) != 0; }, BOOT, '\r')); // a scroll under way (the port's channel 1)
     b.cpu->nmi();
     const unsigned wozmon = label(read_file(EMU_BIOS_ROM ".lbl"), "WOZMON");
@@ -2247,9 +2248,9 @@ TEST(the_demo_runs_with_the_dma_master_enable_off)
     b.run(BOOT, "C47E: 70\r");
     start_demo(b);
     b.run(video_frames(20));
-    REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
-    CHECK_EQ(b.machine->video_card()->card_peek(DEMO_SPR + 11 * 8 + 6), 0x18); // the sprite table, by port DMA
-    CHECK_EQ(b.machine->video_card()->card_peek(DEMO_RIPPLE + 239 * 256 + 255) & 0xF0, 0x50); // the ripple, too
+    REQUIRE(b.machine->find<VideoCard>()->peek(VideoCard::CTRL) == 0x0F);
+    CHECK_EQ(b.machine->find<VideoCard>()->card_peek(DEMO_SPR + 11 * 8 + 6), 0x18); // the sprite table, by port DMA
+    CHECK_EQ(b.machine->find<VideoCard>()->card_peek(DEMO_RIPPLE + 239 * 256 + 255) & 0xF0, 0x50); // the ripple, too
     CHECK(has(b.run(video_frames(10), "X"), "\\"));
     CHECK_EQ(b.machine->bus().peek(0xC47E), 0x70);
 }
@@ -2264,7 +2265,7 @@ TEST(c806_stops_a_programs_dma_before_its_fills)
     b.run(BOOT);
     b.run(BOOT, "C47E: 01\r");                   // a burst limit, so the monitor still runs...
     b.run(BOOT, "C420: 00 00 02 00 00 00 45 01\r"); // ...beside channel 2 feeding the sound card for ever
-    REQUIRE(b.machine->dma()->peek_channel(2, DmaController::CTRL) & 1);
+    REQUIRE(b.machine->find<DmaController>()->peek_channel(2, DmaController::CTRL) & 1);
     b.run(4 * BOOT, "C806R\r");
     CHECK(b.bridge().apple());
     CHECK_EQ(b.cpu->regs().pc, 0xFA67);          // the IIe ROM's reset code ran
@@ -2289,7 +2290,7 @@ TEST(c806_stops_a_programs_channel_5_copy_before_its_fills)
     b.run(BOOT, "C47E: 00\r");                   // BURST 0, the master off
     b.run(BOOT, "C458: F0 BF 0E\r");             // channel 5's DEST $0EBFF0: 16 bytes up to the fill's zero byte
     b.run(BOOT, "C450: 00 00 06 00 10 00 48 03\r"); // ADDR $060000, COUNT 16, AUTO memory to memory, REQ
-    DmaController &dma = *b.machine->dma();
+    DmaController &dma = *b.machine->find<DmaController>();
     REQUIRE(dma.peek_channel(5, DmaController::CTRL) == (DmaController::ENABLE | DmaController::REQ));
     const unsigned apple = label(bios_labels(), "APPLE");
     bool entered = false, armed = false;
@@ -2330,7 +2331,7 @@ TEST(a_scroll_and_break_leave_a_programs_control_as_they_found_it)
     CHECK(has(b.run(BOOT), "\\"));
     CHECK_EQ(b.machine->bus().peek(0xC47E), 0x50);
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
-        CHECK_EQ(b.machine->dma()->peek_channel(n, DmaController::CARD), DmaController::CARD_RESET[n]);
+        CHECK_EQ(b.machine->find<DmaController>()->peek_channel(n, DmaController::CARD), DmaController::CARD_RESET[n]);
 }
 
 TEST(break_stops_and_clears_channels_4_to_7)
@@ -2343,7 +2344,7 @@ TEST(break_stops_and_clears_channels_4_to_7)
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    DmaController &dma = *b.machine->dma();
+    DmaController &dma = *b.machine->find<DmaController>();
     b.run(BOOT, "C47E: 01\r");                   // BURST 0, the master on
     b.run(BOOT, "C468: 00 30 00\r");             // channel 6's DEST $003000
     b.run(BOOT, "C460: 00 31 00 00 01 00 08 03\r"); // ADDR $003100, COUNT 1, memory to memory, REQ: it runs
@@ -2377,7 +2378,7 @@ TEST(break_leaves_the_controller_idle)
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    DmaController &dma = *b.machine->dma();
+    DmaController &dma = *b.machine->find<DmaController>();
     Decoder &bus = b.machine->bus();
     // Between instructions, as a program would (the monitor's own scrolls use channel 1): the master off, so nothing
     // armed runs; every channel demand mode, card to memory, CARD module 5, ENABLE.
@@ -2433,7 +2434,7 @@ TEST(apple_ii_mode_starts_with_the_dma_controller_as_reset_and_losing_no_cycle_t
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    DmaController &dma = *b.machine->dma();
+    DmaController &dma = *b.machine->find<DmaController>();
     b.run(BOOT, "C47E: 01\r");                   // a burst limit, so the monitor still runs:
     b.run(BOOT, "C40C: 05\r");                   // channel 0's CARD moved to module 5, which no card answers
     b.run(BOOT, "C420: 00 00 02 00 00 00 45 01\r"); // channel 2 feeding the sound card for ever
@@ -2486,7 +2487,7 @@ namespace
     /// Run until the card has finished frame `n` (and not the next): frame() is that one.
     void run_to_frame(Board &b, uint64_t n)
     {
-        const VideoCard &card = *b.machine->video_card();
+        const VideoCard &card = *b.machine->find<VideoCard>();
         while (card.frames() < n)
             b.run(cycles(FRAME, b) / 64);
     }
@@ -2519,7 +2520,7 @@ TEST(golden_frame_the_monitors_text_screen)
     REQUIRE(b.ok());
     b.reset();
     CHECK_EQ(b.run(BOOT), GREETING);
-    const VideoCard *card = b.machine->video_card();
+    const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     b.run(SPLASH_TIME);
     REQUIRE(card->splash_frame() == -1);
@@ -2535,7 +2536,7 @@ TEST(golden_frames_the_demos_first_its_first_light_and_a_settled_one)
     REQUIRE(b.ok());
     b.reset();
     b.run(BOOT);
-    const VideoCard *card = b.machine->video_card();
+    const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     // CTRL turning $0F (display, both layers, sprites) starts the demo's screen. The demo writes it in a vertical
     // blank, where the bases it wrote before latch (line 480), so no frame is torn: the one before is black from
@@ -2712,7 +2713,7 @@ TEST(vputc_draws_through_e00000_with_ap8_clear_and_puts_win2h_back)
         Board b;
         REQUIRE(b.ok());
         REQUIRE(boot_past_splash(b));
-        VideoCard *card = b.machine->video_card();
+        VideoCard *card = b.machine->find<VideoCard>();
         constexpr uint32_t CELL = 0x002000 + 5 * 160 + 10 * 2;
         card->card_poke(CELL, ' ');
         fill_bank8(b);
@@ -2830,7 +2831,7 @@ TEST(c818_apple_ii_mode_with_win0h_left_set_starts_the_image)
                                         0x4C, 0x18, 0xC8};                  // JMP $C818
         for (size_t i = 0; i < p.size(); ++i)
             b.machine->bus().write_bus(static_cast<uint32_t>(0x04000 + i), p[i]);
-        VideoCard *card = b.machine->video_card();
+        VideoCard *card = b.machine->find<VideoCard>();
         for (uint32_t a = 0; a < 0x200; ++a)
             card->card_poke(a, 0x77);
         b.run(2 * BOOT, "4000R\r");

@@ -219,9 +219,15 @@ north bridge's windows (`00 01 02 7F 7F` after boot). Add
 `--symbols oo1/1.0/bios.rom.lbl` for its labels in the debugger.
 
 A machine is one line per chip; see `machines/apple1.machine` and
-`components/machine/include/machine.h` for the format. ROM image paths in a
-description are relative to the working directory, and a ROM on the command
-line replaces the first one.
+`components/machine/include/machine.h` for the format. Each chip or card a line
+names is a registered device type (`components/machine/include/device_registry.h`,
+the emulator's own in `builtin_devices.cpp`), so a new machine is a new file
+and needs no emulator code: `machines/clock-proof/` is one, a CPU at 10.23 MHz
+by its `clock cpu` line, RAM, an ACIA and a ROM of a few bytes. A relative ROM
+image path in a description is looked for beside the description first, then
+in the working directory, so a kit's file finds its images (`--machine
+oo1/1.0/backplane.machine` needs no ROM argument); a ROM on the command line
+replaces the first one.
 
 ## `.sid` files
 
@@ -252,10 +258,10 @@ components/
   bus/         Bus (read/write for the CPU, poke for devices); Device; Decoder + NorthBridge
   cpu6502/     Cpu6502: NMOS 6502 / W65C02S, bus-cycle accurate
   devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the cards; Hd44780 and Ps2Keyboard on a 6522's pins
-  machine/     Machine (built from a description), Console, apple1::Io, load_image, load_hex
+  machine/     Machine (built from a description), the device registry, Console, apple1::Io, load_image, load_hex
   debug/       Debugger, disassembler, ld65 symbols, BusTrace
   session/     Session: a machine run a budget of cycles at a time (the web app's core)
-machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine)
+machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player

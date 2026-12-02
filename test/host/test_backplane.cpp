@@ -19,6 +19,7 @@
 #include "machine.h"
 #include "memory_devices.h"
 #include "pia6821.h"
+#include "sound_card3.h"
 
 #include <cstdio>
 #include <memory>
@@ -446,7 +447,7 @@ TEST(bios_shadows_itself_into_ram_and_keeps_running)
     REQUIRE(m != nullptr);
     REQUIRE(m->cpu() == "w65c02s");
     REQUIRE(m->find_as<BackplaneBridge>("northbridge") != nullptr);
-    REQUIRE(m->sound_device() != nullptr);
+    REQUIRE(m->find<SoundCard3>() != nullptr);
     Decoder &bus = m->bus();
     CHECK_EQ(bus.peek(0xC57F), 0xA3); // the sound card, module A, revision 3
 

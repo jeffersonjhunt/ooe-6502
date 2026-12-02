@@ -64,7 +64,7 @@ namespace
             m = Machine::build(text, "nb3.machine", opt, error);
             if (!m)
                 std::printf("  %s\n", error.c_str());
-            bridge = m->backplane_bridge();
+            bridge = m->find<BackplaneBridge>();
             rtc = bridge->rtc().get();
             const timebase::Rational cpu = m->clock("cpu")->ticks_per_cycle(), osc = m->clock("osc")->ticks_per_cycle();
             osc_num = cpu.num * osc.den;

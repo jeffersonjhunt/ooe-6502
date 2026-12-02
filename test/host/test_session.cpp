@@ -14,6 +14,7 @@
 #include "scratch.h"
 #include "test_support.h"
 
+#include "flash.h"
 #include "session.h"
 #include "sound_card.h"
 #include "usb_card.h"

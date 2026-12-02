@@ -44,7 +44,7 @@ namespace
                 m->bus().reset();
         }
         Decoder &bus() { return m->bus(); }
-        SerialCard &card() { return *m->serial_card(); }
+        SerialCard &card() { return *m->find<SerialCard>(); }
         void w(uint16_t a, uint8_t v) { bus().write(a, v); }
         uint8_t r(uint16_t a) { return bus().read(a); }
         /// The CPU's cycles in `units` of the UART's time (U::UNITS_PER_TICK a master tick), to the nearest: the
@@ -270,21 +270,21 @@ TEST(the_machine_file_s_cable_and_printer_options_reach_the_chip)
     std::string error;
     auto plain = build("", error);
     REQUIRE(plain != nullptr);
-    CHECK(plain->serial_card()->com(0).cable());
-    CHECK(plain->serial_card()->com(1).cable());
-    CHECK(plain->serial_card()->lpt().line() == ParallelPort::Line::Printer);
+    CHECK(plain->find<SerialCard>()->com(0).cable());
+    CHECK(plain->find<SerialCard>()->com(1).cable());
+    CHECK(plain->find<SerialCard>()->lpt().line() == ParallelPort::Line::Printer);
     auto bare = build("com2=nocable lpt=paperout lpt=selectin", error);
     REQUIRE(bare != nullptr);
-    CHECK(bare->serial_card()->com(0).cable());
-    CHECK(!bare->serial_card()->com(1).cable());
-    CHECK(bare->serial_card()->lpt().line() == ParallelPort::Line::PaperOut);
-    bare->serial_card()->lpt().attach([](uint8_t) {});
-    bare->serial_card()->lpt().set_line(ParallelPort::Line::Printer);
-    CHECK(!bare->serial_card()->lpt().online()); // selectin: deselected, SLIN clear after /RESET
+    CHECK(bare->find<SerialCard>()->com(0).cable());
+    CHECK(!bare->find<SerialCard>()->com(1).cable());
+    CHECK(bare->find<SerialCard>()->lpt().line() == ParallelPort::Line::PaperOut);
+    bare->find<SerialCard>()->lpt().attach([](uint8_t) {});
+    bare->find<SerialCard>()->lpt().set_line(ParallelPort::Line::Printer);
+    CHECK(!bare->find<SerialCard>()->lpt().online()); // selectin: deselected, SLIN clear after /RESET
     auto one = build("com1=nocable lpt=nocable", error);
     REQUIRE(one != nullptr);
-    CHECK(!one->serial_card()->com(0).cable());
-    CHECK(one->serial_card()->lpt().line() == ParallelPort::Line::NoCable);
+    CHECK(!one->find<SerialCard>()->com(0).cable());
+    CHECK(one->find<SerialCard>()->lpt().line() == ParallelPort::Line::NoCable);
     CHECK(build("com1=modem", error) == nullptr);
     CHECK(build("lpt=jammed", error) == nullptr);
 }

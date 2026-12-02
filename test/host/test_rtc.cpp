@@ -52,7 +52,7 @@ namespace
                                "rtc.machine", opt, error);
             if (!m)
                 std::printf("  %s\n", error.c_str());
-            bridge = m->backplane_bridge();
+            bridge = m->find<BackplaneBridge>();
             rtc = bridge->rtc().get();
             m->bus().set_cpu_rate(HZ); // the CPU at 400 kHz on the master tick
             m->bus().reset();
@@ -360,7 +360,7 @@ TEST(the_clock_keeps_its_second_through_draws)
     auto m = Machine::build("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF module=0\n",
                             "rtc3.machine", opt, error);
     REQUIRE(m != nullptr);
-    BackplaneBridge *bridge = m->backplane_bridge();
+    BackplaneBridge *bridge = m->find<BackplaneBridge>();
     m->bus().set_cpu_rate(HZ); // a bit a cycle
     Decoder &bus = m->bus();
     bus.reset();

@@ -48,13 +48,21 @@
 #include <utility>
 #include <vector>
 
+#include "backplane_bridge.h"
 #include "bus_cycle.h"
 #include "console.h"
 #include "console_card.h"
 #include "cpu6502.h"
+#include "disk2_card.h"
+#include "dma_controller.h"
+#include "joystick_ports.h"
 #include "machine.h"
+#include "sd_card.h"
 #include "sid_file.h"
+#include "sound_card3.h"
 #include "symbols.h"
+#include "usb_card.h"
+#include "video_card.h"
 
 namespace ooe::emu
 {
@@ -140,7 +148,7 @@ namespace ooe::emu
         void eject_disk(unsigned drive);
         /// The disk in a drive, or nullptr.
         DiskImage *disk(unsigned drive) const { return disks_[drive % Disk2Card::DRIVES].get(); }
-        Disk2Card *disk2() const { return machine_->disk2_card(); }
+        Disk2Card *disk2() const { return cards_.disk2; }
 
         // The mass storage card's slot (nothing without an sd line). The card stays in
         // through power cycles, as a real one does.
@@ -153,11 +161,11 @@ namespace ooe::emu
         /// What is in the slot, or nullptr; the memory image insert_sd() made, or nullptr.
         SdMedia *sd_media() const { return sd_.get(); }
         MemoryMedia *sd_image() const { return dynamic_cast<MemoryMedia *>(sd_.get()); }
-        SdCard *sd() const { return machine_->sd_card(); }
+        SdCard *sd() const { return cards_.sd; }
         /// The DMA controller, or nullptr: its channels by DmaController::peek_channel().
-        DmaController *dma() const { return machine_->dma(); }
+        DmaController *dma() const { return cards_.dma; }
         /// The sound card, the device (sound_card3.h), or nullptr.
-        SoundCard3 *sound_device() const { return machine_->sound_device(); }
+        SoundCard3 *sound_device() const { return cards_.sound; }
         /// The sound card's chips (its 6510 and SIDs, as a debugger sees them); null with no card.
         const SoundCard *sound_chips() const;
         /// A tune plays: the card's tune is starting, playing or stalled.
@@ -240,16 +248,16 @@ namespace ooe::emu
         void sync_rtc(int64_t host_ms);
         static constexpr int64_t RTC_SYNC_MS = 2000;
         /// The north bridge, which owns the clock, or nullptr.
-        const BackplaneBridge *bridge() const { return machine_->backplane_bridge(); }
+        const BackplaneBridge *bridge() const { return cards_.bridge; }
 
         /// The video card, if the machine has one: frame() is the screen.
-        const VideoCard *video() const { return machine_->video_card(); }
+        const VideoCard *video() const { return cards_.video; }
         /// The same, to write its card memory (a debugger's `vram`).
-        VideoCard *video() { return machine_->video_card(); }
+        VideoCard *video() { return cards_.video; }
         /// The USB card, if the machine has one: the keyboard, mouse and game port.
-        UsbCard *usb() const { return machine_->usb_card(); }
+        UsbCard *usb() const { return cards_.usb; }
         /// The serial card's joystick ports, if the machine has them (`joyports`).
-        JoystickPorts *joysticks() const { return machine_->joysticks(); }
+        JoystickPorts *joysticks() const { return cards_.joysticks; }
         /// What joystick `n` (0 or 1) has pressed (JoystickPorts::UP and the rest): the
         /// host's stick, held through power cycles as it is on the desk. Nothing without the ports.
         void set_joystick(unsigned n, uint8_t pressed);
@@ -269,13 +277,13 @@ namespace ooe::emu
         /// In Apple II mode (the north bridge's MODE).
         bool apple_mode() const
         {
-            const BackplaneBridge *b = machine_->backplane_bridge();
+            const BackplaneBridge *b = cards_.bridge;
             return b && b->apple();
         }
         /// Apple II mode's soft switches (as they stand, in either mode), or nullptr without the backplane's bridge.
         const AppleSwitches *apple_switches() const
         {
-            const BackplaneBridge *b = machine_->backplane_bridge();
+            const BackplaneBridge *b = cards_.bridge;
             return b ? &b->apple_switches() : nullptr;
         }
         /// A card's register in I/O space, with no bus cycle, whatever the map (Decoder::peek_io()).
@@ -319,6 +327,19 @@ namespace ooe::emu
         std::unique_ptr<Console> console_;
         std::unique_ptr<Cpu6502> cpu_;
         ConsoleCard *card_{nullptr};
+        /// The machine's cards the Session wraps, found by type (Machine::find<T>()) once per build: the run loop
+        /// and the page's calls don't search. Each nullptr if the machine has none.
+        struct Cards
+        {
+            BackplaneBridge *bridge{nullptr};
+            VideoCard *video{nullptr};
+            UsbCard *usb{nullptr};
+            Disk2Card *disk2{nullptr};
+            SoundCard3 *sound{nullptr};
+            SdCard *sd{nullptr};
+            DmaController *dma{nullptr};
+            JoystickPorts *joysticks{nullptr};
+        } cards_;
         std::unique_ptr<Recorder> recorder_;
         CycleTee observers_;
 

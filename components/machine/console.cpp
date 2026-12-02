@@ -112,7 +112,7 @@ namespace ooe::emu
             error = std::string("'") + TERMINAL + "' must be a pia6821 or an acia6551";
             return nullptr;
         }
-        else if (SerialCard *card = machine.serial_card())
+        else if (SerialCard *card = machine.find<SerialCard>())
             c->serial = std::make_unique<Serial>(card->com(0)); // the serial card's COM1
         c->lcd = machine.find_peripheral<ViaLcd>(LCD);
         c->keyboard = machine.find_peripheral<Ps2Keyboard>(KEYBOARD);

@@ -555,8 +555,8 @@ namespace
             if (!m)
                 std::printf("  %s\n", error.c_str());
             REQUIRE(m != nullptr);
-            REQUIRE(m->sd_card() != nullptr);
-            m->sd_card()->insert(media, false);
+            REQUIRE(m->find<SdCard>() != nullptr);
+            m->find<SdCard>()->insert(media, false);
             ram = m->find("ram");
         }
         /// The CPU's clock (Machine::cpu_hz()): what the board's durations are converted at.

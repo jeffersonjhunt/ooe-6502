@@ -157,7 +157,7 @@ namespace
                                "rng.machine", opt, error);
             if (!m)
                 std::printf("  %s\n", error.c_str());
-            bridge = m->backplane_bridge();
+            bridge = m->find<BackplaneBridge>();
             if (fitted)
                 bridge->set_rng_chip(std::move(fitted));
             m->bus().reset();

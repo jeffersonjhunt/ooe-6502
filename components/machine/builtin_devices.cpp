@@ -1,0 +1,667 @@
+/**
+ * @file builtin_devices.cpp
+ * @brief The emulator's own device models, registered for machine files (device_registry.h).
+ * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
+ *
+ * Each chip and card machine.h's header describes, as a registration: its keyword, its options, the clocks it
+ * needs, and how it is built and wired. This is where a machine file's words meet the models' constructors; Machine
+ * itself names none of them. The order here is the order "unknown type" lists them in, and the order of the
+ * finishers.
+ */
+
+#include <chrono>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+
+#include "acia6551.h"
+#include "backplane_bridge.h"
+#include "console_card.h"
+#include "device_registry.h"
+#include "disk2_card.h"
+#include "dma_controller.h"
+#include "flash.h"
+#include "hd44780.h"
+#include "joystick_ports.h"
+#include "machine.h"
+#include "memory_devices.h"
+#include "pia6821.h"
+#include "ps2_keyboard.h"
+#include "sd_card.h"
+#include "serial_card.h"
+#include "sound_card3.h"
+#include "usb_card.h"
+#include "via6522.h"
+#include "video_card.h"
+
+namespace ooe::emu
+{
+    namespace
+    {
+        using Line = DeviceType::Line;
+
+        /// "PB4" or "PA0-7": a port letter, then a bit or a range of bits.
+        bool parse_pins(const std::string &s, ViaPins &out)
+        {
+            if (s.size() < 3 || s[0] != 'P' || (s[1] != 'A' && s[1] != 'B'))
+                return false;
+            out.port = s[1] == 'A' ? Via6522::Port::A : Via6522::Port::B;
+            const std::string bits = s.substr(2);
+            const size_t dash = bits.find('-');
+            auto digit = [](const std::string &d, unsigned &v) {
+                if (d.size() != 1 || d[0] < '0' || d[0] > '7')
+                    return false;
+                v = static_cast<unsigned>(d[0] - '0');
+                return true;
+            };
+            unsigned first = 0, last = 0;
+            if (!digit(bits.substr(0, dash), first))
+                return false;
+            last = first;
+            if (dash != std::string::npos && (!digit(bits.substr(dash + 1), last) || last < first))
+                return false;
+            out.first = static_cast<uint8_t>(first);
+            out.count = static_cast<uint8_t>(last - first + 1);
+            return true;
+        }
+
+        bool parse_pin(const std::string &s, ViaPin &out)
+        {
+            ViaPins p;
+            if (!parse_pins(s, p) || p.count != 1)
+                return false;
+            out = ViaPin{p.port, p.first};
+            return true;
+        }
+
+        /// The host's local time, for a new DS3231, and `ms` into its second: the clock is right when the
+        /// emulator starts.
+        Ds3231::Time host_time(unsigned &ms)
+        {
+            const auto clock = std::chrono::system_clock::now();
+            const std::time_t now = std::chrono::system_clock::to_time_t(clock);
+            ms = static_cast<unsigned>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                           clock - std::chrono::system_clock::from_time_t(now))
+                                           .count() %
+                                       1000);
+            std::tm local{};
+            localtime_r(&now, &local);
+            return Ds3231::Time{static_cast<unsigned>(local.tm_year + 1900), static_cast<unsigned>(local.tm_mon + 1),
+                                static_cast<unsigned>(local.tm_mday),      static_cast<unsigned>(local.tm_hour),
+                                static_cast<unsigned>(local.tm_min),       static_cast<unsigned>(local.tm_sec),
+                                static_cast<unsigned>(local.tm_wday + 1)}; // 1 = Sunday
+        }
+
+        /// The OO-1's clocks, for a `northbridge backplane` file with no clock lines (deprecated: machine.h). The
+        /// same as the OO-1 1.0 kit's lines: OSC 20 ticks, the CPU 35, Apple II mode 280 with every 65th 320, the
+        /// Disk II 140.
+        void oo1_clocks(std::map<std::string, timebase::ClockDomain> &clocks)
+        {
+            clocks.emplace("osc", *timebase::ClockDomain::locked(20));
+            clocks.emplace("cpu", *timebase::ClockDomain::locked(35));
+            clocks.emplace("apple", *timebase::ClockDomain::patterned(280, 65, 320));
+            clocks.emplace("disk2", *timebase::ClockDomain::locked(140));
+        }
+
+        /// The size of the file at `path`, or nullopt if it can't be opened.
+        std::optional<size_t> file_size(const std::string &path)
+        {
+            std::ifstream in(path, std::ios::binary | std::ios::ate);
+            if (!in)
+                return std::nullopt;
+            return static_cast<size_t>(in.tellg());
+        }
+
+        /**
+         * @brief The owner's Apple IIe ROMs into ROM A (hw/design.md, "ROM A's layout"): image n
+         * (16 KB, or the CD and EF halves) at n x $4000, its character set n (4 or 8 KB) at
+         * $10000 + n x $2000, each slot erased first. Every size is checked before anything is written.
+         * @return empty, or why not (`origin`'s prefix added where the machine file is at fault)
+         */
+        std::string load_apple(const Machine &m, const MachineOptions &options, const std::string &origin)
+        {
+            constexpr size_t IMAGE = 0x4000, SETS = 0x10000, SET = 0x2000;
+            bool any = !options.apple_chars.empty() || !options.apple_rom.empty();
+            for (unsigned n = 0; n < 4; ++n)
+                any = any || !options.apple_roms[n].empty() || !options.apple_charsets[n].empty();
+            if (!any)
+                return {};
+            auto *flash = dynamic_cast<Rom *>(m.find("rom_a"));
+            if (!flash || flash->size() < SETS + 4 * SET)
+                return origin + ": an Apple IIe ROM needs ROM A, a 512 KB flash line named rom_a";
+            if (!options.apple_chars.empty() && !options.apple_charsets[0].empty())
+                return "Apple IIe character set 0: given twice";
+            for (unsigned n = 0; n < 4; ++n)
+            {
+                std::vector<std::string> parts = n == 0 ? options.apple_rom : std::vector<std::string>{};
+                parts.insert(parts.end(), options.apple_roms[n].begin(), options.apple_roms[n].end());
+                const std::string &chars = n == 0 && !options.apple_chars.empty() ? options.apple_chars
+                                                                                  : options.apple_charsets[n];
+                const std::string which = std::to_string(n);
+                size_t total = 0;
+                for (const std::string &part : parts)
+                {
+                    const auto bytes = file_size(part);
+                    if (!bytes)
+                        return part + ": cannot open the Apple IIe ROM";
+                    total += *bytes;
+                }
+                if (!parts.empty() && total != IMAGE)
+                    return "Apple IIe ROM image " + which +
+                           ": want 16 KB ($C000-$FFFF, or the CD and EF halves), got " + std::to_string(total) +
+                           " bytes";
+                if (!chars.empty())
+                {
+                    const auto bytes = file_size(chars);
+                    if (bytes != size_t{0x1000} && bytes != size_t{0x2000})
+                        return chars + ": want the 4 or 8 KB IIe character ROM (set " + which + ")";
+                }
+                if (!parts.empty())
+                {
+                    flash->erase(n * IMAGE, IMAGE);
+                    size_t at = n * IMAGE;
+                    for (const std::string &part : parts)
+                    {
+                        if (!flash->load(part, at))
+                            return part + ": cannot load it into ROM A";
+                        at += *file_size(part);
+                    }
+                }
+                if (!chars.empty())
+                {
+                    flash->erase(SETS + n * SET, SET);
+                    if (!flash->load(chars, SETS + n * SET))
+                        return chars + ": cannot load it into ROM A";
+                }
+            }
+            return {};
+        }
+
+        size_t size_of(const DeviceLine &line) { return line.map.last - line.map.first + 1; }
+
+        /// A device built, as make() returns it.
+        Built device(std::unique_ptr<Device> d) { return Built{std::move(d), nullptr}; }
+
+        /// A chip with no options, built by its default constructor.
+        template <typename T>
+        DeviceType plain(const char *keyword)
+        {
+            DeviceType t;
+            t.keyword = keyword;
+            t.make = [](BuildContext &, DeviceLine &, std::string &) { return device(std::make_unique<T>()); };
+            return t;
+        }
+
+        /// The memory chips: `ram`, `rom` and `flash`.
+        DeviceType memory(const char *keyword)
+        {
+            DeviceType t;
+            t.keyword = keyword;
+            const std::string type = keyword;
+            t.takes_image = type != "ram";
+            t.make = [type](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                const size_t size = size_of(line);
+                if (type == "ram")
+                    return device(std::make_unique<Ram>(size));
+                if (type == "flash" && size % 2)
+                {
+                    error = "flash: two chips, even and odd bytes: want an even size";
+                    return {};
+                }
+                if (line.image.empty())
+                {
+                    error = type + ": needs an image file, or - for erased flash";
+                    return {};
+                }
+                std::unique_ptr<Rom> rom;
+                if (type == "flash")
+                {
+                    auto f = std::make_unique<Flash>(size);
+                    f->attach(&ctx.bus); // its busy times, in the bus's cycles
+                    rom = std::move(f);
+                }
+                else
+                    rom = std::make_unique<Rom>(size);
+                if (line.image == "-")
+                    rom->erase();
+                else if (!rom->load(line.image))
+                {
+                    error = type + ": cannot load " + line.image;
+                    return {};
+                }
+                return device(std::move(rom));
+            };
+            return t;
+        }
+
+        /// A peripheral on a 6522's pins: its VIA (`via=`), and whether it may share it (joyports takes both ports).
+        Via6522 *via_of(BuildContext &ctx, DeviceLine &line, std::string &error)
+        {
+            const std::string via_name = line.opts["via"];
+            auto *via = dynamic_cast<Via6522 *>(ctx.machine.find(via_name));
+            if (!via)
+            {
+                error = line.type + ": via=NAME must name a via6522 described above";
+                return nullptr;
+            }
+            const std::string &other = ctx.via_users[via_name];
+            if (!other.empty() && (line.type == "joyports" || other == "joyports"))
+            {
+                error = line.type + ": via '" + via_name + "' already has " + other +
+                        " on it, and joyports needs a VIA of its own";
+                return nullptr;
+            }
+            return via;
+        }
+
+        /// The peripheral's options all taken: refuse what is left, else note it on its VIA.
+        Built peripheral(BuildContext &ctx, DeviceLine &line, const std::string &via_name, std::unique_ptr<Peripheral> p,
+                         std::string &error)
+        {
+            if (!line.opts.empty())
+            {
+                error = line.type + ": unknown option '" + line.opts.begin()->first + "'";
+                return {};
+            }
+            ctx.via_users[via_name] = line.type;
+            return Built{nullptr, std::move(p)};
+        }
+    } // namespace
+
+    void register_builtin_devices(DeviceRegistry &registry)
+    {
+        // The backplane's north bridge, revision 4 (backplane_bridge.h): it maps itself, and owns the DS3231.
+        {
+            DeviceType t;
+            t.keyword = "northbridge";
+            t.line = Line::Words;
+            t.unique = true;
+            const std::string why = "its timebase counts OSC; Apple II mode runs the CPU on apple";
+            t.clocks = {{"osc", why}, {"apple", why}};
+            t.default_clocks = oo1_clocks;
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                const std::string want = "northbridge: want 'northbridge backplane [bootsel] "
+                                         "[rng_chip=locked|unlocked|none]'";
+                if (line.words.empty() || line.words[0] != "backplane")
+                {
+                    error = want;
+                    return {};
+                }
+                bool bootsel = false;
+                std::string rng_chip; // the random number chip: locked (the default), unlocked, none
+                for (size_t i = 1; i < line.words.size(); ++i)
+                {
+                    const std::string &word = line.words[i];
+                    if (word == "bootsel" && !bootsel)
+                        bootsel = true;
+                    else if ((word == "rng_chip=locked" || word == "rng_chip=unlocked" || word == "rng_chip=none") &&
+                             rng_chip.empty())
+                        rng_chip = word.substr(9);
+                    else
+                    {
+                        error = want + ", not '" + word + "'";
+                        return {};
+                    }
+                }
+                const MachineOptions &options = ctx.options;
+                if (options.bridge)
+                {
+                    error = "northbridge: the caller already supplied a north bridge";
+                    return {};
+                }
+                if (ctx.machine.find("northbridge"))
+                {
+                    error = "name 'northbridge' is already used";
+                    return {};
+                }
+                std::shared_ptr<Ds3231> rtc = options.rtc;
+                if (!rtc && options.rtc_time)
+                    rtc = std::make_shared<Ds3231>(*options.rtc_time);
+                if (!rtc)
+                {
+                    unsigned ms = 0;
+                    const Ds3231::Time now = host_time(ms);
+                    rtc = std::make_shared<Ds3231>(now, false, ms);
+                }
+                auto bridge = std::make_unique<BackplaneBridge>(bootsel, std::move(rtc));
+                bridge->set_rng_chip(rng_chip == "none" ? nullptr
+                                                        : std::make_unique<Atecc608>(rng_chip != "unlocked", true,
+                                                                                     options.rng_source));
+                bridge->attach(&ctx.bus);
+                ctx.bus.set_bridge(bridge.get());
+                ctx.bus.map(Mapping{bus_address(Space::Io, BackplaneBridge::REGISTERS),
+                                    bus_address(Space::Io, BackplaneBridge::REGISTERS + 0x7F), bridge.get(),
+                                    BackplaneBridge::MODULE, true}); // the clock's TICK interrupt
+                // Apple II mode's $C000-$CFFF: the bridge sends it there only in that mode.
+                ctx.bus.map(Mapping{bus_address(Space::Io, APPLE_IO), bus_address(Space::Io, APPLE_IO + 0xFFF),
+                                    &bridge->apple_io(), BackplaneBridge::MODULE, false});
+                line.name = "northbridge";
+                return device(std::move(bridge));
+            };
+            // The bridge counts the file's `osc`, and TBSUB the `cpu` domain's native cycles (both locked).
+            t.bind = [](BuildContext &ctx, DeviceInstance &inst) {
+                auto *bridge = static_cast<BackplaneBridge *>(inst.device);
+                const timebase::ClockDomain *osc = ctx.machine.clock("osc"), *cpu = ctx.machine.clock("cpu");
+                bridge->set_clocks(osc && osc->kind() == timebase::ClockDomain::Kind::Locked ? osc->ticks_per_cycle().num
+                                                                                            : 20,
+                                   cpu && cpu->kind() == timebase::ClockDomain::Kind::Locked
+                                       ? cpu->ticks_per_cycle().num
+                                       : Timeline::DEFAULT_TICKS);
+            };
+            registry.add(std::move(t));
+        }
+
+        registry.add(memory("ram"));
+        registry.add(memory("rom"));
+        registry.add(memory("flash"));
+        registry.add(plain<Pia6821>("pia6821"));
+        registry.add(plain<Via6522>("via6522"));
+        registry.add(plain<Acia6551>("acia6551"));
+
+        // The DMA controller (dma_controller.h): it takes the bus from the CPU.
+        {
+            DeviceType t;
+            t.keyword = "dma";
+            t.unique = true;
+            t.make = [](BuildContext &ctx, DeviceLine &, std::string &) {
+                auto dma = std::make_unique<DmaController>();
+                dma->attach(&ctx.bus);
+                ctx.bus.set_master(dma.get());
+                return device(std::move(dma));
+            };
+            registry.add(std::move(t));
+        }
+
+        // The Console card (console_card.h): the run loop wires it to the CPU (Session, the app).
+        {
+            DeviceType t;
+            t.keyword = "console";
+            t.unique = true;
+            t.make = [](BuildContext &ctx, DeviceLine &, std::string &) {
+                auto card = std::make_unique<ConsoleCard>();
+                card->attach(&ctx.bus);
+                ctx.bus.set_dma_observer(card.get()); // the CPLD sees DMA cycles too
+                return device(std::move(card));
+            };
+            registry.add(std::move(t));
+        }
+
+        // The video card (video_card.h): Apple II mode's banks 0 and 1, through the bridge, once every line is read.
+        {
+            DeviceType t = plain<VideoCard>("video");
+            t.unique = true;
+            t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
+                auto *bp = ctx.machine.find<BackplaneBridge>();
+                if (!bp)
+                    return {};
+                const auto &maps = ctx.bus.mappings();
+                for (auto it = maps.rbegin(); it != maps.rend(); ++it)
+                {
+                    if (it->last < bus_address(Space::Memory, 0) || it->first > bus_address(Space::Memory, 0x1FFFF))
+                        continue;
+                    if (const auto *low = dynamic_cast<const Ram *>(it->device);
+                        low && it->first <= bus_address(Space::Memory, 0) && it->last >= bus_address(Space::Memory, 0x1FFFF))
+                        static_cast<VideoCard *>(inst.device)
+                            ->attach_apple(low->data() + (bus_address(Space::Memory, 0) - it->first), bp);
+                    break;
+                }
+                return {};
+            };
+            registry.add(std::move(t));
+        }
+
+        // The video card's aperture (video_card.h's VideoAperture): the card answers it, as if mapped last; with no
+        // card the line is inert. The north bridge sends bank 8 there while AP8 is set (hw/design.md).
+        {
+            DeviceType t;
+            t.keyword = "aperture";
+            t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
+                // Its place on the backplane; the north bridge sends bank 8 there while AP8 is set.
+                if (line.space != Space::Memory || size_of(line) != VideoCard::APERTURE_SIZE ||
+                    line.map.first != BackplaneBridge::APERTURE)
+                {
+                    error = "aperture: want 64 KB at E00000-E0FFFF";
+                    return {};
+                }
+                line.map_now = false;
+                return device(std::make_unique<VideoAperture>());
+            };
+            t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
+                if (VideoCard *video = ctx.machine.find<VideoCard>())
+                {
+                    static_cast<VideoAperture *>(inst.device)->attach(video);
+                    ctx.bus.map(inst.map);
+                }
+                return {};
+            };
+            registry.add(std::move(t));
+        }
+
+        // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port.
+        {
+            DeviceType t = plain<UsbCard>("usb");
+            t.unique = true;
+            t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
+                if (auto *bp = ctx.machine.find<BackplaneBridge>())
+                    bp->apple_io().attach(static_cast<UsbCard *>(inst.device));
+                return {};
+            };
+            registry.add(std::move(t));
+        }
+
+        // The Disk II controller (disk2_card.h): slot 6 in Apple II mode, its PROMs the owner's, its sequencer on
+        // `disk2`.
+        {
+            DeviceType t;
+            t.keyword = "disk2";
+            t.unique = true;
+            t.clocks = {{"disk2", "its sequencer's clock"}};
+            t.make = [](BuildContext &ctx, DeviceLine &, std::string &) {
+                auto card = std::make_unique<Disk2Card>();
+                card->attach(&ctx.bus);
+                return device(std::move(card));
+            };
+            t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
+                auto *card = static_cast<Disk2Card *>(inst.device);
+                if (auto *bp = ctx.machine.find<BackplaneBridge>())
+                {
+                    bp->apple_io().attach(card);        // slot 6
+                    bp->apple_io().clock_changed(bp->apple()); // the CPU's clock, which counts its steps
+                }
+                std::string error;
+                if (!card->load_roms(ctx.options.disk2_boot, ctx.options.disk2_sequencer, error))
+                    return error;
+                return {};
+            };
+            // The Disk II's sequencer steps on the file's `disk2` (OSC / 7).
+            t.bind = [](BuildContext &ctx, DeviceInstance &inst) {
+                if (const timebase::ClockDomain *disk2 = ctx.machine.clock("disk2"))
+                    static_cast<Disk2Card *>(inst.device)->set_domain(*disk2);
+            };
+            registry.add(std::move(t));
+        }
+
+        // The sound card, the device (sound_card3.h): `memsize=` its store, 2, 4 or 8 MB.
+        {
+            DeviceType t;
+            t.keyword = "sound";
+            t.unique = true;
+            t.options = {{"memsize", "memsize: only the sound card takes a memory size"}};
+            t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
+                unsigned memsize = 8;
+                for (const auto &[key, value] : line.options) // memsize, the only one
+                {
+                    if (value != "2" && value != "4" && value != "8")
+                    {
+                        error = "memsize: want the sound card's store in MB, 2, 4 or 8";
+                        return {};
+                    }
+                    memsize = static_cast<unsigned>(value[0] - '0');
+                }
+                return device(std::make_unique<SoundCard3>(memsize * 16));
+            };
+            registry.add(std::move(t));
+        }
+
+        // The mass storage card (sd_card.h).
+        {
+            DeviceType t = plain<SdCard>("sd");
+            t.unique = true;
+            registry.add(std::move(t));
+        }
+
+        // The serial card (serial_card.h): its cables, its LPT's line, one /WAIT cycle unless told, and the VIA on
+        // its module, which its INTSTAT shows.
+        {
+            DeviceType t;
+            t.keyword = "serial";
+            t.unique = true;
+            t.options = {{"com1", "com1: only the serial card has COM ports"},
+                         {"com2", "com2: only the serial card has COM ports"},
+                         {"lpt", "lpt: only the serial card has an LPT"}};
+            t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
+                bool cable[2] = {true, true};
+                ParallelPort::Line lpt_line = ParallelPort::Line::Printer;
+                bool select_in = false;
+                for (const auto &[key, value] : line.options)
+                {
+                    if (key == "lpt")
+                    {
+                        if (value == "nocable")
+                            lpt_line = ParallelPort::Line::NoCable;
+                        else if (value == "paperout")
+                            lpt_line = ParallelPort::Line::PaperOut;
+                        else if (value == "selectin")
+                            select_in = true;
+                        else
+                        {
+                            error = "lpt: want nocable, paperout or selectin";
+                            return {};
+                        }
+                    }
+                    else if (value != "nocable")
+                    {
+                        error = key + ": want nocable (with none given, a terminal is attached)";
+                        return {};
+                    }
+                    else
+                        cable[key[3] - '1'] = false;
+                }
+                auto card = std::make_unique<SerialCard>();
+                for (unsigned n = 0; n < 2; ++n)
+                    card->chip().com(n).set_cable(cable[n]);
+                card->chip().lpt().set_line(lpt_line);
+                card->chip().lpt().honour_select_in(select_in);
+                if (!line.waited)
+                    line.map.wait = SerialCard::WAIT; // the TL16C552A's strobes need one (hw/design.md, "Bus timing")
+                return device(std::move(card));
+            };
+            t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
+                auto *card = static_cast<SerialCard *>(inst.device);
+                for (const Mapping &map : ctx.bus.mappings())
+                    if (dynamic_cast<const Via6522 *>(map.device) && map.module == inst.map.module)
+                        card->set_via(map.device);
+                return {};
+            };
+            registry.add(std::move(t));
+        }
+
+        // The peripherals on a 6522's pins.
+        {
+            DeviceType t;
+            t.keyword = "hd44780";
+            t.line = Line::Pins;
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                const std::string via_name = line.opts["via"];
+                Via6522 *via = via_of(ctx, line, error);
+                if (!via)
+                    return {};
+                auto &opt = line.opts;
+                ViaPins data;
+                ViaPin rs, rw, e;
+                if (!parse_pins(opt["data"], data) || (data.count != 4 && data.count != 8))
+                {
+                    error = "hd44780: data= wants 4 or 8 pins, like PB0-7 or PB0-3";
+                    return {};
+                }
+                if (!parse_pin(opt["rs"], rs) || !parse_pin(opt["rw"], rw) || !parse_pin(opt["e"], e))
+                {
+                    error = "hd44780: rs=, rw= and e= each want one pin, like PA5";
+                    return {};
+                }
+                unsigned cols = 16, rows = 2;
+                if (opt.count("size") &&
+                    (std::sscanf(opt["size"].c_str(), "%ux%u", &cols, &rows) != 2 || cols == 0 || cols > 40 ||
+                     (rows != 1 && rows != 2 && rows != 4)))
+                {
+                    error = "hd44780: size= wants COLSxROWS, like 16x2 or 20x4";
+                    return {};
+                }
+                for (const char *k : {"via", "data", "rs", "rw", "e", "size"})
+                    opt.erase(k);
+                return peripheral(ctx, line, via_name, std::make_unique<ViaLcd>(*via, data, rs, rw, e, cols, rows), error);
+            };
+            registry.add(std::move(t));
+        }
+        {
+            DeviceType t;
+            t.keyword = "ps2kbd";
+            t.line = Line::Pins;
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                const std::string via_name = line.opts["via"];
+                Via6522 *via = via_of(ctx, line, error);
+                if (!via)
+                    return {};
+                ViaPins data;
+                if (!parse_pins(line.opts["data"], data) || data.count != 8)
+                {
+                    error = "ps2kbd: data= wants 8 pins, like PA0-7";
+                    return {};
+                }
+                for (const char *k : {"via", "data"})
+                    line.opts.erase(k);
+                return peripheral(ctx, line, via_name, std::make_unique<Ps2Keyboard>(*via, data), error);
+            };
+            registry.add(std::move(t));
+        }
+        {
+            DeviceType t;
+            t.keyword = "joyports";
+            t.line = Line::Pins;
+            t.unique = true;
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                const std::string via_name = line.opts["via"];
+                Via6522 *via = via_of(ctx, line, error);
+                if (!via)
+                    return {};
+                line.opts.erase("via");
+                return peripheral(ctx, line, via_name, std::make_unique<JoystickPorts>(*via), error);
+            };
+            registry.add(std::move(t));
+        }
+
+        // Disk II PROMs need the card.
+        registry.add_finisher([](BuildContext &ctx) -> std::string {
+            if ((!ctx.options.disk2_boot.empty() || !ctx.options.disk2_sequencer.empty()) &&
+                !ctx.machine.find<Disk2Card>())
+                return ctx.origin + ": Disk II PROMs, but no disk2 line for the card";
+            return {};
+        });
+        // What the flash kept through a power cycle, then the owner's Apple IIe ROMs over it.
+        registry.add_finisher([](BuildContext &ctx) -> std::string {
+            const MachineOptions &options = ctx.options;
+            if (options.flash_user.empty())
+                return {};
+            auto *rom_a = dynamic_cast<Rom *>(ctx.machine.find("rom_a"));
+            if (!rom_a || rom_a->size() < options.flash_user.size())
+                return ctx.origin + ": the kept flash needs ROM A, a flash line named rom_a of at least " +
+                       std::to_string(options.flash_user.size()) + " bytes";
+            for (size_t i = 0; i < options.flash_user.size(); ++i)
+                rom_a->poke(static_cast<uint32_t>(i), options.flash_user[i]);
+            return {};
+        });
+        // The owner's Apple IIe ROMs, in ROM A's images and sets.
+        registry.add_finisher(
+            [](BuildContext &ctx) -> std::string { return load_apple(ctx.machine, ctx.options, ctx.origin); });
+    }
+} // namespace ooe::emu
