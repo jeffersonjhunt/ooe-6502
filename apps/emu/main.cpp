@@ -14,7 +14,8 @@
  *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE] [rom]
  *
  * The machine defaults to the built-in Apple-1 (machines/apple1.machine);
- * `rom` replaces its first ROM image (default ./ibasic.rom). The terminal
+ * `rom` replaces its first ROM image (default ./ibasic.rom); without it, a machine file's images are found
+ * beside the file first (a kit: `--machine oo1/1.0/backplane.machine` needs no ROM). The terminal
  * talks to what the description names `terminal` (a 6821 keyboard and
  * display, or a 6551 serial line; else a serial card's COM1), `lcd` and `keyboard` (console.h). The
  * CPU model is
@@ -73,16 +74,22 @@
 #include <signal.h>
 
 #include "apple1.h"
+#include "backplane_bridge.h"
 #include "bus_trace.h"
 #include "console.h"
 #include "cpu6502.h"
 #include "debugger.h"
+#include "disk2_card.h"
 #include "emu_log.h"
 #include "emulator.h"
+#include "joystick_ports.h"
 #include "loader.h"
 #include "machine.h"
+#include "sd_card.h"
+#include "serial_card.h"
 #include "symbols.h"
 #include "terminal.h"
+#include "video_card.h"
 
 namespace
 {
@@ -222,19 +229,19 @@ namespace
             trace = std::make_unique<BusTrace>(trace_file, machine.bus(), "cpu " + machine.cpu());
             observers.add(trace.get());
         }
-        if (ConsoleCard *card = machine.console_card())
+        if (ConsoleCard *card = machine.find<ConsoleCard>())
             observers.add(card);
         if (!observers.empty())
             cpu.set_observer(&observers);
 
         Debugger debugger(cpu, machine.bus(), symbols, trace.get());
-        if (const BackplaneBridge *bridge = machine.backplane_bridge())
+        if (const BackplaneBridge *bridge = machine.find<BackplaneBridge>())
             debugger.add_view("rtc", "   rtc                 the real-time clock: time, RTCCTL, the DS3231's registers\n",
                               [bridge] { return bridge->describe_clock(); });
-        if (JoystickPorts *joy = machine.joysticks())
+        if (JoystickPorts *joy = machine.find<JoystickPorts>())
             debugger.add_command("joy", "   joy [1|2 STATE]     the joysticks: show, or hold one (u d l r f, uf, - for none)\n",
                                  [joy](const std::vector<std::string> &args) { return joy->command(args); });
-        if (VideoCard *video = machine.video_card())
+        if (VideoCard *video = machine.find<VideoCard>())
             debugger.add_command("vram", "   vram ADDR [N]       card memory (the video card's): show N bytes, or ADDR = BYTE... to write\n",
                                  [video](const std::vector<std::string> &args) { return video->command(args); });
         int rc = 0;
@@ -254,7 +261,7 @@ namespace
         {
             machine.bus().set_cpu_rate(settings.clock_hz); // the CPU's domain: the cards keep real time on the tick
             Terminal terminal(console);
-            Emulator emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.console_card());
+            Emulator emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.find<ConsoleCard>());
             emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
 
             for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE})
@@ -269,7 +276,7 @@ namespace
             EMU_LOGI(TAG, "exiting");
             if (settings.screen_path)
             {
-                const VideoCard *video = machine.video_card();
+                const VideoCard *video = machine.find<VideoCard>();
                 if (!video || !write_ppm(*video, settings.screen_path))
                 {
                     std::fprintf(stderr, "emulator: --screen %s: %s\n", settings.screen_path,
@@ -431,32 +438,32 @@ int main(int argc, char *argv[])
             std::unique_ptr<DiskImage> disk = in || in.eof() ? DiskImage::load(bytes, disk_path, error) : nullptr;
             if (!in && !in.eof())
                 error = std::string(disk_path) + ": cannot read it";
-            if (!machine->disk2_card() && disk)
+            if (!machine->find<Disk2Card>() && disk)
                 error = std::string(disk_path) + ": the machine has no Disk II card (a disk2 line)";
-            if (disk && machine->disk2_card())
-                machine->disk2_card()->insert(0, std::move(disk));
+            if (disk && machine->find<Disk2Card>())
+                machine->find<Disk2Card>()->insert(0, std::move(disk));
             else
                 machine.reset();
         }
         if (machine && sd_path)
         {
             std::shared_ptr<SdMedia> card = FileMedia::open(sd_path, error);
-            if (card && !machine->sd_card())
+            if (card && !machine->find<SdCard>())
                 error = std::string(sd_path) + ": the machine has no SD card slot (an sd line)";
-            if (card && machine->sd_card())
-                machine->sd_card()->insert(std::move(card), false);
+            if (card && machine->find<SdCard>())
+                machine->find<SdCard>()->insert(std::move(card), false);
             else
                 machine.reset();
         }
         std::shared_ptr<std::FILE> printer; // the printer's paper: closed with the machine
         if (machine && lpt_path)
         {
-            if (!machine->serial_card())
+            if (!machine->find<SerialCard>())
                 error = std::string(lpt_path) + ": the machine has no serial card (a serial line)";
             else if (std::FILE *f = std::fopen(lpt_path, "ab"))
             {
                 printer.reset(f, std::fclose);
-                machine->serial_card()->lpt().attach([printer](uint8_t b) {
+                machine->find<SerialCard>()->lpt().attach([printer](uint8_t b) {
                     std::fputc(b, printer.get());
                     std::fflush(printer.get());
                 });

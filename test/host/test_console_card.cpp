@@ -47,7 +47,7 @@ namespace
                 std::printf("  %s\n", error.c_str());
                 return;
             }
-            card = machine->console_card();
+            card = machine->find<ConsoleCard>();
             cpu = std::make_unique<Cpu6502>(machine->bus(), Cpu6502::Model::W65C02S);
             cpu->set_observer(card);
         }
@@ -445,7 +445,7 @@ TEST(the_breakpoint_and_the_lights_see_dma_cycles)
                             "dma 400-47F space=io name=dma irq\nconsole 700-77F space=io name=console irq\n",
                             "panel_dma.machine", {}, error);
     REQUIRE(m != nullptr);
-    ConsoleCard *card = m->console_card();
+    ConsoleCard *card = m->find<ConsoleCard>();
     Decoder &bus = m->bus();
     auto copy = [&bus] { // channel 3: 16 bytes, $01000 to $02000, then a CPU cycle lets it run
         const uint8_t regs[] = {0x00, 0x10, 0x00, 0x00, 16, 0, DmaController::MEM_TO_MEM, 0, 0x00, 0x20, 0x00};

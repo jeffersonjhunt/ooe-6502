@@ -752,7 +752,7 @@ TEST(backplane_machine_has_the_video_card_with_its_own_memory)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    REQUIRE(m->video_card() != nullptr);
+    REQUIRE(m->find<VideoCard>() != nullptr);
     Decoder &bus = m->bus();
     CHECK_EQ(bus.peek(0xC4FF), 0x92);
     bus.write_physical(0x80800, 0x5A); // bank 8 is ordinary RAM again: the card draws from its own memory
@@ -763,7 +763,7 @@ TEST(on_revision_2_bank_8_is_the_aperture_and_banks_9_to_b_are_ram)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     REQUIRE(card != nullptr);
     Decoder &bus = m->bus();
     CHECK_EQ(bus.peek(0xC4FF), 0x92);
@@ -786,7 +786,7 @@ TEST(each_slot_maps_its_own_page_for_reads_and_writes)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     const uint16_t pages[4] = {0x0007, 0x0050, 0x007F, 0x0010};
     for (unsigned n = 0; n < 4; ++n)
@@ -824,15 +824,15 @@ TEST(aperture_pages_past_memsize_read_ff_and_ignore_writes)
     CHECK_EQ(bus.peek_physical(0x84000), 0xFF);
     bus.write(0xC4B3, 0x01); // $0180: far past
     CHECK_EQ(bus.peek_physical(0x84000), 0xFF);
-    CHECK_EQ(m->video_card()->card_peek(0x000000), 0x00);
-    CHECK_EQ(m->video_card()->card_peek(0x004000), 0x00); // nothing wrapped in
+    CHECK_EQ(m->find<VideoCard>()->card_peek(0x000000), 0x00);
+    CHECK_EQ(m->find<VideoCard>()->card_peek(0x004000), 0x00); // nothing wrapped in
 }
 
 TEST(the_aperture_ignores_cycles_in_apple_ii_mode_and_memory_survives_the_pulse)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     card->card_poke(0x1E0000, 0x3C); // as C806R will put the character ROM there
     bus.write_physical(0x80010, 0x77);
@@ -841,7 +841,7 @@ TEST(the_aperture_ignores_cycles_in_apple_ii_mode_and_memory_survives_the_pulse)
     bus.write(0xC685, BackplaneBridge::MODE_APPLE);
     REQUIRE(bus.take_reset());
     bus.pulse_reset();
-    REQUIRE(m->backplane_bridge()->apple());
+    REQUIRE(m->find<BackplaneBridge>()->apple());
     CHECK_EQ(bus.peek_physical(0x80010), 0xFF); // ignored: a floating bus
     bus.write_physical(0x80010, 0x55);
     CHECK_EQ(card->card_peek(0x10), 0x77);
@@ -872,7 +872,7 @@ TEST(drq_on_channel_1_streams_system_ram_into_card_memory)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     for (unsigned i = 0; i < 4096; ++i) // a 4 KB font
         bus.write_physical(0x20000 + i, static_cast<uint8_t>(i * 13 + 5));
@@ -896,7 +896,7 @@ TEST(drq_on_channel_1_streams_card_memory_back_with_a_step)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     for (unsigned row = 0; row < 30; ++row) // column 7 of the console's text, a byte a row
         card->card_poke(0x002000 + row * 160 + 14, static_cast<uint8_t>('a' + row));
@@ -957,7 +957,7 @@ TEST(machine_lines_refuse_a_video_revision_and_check_the_aperture)
     auto sent = Machine::build(head + "video 480-4FF space=io\naperture E00000-E0FFFF\n", "v.machine", {}, error);
     REQUIRE(sent != nullptr);
     Decoder &bus = sent->bus();
-    sent->video_card()->card_poke(0x4123, 0xC3);
+    sent->find<VideoCard>()->card_poke(0x4123, 0xC3);
     bus.write_bus(0x084123, 0x5A);
     CHECK_EQ(bus.peek_bus(0x084123), 0x5A);       // the RAM, as the bus carries it
     CHECK_EQ(bus.peek_physical(0xE04123), 0xC3);  // the card, at the aperture's own address
@@ -986,7 +986,7 @@ TEST(revision_2_apple_text_reads_the_character_rom_from_card_1e0000)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     // A test character set (code n's row r is n ^ r, lit where 0) where C806R puts it;
     // card $03E000 holds zeros (every dot lit), so reading there shows.
@@ -1034,7 +1034,7 @@ namespace
                 std::printf("  %s\n", error.c_str());
                 return;
             }
-            card = m->video_card();
+            card = m->find<VideoCard>();
             // A test character set: code n's row r is n ^ r (so every glyph differs), lit where 0.
             for (unsigned n = 0; n < 256; ++n)
                 for (unsigned r = 0; r < 8; ++r)
@@ -1271,7 +1271,7 @@ TEST(the_port_takes_dma_in_demand_and_single_modes_and_stepping_down)
     {
         auto m = backplane();
         REQUIRE(m != nullptr);
-        VideoCard *card = m->video_card();
+        VideoCard *card = m->find<VideoCard>();
         Decoder &bus = m->bus();
         for (unsigned i = 0; i < 200; ++i)
             bus.write_physical(0x20000 + i, static_cast<uint8_t>(i * 5 + xfer));
@@ -1305,7 +1305,7 @@ TEST(a_memory_to_memory_copy_to_80000_lands_in_card_memory_through_the_aperture)
     // OODOS's channel-1 vertical-blank copies write physical $80000 up; that is the aperture.
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     for (unsigned i = 0; i < 512; ++i)
         bus.write_physical(0x21000 + i, static_cast<uint8_t>(i ^ 0xA5));
@@ -1412,7 +1412,7 @@ TEST(word_cycles_reach_card_memory_through_the_aperture)
     {
         auto m = backplane();
         REQUIRE(m != nullptr);
-        VideoCard *card = m->video_card();
+        VideoCard *card = m->find<VideoCard>();
         Decoder &bus = m->bus();
         for (unsigned i = 0; i < 256; ++i)
             bus.write_physical(0x21000 + i, static_cast<uint8_t>(i * 7 + 3));
@@ -1449,7 +1449,7 @@ TEST(a_wide_port_load_from_ram_takes_half_the_cycles)
     {
         auto m = backplane();
         REQUIRE(m != nullptr);
-        VideoCard *card = m->video_card();
+        VideoCard *card = m->find<VideoCard>();
         Decoder &bus = m->bus();
         for (unsigned i = 0; i < 4096; ++i)
             bus.write_physical(0x20000 + i, static_cast<uint8_t>(i * 13 + 5));
@@ -2416,7 +2416,7 @@ TEST(vram_at_the_debuggers_prompt_reaches_the_machines_card)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Cpu6502 cpu(m->bus(), Cpu6502::Model::W65C02S);
     Symbols symbols;
     Debugger d(cpu, m->bus(), symbols);
@@ -2467,7 +2467,7 @@ TEST(on_revision_2_the_cpu_card_sends_bank_8_to_the_aperture_at_e00000)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     for (unsigned n = 0; n < 4; ++n)
         card->card_poke(n * 0x4000 + 0x123, static_cast<uint8_t>(0xC0 + n));
@@ -2523,7 +2523,7 @@ TEST(dma_memory_cycles_carry_8_a_fly_by_the_cards_id_and_bank_8_goes_to_the_aper
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     DmaLines lines(bus);
     bus.set_dma_observer(&lines);
@@ -2574,9 +2574,9 @@ TEST(the_console_cards_exam_and_dep_see_bank_8_as_the_ram_cards)
 {
     auto m = backplane();
     REQUIRE(m != nullptr);
-    ConsoleCard *panel = m->console_card();
+    ConsoleCard *panel = m->find<ConsoleCard>();
     REQUIRE(panel != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     card->card_poke(0x0123, 0xC3);
     bus.write_bus(0x080123, 0x3C);
@@ -2649,7 +2649,7 @@ TEST(with_ap8_clear_bank_8_is_ram_and_the_card_is_at_e00000_and_win1h_0e)
 {
     auto m = backplane_erased();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     REQUIRE(card != nullptr);
     Decoder &bus = m->bus();
     CHECK_EQ(bus.peek(0xC6FF), 0xD4);
@@ -2682,7 +2682,7 @@ TEST(dma_to_84000_follows_ap8_both_ways)
 {
     auto m = backplane_erased();
     REQUIRE(m != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     for (unsigned i = 0; i < 16; ++i)
         bus.write_physical(0x21000 + i, static_cast<uint8_t>(0x30 + i));
@@ -2708,9 +2708,9 @@ TEST(exam_and_dep_see_bank_8s_ram_whatever_ap8_holds)
 {
     auto m = backplane_erased();
     REQUIRE(m != nullptr);
-    ConsoleCard *panel = m->console_card();
+    ConsoleCard *panel = m->find<ConsoleCard>();
     REQUIRE(panel != nullptr);
-    VideoCard *card = m->video_card();
+    VideoCard *card = m->find<VideoCard>();
     Decoder &bus = m->bus();
     card->card_poke(0x0123, 0xC3);
     bus.write_bus(0x080123, 0x3C);

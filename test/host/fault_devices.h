@@ -55,7 +55,7 @@ namespace ooe::test
     /// video card, unless `ram`; else `a` itself, the RAM card's.
     inline uint32_t fault_address(ooe::emu::Machine &m, uint32_t a, bool ram)
     {
-        return ram || !m.video_card() ? a : m.bus().redirect(a);
+        return ram || !m.find<ooe::emu::VideoCard>() ? a : m.bus().redirect(a);
     }
 
     /// `f` over the 16 KB block holding physical `block_addr`, on whatever is mapped there now (`ram`: bank 8's
@@ -203,7 +203,7 @@ namespace ooe::test
     /// `f` over machine `m`'s north bridge registers, as fault `kind`. @return whether it could be mapped
     inline bool bridge_fault(ooe::emu::Machine &m, BridgeFault &f, BridgeFault::Kind kind)
     {
-        f.bridge = m.backplane_bridge();
+        f.bridge = m.find<ooe::emu::BackplaneBridge>();
         f.bus = &m.bus();
         f.kind = kind;
         if (!f.bridge)
@@ -242,7 +242,7 @@ namespace ooe::test
     /// `f` over machine `m`'s serial card's COM2. @return whether there is a card
     inline bool serial_fault(ooe::emu::Machine &m, SerialFault &f)
     {
-        f.card = m.serial_card();
+        f.card = m.find<ooe::emu::SerialCard>();
         f.bus = &m.bus();
         if (!f.card)
             return false;
@@ -262,7 +262,7 @@ namespace ooe::test
     /// - irq_dead: the card's interrupt line never pulls, whatever ISR and IEN say.
     inline bool never_ready(ooe::emu::Machine &m)
     {
-        ooe::emu::SoundCard3 *c = m.sound_device();
+        ooe::emu::SoundCard3 *c = m.find<ooe::emu::SoundCard3>();
         if (!c)
             return false;
         c->firmware().set_startup_ms(3600 * 1000); // an hour: past any test
@@ -271,28 +271,28 @@ namespace ooe::test
     }
     inline bool selftest_bit(ooe::emu::Machine &m, uint8_t parts)
     {
-        ooe::emu::SoundCard3 *c = m.sound_device();
+        ooe::emu::SoundCard3 *c = m.find<ooe::emu::SoundCard3>();
         if (c)
             c->firmware().set_faults(parts);
         return c != nullptr;
     }
     inline bool dma_drops_a_byte(ooe::emu::Machine &m, uint64_t n)
     {
-        ooe::emu::SoundCard3 *c = m.sound_device();
+        ooe::emu::SoundCard3 *c = m.find<ooe::emu::SoundCard3>();
         if (c)
             c->set_dma_drop(n);
         return c != nullptr;
     }
     inline bool dma_corrupts_a_byte(ooe::emu::Machine &m, uint64_t n)
     {
-        ooe::emu::SoundCard3 *c = m.sound_device();
+        ooe::emu::SoundCard3 *c = m.find<ooe::emu::SoundCard3>();
         if (c)
             c->set_dma_corrupt(n);
         return c != nullptr;
     }
     inline bool irq_dead(ooe::emu::Machine &m)
     {
-        ooe::emu::SoundCard3 *c = m.sound_device();
+        ooe::emu::SoundCard3 *c = m.find<ooe::emu::SoundCard3>();
         if (c)
             c->set_irq_dead(true);
         return c != nullptr;

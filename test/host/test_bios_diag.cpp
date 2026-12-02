@@ -171,13 +171,13 @@ namespace
             if (!card.empty())
             {
                 media = std::make_shared<MemoryMedia>(std::move(card), "card");
-                machine->sd_card()->insert(media, false);
+                machine->find<SdCard>()->insert(media, false);
             }
             machine->bus().reset();
             cpu->reset();
         }
         bool ok() const { return cpu != nullptr; }
-        ConsoleCard *panel() const { return machine->console_card(); }
+        ConsoleCard *panel() const { return machine->find<ConsoleCard>(); }
 
         /// Run `cycles` as the emulator's loop does: START a hard reset, the panel's halts kept. Stops early
         /// if the CPU is held (halted).
@@ -203,7 +203,7 @@ namespace
                 cpu->step();
                 if (machine->bus().irq())
                     cpu->irq();
-                if (UsbCard *usb = machine->usb_card(); usb && usb->take_nmi())
+                if (UsbCard *usb = machine->find<UsbCard>(); usb && usb->take_nmi())
                     cpu->nmi();
                 if (cpu->cycles() - last_service < 64)
                     continue; // service the console about once every 64 cycles, by elapsed cycles
@@ -245,7 +245,7 @@ namespace
         /// A letter on the USB keyboard: down, then up.
         void usb_letter(char ch)
         {
-            UsbCard *usb = machine->usb_card();
+            UsbCard *usb = machine->find<UsbCard>();
             const uint8_t usage = static_cast<uint8_t>(0x04 + ch - 'A');
             usb->key(usage, true);
             run(30'000);
@@ -1108,7 +1108,7 @@ TEST(break_stops_the_sound_cards_sound)
     Rig r(SW19);
     REQUIRE(enter(r));
     REQUIRE(r.until(" 5  ADDRESS IN", ms(30'000)));
-    SoundCard3 *card = r.machine->sound_device();
+    SoundCard3 *card = r.machine->find<SoundCard3>();
     REQUIRE(card != nullptr);
     const uint8_t beep[] = {0x60, 5, 0x42, 0x20, 0x03, 0x60, 0xEA, 0}; // BEEP: 800 Hz for 60,000 ms
     for (const uint8_t b : beep)
@@ -1272,7 +1272,7 @@ TEST(the_card_stages_pass_on_a_good_machine_with_their_measurements_in_bounds)
     CHECK(left > 4096 - 16 && left < 4096);
     for (const char *t : {"S1", "S2", "S3", "S4", "S5", "S6"})
         CHECK(ends(test_line(r, t), "PASS"));
-    const SoundCard3 &card = *r.machine->sound_device();
+    const SoundCard3 &card = *r.machine->find<SoundCard3>();
     char identify[64];
     std::snprintf(identify, sizeof identify, "IDENTIFY: FIRMWARE %u.%u, MEMSIZE %u, FEATURES $%02X",
                   card.firmware().version_major(), card.firmware().version_minor(), card.firmware().memsize(),
@@ -1323,7 +1323,7 @@ TEST(stage_10_s_checksum_catches_a_dropped_byte)
         if (before)
             before(pc);
         if (!armed && r.out.find("S4   DMA CHANNEL 2") != std::string::npos)
-            armed = true, r.machine->sound_device()->set_dma_drop(1000);
+            armed = true, r.machine->find<SoundCard3>()->set_dma_drop(1000);
     };
     REQUIRE(to_result(r));
     for (const char *t : {"S4", "S5", "S6"})
@@ -1350,7 +1350,7 @@ TEST(stage_10_s_checksum_catches_a_corrupted_byte)
         if (before)
             before(pc);
         if (!armed && r.out.find("S4   DMA CHANNEL 2") != std::string::npos)
-            armed = true, r.machine->sound_device()->set_dma_corrupt(1000);
+            armed = true, r.machine->find<SoundCard3>()->set_dma_corrupt(1000);
     };
     REQUIRE(to_result(r));
     for (const char *t : {"S4", "S5", "S6"})
@@ -1531,8 +1531,8 @@ TEST(the_interactive_tests_with_switch_16_every_answer_given)
 {
     Rig r(SW19 | SW16);
     REQUIRE(enter(r));
-    UsbCard *usb = r.machine->usb_card();
-    JoystickPorts *joy = r.machine->joysticks();
+    UsbCard *usb = r.machine->find<UsbCard>();
+    JoystickPorts *joy = r.machine->find<JoystickPorts>();
     REQUIRE(usb && joy);
     size_t at = 0;
     const auto yes = [&r] { r.key('y'); };
@@ -1639,7 +1639,7 @@ namespace
     };
     bool busy_over(Rig &r, BusySd &b)
     {
-        b.under = r.machine->sd_card();
+        b.under = r.machine->find<SdCard>();
         Mapping m;
         m.first = bus_address(Space::Io, 0x380);
         m.last = bus_address(Space::Io, 0x3FF);
@@ -1674,7 +1674,7 @@ TEST(break_during_s10s_note_leaves_the_card_silent_at_the_boot)
     at = on(r, "GRID? (Y OR N) ", at, [&r] { r.key('y'); }, ms(5000));
     REQUIRE(r.until("S10  A NOTE ON A SID VOICE", ms(5000), at));
     r.run(ms(150)); // in the note's half second
-    const SoundFw &fw = r.machine->sound_device()->firmware();
+    const SoundFw &fw = r.machine->find<SoundCard3>()->firmware();
     REQUIRE(fw.music_state() == SoundFw::M_PLAYING); // the note sounding
     r.cpu->nmi();
     uint8_t music = 0xFF;
@@ -1700,7 +1700,7 @@ TEST(break_during_sd4s_read_leaves_no_channel_running_into_the_boot)
     bool hit = false, reached = false;
     uint8_t ctrl = 0xFF, ien = 0xFF;
     const uint16_t boot = label("BOOT");
-    const DmaController &dma = *r.machine->dma();
+    const DmaController &dma = *r.machine->find<DmaController>();
     r.watch = [&](uint16_t pc) {
         if (!hit && (dma.peek_channel(0, DmaController::CTRL) & 0x01) && (r.io(0xC381) & 0x80) &&
             r.out.find("SD4  READ SPEED") != std::string::npos)
@@ -1740,7 +1740,7 @@ TEST(an_sd_card_that_stays_busy_is_reset_and_given_no_command)
         CHECK(b.reset);
         if (name == "SD3")
             CHECK_EQ(b.cmds, 0u);
-        CHECK_EQ(r.machine->dma()->peek_channel(0, DmaController::CTRL) & 0x01, 0);
+        CHECK_EQ(r.machine->find<DmaController>()->peek_channel(0, DmaController::CTRL) & 0x01, 0);
         CHECK(!r.media->dirty());
         REQUIRE(to_result(r));
     }
@@ -1808,7 +1808,7 @@ TEST(break_during_d1_puts_back_every_card_and_the_boot_reaches_a_prompt)
     // wait has no timeout, so the boot hangs.
     Rig r(SW19, EMU_BIOS_ROM, {}, sd_image("oodos.sparse"));
     REQUIRE(enter(r));
-    const DmaController &dma = *r.machine->dma();
+    const DmaController &dma = *r.machine->find<DmaController>();
     bool hit = false;
     uint8_t card = 0;
     r.watch = [&](uint16_t) {
@@ -1870,7 +1870,7 @@ TEST(d1_names_a_channel_block_that_answers_for_another)
     // that compare dropped from D1.
     Rig r;
     REQUIRE(r.ok());
-    r.machine->dma()->set_fault_a6_stuck(true);
+    r.machine->find<DmaController>()->set_fault_a6_stuck(true);
     faulted_run(r);
     std::printf("  %s / %s\n", test_line(r, "D1").c_str(), after_test(r, "D1").substr(0, 120).c_str());
     CHECK(ends(test_line(r, "D1"), "FAIL"));
@@ -2256,7 +2256,7 @@ TEST(nb9_fails_a_constant_chip)
     // Must fail with NB9's byte compare removed.
     Rig r(0, EMU_BIOS_ROM);
     REQUIRE(r.ok());
-    BackplaneBridge *nb = r.machine->backplane_bridge();
+    BackplaneBridge *nb = r.machine->find<BackplaneBridge>();
     REQUIRE(nb != nullptr && nb->rng_chip() != nullptr);
     nb->rng_chip()->set_constant(0x5A);
     nb->write(BackplaneBridge::RNGST, BackplaneBridge::RNG_DRAW); // the pool drawn again from the constant chip
@@ -2273,7 +2273,7 @@ TEST(nb9_fails_a_repeated_group)
     // with NB9's group check skipped.
     Rig r(0, EMU_BIOS_ROM);
     REQUIRE(r.ok());
-    BackplaneBridge *nb = r.machine->backplane_bridge();
+    BackplaneBridge *nb = r.machine->find<BackplaneBridge>();
     REQUIRE(nb != nullptr && nb->rng_chip() != nullptr);
     nb->rng_chip()->set_fixed_pattern(true);
     nb->write(BackplaneBridge::RNGST, BackplaneBridge::RNG_DRAW); // the pool drawn again from the faulty chip

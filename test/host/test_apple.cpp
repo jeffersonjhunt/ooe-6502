@@ -42,7 +42,7 @@ namespace
                 return;
             }
             bridge = machine->find_as<BackplaneBridge>("northbridge");
-            usb = machine->usb_card();
+            usb = machine->find<UsbCard>();
             for (uint32_t a = 0xC000; a < 0x10000; ++a)
                 bus().write_physical(0xE0000 | a, rom_byte(a));
         }

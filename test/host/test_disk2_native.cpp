@@ -37,7 +37,7 @@ TEST(native_6502_code_drives_every_switch_and_the_bridge_sets_the_clock)
     const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     auto m = Machine::build(text, "backplane.machine", opt, error);
     REQUIRE(m != nullptr);
-    Disk2Card *card = m->disk2_card();
+    Disk2Card *card = m->find<Disk2Card>();
     REQUIRE(card != nullptr);
     Cpu6502 cpu(m->bus(), Cpu6502::Model::W65C02S);
     m->bus().reset();

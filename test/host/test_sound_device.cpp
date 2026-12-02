@@ -47,7 +47,7 @@ namespace
                                "sound.machine", {}, error);
             if (!m)
                 std::printf("  %s\n", error.c_str());
-            card = m ? m->sound_device() : nullptr;
+            card = m ? m->find<SoundCard3>() : nullptr;
             if (card)
                 run_ms(SoundFw::STARTUP_MS + 1);
         }
@@ -100,7 +100,7 @@ namespace
             bus().poke(0xC426, DmaController::DEMAND | DmaController::TO_CARD);
             bus().poke(0xC427, DmaController::ENABLE);
         }
-        bool armed() { return m->dma()->peek_channel(2, DmaController::CTRL) & DmaController::ENABLE; }
+        bool armed() { return m->find<DmaController>()->peek_channel(2, DmaController::CTRL) & DmaController::ENABLE; }
     };
 
     std::vector<uint8_t> sample_load(uint8_t slot, uint32_t len)
@@ -206,7 +206,7 @@ TEST(a_load_by_word_grants_takes_both_bytes_of_each)
     b.run(1000);
     b.channel(0x10000, 10000);
     b.bus().poke(0xC42C, 0x1A); // channel 2's CARD
-    CHECK_EQ(b.m->dma()->peek_channel(2, DmaController::CARD), 0x1A);
+    CHECK_EQ(b.m->find<DmaController>()->peek_channel(2, DmaController::CARD), 0x1A);
     b.run(12000);
     CHECK(!b.armed());
     b.send(SoundFw::CHECKSUM, 2, {SoundFw::SAMPLE_LOAD, 3});

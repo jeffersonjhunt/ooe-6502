@@ -146,30 +146,33 @@ namespace ooe::emu
         cpu_ = std::move(cpu);
         console_ = std::move(console);
         machine_ = std::move(machine);
-        card_ = machine_->console_card();
+        card_ = machine_->find<ConsoleCard>();
+        cards_ = Cards{machine_->find<BackplaneBridge>(), machine_->find<VideoCard>(), machine_->find<UsbCard>(),
+                       machine_->find<Disk2Card>(),       machine_->find<SoundCard3>(), machine_->find<SdCard>(),
+                       machine_->find<DmaController>(),   machine_->find<JoystickPorts>()};
         row_ = row; // what image 0 and set 0 last had from the row
-        if (BackplaneBridge *b = machine_->backplane_bridge())
+        if (BackplaneBridge *b = cards_.bridge)
         {
             if (rtc_ == b->rtc())
                 rtc_->power_off(); // it was the old machine's: the power went off around it
             rtc_ = b->rtc();
         }
         clock_cpu();
-        if (SoundCard3 *d = machine_->sound_device())
+        if (SoundCard3 *d = cards_.sound)
             d->set_audio_rate(audio_rate_);
-        if (UsbCard *u = machine_->usb_card())
+        if (UsbCard *u = cards_.usb)
             u->set_audio_rate(audio_rate_);
         sid_audio_.clear();
         speaker_audio_.clear();
         sid_.reset(); // a new card: no tune on it
         sid_song_ = 0;
         sid_warnings_.clear();
-        if (Disk2Card *d = machine_->disk2_card()) // the disks are still in their drives
+        if (Disk2Card *d = cards_.disk2) // the disks are still in their drives
             for (unsigned i = 0; i < Disk2Card::DRIVES; ++i)
                 d->insert(i, disks_[i]);
-        if (SdCard *sd = machine_->sd_card(); sd && sd_) // and the SD card in its slot
+        if (SdCard *sd = cards_.sd; sd && sd_) // and the SD card in its slot
             sd->insert(sd_, false);
-        if (JoystickPorts *j = machine_->joysticks()) // and the joysticks as the host holds them
+        if (JoystickPorts *j = cards_.joysticks) // and the joysticks as the host holds them
             for (unsigned i = 0; i < JoystickPorts::STICKS; ++i)
                 j->set(i, sticks_[i]);
 
@@ -262,7 +265,7 @@ namespace ooe::emu
     bool Session::insert_disk(unsigned drive, const std::vector<uint8_t> &bytes, const std::string &name,
                               std::string &error)
     {
-        if (!machine_->disk2_card())
+        if (!cards_.disk2)
         {
             error = "this machine has no Disk II card";
             return false;
@@ -271,14 +274,14 @@ namespace ooe::emu
         if (!disk)
             return false;
         disks_[drive % Disk2Card::DRIVES] = std::move(disk);
-        machine_->disk2_card()->insert(drive, disks_[drive % Disk2Card::DRIVES]);
+        cards_.disk2->insert(drive, disks_[drive % Disk2Card::DRIVES]);
         return true;
     }
 
     void Session::eject_disk(unsigned drive)
     {
         disks_[drive % Disk2Card::DRIVES].reset();
-        if (Disk2Card *d = machine_->disk2_card())
+        if (Disk2Card *d = cards_.disk2)
             d->insert(drive, nullptr);
     }
 
@@ -294,7 +297,7 @@ namespace ooe::emu
 
     bool Session::insert_sd(std::shared_ptr<SdMedia> media, std::string &error)
     {
-        SdCard *sd = machine_->sd_card();
+        SdCard *sd = cards_.sd;
         if (!sd)
         {
             error = "this machine has no SD card slot (an sd line)";
@@ -308,7 +311,7 @@ namespace ooe::emu
     void Session::eject_sd()
     {
         sd_.reset();
-        if (SdCard *sd = machine_->sd_card())
+        if (SdCard *sd = cards_.sd)
             sd->eject();
     }
 
@@ -322,16 +325,16 @@ namespace ooe::emu
     {
         n %= JoystickPorts::STICKS;
         sticks_[n] = static_cast<uint8_t>(pressed & JoystickPorts::ALL);
-        if (JoystickPorts *j = machine_->joysticks())
+        if (JoystickPorts *j = cards_.joysticks)
             j->set(n, sticks_[n]);
     }
 
     void Session::set_audio_rate(uint32_t rate)
     {
         audio_rate_ = rate;
-        if (SoundCard3 *d = machine_->sound_device())
+        if (SoundCard3 *d = cards_.sound)
             d->set_audio_rate(rate);
-        if (UsbCard *u = machine_->usb_card())
+        if (UsbCard *u = cards_.usb)
             u->set_audio_rate(rate);
         sid_audio_.clear();
         speaker_audio_.clear();
@@ -339,9 +342,9 @@ namespace ooe::emu
 
     size_t Session::take_audio(float *out, size_t max_frames)
     {
-        SoundCard3 *card = machine_->sound_device();
+        SoundCard3 *card = cards_.sound;
         const bool sound = card != nullptr;
-        UsbCard *usb = machine_->usb_card();
+        UsbCard *usb = cards_.usb;
         if (!audio_rate_ || (!sound && !usb))
             return 0;
         // Each source makes samples up to now by its own clock, so they end within a sample or
@@ -384,21 +387,21 @@ namespace ooe::emu
 
     const SoundCard *Session::sound_chips() const
     {
-        if (const SoundCard3 *d = machine_->sound_device())
+        if (const SoundCard3 *d = cards_.sound)
             return &d->chips();
         return nullptr;
     }
 
     bool Session::tune_playing() const
     {
-        if (const SoundCard3 *d = machine_->sound_device())
+        if (const SoundCard3 *d = cards_.sound)
             return d->firmware().tune_playing();
         return false;
     }
 
     bool Session::play_sid(const std::vector<uint8_t> &bytes, unsigned song, std::string &error)
     {
-        if (SoundCard3 *d = machine_->sound_device())
+        if (SoundCard3 *d = cards_.sound)
         {
             // Revision 3: the file to the card's tune player itself, outside the bus (sound_fw.h, host_tune).
             auto file = parse_sid(bytes, error);
@@ -427,7 +430,7 @@ namespace ooe::emu
 
     bool Session::play_song(unsigned song, std::string &error)
     {
-        if (SoundCard3 *d = machine_->sound_device())
+        if (SoundCard3 *d = cards_.sound)
         {
             if (!sid_)
             {
@@ -445,7 +448,7 @@ namespace ooe::emu
 
     void Session::stop_sid()
     {
-        if (SoundCard3 *d = machine_->sound_device())
+        if (SoundCard3 *d = cards_.sound)
             d->firmware().host_stop();
         sid_.reset();
         sid_bytes_.clear();
@@ -460,13 +463,13 @@ namespace ooe::emu
 
     void Session::set_rtc_time(const Ds3231::Time &t, unsigned ms)
     {
-        if (BackplaneBridge *b = machine_->backplane_bridge())
+        if (BackplaneBridge *b = cards_.bridge)
             b->set_rtc_time(t, ms);
     }
 
     void Session::sync_rtc(int64_t host_ms)
     {
-        BackplaneBridge *b = machine_->backplane_bridge();
+        BackplaneBridge *b = cards_.bridge;
         if (!b)
             return;
         b->catch_up(); // the chip's count as of now, between runs
@@ -509,7 +512,7 @@ namespace ooe::emu
             // Level-sensitive, sampled after every instruction, as the app does.
             if (bus.irq())
                 cpu_->irq();
-            UsbCard *usb = machine_->usb_card();
+            UsbCard *usb = cards_.usb;
             if (machine_->bus().take_reset() || (usb && usb->take_reset())) // entering Apple II mode, Ctrl-Reset
             {
                 machine_->bus().pulse_reset();

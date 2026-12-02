@@ -4,8 +4,8 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.13.0
- * @date 2026-12-01
+ * @version 0.14.0
+ * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -39,7 +39,7 @@
  * their command sequences: flash.h; an even size), pia6821, via6522,
  * acia6551, dma (the DMA controller, dma_controller.h; at most one, and it
  * takes the bus from the CPU), console (the Console card, console_card.h;
- * at most one; the run loop wires it to the CPU, see console_card()), video
+ * at most one; the run loop wires it to the CPU, find<ConsoleCard>()), video
  * (the video card, video_card.h: at most one; revision 2, ID $92, the only
  * one, drawing from its own card memory), aperture
  * (the card's 64 KB window on card memory, video_card.h's VideoAperture,
@@ -102,6 +102,13 @@
  * The devices take their clocks from the domains (B-3): the CPU's on the bus's timeline (`cpu`, and `apple`
  * while the bridge's mode fixes it), the bridge's `osc`, the Disk II's `disk2`; a card's own crystal (the dot
  * clock, the UART's, the SIDs', the codec's) stays with its model, as its registers do.
+ *
+ * Machines as config (phase B, B-4): Machine knows only what every line has in common. Each chip, card and
+ * peripheral above is a registered device type (device_registry.h; the emulator's own in builtin_devices.cpp):
+ * its keyword, its options, the clocks it needs and how it is wired to the others, so a new machine needs only its
+ * file, and a new chip one more registration. A device is found by its type, find<T>() (the first) or all<T>(), or
+ * by its `name=`. A relative image path resolves beside the machine file first (load()), so a kit's machine file
+ * and its images travel together: `--machine oo1/1.0/backplane.machine` needs no ROM argument.
  */
 
 #include <array>
@@ -110,24 +117,17 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
-#include "backplane_bridge.h"
-#include "console_card.h"
-#include "disk2_card.h"
-#include "dma_controller.h"
-#include "flash.h"
-#include "sd_card.h"
-#include "serial_card.h"
-#include "sound_card3.h"
 #include "decoder.h"
 #include "device.h"
-#include "joystick_ports.h"
+#include "device_registry.h"
+#include "ds3231.h"
+#include "memory_devices.h"
 #include "peripheral.h"
 #include "timebase.h"
-#include "usb_card.h"
-#include "video_card.h"
 
 namespace ooe::emu
 {
@@ -135,6 +135,9 @@ namespace ooe::emu
     {
         /// If set, replaces the image of the first `rom` or `flash` line.
         std::string rom_override;
+        /// Where a line's relative image is looked for first ("": the working directory only). load() sets it to the
+        /// machine file's directory when it is empty, so a kit's images resolve beside its file.
+        std::string image_dir;
         /// An Apple IIe ROM for ROM A's image 0 (the flash line named `rom_a`, at its
         /// start): one 16 KB file ($C000-$FFFF), or the two 8 KB halves, CD then EF.
         /// Apple's ROMs are copyrighted: the owner supplies them.
@@ -187,31 +190,41 @@ namespace ooe::emu
 
         Decoder &bus() { return bus_; }
         const std::string &cpu() const { return cpu_; }
-        /// The `console` line's card, or nullptr. The run loop makes it the
-        /// CPU's observer and asks it before each instruction (may_run()).
-        ConsoleCard *console_card() const { return console_card_; }
-        /// The video card, if the description has one (`video`).
-        VideoCard *video_card() const { return video_card_; }
-        /// The USB card, if the description has one (`usb`): the keyboard, mouse and game port.
-        UsbCard *usb_card() const { return usb_card_; }
-        /// The Disk II controller, if the description has one (`disk2`).
-        Disk2Card *disk2_card() const { return disk2_card_; }
-        /// The sound card, the device (revision 3), if the description has one (`sound`).
-        SoundCard3 *sound_device() const { return sound_device_; }
-        /// The mass storage card, if the description has one (`sd`): an SD card behind an RP2350.
-        SdCard *sd_card() const { return sd_card_; }
-        /// The serial card, if the description has one (`serial`): its TL16C552A's COM1 is the console's terminal.
-        SerialCard *serial_card() const { return serial_card_; }
-        /// The `flash` lines' chips, in the description's order (their busy times are master ticks).
-        const std::vector<Flash *> &flashes() const { return flashes_; }
-        /// The DMA controller, if the description has one (`dma`): its channels through
-        /// DmaController::peek_channel(), which has no effect on it.
-        DmaController *dma() const { return dma_; }
-        /// The joystick ports, if the description has them (`joyports`).
-        JoystickPorts *joysticks() const { return joysticks_; }
-        /// The backplane's north bridge (Apple II mode's switches), if the description has one.
-        const BackplaneBridge *backplane_bridge() const { return dynamic_cast<const BackplaneBridge *>(bridge_); }
-        BackplaneBridge *backplane_bridge() { return dynamic_cast<BackplaneBridge *>(bridge_); }
+
+        /// The first device (or peripheral) of type T, in the file's order, or nullptr: `find<VideoCard>()`. A
+        /// lookup: a hot path keeps the pointer (it lives as long as the Machine).
+        template <typename T>
+        T *find() const
+        {
+            if constexpr (std::is_base_of_v<Device, T>)
+                for (const auto &d : devices_)
+                    if (auto *t = dynamic_cast<T *>(d.get()))
+                        return t;
+            if constexpr (std::is_base_of_v<Peripheral, T>)
+                for (const auto &p : peripherals_)
+                    if (auto *t = dynamic_cast<T *>(p.get()))
+                        return t;
+            return nullptr;
+        }
+
+        /// Every device (or peripheral) of type T, in the file's order: `all<Flash>()`, ROM A then ROM B.
+        template <typename T>
+        std::vector<T *> all() const
+        {
+            std::vector<T *> out;
+            if constexpr (std::is_base_of_v<Device, T>)
+                for (const auto &d : devices_)
+                    if (auto *t = dynamic_cast<T *>(d.get()))
+                        out.push_back(t);
+            if constexpr (std::is_base_of_v<Peripheral, T>)
+                for (const auto &p : peripherals_)
+                    if (auto *t = dynamic_cast<T *>(p.get()))
+                        out.push_back(t);
+            return out;
+        }
+
+        /// What each line built, in the file's order (device_registry.h).
+        const std::vector<DeviceInstance> &instances() const { return instances_; }
 
         /// The rate the CPU's cycles keep time at: the clock the north bridge's mode fixes (Apple II mode's: the
         /// `apple` domain's, else the bridge's own), else the speed picked on the bus (Decoder::set_cpu_rate(): the
@@ -269,20 +282,8 @@ namespace ooe::emu
         std::map<std::string, timebase::ClockDomain> clocks_; ///< the `clock` lines' domains
         std::vector<std::unique_ptr<Device>> devices_;
         std::unordered_map<std::string, Device *> named_;
-        NorthBridge *bridge_{nullptr}; ///< the description's own, owned through devices_
-        BusMaster *master_{nullptr};   ///< its DMA controller, owned through devices_
-        ConsoleCard *console_card_{nullptr}; ///< owned through devices_
-        VideoCard *video_card_{nullptr};     ///< owned through devices_
-        UsbCard *usb_card_{nullptr};         ///< owned through devices_
-        Disk2Card *disk2_card_{nullptr};     ///< owned through devices_
-        SoundCard3 *sound_device_{nullptr};  ///< owned through devices_
-        SdCard *sd_card_{nullptr};           ///< owned through devices_
-        SerialCard *serial_card_{nullptr};   ///< owned through devices_
-        uint8_t serial_module_{NO_MODULE};   ///< its mapping's module: the VIA on the same one is its
-        DmaController *dma_{nullptr};        ///< owned through devices_
-        std::vector<Flash *> flashes_;       ///< owned through devices_
-        JoystickPorts *joysticks_{nullptr};  ///< owned through peripherals_
         std::vector<std::unique_ptr<Peripheral>> peripherals_;
         std::unordered_map<std::string, Peripheral *> named_peripherals_;
+        std::vector<DeviceInstance> instances_; ///< each line's, in order
     };
 } // namespace ooe::emu

@@ -25,6 +25,8 @@
 #include "memory_devices.h"
 #include "pia6821.h"
 #include "ps2_keyboard.h"
+#include "serial_card.h"
+#include "sound_card3.h"
 #include "via6522.h"
 
 #include <cstdio>
@@ -156,10 +158,10 @@ TEST(console_line)
     std::string error;
     auto m = build("ram 0000-7FFF\nconsole C700-C77F name=console irq\n", error);
     REQUIRE(m != nullptr);
-    CHECK(m->console_card() != nullptr);
-    CHECK(m->console_card() == m->find_as<ConsoleCard>("console"));
+    CHECK(m->find<ConsoleCard>() != nullptr);
+    CHECK(m->find<ConsoleCard>() == m->find_as<ConsoleCard>("console"));
     CHECK_EQ(m->bus().read(0xC77F), 0xE1);
-    CHECK(build("ram 0000-7FFF\n", error)->console_card() == nullptr);
+    CHECK(build("ram 0000-7FFF\n", error)->find<ConsoleCard>() == nullptr);
     CHECK(starts_with(error_of("console C700-C77F\nconsole C780-C7FF\n"), "test.machine:2: console: only one"));
     CHECK(starts_with(error_of("console C700-C77F x.bin\n"), "test.machine:1: console takes no image"));
 }
@@ -173,15 +175,15 @@ TEST(serial_line)
                    "via6522 340-34F space=io name=via irq\n",
                    error);
     REQUIRE(m != nullptr);
-    CHECK(m->serial_card() != nullptr);
-    CHECK(m->serial_card() == m->find_as<SerialCard>("serial"));
+    CHECK(m->find<SerialCard>() != nullptr);
+    CHECK(m->find<SerialCard>() == m->find_as<SerialCard>("serial"));
     CHECK_EQ(m->bus().mappings()[m->bus().mappings().size() - 2].wait, SerialCard::WAIT);
     CHECK_EQ(m->bus().read(0xC37F), SerialCard::ID);
     CHECK(make_console(*m, error) != nullptr);
     auto w = build("serial 300-37F space=io wait=0\n", error);
     REQUIRE(w != nullptr);
     CHECK_EQ(w->bus().mappings()[0].wait, 0);
-    CHECK(build("ram 0000-7FFF\n", error)->serial_card() == nullptr);
+    CHECK(build("ram 0000-7FFF\n", error)->find<SerialCard>() == nullptr);
     CHECK(starts_with(error_of("serial 300-37F space=io\nserial 300-37F space=io\n"),
                       "test.machine:2: serial: only one per machine"));
     CHECK(starts_with(error_of("serial 300-37F space=io x.bin\n"), "test.machine:1: serial takes no image"));
@@ -255,16 +257,16 @@ TEST(the_sound_line_takes_memsize_and_no_revision)
     {
         auto m = with("");
         REQUIRE(m != nullptr);
-        REQUIRE(m->sound_device() != nullptr);
-        CHECK_EQ(m->sound_device()->peek(SoundCard3::MEMSIZE), 128);
-        CHECK_EQ(m->sound_device()->peek(SoundCard3::ID_REG), 0xA3);
+        REQUIRE(m->find<SoundCard3>() != nullptr);
+        CHECK_EQ(m->find<SoundCard3>()->peek(SoundCard3::MEMSIZE), 128);
+        CHECK_EQ(m->find<SoundCard3>()->peek(SoundCard3::ID_REG), 0xA3);
     }
     std::unique_ptr<Machine> m;
     for (const char *mb : {"2", "4", "8"})
     {
         m = with(std::string(" memsize=") + mb);
         REQUIRE(m != nullptr);
-        CHECK_EQ(m->sound_device()->peek(SoundCard3::MEMSIZE), 16 * (mb[0] - '0'));
+        CHECK_EQ(m->find<SoundCard3>()->peek(SoundCard3::MEMSIZE), 16 * (mb[0] - '0'));
     }
     for (const char *bad : {" rev=3", " memsize=3", " memsize=16", " rev=0"})
     {
@@ -333,8 +335,8 @@ TEST(a_flash_line_is_two_chips_and_takes_the_rom_override)
     auto m = build("flash 8000-800F " + a + " name=f\n", error);
     REQUIRE(m != nullptr);
     REQUIRE(m->find_as<Flash>("f") != nullptr);
-    REQUIRE(m->flashes().size() == 1u);
-    CHECK(m->flashes()[0] == m->find_as<Flash>("f"));
+    REQUIRE(m->all<Flash>().size() == 1u);
+    CHECK(m->all<Flash>()[0] == m->find_as<Flash>("f"));
     CHECK_EQ(m->bus().read(0x8003), 0x04);
     m->bus().write(0x8003, 0x00); // a lone store is no command: the array stays
     CHECK_EQ(m->bus().read(0x8003), 0x04);
@@ -362,8 +364,8 @@ TEST(set_cpu_rate_moves_every_flash_s_cycles)
     std::string error;
     auto m = build("flash 8000-800F - name=one\nflash 9000-900F - name=two\n", error);
     REQUIRE(m != nullptr);
-    REQUIRE(m->flashes().size() == 2u);
-    const auto sector = [&m](size_t i) { return m->flashes()[i]->busy_cycles(Flash::Op::SectorErase); };
+    REQUIRE(m->all<Flash>().size() == 2u);
+    const auto sector = [&m](size_t i) { return m->all<Flash>()[i]->busy_cycles(Flash::Op::SectorErase); };
     const uint64_t native = cycles(ms_ceil(18), *m); // the machine's clock, never set: the native one
     CHECK_EQ(sector(0), native); // 18 ms at the native clock a chip assumes until told (128,864 at 7.16 MHz)
     m->bus().set_cpu_rate(1'000'000); // the clock at start
@@ -373,7 +375,7 @@ TEST(set_cpu_rate_moves_every_flash_s_cycles)
     m->bus().set_cpu_rate(2'000'000); // and changed
     CHECK_EQ(sector(0), 36'000u);
     CHECK_EQ(sector(1), 36'000u);
-    CHECK_EQ(m->flashes()[1]->busy_cycles(Flash::Op::Program), 28u);
+    CHECK_EQ(m->all<Flash>()[1]->busy_cycles(Flash::Op::Program), 28u);
     m->bus().set_cpu_rate(0);         // flat out: the machine's own clock again
     CHECK_EQ(sector(1), native);
 }

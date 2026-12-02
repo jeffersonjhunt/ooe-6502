@@ -81,7 +81,7 @@ TEST(the_via_answers_c340_and_the_serial_card_the_rest_of_the_block)
     Decoder &bus = m->bus();
     bus.reset();
     auto *via = m->find_as<Via6522>("via");
-    SerialCard *card = m->serial_card();
+    SerialCard *card = m->find<SerialCard>();
     REQUIRE(via != nullptr);
     REQUIRE(card != nullptr);
     // The card where the BIOS and OODOS have it: COM1's registers, the CPLD's, its ID.
@@ -117,7 +117,7 @@ TEST(sticks_read_0_when_pressed_and_everything_else_is_pulled_up)
     REQUIRE(m != nullptr);
     Decoder &bus = m->bus();
     bus.reset();
-    JoystickPorts *joy = m->joysticks();
+    JoystickPorts *joy = m->find<JoystickPorts>();
     REQUIRE(joy != nullptr);
     CHECK(m->find_peripheral<JoystickPorts>("joysticks") == joy);
     CHECK_EQ(bus.read(ORA), 0xFF); // nothing pressed, nothing on the user port
@@ -213,7 +213,7 @@ TEST(machine_file_errors_name_the_joyports_line)
     auto m = Machine::build("ram 0000-7FFF\nvia6522 8000-800F name=v\njoyports via=v name=sticks\n", "j.machine", opt,
                             error);
     REQUIRE(m != nullptr);
-    CHECK(m->find_peripheral<JoystickPorts>("sticks") == m->joysticks());
+    CHECK(m->find_peripheral<JoystickPorts>("sticks") == m->find<JoystickPorts>());
 }
 
 TEST(a_program_reads_the_sticks_and_takes_t1_at_the_tick_rate_through_irql)
@@ -256,7 +256,7 @@ TEST(a_program_reads_the_sticks_and_takes_t1_at_the_tick_rate_through_irql)
     Cpu6502 cpu(bus, Cpu6502::Model::W65C02S);
     bus.reset();
     cpu.reset();
-    JoystickPorts *joy = m->joysticks();
+    JoystickPorts *joy = m->find<JoystickPorts>();
     REQUIRE(joy != nullptr);
     // Each interrupt sees the sticks as the host held them before it.
     const uint8_t held[5][2] = {{0, 0}, {J::UP, 0}, {J::FIRE | J::RIGHT, J::DOWN}, {0, J::ALL}, {J::LEFT, J::UP}};
@@ -319,7 +319,7 @@ TEST(the_debuggers_joy_shows_and_holds_the_sticks)
     REQUIRE(m != nullptr);
     Decoder &bus = m->bus();
     bus.reset();
-    JoystickPorts *joy = m->joysticks();
+    JoystickPorts *joy = m->find<JoystickPorts>();
     REQUIRE(joy != nullptr);
     Cpu6502 cpu(bus, Cpu6502::Model::W65C02S);
     Symbols symbols;
