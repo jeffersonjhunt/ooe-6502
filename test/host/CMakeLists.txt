@@ -237,6 +237,8 @@ emu_add_test(test_debugger)
 emu_add_test(test_backplane)
 emu_add_test(test_flash) # the flash's two chips (step B5): commands, busy times, status
 emu_add_test(test_ds3231)
+emu_add_test(test_timebase) # the master tick and its clock domains (phase B, B-2a): header-only, no library yet
+target_include_directories(test_timebase PRIVATE "${PROJECT_SOURCE_DIR}/components/timebase/include")
 emu_add_test(test_clock) # the one clock, oo1_clock.h: its figures, and each card that keeps real time (phase 2, step 6)
 emu_add_test(test_rtc)
 target_compile_definitions(test_rtc PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
@@ -515,6 +517,7 @@ set(EMU_TEST_LABELS
     test_flash                  "emu flash bridge"
     test_ds3231                 "emu rtc"
     test_clock                  "emu machine bridge rtc flash serial disk2 video"
+    test_timebase               "emu timebase"
     test_rtc                    "emu rtc bridge debug backplane"
     test_nb_timebase            "emu bridge rtc dma video backplane"
     test_nb_random              "emu bridge rng video backplane"
