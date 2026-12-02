@@ -116,6 +116,8 @@ test/host/perf_ledger.h                         test_bios_diag test_session
 test/perf.json                                  none
 test/host/sd/                                   sd oodos web
 test/host/mp3/                                  sound web
+# Our own Apple-1 and Eater test ROMs (their sums: tools/check_kit.py, every tier): the suites that run them.
+test/host/roms/                                 test_rom_boot test_eater test_app_tty test_app_debug test_app_eater
 test/host/fixtures/                             none
 test/host/README.md                             none
 test/host/test_*                                self
