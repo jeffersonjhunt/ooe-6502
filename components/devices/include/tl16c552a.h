@@ -52,10 +52,13 @@
  * - No automatic flow control: MCR's bit 5 reads 0, and RTS and CTS are
  *   software's to drive and read.
  *
- * Timing: a character is (start + data + parity + stop) bits of 16 clocks
- * of the 1.8432 MHz crystal divided by the divisor, in CPU cycles at the
- * backplane's clock::NATIVE_HZ, carried exactly (no rounding drifts over a stream):
- * at 19,200 baud 8-N-1 it is 3,728.7 cycles, at 115,200 621.5.
+ * Timing (phase B, B-3b): a character is (start + data + parity + stop) bits
+ * of 16 clocks of the 1.8432 MHz crystal divided by the divisor. The crystal
+ * is a clock domain of its own on the master tick (timebase.h: a clock is
+ * 109,375 / 704 ticks), and the chip counts in 704ths of a tick, so a stream
+ * is exact (no rounding drifts over it) and the line keeps real time at any
+ * CPU clock: at 19,200 baud 8-N-1 a character is 4,261.4 cycles of the
+ * 8.18 MHz CPU, at 115,200 710.2.
  *
  * The host side (UartChannel's "line side"): receive() is the waiting
  * sender, a terminal with flow control: a byte goes into the FIFO at once,
@@ -106,7 +109,7 @@
 #include <string>
 #include <utility>
 
-#include "oo1_clock.h"
+#include "timebase.h"
 #include "serial_line.h"
 
 namespace ooe::emu
@@ -138,7 +141,14 @@ namespace ooe::emu
         void write(uint32_t reg, uint8_t data);
         /// /RESET: the registers' reset values (above); the host's side is untouched.
         void reset();
-        void tick(uint64_t cycles);
+        /// Time has reached master tick `t` (the card's catch-up).
+        void advance_to(timebase::Tick t);
+        timebase::Tick now() const { return now_; }
+        /// The crystal, and the unit the chip counts in: a clock is XTAL's ticks_per_cycle() (109,375 / 704
+        /// ticks), so a 704th of a tick.
+        static constexpr timebase::ClockDomain XTAL = *timebase::ClockDomain::rational({XTAL_HZ, 1});
+        static constexpr uint64_t UNITS_PER_TICK = XTAL.ticks_per_cycle().den;
+        static constexpr uint64_t UNITS_PER_CLOCK = XTAL.ticks_per_cycle().num;
         /// INT: a source pending and OUT2 set (bench assumption 1).
         bool irq() const { return pending() && (mcr_ & MCR_OUT2); }
         /// IIR bit 0 clear: some enabled source is pending.
@@ -157,10 +167,10 @@ namespace ooe::emu
         /// whatever DTR says, and the waiting sender holds a key back while RTS is low (receive()), so keys
         /// typed while the machine starts (MCR 0 after /RESET) wait for the BIOS's set-up rather than go.
         bool listening() const override { return cable_ && !(mcr_ & MCR_LOOP); }
-        /// Bytes on the paced line, after any still waiting there: one a period (`cycles_per_byte`, or 0
-        /// for the chip's own character time at each byte). `honour_rts`: the sender waits while RTS is low
+        /// Bytes on the paced line, after any still waiting there: one a period (`ticks_per_byte` master ticks,
+        /// or 0 for the chip's own character time at each byte). `honour_rts`: the sender waits while RTS is low
         /// before starting each byte; a byte begun arrives whatever RTS does.
-        void send_paced(const std::string &bytes, uint32_t cycles_per_byte = 0, bool honour_rts = false);
+        void send_paced(const std::string &bytes, timebase::Tick ticks_per_byte = 0, bool honour_rts = false);
         size_t paced_waiting() const { return paced_.size(); }
         /// Bytes lost to an overrun (from either sender, or the loopback).
         uint64_t overruns() const { return overruns_; }
@@ -180,8 +190,8 @@ namespace ooe::emu
         bool cable() const { return cable_; }
 
         // --- for tests and the debugger -----------------------------------------
-        /// A character's CPU cycles at the current format and divisor, rounded.
-        uint32_t period() const;
+        /// A character's master ticks at the current format and divisor, to the nearest.
+        timebase::Tick period() const;
         uint8_t ier() const { return ier_; }
         uint8_t lcr() const { return lcr_; }
         uint8_t mcr() const { return mcr_; }
@@ -203,7 +213,7 @@ namespace ooe::emu
         uint8_t lsr() const;
         uint8_t msr_lines() const;
         uint8_t mask() const { return static_cast<uint8_t>(0xFF >> (3 - (lcr_ & 3))); }
-        /// A character's length in units of 1/(clock::NATIVE_HZ * XTAL_HZ) s: the exact accumulator's.
+        /// A character's length in the chip's units (UNITS_PER_TICK a tick): the exact accumulator's.
         uint64_t char_units() const;
         void arrive(uint8_t byte, uint8_t errors);
         void reveal(); ///< the top byte's errors into LSR
@@ -231,11 +241,12 @@ namespace ooe::emu
         bool cable_{true};
         std::function<void(uint8_t)> transmit_;
         std::deque<uint8_t> paced_;
-        uint32_t paced_period_{0}; ///< cycles; 0: the chip's character time
+        timebase::Tick paced_period_{0}; ///< master ticks; 0: the chip's character time
         bool paced_honour_{false};
         bool paced_on_{false};     ///< a paced byte under way
         uint64_t paced_left_{0};   ///< its units to arrival
         uint64_t overruns_{0};
+        timebase::Tick now_{0}; ///< the tick the channel has been brought to
     };
 
     /// The TL16C552A's parallel port, with a printer as its host.
@@ -247,14 +258,18 @@ namespace ooe::emu
                                  STATUS_ACK = 0x40, STATUS_NBUSY = 0x80;
         static constexpr uint8_t CTRL_STROBE = 0x01, CTRL_AUTOFD = 0x02, CTRL_INIT = 0x04, CTRL_SLIN = 0x08,
                                  CTRL_IRQEN = 0x10, CTRL_DIR = 0x20;
-        static constexpr uint32_t BUSY_CYCLES = 72; ///< the printer's default: 10 us busy, then ACK
-        static constexpr uint32_t ACK_CYCLES = 36;  ///< 5 us
+        /// The printer's default: busy 8.8 us, then ACK for 4.4 us, in master ticks (72 and 36 cycles of the
+        /// 8.18 MHz CPU, the figures the emulator has always had).
+        static constexpr timebase::Tick BUSY_TICKS = 2'520;
+        static constexpr timebase::Tick ACK_TICKS = 1'260;
 
         uint8_t read(uint32_t reg);
         uint8_t peek(uint32_t reg) const;
         void write(uint32_t reg, uint8_t data);
         void reset();
-        void tick(uint64_t cycles);
+        /// Time has reached master tick `t`.
+        void advance_to(timebase::Tick t);
+        timebase::Tick now() const { return now_; }
         /// The ACK interrupt latched and enabled.
         bool irq() const { return irq_latch_ && (control_ & CTRL_IRQEN); }
 
@@ -271,9 +286,10 @@ namespace ooe::emu
         Line line() const { return line_; }
         /// The printer honours SELECT IN: deselected (SLCT low, strobes ignored) while SLIN is clear.
         void honour_select_in(bool on) { honour_slin_ = on; }
-        /// A printer on line, given each byte it takes; nullptr: none (SLCT low).
-        void attach(std::function<void(uint8_t)> sink, uint32_t busy_cycles = BUSY_CYCLES,
-                    uint32_t ack_cycles = ACK_CYCLES);
+        /// A printer on line, given each byte it takes, busy and then acknowledging for those master ticks;
+        /// nullptr: none (SLCT low).
+        void attach(std::function<void(uint8_t)> sink, timebase::Tick busy_ticks = BUSY_TICKS,
+                    timebase::Tick ack_ticks = ACK_TICKS);
         /// A printer attached, on line and selected.
         bool online() const
         {
@@ -293,14 +309,15 @@ namespace ooe::emu
         uint8_t data_{0}, control_{0}, input_{0xFF};
         bool irq_latch_{false};
         std::function<void(uint8_t)> sink_;
-        uint32_t busy_cycles_{BUSY_CYCLES}, ack_cycles_{ACK_CYCLES};
-        uint64_t busy_left_{0}, ack_left_{0};
+        timebase::Tick busy_ticks_{BUSY_TICKS}, ack_ticks_{ACK_TICKS};
+        timebase::Tick busy_left_{0}, ack_left_{0};
+        timebase::Tick now_{0}; ///< the tick the port has been brought to
         uint64_t ignored_{0};
         Line line_{Line::Printer};
         bool honour_slin_{false};
     };
 
-    /// The chip: COM1, COM2 and the LPT, ticked and reset together.
+    /// The chip: COM1, COM2 and the LPT, brought up and reset together.
     class Tl16c552a
     {
     public:
@@ -308,11 +325,12 @@ namespace ooe::emu
         const UartChannel &com(unsigned n) const { return n ? com2_ : com1_; }
         ParallelPort &lpt() { return lpt_; }
         const ParallelPort &lpt() const { return lpt_; }
-        void tick(uint64_t cycles)
+        /// Time has reached master tick `t`.
+        void advance_to(timebase::Tick t)
         {
-            com1_.tick(cycles);
-            com2_.tick(cycles);
-            lpt_.tick(cycles);
+            com1_.advance_to(t);
+            com2_.advance_to(t);
+            lpt_.advance_to(t);
         }
         void reset()
         {

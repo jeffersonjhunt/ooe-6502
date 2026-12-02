@@ -6,6 +6,8 @@
 
 #include "via6522.h"
 
+#include <algorithm>
+
 namespace ooe::emu
 {
     namespace
@@ -267,10 +269,36 @@ namespace ooe::emu
         }
     }
 
-    void Via6522::tick(uint64_t cycles)
+    const Timeline &Via6522::clock() const
     {
-        advance_t1(cycles);
-        advance_t2(cycles);
+        static const Timeline bare; // a bus's own clock, for a VIA on none
+        return timeline() ? *timeline() : bare;
+    }
+
+    void Via6522::advance_to(timebase::Tick t)
+    {
+        if (t <= now_)
+            return;
+        now_ = t;
+        const uint64_t c = clock().cycle_at(t);
+        if (c <= cycle_)
+            return;
+        const uint64_t n = c - cycle_;
+        cycle_ = c;
+        advance_t1(n);
+        advance_t2(n);
+    }
+
+    timebase::Tick Via6522::next_event() const
+    {
+        // The cycles to each timeout that changes what shows: T1's in free-running mode or while armed (a flag,
+        // PB7), T2's while armed (counting time, not PB6). A load's own cycle doesn't count (the hold).
+        uint64_t k = UINT64_MAX;
+        if ((acr_ & ACR_T1_FREE_RUN) || t1_armed_)
+            k = (t1_hold_ || t1_reload_ ? 1u : 0u) + uint64_t{t1_reload_ ? t1_latch_ : t1_} + 1;
+        if (t2_armed_ && !(acr_ & ACR_T2_COUNT_PB6))
+            k = std::min<uint64_t>(k, (t2_hold_ ? 1u : 0u) + uint64_t{t2_} + 1);
+        return k == UINT64_MAX ? NO_EVENT : clock().tick_of(cycle_ + k);
     }
 
     // --- peripheral side -----------------------------------------------------

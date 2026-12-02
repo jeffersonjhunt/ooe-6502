@@ -16,8 +16,12 @@
  *   2 DDRB      6 T1L-L   A SR      E IER
  *   3 DDRA      7 T1L-H   B ACR     F ORA/IRA, no handshake
  *
- * Timers count CPU cycles, kept in lockstep by the decoder (device.h),
- * whose tick for a cycle arrives after that cycle's access. T1 is loaded
+ * Timers count CPU cycles, PHI2: the VIA keeps the CPU's clock domain on
+ * the bus's timeline (timeline.h; a bare VIA, a bus's own 35 ticks a cycle),
+ * brought up to the start of each access's cycle by the decoder (device.h)
+ * and scheduled (phase B, B-3b): its next event is the next timeout that
+ * sets a flag or moves PB7, and nothing else it does shows between those
+ * but on an access, so the IRQ check catches it up only then. T1 is loaded
  * by writing T1C-H; the write's own cycle does not count, the counter
  * reaches 0 N cycles later and times out on the next, so the flag is set
  * N+1.5 cycles after the write as the datasheet says: a read N+2 cycles
@@ -99,7 +103,12 @@ namespace ooe::emu
         void write(uint32_t offset, uint8_t data) override;
         bool irq() const override { return (ifr_ & ier_ & 0x7F) != 0; }
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override;
+        bool scheduled() const override { return true; }
+        void advance_to(timebase::Tick t) override;
+        timebase::Tick next_event() const override;
+        /// The CPU cycles the VIA has counted (since power-up), and the tick they end at.
+        uint64_t cycles() const { return cycle_; }
+        timebase::Tick now() const { return now_; }
         void bus_reset() override;
 
         // --- the peripheral side -------------------------------------------
@@ -134,6 +143,8 @@ namespace ooe::emu
         void t1_timeout();
         void advance_t1(uint64_t n);
         void advance_t2(uint64_t n);
+        /// The bus's timeline, or a bare VIA's (a bus's own: Timeline::DEFAULT_TICKS a cycle).
+        const Timeline &clock() const;
         /// Set `flag` on the active edge of a control line.
         void edge(bool &line, bool level, bool rising_active, uint8_t flag);
 
@@ -151,5 +162,7 @@ namespace ooe::emu
         uint8_t sr_{0}, acr_{0}, pcr_{0}, ifr_{0}, ier_{0};
         bool ca1_{false}, ca2_{false}, cb1_{false}, cb2_{false};
         std::vector<Listener> listeners_;
+        uint64_t cycle_{0};       ///< CPU cycles counted so far
+        timebase::Tick now_{0};   ///< the tick the VIA has been brought to
     };
 } // namespace ooe::emu

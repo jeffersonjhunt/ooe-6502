@@ -71,7 +71,7 @@ namespace ooe::emu
         void bus_reset() override;
         bool irq() const override { return chip_.com(0).irq() || chip_.com(1).irq() || chip_.lpt().irq(); }
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override { chip_.tick(cycles); }
+        void advance_to(timebase::Tick t) override { chip_.advance_to(t); }
         bool drq() const override;
         uint8_t dack_read(bool tc) override;
         void dack_write(uint8_t data, bool tc) override;

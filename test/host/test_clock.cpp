@@ -176,7 +176,8 @@ TEST(the_serial_card_s_character_is_in_the_clock_s_cycles)
     u.write(UartChannel::DLL, 6);
     u.write(UartChannel::DLM, 0);
     u.write(UartChannel::LCR, 0x03); // 8-N-1
-    CHECK_EQ(u.period(), PIN_UART_19200);
+    // The crystal's clocks on the master tick (149,148 ticks, to the nearest), in native cycles to the nearest.
+    CHECK_EQ((u.period() + Timeline::DEFAULT_TICKS / 2) / Timeline::DEFAULT_TICKS, PIN_UART_19200);
 }
 
 TEST(the_disk_ii_s_sequencer_counts_osc_over_7_in_the_clock_s_cycles)

@@ -129,7 +129,7 @@ TEST(intstat_says_which_part_is_interrupting_the_via_included)
     CHECK_EQ(r.r(intstat), SerialCard::INT_COM2);
     r.r(CARD + 8 + U::RBR);
     std::vector<uint8_t> printed;
-    r.card().lpt().attach([&](uint8_t b) { printed.push_back(b); }, 50, 10);
+    r.card().lpt().attach([&](uint8_t b) { printed.push_back(b); }, 50 * Timeline::DEFAULT_TICKS, 10 * Timeline::DEFAULT_TICKS); // master ticks: 50 and 10 cycles
     r.w(CARD + 0x10, 'P');
     r.w(CARD + 0x12, ParallelPort::CTRL_INIT | ParallelPort::CTRL_IRQEN | ParallelPort::CTRL_STROBE);
     r.w(CARD + 0x12, ParallelPort::CTRL_INIT | ParallelPort::CTRL_IRQEN);
@@ -204,7 +204,7 @@ TEST(autostrobe_prints_a_buffer_by_dma_waiting_out_busy)
     Rig r;
     REQUIRE(r.m != nullptr);
     std::string printed;
-    r.card().lpt().attach([&](uint8_t b) { printed += static_cast<char>(b); }, 300, 40);
+    r.card().lpt().attach([&](uint8_t b) { printed += static_cast<char>(b); }, 300 * Timeline::DEFAULT_TICKS, 40 * Timeline::DEFAULT_TICKS);
     const std::string text = "PRINTED BY DMA\r\n";
     for (size_t i = 0; i < text.size(); ++i)
         r.bus().write_physical(static_cast<uint32_t>(0x7000 + i), static_cast<uint8_t>(text[i]));
