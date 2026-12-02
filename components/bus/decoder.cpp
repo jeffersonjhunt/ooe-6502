@@ -108,6 +108,18 @@ namespace ooe::emu
         }
     }
 
+    void Decoder::bring_up(const Device &device)
+    {
+        for (Slot &s : slots_)
+        {
+            if (s.device == &device)
+            {
+                bring(s, now_);
+                return;
+            }
+        }
+    }
+
     void Decoder::reschedule(const Device &device)
     {
         for (size_t i = 0; i < slots_.size(); ++i)

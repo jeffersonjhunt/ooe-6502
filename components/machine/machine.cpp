@@ -842,8 +842,6 @@ namespace ooe::emu
             usb_card_->set_cpu_hz(hz); // key repeat and the paddles
         if (sound_device_)
             sound_device_->set_cpu_hz(hz); // the firmware keeps the card's own time
-        if (sd_card_)
-            sd_card_->set_cpu_hz(hz); // its start-up and sector times
         if (BackplaneBridge *bridge = backplane_bridge())
             bridge->set_cpu_hz(hz); // the DS3231's second
         if (disk2_card_)

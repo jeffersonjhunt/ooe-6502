@@ -58,9 +58,11 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = clock::NATIVE_HZ; ///< a bare card's clock (set_cpu_hz() never called)
-    constexpr uint64_t INIT = ms(SdCard::INIT_MS).at(HZ);
-    constexpr uint64_t ACCESS = us(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us(SdCard::SECTOR_US).at(HZ);
+    constexpr uint64_t HZ = clock::NATIVE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
+    /// A bare card's time on: `cycles` of that clock, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle).
+    void tick(SdCard &card, uint64_t cycles) { card.advance_to(card.now() + cycles * Timeline::DEFAULT_TICKS); }
+    constexpr uint64_t INIT = ms_ceil(SdCard::INIT_MS).at(HZ);
+    constexpr uint64_t ACCESS = us_ceil(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us_ceil(SdCard::SECTOR_US).at(HZ);
     constexpr size_t SECTOR = SdCard::SECTOR;
     constexpr unsigned RECORD = 128, ENTRY = 32;
     const std::string CARD = "oodos.sparse";
@@ -156,7 +158,7 @@ namespace
         explicit Rig(std::vector<uint8_t> bytes) : media(std::make_shared<MemoryMedia>(std::move(bytes), CARD))
         {
             card.insert(media, false);
-            card.tick(INIT);
+            tick(card, INIT);
         }
         Rig() : Rig(sd_image(CARD)) {}
         uint8_t reg(uint8_t r) { return card.read(r); }
@@ -171,7 +173,7 @@ namespace
             p.insert(p.end(), path.begin(), path.end());
             for (size_t i = 0; i < SECTOR; ++i)
                 set(SdCard::DATA, i < p.size() ? p[i] : 0);
-            card.tick(ACCESS);
+            tick(card, ACCESS);
             return status() & SdCard::BUSY ? 0xFF : reg(SdCard::ERROR);
         }
         /// The size of the file `name` in the directory `dir`, by LIST. @return false if it isn't there
@@ -181,7 +183,7 @@ namespace
             set(SdCard::CMD, SdCard::LIST);
             for (size_t i = 0; i < SECTOR; ++i)
                 set(SdCard::DATA, i < dir.size() ? static_cast<uint8_t>(dir[i]) : 0);
-            card.tick(ACCESS);
+            tick(card, ACCESS);
             bool found = false;
             while (status() & SdCard::DATA_READY)
             {
@@ -198,7 +200,7 @@ namespace
                         found = true;
                     }
                 }
-                card.tick(SECTOR_TIME);
+                tick(card, SECTOR_TIME);
             }
             return found;
         }
@@ -215,7 +217,7 @@ namespace
         bool read(unsigned unit, uint32_t lba, uint8_t *out)
         {
             transfer(SdCard::READ, unit, lba);
-            card.tick(ACCESS);
+            tick(card, ACCESS);
             if (!(status() & SdCard::DATA_READY))
                 return false;
             for (size_t i = 0; i < SECTOR; ++i)
@@ -230,7 +232,7 @@ namespace
                 return false;
             for (size_t i = 0; i < SECTOR; ++i)
                 set(SdCard::DATA, in[i]);
-            card.tick(SECTOR_TIME);
+            tick(card, SECTOR_TIME);
             return status() == (SdCard::PRESENT | SdCard::READY);
         }
 
