@@ -51,7 +51,7 @@
  * count; a debugger store through write() does, as a Store from the console
  * takes a bus cycle on the board.
  *
- * The scheduler (phase B, B-3a). The devices keep the master tick
+ * The scheduler (phase B, B-3). The devices keep the master tick
  * (timebase.h), and the decoder's Timeline puts the CPU's cycles on it: the
  * CPU runs on one clock domain at a time, the machine's own (set_cpu_domains())
  * or a speed picked (set_cpu_rate()), or the one the north bridge's mode fixes
@@ -64,8 +64,8 @@
  * Lazy catch-up on access stays: a timed device (Device::timed()) is caught
  * up to the start of an access's cycle just before the access. The event
  * queue decides the rest: irq(), which the run loop calls after every
- * instruction, catches up each device on the adapter (not yet on the tick,
- * device.h) as before, and a scheduled device (Device::scheduled()) only when
+ * instruction, catches up each timed device that keeps no events, and a
+ * scheduled device (Device::scheduled()) only when
  * its next event (Device::next_event()) is due, a min-heap of (tick, device)
  * holding them. A scheduled device is asked for its next event again after
  * each catch-up and each access to it, and when it says the event moved
@@ -77,7 +77,7 @@
  * `wait` is how many cycles it holds it on every access. On a CPU cycle the
  * north bridge turns /WAIT into RDY, so the access lasts 1 + N cycles; the
  * device is accessed once, at the end, when the CPU takes the data, so a
- * timed device has been ticked through the held cycles by then. The DMA
+ * timed device has been brought through the held cycles by then. The DMA
  * controller obeys /WAIT in its grants alike: a memory cycle lasts 1 + the
  * memory's N, and a fly-by, where memory and the card named on PS0-PS3 both
  * answer the one cycle on the one open-drain line, 1 + the longer of the
@@ -413,7 +413,7 @@ namespace ooe::emu
         /// The backplane's lines on the latest read() or write().
         const Access &last_access() const { return last_; }
 
-        /// Catch up the devices on the adapter, and the scheduled ones whose event is due, then: is any
+        /// Catch up the timed devices without events, and the scheduled ones whose event is due, then: is any
         /// device with a wired IRQ asserting it? Takes a change of the bridge's clock first.
         bool irq();
         /// Catch every timed device up to now().
@@ -431,6 +431,8 @@ namespace ooe::emu
         /// A speed picked (the CLI's --clock, the page's): `hz` cycles a second, a whole number of ticks
         /// where it is one; 0, or the machine's own rate, is the own domain. Re-anchors at now().
         void set_cpu_rate(uint32_t hz);
+        /// The speed picked (set_cpu_rate()), whole Hz, or 0: the machine's own.
+        uint32_t cpu_rate() const { return rate_ ? rate_hz_ : 0; }
         /// Scheduler: `device`'s next event moved.
         void reschedule(const Device &device) override;
         /// Scheduler: `device` up to now(), for a host's call between instructions.
@@ -546,13 +548,14 @@ namespace ooe::emu
         std::vector<uint32_t> mirror_;    ///< per mapping: the device's size() if the mapping is larger, else 0
         std::vector<Slot> slots_;         ///< distinct devices, in mapping order
         std::vector<size_t> timed_;       ///< slots of timed devices
-        std::vector<size_t> every_;       ///< slots of timed devices on the adapter: caught up at every irq()
+        std::vector<size_t> every_;       ///< slots of timed devices without events: caught up at every irq()
         std::vector<Event> events_;       ///< the event queue: a min-heap on the tick (std::greater)
         std::vector<size_t> due_;         ///< irq()'s scratch: the slots whose event came
         Timeline timeline_;
         ClockDomain own_{*ClockDomain::locked(Timeline::DEFAULT_TICKS)}; ///< the CPU's own domain
         std::optional<ClockDomain> mode_;  ///< the domain the bridge's mode fixes, if the machine names it
         std::optional<ClockDomain> rate_;  ///< a speed picked (set_cpu_rate()), or none: own_
+        uint32_t rate_hz_{0};              ///< its rate as given
         uint32_t mode_hz_{0};              ///< the bridge's clock_hz() as last seen
         std::vector<Device *> irq_wired_; ///< distinct devices with an IRQ wire
         std::vector<size_t> dreq_wired_;  ///< per distinct device wired to /DREQ: its first such mapping

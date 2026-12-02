@@ -154,7 +154,7 @@ namespace ooe::emu
                 rtc_->power_off(); // it was the old machine's: the power went off around it
             rtc_ = b->rtc();
         }
-        clock_cards();
+        clock_cpu();
         if (SoundCard3 *d = machine_->sound_device())
             d->set_audio_rate(audio_rate_);
         if (UsbCard *u = machine_->usb_card())
@@ -198,7 +198,7 @@ namespace ooe::emu
     {
         machine_->bus().reset();
         cpu_->reset();
-        clock_cards(); // a hard reset leaves Apple II mode, and its clock
+        clock_cpu(); // a hard reset leaves Apple II mode, and its clock
         next_service_ = cpu_->cycles() + SERVICE_CYCLES;
     }
 
@@ -312,10 +312,10 @@ namespace ooe::emu
             sd->eject();
     }
 
-    void Session::set_cpu_hz(uint32_t hz)
+    void Session::set_cpu_rate(uint32_t hz)
     {
         cpu_hz_ = hz;
-        clock_cards();
+        clock_cpu();
     }
 
     void Session::set_joystick(unsigned n, uint8_t pressed)
@@ -453,7 +453,7 @@ namespace ooe::emu
         sid_warnings_.clear();
     }
 
-    void Session::clock_cards()
+    void Session::clock_cpu()
     {
         machine_->bus().set_cpu_rate(cpu_hz_); // the timeline: the caller's speed (the mode's the bus takes itself)
     }
@@ -514,7 +514,7 @@ namespace ooe::emu
             {
                 machine_->bus().pulse_reset();
                 cpu_->reset();
-                clock_cards(); // and its clock
+                clock_cpu(); // and its clock
             }
             if (card_ && card_->take_nmi())
                 cpu_->nmi();

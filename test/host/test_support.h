@@ -15,9 +15,9 @@
  *
  * And the suites' time: test_time.h's durations (ms(), frames(),
  * video_frames() and the rest), turned into cycles at the machine's rate
- * (Machine::cpu_hz()), and oo1_clock.h for the native clock itself. A
- * device or chip tested on its own, with no bus, keeps the master tick
- * (timebase.h) as on one: BareClock runs it by a CPU clock's cycles.
+ * (Machine::cpu_hz()). A device or chip tested on its own, with no bus,
+ * keeps the master tick (timebase.h) as on one: BareClock runs it by a CPU
+ * clock's cycles, BARE_HZ a bare bus's.
  */
 
 #include <array>
@@ -25,7 +25,6 @@
 
 #include "bus.h"
 #include "cpu6502.h"
-#include "oo1_clock.h"
 #include "test_time.h"
 #include "timebase.h"
 #include "timeline.h"

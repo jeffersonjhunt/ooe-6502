@@ -253,15 +253,15 @@ namespace ooe::emu
         /// What joystick `n` (0 or 1) has pressed (JoystickPorts::UP and the rest): the
         /// host's stick, held through power cycles as it is on the desk. Nothing without the ports.
         void set_joystick(unsigned n, uint8_t pressed);
-        /// The clock the caller runs the CPU at, so the video and USB cards keep
-        /// real time: 60 frames a second, key repeat and the paddles, at any
-        /// speed (0: clock::NATIVE_HZ, oo1_clock.h). Kept across power cycles.
-        void set_cpu_hz(uint32_t hz);
+        /// The speed the caller runs the CPU at, Hz (0: the machine's own): the CPU's
+        /// clock domain on the bus (Decoder::set_cpu_rate()); every card keeps real
+        /// time on the master tick whatever it is. Kept across power cycles.
+        void set_cpu_rate(uint32_t hz);
         /// The clock the machine's mode fixes (Apple II mode's 1,020,484 Hz), or 0: the
         /// caller paces by it instead of its own choice. The cards follow it already.
         uint32_t fixed_hz() const { return machine_->bus().clock_hz(); }
         /// The rate the CPU's cycles keep time at, as the cards are told it: the mode's fixed clock, else the
-        /// caller's (set_cpu_hz()), else the machine's own (Machine::cpu_hz()). Read-only, for the tests' time helpers.
+        /// caller's (set_cpu_rate()), else the machine's own (Machine::cpu_hz()). Read-only, for the tests' time helpers.
         uint32_t cpu_hz() const { return cpu_hz_ && !fixed_hz() ? cpu_hz_ : machine_->cpu_hz(); }
         /// The machine's own CPU rate, whole Hz (Machine::own_cpu_hz(): its file's `clock cpu`), whatever the caller
         /// set: native mode's clock, as the page offers it.
@@ -307,8 +307,8 @@ namespace ooe::emu
         /// ROM A's blocks 0-5 from the running machine into `out`. @return false (`out` empty) without ROM A
         bool keep_flash(std::vector<uint8_t> &out) const;
         void reset();
-        /// Tell the cards the clock they keep time by: the mode's fixed one, or the caller's.
-        void clock_cards();
+        /// The caller's speed on the bus again (a machine built, a reset): the mode's fixed clock the bus takes itself.
+        void clock_cpu();
         /// Move console bytes both ways.
         void service();
 

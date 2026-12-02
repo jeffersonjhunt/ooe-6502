@@ -99,8 +99,9 @@
  * device's line. A file with none has no domains (cpu_hz() as before them), except that a `northbridge
  * backplane` file with none gets the OO-1's five (OO1_CLOCKS, in machine.cpp): deprecated, kept for the
  * machines the tests write inline, which the OO-1 1.0 kit's file (with its clock lines) doesn't need.
- * Devices don't read the domains yet (B-3): they keep oo1_clock.h's figures, which test_clock holds equal
- * to the kit's lines.
+ * The devices take their clocks from the domains (B-3): the CPU's on the bus's timeline (`cpu`, and `apple`
+ * while the bridge's mode fixes it), the bridge's `osc`, the Disk II's `disk2`; a card's own crystal (the dot
+ * clock, the UART's, the SIDs', the codec's) stays with its model, as its registers do.
  */
 
 #include <array>
@@ -201,7 +202,7 @@ namespace ooe::emu
         SdCard *sd_card() const { return sd_card_; }
         /// The serial card, if the description has one (`serial`): its TL16C552A's COM1 is the console's terminal.
         SerialCard *serial_card() const { return serial_card_; }
-        /// The `flash` lines' chips, in the description's order (set_cpu_hz() or the Session tells them the clock).
+        /// The `flash` lines' chips, in the description's order (their busy times are master ticks).
         const std::vector<Flash *> &flashes() const { return flashes_; }
         /// The DMA controller, if the description has one (`dma`): its channels through
         /// DmaController::peek_channel(), which has no effect on it.
@@ -212,16 +213,10 @@ namespace ooe::emu
         const BackplaneBridge *backplane_bridge() const { return dynamic_cast<const BackplaneBridge *>(bridge_); }
         BackplaneBridge *backplane_bridge() { return dynamic_cast<BackplaneBridge *>(bridge_); }
 
-        /// Tells each card and chip that keeps real time how fast the CPU's cycles are (0: flat out,
-        /// each keeping clock::NATIVE_HZ's time, oo1_clock.h): the video, USB, sound and SD cards, the north bridge (its
-        /// DS3231), the Disk II controller and every `flash` line's chips (their busy times). All on the
-        /// one clock, as the CLI runs them, at its start and on each clock change; the Session has its
-        /// own rule for Apple II mode's clock (Session::clock_cards).
-        void set_cpu_hz(uint32_t hz);
         /// The rate the CPU's cycles keep time at: the clock the north bridge's mode fixes (Apple II mode's: the
-        /// `apple` domain's, else the bridge's own), else what set_cpu_hz() last gave, else (never given, or 0:
-        /// flat out, the cards keeping native time) the machine's own, own_cpu_hz(). Read-only; the tests' time
-        /// helpers (test/host/test_time.h) convert by it.
+        /// `apple` domain's, else the bridge's own), else the speed picked on the bus (Decoder::set_cpu_rate(): the
+        /// CLI's --clock, the page's), else (none, or 0: flat out) the machine's own, own_cpu_hz(). Read-only; the
+        /// tests' time helpers (test/host/test_time.h) convert by it.
         uint32_t cpu_hz() const
         {
             if (const uint32_t fixed = bus_.clock_hz())
@@ -229,14 +224,15 @@ namespace ooe::emu
                 const timebase::ClockDomain *apple = clock("apple");
                 return apple ? static_cast<uint32_t>(apple->hz().floor()) : fixed;
             }
-            return cpu_hz_ ? cpu_hz_ : own_cpu_hz();
+            return bus_.cpu_rate() ? bus_.cpu_rate() : own_cpu_hz();
         }
-        /// The CPU's own rate in whole Hz, rounded down: the `cpu` domain's, whatever set_cpu_hz() says; without
-        /// one (a file with no clock lines), clock::NATIVE_HZ, as before the domains.
+        /// The CPU's own rate in whole Hz, rounded down: the `cpu` domain's, whatever speed is picked; without one
+        /// (a file with no clock lines), a bare bus's (Timeline::DEFAULT_TICKS a cycle).
         uint32_t own_cpu_hz() const
         {
             const timebase::ClockDomain *cpu = clock("cpu");
-            return cpu ? static_cast<uint32_t>(cpu->hz().floor()) : clock::NATIVE_HZ;
+            return static_cast<uint32_t>(
+                (cpu ? *cpu : *timebase::ClockDomain::locked(Timeline::DEFAULT_TICKS)).hz().floor());
         }
 
         /// The machine's clock domains, by name (the `clock` lines; machine.h's header says which).
@@ -270,7 +266,6 @@ namespace ooe::emu
 
         Decoder bus_;
         std::string cpu_{"nmos6502"};
-        uint32_t cpu_hz_{0}; ///< what set_cpu_hz() last gave (0: never, or flat out)
         std::map<std::string, timebase::ClockDomain> clocks_; ///< the `clock` lines' domains
         std::vector<std::unique_ptr<Device>> devices_;
         std::unordered_map<std::string, Device *> named_;

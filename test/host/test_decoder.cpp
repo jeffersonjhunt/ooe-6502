@@ -191,12 +191,12 @@ TEST(peek_routes_like_read_without_side_effects)
 
 TEST(timed_devices_keep_time_in_lockstep_with_bus_cycles)
 {
-    /// Reads back how many cycles it has been ticked through.
+    /// Reads back how many cycles it has been brought through.
     struct Clock : Ram
     {
         Clock() : Ram(16) {}
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override { total += cycles; }
+        void advance_to(timebase::Tick t) override { total = timeline()->cycle_at(t); } // the bus's cycles by t
         uint8_t read(uint32_t) override { return static_cast<uint8_t>(total); }
         uint8_t peek(uint32_t) const override { return static_cast<uint8_t>(total); }
         uint64_t total{0};
@@ -204,7 +204,7 @@ TEST(timed_devices_keep_time_in_lockstep_with_bus_cycles)
     struct Untimed : Ram
     {
         Untimed() : Ram(16) {}
-        void tick(uint64_t cycles) override { total += cycles; }
+        void advance_to(timebase::Tick t) override { total = timeline()->cycle_at(t); } // the bus's cycles by t
         uint64_t total{0};
     };
     Clock clock;
@@ -237,7 +237,7 @@ TEST(wait_states_hold_one_access_for_more_cycles)
     {
         Slow() : Ram(16) {}
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override { total += cycles; }
+        void advance_to(timebase::Tick t) override { total = timeline()->cycle_at(t); } // the bus's cycles by t
         uint8_t read(uint32_t) override
         {
             ++reads;
@@ -394,10 +394,10 @@ TEST(dreq_is_the_wired_cards_or_and_the_poll_finds_each_by_module)
     struct Timed : Card
     {
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override
+        void advance_to(timebase::Tick t) override
         {
-            ticked += cycles;
-            want = ticked >= 10; // ready after 10 cycles
+            ticked = timeline()->cycle_at(t); // the bus's cycles by t
+            want = ticked >= 10;              // ready after 10 cycles
         }
         uint64_t ticked{0};
     };

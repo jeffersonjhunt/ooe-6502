@@ -35,9 +35,9 @@ using namespace ooe::emu;
 namespace
 {
     /// A disk byte (64 steps of OSC / 7) and a load's whole loop of the sequencer (8 steps) in native cycles
-    /// (oo1_clock.h's OSC x DEN / NUM a cycle): 224 and 28 at 7.16 MHz, 256 and 32 at 8.18.
-    constexpr uint64_t BYTE = 64 * 7 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM;
-    constexpr uint64_t HOLD8 = 8 * 7 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM;
+    /// (a step is 140 master ticks, a cycle 35): 256 and 32 at 8.18 MHz.
+    constexpr uint64_t BYTE = 64 * 140 / 35;
+    constexpr uint64_t HOLD8 = 8 * 140 / 35;
     const std::string P6 = EMU_FIXTURE_DIR "/apple2e/disk2-16-p6-sequencer-341-0028-a.bin";
     bool have(const std::string &path) { return std::ifstream(path).good(); }
 

@@ -811,8 +811,7 @@ namespace ooe::emu
             return nullptr;
         }
         // The CPU's clock domains on the bus's timeline (B-3a): the file's `cpu` (without clock lines, the
-        // timeline's own 35 ticks, NATIVE_HZ as cpu_hz() says), and Apple II mode's `apple` while the bridge
-        // fixes it.
+        // timeline's own 35 ticks, as own_cpu_hz() says), and Apple II mode's `apple` while the bridge fixes it.
         if (const timebase::ClockDomain *cpu = m->clock("cpu"))
             m->bus_.set_cpu_domains(*cpu, m->clock("apple") ? std::optional(*m->clock("apple")) : std::nullopt);
         // The bridge counts the file's `osc`, and TBSUB the `cpu` domain's native cycles (both locked).
@@ -844,12 +843,6 @@ namespace ooe::emu
         }
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         return build(text, path, options, error);
-    }
-
-    void Machine::set_cpu_hz(uint32_t hz)
-    {
-        cpu_hz_ = hz;
-        bus_.set_cpu_rate(hz); // the CPU's cycles on the master tick, for the cards that keep it
     }
 
     Device *Machine::find(const std::string &name) const

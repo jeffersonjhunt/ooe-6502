@@ -6,9 +6,8 @@
  *
  * hw/design.md ("The timebase"; its tests B1-B9 in hw/testing.md) is the
  * spec; backplane_bridge.h says how the emulator times it. The CPU runs at
- * NATIVE_HZ, so a cycle is two OSC clocks and tick k comes floor(157,500 k /
- * 11) OSC clocks after the reset's release: in cycle floor(78,750 k / 11),
- * counted from 0.
+ * 8.18 MHz, so a cycle is 7 / 4 OSC clocks (35 and 20 master ticks) and tick
+ * k comes floor(157,500 k / 11) OSC clocks after the reset's release.
  */
 
 #include "harness.h"
@@ -52,12 +51,13 @@ namespace
 
     /// The cycle (from the release, counted from 0) tick k lands in.
     /// The cycle (from the release, counted from 0) tick k lands in: the one holding OSC clock T = floor(157,500 k / 11),
-    /// seen from the first cycle after which more than T OSC clocks have passed, NUM / DEN a cycle (oo1_clock.h):
-    /// ceil(DEN (T + 1) / NUM) - 1, which is floor(78,750 k / 11) at 7.16 MHz.
+    /// seen from the first cycle after which more than T OSC clocks have passed, NUM / DEN a cycle (the machine's
+    /// `clock cpu` 35 ticks over `clock osc` 20): ceil(DEN (T + 1) / NUM) - 1.
+    constexpr uint64_t OSC_NUM = 7, OSC_DEN = 4;
     uint64_t tick_cycle(uint64_t k)
     {
         const uint64_t t = 157'500 * k / 11;
-        return (clock::NATIVE_OSC_DEN * (t + 1) + clock::NATIVE_OSC_NUM - 1) / clock::NATIVE_OSC_NUM - 1;
+        return (OSC_DEN * (t + 1) + OSC_NUM - 1) / OSC_NUM - 1;
     }
     /// The ticks that have landed before cycle `c`.
     uint32_t ticks_before(uint64_t c)
@@ -189,7 +189,7 @@ TEST(ticks_come_at_the_crystal_s_millisecond)
     }
     CHECK_EQ(wrong, 0u);
     CHECK_EQ(r.bridge->ms(), 1100u);
-    CHECK_EQ(tick_cycle(1100), 15'750'000 * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM); // 1.1 s of the crystal (7,875,000 cycles at 7.16 MHz)
+    CHECK_EQ(tick_cycle(1100), 15'750'000 * OSC_DEN / OSC_NUM); // 1.1 s of the crystal (9,000,000 cycles at 8.18 MHz)
 }
 
 TEST(the_latch_holds_four_bytes_across_a_carry)

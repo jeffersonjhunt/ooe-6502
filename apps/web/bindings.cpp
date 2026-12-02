@@ -311,7 +311,7 @@ namespace
             if (v)
                 v->card_poke(addr & 0xFFFFFF, static_cast<uint8_t>(data));
         }
-        void set_clock(double hz) { session_->set_cpu_hz(static_cast<uint32_t>(hz)); }
+        void set_clock(double hz) { session_->set_cpu_rate(static_cast<uint32_t>(hz)); }
         /// The machine's own CPU rate in whole Hz, its file's `clock cpu` line's (Session::own_cpu_hz()): native
         /// mode's clock, which the page offers and paces by.
         double native_hz() const { return session_->own_cpu_hz(); }

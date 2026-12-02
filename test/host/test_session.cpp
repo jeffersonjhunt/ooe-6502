@@ -291,7 +291,7 @@ TEST(the_video_card_keeps_the_callers_clock_across_a_power_cycle)
     auto s = booted();
     REQUIRE(s != nullptr);
     REQUIRE(s->video() != nullptr);
-    s->set_cpu_hz(1'020'484);              // the panel's slowest clock: a second is 1,020,484 cycles
+    s->set_cpu_rate(1'020'484);              // the panel's slowest clock: a second is 1,020,484 cycles
     uint64_t before = s->video()->frames();
     run_for(*s, seconds(1));
     const uint64_t slow = s->video()->frames() - before;
@@ -302,7 +302,7 @@ TEST(the_video_card_keeps_the_callers_clock_across_a_power_cycle)
     run_for(*s, seconds(1));               // still the caller's clock
     const uint64_t after = s->video()->frames() - before;
     CHECK(after == 59 || after == 60);     // at native time it would be 7
-    s->set_cpu_hz(0);
+    s->set_cpu_rate(0);
     before = s->video()->frames();
     s->run(1'020'484);                     // the slow clock's second of cycles, at native time
     const uint64_t native = s->video()->frames() - before;
@@ -317,7 +317,7 @@ TEST(the_sound_cards_audio_keeps_real_time_and_outlasts_a_power_cycle)
     std::vector<float> out(2 * 48'000);
     CHECK_EQ(s->take_audio(out.data(), 48'000), 0u); // not asked for: none
     s->set_audio_rate(48'000);
-    s->set_cpu_hz(1'020'484);
+    s->set_cpu_rate(1'020'484);
     run_for(*s, ms(250)); // a quarter second at the slowest clock
     const size_t quarter = s->take_audio(out.data(), 48'000);
     CHECK(quarter >= 11'999 && quarter <= 12'000); // the card keeps the caller's time

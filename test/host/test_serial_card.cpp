@@ -192,7 +192,8 @@ TEST(dma_from_memory_feeds_com2_s_transmitter_in_loopback)
     r.w(CARD + SerialCard::DMASEL3, SerialCard::SRC_COM2_TX);
     r.w(CARD + SerialCard::DMASTREAM, 1);
     r.channel3(0x6000, static_cast<uint16_t>(text.size()), DmaController::DEMAND | DmaController::TO_CARD);
-    r.run(static_cast<unsigned>(text.size() + 2) * static_cast<unsigned>((160ull * 6 * clock::NATIVE_HZ + 921'600) / 1'843'200));
+    r.run(static_cast<unsigned>(text.size() + 2) *
+          static_cast<unsigned>((160ull * 6 * U::UNITS_PER_CLOCK + U::UNITS_PER_TICK * 35 / 2) / (U::UNITS_PER_TICK * 35)));
     std::string got;
     while (r.r(CARD + 8 + U::LSR) & U::LSR_DR)
         got += static_cast<char>(r.r(CARD + 8 + U::RBR));

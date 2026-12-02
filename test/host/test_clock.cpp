@@ -1,22 +1,22 @@
 /**
  * @file test_clock.cpp
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The one clock (oo1_clock.h): its figures pinned, and each card that keeps real time seen to follow it.
+ * @brief The one clock (the machine file's): its figures pinned, and each card that keeps real time seen to follow it.
  * @version 0.1.0
  * @date 2026-11-28
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
- * The roadmap's phase 2, step 6. Before it each card had its own 7'159'090; now each reads clock::NATIVE_HZ.
+ * The roadmap's phase 2, step 6. Before it each card had its own 7'159'090; now each keeps the master tick.
  * These pin the clock's figures as numbers (this suite is where tools/clock_literals.py lets them be written),
- * and look at each card from outside, at its default clock (set_cpu_hz() never called): the DS3231's second,
+ * and look at each card from outside, at its default clock (no speed picked): the DS3231's second,
  * the flash's byte program, the serial card's character, the Disk II's sequencer, the north bridge's tick and
  * TBSUB, and the video card's frame. A card that kept a clock of its own, or the bridge's OSC ratio left behind,
  * fails here. The switch to 8.18 MHz (U3) changed the native figures here and nothing else in this suite.
  *
  * Phase B, B-2b: the clock is the machine file's now (its `clock` lines, in the master tick). The kit's lines are
- * pinned to the same figures, and held equal to oo1_clock.h's, which the devices keep until B-3; the bridge's
- * cases run on the kit's lines and read their ratios from them, to the cycle.
+ * pinned to the same figures; the bridge's cases run on the kit's lines and read their ratios from them, to the
+ * cycle. B-3b removed the emulator's oo1_clock.h: the OO-1's record of the clock is oo-1's (its check_clock.py).
  */
 
 #include "harness.h"
@@ -29,7 +29,6 @@
 #include "ds3231.h"
 #include "flash.h"
 #include "machine.h"
-#include "oo1_clock.h"
 #include "tl16c552a.h"
 #include "video_card.h"
 
@@ -80,21 +79,10 @@ namespace
     uint64_t ticks(const timebase::ClockDomain &d) { return d.ticks_per_cycle().num; }
 } // namespace
 
-TEST(the_clock_s_figures)
-{
-    CHECK_EQ(clock::NATIVE_HZ, PIN_HZ);
-    CHECK_EQ(clock::NATIVE_OSC_NUM, PIN_NUM);
-    CHECK_EQ(clock::NATIVE_OSC_DEN, PIN_DEN);
-    CHECK_EQ(clock::APPLE_HZ, 1'020'484u); // Apple II mode's, the same at either native clock
-    CHECK_EQ(clock::OSC_NUM, 315'000'000u);
-    CHECK_EQ(clock::OSC_DEN, 22u);
-}
-
 TEST(the_kit_s_clock_lines_are_the_clock)
 {
-    // The kit's machine file, loaded as the suites and the page load it: its clock lines give the same figures as
-    // oo1_clock.h, which the devices keep until B-3. A line changed in the file (35 ticks to 40: 7.16 MHz) or a
-    // loader that read it wrong fails here.
+    // The kit's machine file, loaded as the suites and the page load it: its clock lines give the pinned figures.
+    // A line changed in the file (35 ticks to 40: 7.16 MHz) or a loader that read it wrong fails here.
     MachineOptions opt;
     opt.rom_override = EMU_BIOS_ROM;
     std::string error;
@@ -107,13 +95,12 @@ TEST(the_kit_s_clock_lines_are_the_clock)
     REQUIRE(osc && cpu && apple && disk2);
     CHECK_EQ(m->own_cpu_hz(), PIN_HZ);
     CHECK_EQ(m->cpu_hz(), PIN_HZ); // nothing set: the machine's own
-    CHECK(cpu->hz().floor() == clock::NATIVE_HZ);
-    CHECK(apple->hz().floor() == 1'020'484u);
-    CHECK(apple->hz().floor() == clock::APPLE_HZ);
-    CHECK(osc->hz() == (timebase::Rational{clock::OSC_NUM, clock::OSC_DEN}));
+    CHECK(cpu->hz().floor() == PIN_HZ);
+    CHECK(apple->hz().floor() == 1'020'484u); // Apple II mode's, the same at either native clock
+    CHECK(osc->hz() == (timebase::Rational{315'000'000, 22}));
     // Native mode's 7 OSC clocks in 4 cycles; the Disk II's sequencer OSC / 7; Apple II mode's 912 OSC in 65.
     CHECK(cpu->kind() == timebase::ClockDomain::Kind::Locked && osc->kind() == timebase::ClockDomain::Kind::Locked);
-    CHECK_EQ(ticks(*cpu) * clock::NATIVE_OSC_DEN, ticks(*osc) * clock::NATIVE_OSC_NUM);
+    CHECK_EQ(ticks(*cpu) * PIN_DEN, ticks(*osc) * PIN_NUM);
     CHECK_EQ(ticks(*disk2), 7 * ticks(*osc));
     CHECK_EQ(apple->time_of(65), 912 * ticks(*osc));
     // A backplane machine with no clock lines (the suites' own inline ones) gets the same domains (deprecated).
@@ -143,15 +130,15 @@ TEST(the_test_time_helpers_convert_at_the_rate_they_are_given)
     CHECK_EQ(ms(5'100).at(PIN_HZ), uint64_t{PIN_HZ} * 51 / 10);
     CHECK_EQ(seconds(1).at(1'020'484), uint64_t{1'020'484});
     CHECK_EQ(cpu_cycles(17'030).at(PIN_HZ), uint64_t{17'030});
-    // And at the loaded machine's rate: native until set_cpu_hz() says otherwise.
+    // And at the loaded machine's rate: native until a speed is picked (the bus's set_cpu_rate()).
     std::string error;
     auto m = Machine::build("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF name=ram\n", "time.machine",
                             {}, error);
     REQUIRE(m != nullptr);
     CHECK_EQ(cycles(ms(1), *m), uint64_t{8'181});
-    m->set_cpu_hz(1'020'484);
+    m->bus().set_cpu_rate(1'020'484);
     CHECK_EQ(cycles(seconds(1), *m), uint64_t{1'020'484});
-    m->set_cpu_hz(0); // flat out: the cards keep native time
+    m->bus().set_cpu_rate(0); // flat out: the machine's own again
     CHECK_EQ(cycles(frames(1), *m), uint64_t{136'363});
 }
 
