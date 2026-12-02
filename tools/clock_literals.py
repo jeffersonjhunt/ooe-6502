@@ -5,7 +5,7 @@
     tools/clock_literals.py --list     the lines it finds, allowed or not
 
 The emulator's native clock is components/devices/include/oo1_clock.h's (clock::NATIVE_HZ, and from
-it test_support.h's SIXTIETH and VIDEO_FRAME); the ROM's and OODOS's is HZ in oo-1's backplane/bios/backplane.inc.
+it the suites' durations, test/host/test_time.h's, at the machine's rate); the ROM's and OODOS's is HZ in oo-1's backplane/bios/backplane.inc.
 Before step 6 each card had its own 7'159'090, and the suites their own 119'318 a frame and 7,159 a
 millisecond, so a clock change would have to find them all. This finds a new one: the old clock's figures
 and the new one's (7,159,090 and 8,181,818 Hz; a millisecond, 7,159 or 8,181; a 60th of a second, 119,318 or
@@ -138,7 +138,7 @@ def main():
         return 0
     if bad:
         print(f"clock_literals: {bad} clock figure(s) written as numbers; derive them from oo1_clock.h "
-              "(clock::NATIVE_HZ, SIXTIETH, VIDEO_FRAME) or backplane.inc's HZ", file=sys.stderr)
+              "(clock::NATIVE_HZ), test_time.h's durations or backplane.inc's HZ", file=sys.stderr)
         return 1
     print("clock_literals: no clock figure outside the constants")
     return 0

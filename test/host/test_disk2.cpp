@@ -12,6 +12,7 @@
 
 #include "harness.h"
 #include "scratch.h"
+#include "test_time.h"
 
 #include "decoder.h"
 #include "disk2_card.h"
@@ -227,14 +228,14 @@ TEST(native_mode_steps_keep_the_disks_time_at_any_cpu_speed)
         r.card.set_cpu_hz(hz);
         const uint64_t f = hz ? hz : clock::NATIVE_HZ;
         const uint64_t s0 = r.card.status().steps;
-        r.cycles(f);
+        r.cycles(seconds(1).at(f));
         const uint64_t steps = r.card.status().steps - s0;
         CHECK(steps >= 2'045'453 && steps <= 2'045'455);
         r.write(MOTOR_ON, 0);
         r.write(MOTOR_OFF, 0);
-        r.cycles(f * 99 / 100);
+        r.cycles(ms(990).at(f));
         CHECK(r.card.status().spinning);
-        r.cycles(f * 2 / 100);
+        r.cycles(ms(20).at(f));
         CHECK(!r.card.status().spinning);
         std::printf("  native mode at %llu Hz: %llu steps a second\n", static_cast<unsigned long long>(f),
                     static_cast<unsigned long long>(steps));
@@ -253,10 +254,10 @@ TEST(the_run_on_is_a_second_in_native_mode_too)
     r.card.set_clock(Disk2Card::Clock::Native);
     r.write(MOTOR_ON, 0);
     r.write(MOTOR_OFF, 0);
-    constexpr uint64_t NATIVE_HZ = clock::NATIVE_HZ;
-    r.cycles(NATIVE_HZ * 99 / 100);
+    constexpr uint64_t NATIVE_HZ = clock::NATIVE_HZ; // a bare card's clock (set_cpu_hz() never called)
+    r.cycles(ms(990).at(NATIVE_HZ));
     CHECK(r.card.status().spinning);      // 0.99 s: still turning
-    r.cycles(NATIVE_HZ * 2 / 100);
+    r.cycles(ms(20).at(NATIVE_HZ));
     CHECK(!r.card.status().spinning);     // 1.01 s: stopped
     // /RESET in native mode: the latch cleared, the motor running on
     r.write(MOTOR_ON, 0);

@@ -10,6 +10,7 @@
  */
 
 #include "harness.h"
+#include "test_time.h"
 
 #include "atecc608.h"
 #include "backplane_bridge.h"
@@ -26,8 +27,7 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint32_t HZ = clock::NATIVE_HZ;
-    uint64_t us(uint64_t n) { return n * HZ / 1'000'000; }
+    constexpr uint32_t HZ = clock::NATIVE_HZ; ///< the clock a chip and a bridge keep until told (set_cpu_hz())
 
     /// What tools/atecc_crc.py says the CRC of `bytes` is, as the two bytes sent ("" if it couldn't run).
     std::string oracle(const std::vector<uint8_t> &bytes)
@@ -88,12 +88,12 @@ TEST(the_model_wakes_naks_and_sleeps)
     // expiring.
     Atecc608 chip;
     CHECK(!chip.address(true));
-    chip.wake(us(59));
+    chip.wake(us(59).at(HZ));
     CHECK(!chip.awake());
-    chip.wake(us(80));
+    chip.wake(us(80).at(HZ));
     CHECK(chip.awake());
     CHECK(!chip.address(true)); // the wake delay
-    chip.advance(us(1500));
+    chip.advance(us(1500).at(HZ));
     REQUIRE(chip.address(true));
     std::vector<uint8_t> w;
     for (int i = 0; i < 4; ++i)
@@ -102,9 +102,9 @@ TEST(the_model_wakes_naks_and_sleeps)
     REQUIRE(chip.address(false));
     chip.write(Atecc608::WA_COMMAND, {0x07, 0x1B, 0x00, 0x00, 0x00, 0x24, 0xCD});
     CHECK(!chip.address(true)); // executing
-    chip.advance(us(22'000));
+    chip.advance(us(22'000).at(HZ));
     CHECK(!chip.address(true));
-    chip.advance(us(23'000) - us(22'000)); // to the 23 ms, to the cycle
+    chip.advance(us(23'000).at(HZ) - us(22'000).at(HZ)); // to the 23 ms, to the cycle
     REQUIRE(chip.address(true));
     std::vector<uint8_t> r;
     for (int i = 0; i < 35; ++i)
@@ -112,9 +112,9 @@ TEST(the_model_wakes_naks_and_sleeps)
     CHECK_EQ(r[0], 35);
     CHECK_EQ(Atecc608::crc(r.data(), 33), static_cast<uint16_t>(r[33] | r[34] << 8));
     CHECK_EQ(chip.randoms(), 1u);
-    chip.advance(us(1'300'000) - us(1500) - us(23'000) - us(10)); // (from the wake)
+    chip.advance(us(1'300'000).at(HZ) - us(1500).at(HZ) - us(23'000).at(HZ) - us(10).at(HZ)); // (from the wake)
     CHECK(chip.address(true)); // still awake, just before the watchdog
-    chip.advance(us(20));
+    chip.advance(us(20).at(HZ));
     CHECK(!chip.awake());
     CHECK(!chip.address(true));
 }
@@ -178,7 +178,7 @@ namespace
                 bus().sync();
                 if (!(bridge->rngst() & BUSY))
                     return t;
-                idle(us(100));
+                idle(us(100).at(HZ));
             }
             return limit_us + 1;
         }
@@ -201,20 +201,19 @@ TEST(a_clock_change_keeps_the_chips_deadlines_in_time)
     // mode's) 10 ms into its 23 ms: the chip answers after 13 ms more of time, at the new clock, not 13 ms of the old
     // clock's cycles (about 91 ms). Must fail with set_cpu_hz changing only the clock (the deadline kept in cycles).
     Atecc608 chip;
-    chip.wake(us(80));
-    chip.advance(us(1500));
+    chip.wake(us(80).at(HZ));
+    chip.advance(us(1500).at(HZ));
     REQUIRE(chip.address(true));
     for (int i = 0; i < 4; ++i)
         chip.read();
     REQUIRE(chip.address(false));
     chip.write(Atecc608::WA_COMMAND, {0x07, 0x1B, 0x00, 0x00, 0x00, 0x24, 0xCD});
-    chip.advance(us(10'000));
+    chip.advance(us(10'000).at(HZ));
     const uint32_t slow = clock::NATIVE_HZ / 7;
     chip.set_cpu_hz(slow);
-    const auto slow_us = [&](uint64_t n) { return n * slow / 1'000'000; };
-    chip.advance(slow_us(12'900));
+    chip.advance(us(12'900).at(slow));
     CHECK(!chip.address(true)); // still working
-    chip.advance(slow_us(200));
+    chip.advance(us(200).at(slow));
     CHECK(chip.address(true)); // done at 23 ms in time
 }
 
@@ -242,7 +241,7 @@ TEST(an_unlocked_chip_is_never_drawn)
         CHECK_EQ(b.bus().read(RNGST), CHIP);
         CHECK_EQ(b.bus().read(RNGCNT), 0);
         b.bus().write(RNGST, BackplaneBridge::RNG_DRAW);
-        b.idle(us(50'000));
+        b.idle(us(50'000).at(HZ));
         CHECK_EQ(b.bus().read(RNGST), CHIP);
         REQUIRE(b.bridge->rng_chip() != nullptr);
         CHECK_EQ(b.bridge->rng_chip()->randoms(), 0u);
@@ -314,7 +313,7 @@ TEST(refill_after_the_last_byte)
     b.bridge->rng_chip()->corrupt_next(3);
     b.settle();
     REQUIRE((b.bus().read(RNGST) & FAULT) != 0);
-    b.idle(us(100'000));
+    b.idle(us(100'000).at(HZ));
     CHECK_EQ(b.bus().read(RNGST) & (READY | BUSY), 0); // no draw of its own after a FAULT
     b.bus().write(RNGST, BackplaneBridge::RNG_DRAW);
     CHECK_EQ(b.bus().read(RNGST) & (FAULT | BUSY), BUSY);
@@ -363,7 +362,7 @@ TEST(the_chip_is_polled)
     const uint64_t first = b.bridge->rng_counts().first_poll;
     std::printf("  the first poll %llu cycles after the command; %u polls in all\n",
                 static_cast<unsigned long long>(first), b.bridge->rng_counts().polls);
-    CHECK(first >= us(1'000) - 2 && first <= us(1'000) + 2);
+    CHECK(first >= us(1'000).at(HZ) - 2 && first <= us(1'000).at(HZ) + 2);
 }
 
 int main()

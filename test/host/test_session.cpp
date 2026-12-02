@@ -37,9 +37,8 @@ namespace
         return dir.file(name);
     }
 
-    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
-    /// The video card's whole frames in Apple II mode's second of cycles run at the native clock (8 at 7.16 MHz)
-    constexpr uint64_t APPLE_NATIVE = 1'020'484 / VIDEO_FRAME;
+    /// The video card's whole frames in Apple II mode's second of cycles (1,020,484) run at `s`'s clock (7 at 8.18 MHz)
+    uint64_t apple_native(const Session &s) { return 1'020'484 / cycles(video_frames(1), s); }
     const std::string GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
 
@@ -53,11 +52,11 @@ namespace
     }
 
     /// Frames until the output (accumulated in `out`) contains `want`.
-    bool run_until(Session &s, std::string &out, const std::string &want, int frames = 60)
+    bool run_until(Session &s, std::string &out, const std::string &want, int limit = 60)
     {
-        for (int i = 0; i < frames; ++i)
+        for (int i = 0; i < limit; ++i)
         {
-            s.run(FRAME);
+            run_for(s, frames(1));
             out += s.take_output();
             if (out.find(want) != std::string::npos)
                 return true;
@@ -90,16 +89,17 @@ TEST(boots_the_bios_in_frame_budgets)
     REQUIRE(s != nullptr);
     CHECK(s->has_card());
     std::string out;
-    int frames = 0;
-    for (; frames < 30 && out.find(GREETING) == std::string::npos; ++frames)
+    int taken = 0;
+    for (; taken < 30 && out.find(GREETING) == std::string::npos; ++taken)
     {
-        const Session::RunResult r = s->run(FRAME);
+        const uint64_t frame = cycles(frames(1), *s);
+        const Session::RunResult r = s->run(frame);
         CHECK(r.why == Session::Stop::Budget);
-        CHECK(r.cycles >= FRAME && r.cycles < FRAME + 16); // at most one instruction over
+        CHECK(r.cycles >= frame && r.cycles < frame + 16); // at most one instruction over
         out += s->take_output();
     }
     CHECK_EQ(out, GREETING);
-    CHECK(frames < 15);                                     // ~1 M cycles: well under a quarter second
+    CHECK(taken < 15);                                      // ~1 M cycles: well under a quarter second
     CHECK_EQ(s->take_output(), std::string());              // taken means gone
 }
 
@@ -117,7 +117,7 @@ TEST(halt_switch_cont_and_run_through_the_panel)
     auto s = booted();
     REQUIRE(s != nullptr);
     s->set_panel(true, false);
-    Session::RunResult r = s->run(FRAME);
+    Session::RunResult r = run_for(*s, frames(1));
     CHECK(r.why == Session::Stop::Halted);
     CHECK_EQ(r.cycles, 0u);
     CHECK(s->halted());
@@ -125,14 +125,14 @@ TEST(halt_switch_cont_and_run_through_the_panel)
 
     const uint64_t before = s->cycles();
     s->press(ConsoleCard::CONT);                            // S INST: one instruction
-    r = s->run(FRAME);
+    r = run_for(*s, frames(1));
     CHECK(r.why == Session::Stop::Halted);
     CHECK(r.cycles >= 2 && r.cycles <= 7);
     CHECK_EQ(s->cycles(), before + r.cycles);
 
     s->set_panel(false, false);                             // ENABLE, then CONT: runs on
     s->press(ConsoleCard::CONT);
-    CHECK(s->run(FRAME).why == Session::Stop::Budget);
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);
     CHECK(!s->halted());
 }
 
@@ -152,12 +152,12 @@ TEST(a_breakpoint_on_a_label_through_the_spi_registers)
     for (uint8_t i = 0; i < 3; ++i)
         s->card_write(static_cast<uint8_t>(ConsoleCard::BPADDR + i), static_cast<uint8_t>(phys >> (8 * i)));
     s->card_write(ConsoleCard::BPCTRL, ConsoleCard::BP_ENABLE | ConsoleCard::BP_FETCH);
-    CHECK(s->run(FRAME).why == Session::Stop::Budget);      // nothing typed: no echo
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);      // nothing typed: no echo
 
     s->send("A");
     Session::RunResult r;
     for (int i = 0; i < 10 && r.why != Session::Stop::Halted; ++i)
-        r = s->run(FRAME);
+        r = run_for(*s, frames(1));
     CHECK(r.why == Session::Stop::Halted);
     CHECK_EQ(s->regs().pc, echo);
     CHECK_EQ(s->card_read(ConsoleCard::STATUS), ConsoleCard::HALTED | ConsoleCard::HIT);
@@ -181,11 +181,11 @@ TEST(output_reaches_the_screen_while_halted)
     std::string out;
     for (int i = 0; i < 10 && !s->halted(); ++i)
     {
-        s->run(FRAME);
+        run_for(*s, frames(1));
         out += s->take_output();
     }
     REQUIRE(s->halted());
-    s->run(FRAME);                                          // halted: no cycles, but the screen catches up
+    run_for(*s, frames(1));                                          // halted: no cycles, but the screen catches up
     out += s->take_output();
     CHECK_EQ(out, std::string("Z"));
 }
@@ -198,11 +198,11 @@ TEST(the_card_interrupt_ends_a_wai)
     s->card_write(ConsoleCard::IEN, 0x01);
     s->send("300: CB DB\r300R\r");                          // WAI; STP
     for (int i = 0; i < 5; ++i)
-        CHECK(s->run(FRAME).why == Session::Stop::Budget); // waiting
+        CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget); // waiting
     CHECK(!s->irq());
     s->press(ConsoleCard::LOAD_ADRS);                       // a key press: ISR, IRQH bit 6
     CHECK(s->irq());                                        // the IRQ lamp
-    CHECK(s->run(FRAME).why == Session::Stop::Stopped);
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Stopped);
     CHECK(s->irq());                                        // nothing acknowledged it
 }
 
@@ -212,7 +212,7 @@ TEST(lamps_glow_while_running_and_freeze_when_halted)
     REQUIRE(s != nullptr);
     CHECK_EQ(s->lights().addr[19], 0.0f);                   // off by default
     s->set_lights(true);
-    s->run(FRAME);
+    run_for(*s, frames(1));
     ConsoleCard::Lights l = s->lights();
     // The monitor polls COM1's LSR ($0C305: A16-A19 low) from code at $FC8xx (high).
     CHECK(l.addr[19] > 0.5f && l.addr[19] < 1.0f);
@@ -220,7 +220,7 @@ TEST(lamps_glow_while_running_and_freeze_when_halted)
     CHECK(l.sync > 0.1f && l.sync < 0.5f);
 
     s->set_panel(true, false);
-    s->run(FRAME);
+    run_for(*s, frames(1));
     l = s->lights();
     for (float a : l.addr)
         CHECK(a == 0.0f || a == 1.0f);                      // one cycle, latched
@@ -269,7 +269,7 @@ TEST(start_and_power_cycle)
     std::string out;
     s->send("300: 42\r");
     REQUIRE(run_until(*s, out, "00: "));                    // the monitor answers with the old byte
-    s->run(FRAME);
+    run_for(*s, frames(1));
     CHECK_EQ(s->peek(0x0300), 0x42);
     s->set_switches(0x12345);
 
@@ -293,20 +293,20 @@ TEST(the_video_card_keeps_the_callers_clock_across_a_power_cycle)
     REQUIRE(s->video() != nullptr);
     s->set_cpu_hz(1'020'484);              // the panel's slowest clock: a second is 1,020,484 cycles
     uint64_t before = s->video()->frames();
-    s->run(1'020'484);
+    run_for(*s, seconds(1));
     const uint64_t slow = s->video()->frames() - before;
     CHECK(slow == 59 || slow == 60);       // 59.94 Hz
     std::string error;
     REQUIRE(s->power_cycle(error));
     before = s->video()->frames();         // a new card
-    s->run(1'020'484);
+    run_for(*s, seconds(1));               // still the caller's clock
     const uint64_t after = s->video()->frames() - before;
     CHECK(after == 59 || after == 60);     // at native time it would be 7
     s->set_cpu_hz(0);
     before = s->video()->frames();
-    s->run(1'020'484);
+    s->run(1'020'484);                     // the slow clock's second of cycles, at native time
     const uint64_t native = s->video()->frames() - before;
-    CHECK(native == APPLE_NATIVE || native == APPLE_NATIVE + 1); // 0: the card's own native clock, 7.48 frames
+    CHECK(native == apple_native(*s) || native == apple_native(*s) + 1); // 0: the card's own native clock, 7.48 frames
 }
 
 TEST(the_sound_cards_audio_keeps_real_time_and_outlasts_a_power_cycle)
@@ -318,17 +318,17 @@ TEST(the_sound_cards_audio_keeps_real_time_and_outlasts_a_power_cycle)
     CHECK_EQ(s->take_audio(out.data(), 48'000), 0u); // not asked for: none
     s->set_audio_rate(48'000);
     s->set_cpu_hz(1'020'484);
-    s->run(1'020'484 / 4); // a quarter second at the slowest clock
+    run_for(*s, ms(250)); // a quarter second at the slowest clock
     const size_t quarter = s->take_audio(out.data(), 48'000);
     CHECK(quarter >= 11'999 && quarter <= 12'000); // the card keeps the caller's time
     std::string error;
     REQUIRE(s->power_cycle(error));
     CHECK_EQ(s->audio_rate(), 48'000u);
-    s->run(1'020'484 / 4);
+    run_for(*s, ms(250));
     const size_t again = s->take_audio(out.data(), 48'000); // a new card, still making it
     CHECK(again >= 11'999 && again <= 12'000);
     s->set_audio_rate(0);
-    s->run(1'020'484 / 4);
+    run_for(*s, ms(250));
     CHECK_EQ(s->take_audio(out.data(), 48'000), 0u);
 }
 
@@ -366,7 +366,7 @@ TEST(a_sid_tune_plays_on_the_card_changes_song_stops_and_goes_with_a_power_cycle
     REQUIRE(s->sid() != nullptr);
     CHECK_EQ(s->sid()->name, std::string("Two Songs"));
     CHECK_EQ(s->sid_song(), 1u);
-    s->run(clock::NATIVE_HZ / 5); // a fifth of a second: ten frames on the card
+    run_for(*s, ms(200)); // a fifth of a second: ten frames on the card
     CHECK(s->tune_playing());
     const SoundCard &chips = card->chips();
     CHECK_EQ(chips.sid(0)[0x18], 0x0F);
@@ -377,7 +377,7 @@ TEST(a_sid_tune_plays_on_the_card_changes_song_stops_and_goes_with_a_power_cycle
 
     REQUIRE(s->play_song(2, error));
     CHECK_EQ(s->sid_song(), 2u);
-    s->run(clock::NATIVE_HZ / 50);
+    run_for(*s, ms(20));
     CHECK_EQ(chips.ram()[0xC000], 1); // init again, with song 2 in A
     CHECK(chips.sid(0)[0x00] <= 1);  // from silence again
     CHECK(!s->play_song(3, error));
@@ -404,7 +404,7 @@ TEST(the_speaker_and_the_sound_card_mix_into_the_same_stream)
     auto s = booted();
     REQUIRE(s != nullptr);
     std::string out;
-    s->run(uint64_t{clock::NATIVE_HZ} * 51 / 10); // past the boot splash and the card's boot sound
+    run_for(*s, ms(5'100)); // past the boot splash and the card's boot sound
     s->set_audio_rate(48'000);
     // The card's tone generator, from the monitor: a BEEP record (1,000 Hz for 10 s, the default volume) typed
     // into CMD a byte a line, as a bare-metal program writes it...
@@ -421,7 +421,7 @@ TEST(the_speaker_and_the_sound_card_mix_into_the_same_stream)
         size_t n = 0;
         for (int i = 0; i < 30; ++i)
         {
-            s->run(clock::NATIVE_HZ / 60);
+            run_for(*s, frames(1));
             const size_t k = s->take_audio(block.data(), 24'000);
             for (size_t f = 0; f < k; ++f, ++n)
             {
@@ -440,7 +440,7 @@ TEST(the_speaker_and_the_sound_card_mix_into_the_same_stream)
     const double beep = rms();
     s->send("300R\r");
     for (int i = 0; i < 6; ++i) // a tenth of a second for it to start and settle
-        s->run(clock::NATIVE_HZ / 60), s->take_audio(block.data(), 24'000);
+        run_for(*s, frames(1)), s->take_audio(block.data(), 24'000);
     const double both = rms();
     std::printf("  the beep alone %.4f RMS; with the speaker %.4f (the speaker alone is 0.197)\n", beep, both);
     // Two squares a few % apart in pitch add as powers: the speaker's 0.197 and the beep's own.
@@ -462,7 +462,7 @@ TEST(pause_break_on_the_usb_keyboard_breaks_into_the_monitor)
     usb->write(UsbCard::KBCFG, 0);
     usb->key(UsbCard::PAUSE, true);              // KBCFG bit 7 clear: nothing
     usb->key(UsbCard::PAUSE, false);
-    s->run(FRAME * 4);
+    run_for(*s, frames(4));
     CHECK_EQ(s->take_output(), std::string(""));
     usb->write(UsbCard::KBCFG, UsbCard::NMI_ON_PAUSE);
     usb->key(UsbCard::PAUSE, true);
@@ -476,10 +476,10 @@ TEST(apple_ii_mode_fixes_the_clock_and_the_cards_follow_it)
     CHECK_EQ(s->fixed_hz(), 0u);
     s->send("C685: 1\r");                     // MODE: Apple II mode, straight from the monitor
     for (int i = 0; i < 60 && !s->fixed_hz(); ++i)
-        s->run(FRAME);
+        run_for(*s, frames(1));
     CHECK_EQ(s->fixed_hz(), 1'020'484u);
     const uint64_t before = s->video()->frames();
-    s->run(1'020'484);                         // a second at the Apple clock
+    run_for(*s, seconds(1));                   // a second at the Apple clock
     const uint64_t frames = s->video()->frames() - before;
     CHECK(frames == 59 || frames == 60);       // the video card keeps real time at it
     std::string error;
@@ -488,7 +488,7 @@ TEST(apple_ii_mode_fixes_the_clock_and_the_cards_follow_it)
     const uint64_t native = s->video()->frames();
     s->run(1'020'484);                         // the caller's clock again (native): 7.5 frames,
     const uint64_t after = s->video()->frames() - native;
-    CHECK(after == APPLE_NATIVE || after == APPLE_NATIVE + 1); // not the Apple clock's 60
+    CHECK(after == apple_native(*s) || after == apple_native(*s) + 1); // not the Apple clock's 60
 }
 
 TEST(in_apple_ii_mode_the_sound_card_keeps_the_apple_clock_s_time)
@@ -500,13 +500,13 @@ TEST(in_apple_ii_mode_the_sound_card_keeps_the_apple_clock_s_time)
     REQUIRE(s->sound_device() != nullptr);
     s->send("C685: 1\r");
     for (int i = 0; i < 60 && !s->fixed_hz(); ++i)
-        s->run(FRAME);
+        run_for(*s, frames(1));
     REQUIRE(s->fixed_hz() == 1'020'484u);
     s->set_audio_rate(48'000);
     std::vector<float> out(2 * 48'000);
     size_t frames = 0;
     for (int i = 0; i < 4; ++i) // a second at the Apple clock, a quarter at a time (a take holds half a second)
-        s->run(1'020'484 / 4), frames += s->take_audio(out.data(), 48'000);
+        run_for(*s, ms(250)), frames += s->take_audio(out.data(), 48'000);
     std::printf("  a second in Apple II mode: %zu frames of sound\n", frames);
     CHECK(frames >= 47'990 && frames <= 48'000);
 }
@@ -515,17 +515,18 @@ TEST(start_after_apple_ii_mode_puts_the_cards_back_on_the_callers_clock)
 {
     auto s = booted();
     REQUIRE(s != nullptr);
+    const uint64_t frame = cycles(frames(1), *s); // the native clock's
     s->send("C685: 1\r");
     for (int i = 0; i < 60 && !s->fixed_hz(); ++i)
-        s->run(FRAME);
+        s->run(frame);
     REQUIRE(s->fixed_hz() == 1'020'484u);
     s->start();                                // the hard reset: native again, the machine kept
-    s->run(FRAME);
+    s->run(frame);                             // (a native frame: the mode reads as Apple II's until this run)
     CHECK_EQ(s->fixed_hz(), 0u);
     const uint64_t before = s->video()->frames();
     s->run(1'020'484);                         // native time: 7.5 frames, not the Apple clock's 60
     const uint64_t after = s->video()->frames() - before;
-    CHECK(after == APPLE_NATIVE || after == APPLE_NATIVE + 1);
+    CHECK(after == apple_native(*s) || after == apple_native(*s) + 1);
 }
 
 TEST(a_cartridge_plugged_in_power_cycles_and_c806_enters_apple_ii_mode)
@@ -556,7 +557,7 @@ TEST(a_cartridge_plugged_in_power_cycles_and_c806_enters_apple_ii_mode)
     CHECK_EQ(s->peek(0xC4FF), 0x92);             // the video card's ID, at $C480 + $7F
     s->send("C806R\r");
     for (int i = 0; i < 120 && s->peek_physical(0x0300) != 0xA5; ++i)
-        s->run(FRAME);
+        run_for(*s, frames(1));
     CHECK(s->apple_mode());
     CHECK_EQ(s->peek_physical(0x0300), 0xA5);
     CHECK(!s->apple_switches()->text);           // the ROM's $C050
@@ -586,7 +587,7 @@ TEST(rom_a_blocks_0_to_5_keep_what_they_hold_through_power_cycles_and_the_row_wr
         f->write(Flash::COMMAND_2 * 2u, 0x55);
         f->write(Flash::COMMAND_1 * 2u, 0xA0);
         f->write(offset, data);
-        s->run(FRAME); // 14 us, well within it
+        run_for(*s, frames(1)); // 14 us, well within it
         return !f->busy(0) && at(offset) == data;
     };
     REQUIRE(rom_a() != nullptr);
@@ -651,7 +652,7 @@ TEST(the_row_rewrites_image_0_and_set_0_only_when_its_iie_rom_or_characters_chan
         f->write(Flash::COMMAND_2 * 2u, 0x55);
         f->write(Flash::COMMAND_1 * 2u, 0xA0);
         f->write(offset, data);
-        s->run(FRAME);
+        run_for(*s, frames(1));
         return !f->busy(0) && at(offset) == data;
     };
     REQUIRE(rom_a() != nullptr);
@@ -737,10 +738,10 @@ TEST(stp_ends_the_run_and_start_gets_out)
     s->send("300: DB\r300R\r");                             // STP, and run it
     Session::RunResult r;
     for (int i = 0; i < 20 && r.why != Session::Stop::Stopped; ++i)
-        r = s->run(FRAME);
+        r = run_for(*s, frames(1));
     CHECK(r.why == Session::Stop::Stopped);
     CHECK(s->stopped());
-    CHECK_EQ(s->run(FRAME).cycles, 0u);                     // and stays stopped
+    CHECK_EQ(run_for(*s, frames(1)).cycles, 0u);                     // and stays stopped
     s->start();
     out.clear();
     CHECK(run_until(*s, out, GREETING));
@@ -763,7 +764,7 @@ TEST(a_machine_without_a_panel)
     CHECK(!s->has_card());
     CHECK_EQ(s->card_read(ConsoleCard::ID_REG), 0xFF);
     s->set_panel(true, false);                              // nothing to halt
-    CHECK(s->run(FRAME).why == Session::Stop::Budget);
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);
     std::string out = s->take_output();
     CHECK(run_until(*s, out, GREETING));
     CHECK(s->lights().addr[19] == 0.0f);
@@ -789,10 +790,10 @@ TEST(a_power_cycle_puts_the_north_bridges_map_and_winh_back)
     CHECK_EQ(s->bridge()->rngst() & CHIP, BackplaneBridge::RNG_CHIP); // the file's own option: unlocked
     s->send("C6A1: 0E\r");                                  // the monitor's stores: WIN1H and MAP
     for (int i = 0; i < 10; ++i)
-        s->run(FRAME);
+        run_for(*s, frames(1));
     s->send("C6A5: 00\r");
     for (int i = 0; i < 10; ++i)
-        s->run(FRAME);
+        run_for(*s, frames(1));
     s->take_output();
     CHECK_EQ(s->bridge()->winh(1), 0x0E);
     CHECK_EQ(s->bridge()->map(), 0x00);
@@ -819,7 +820,7 @@ TEST(sync_rtc_keeps_the_clock_with_the_hosts_and_a_time_someone_set)
     s->set_rtc_time(noon);
     const int64_t h = rtc.seconds() * 1000; // the host's clock, the same as the chip's
     s->sync_rtc(h);                         // the first call: no difference to keep
-    s->run(FRAME);                          // 16 ms of emulated time
+    run_for(*s, frames(1));                          // 16 ms of emulated time
 
     s->sync_rtc(h + 1999); // behind, but not by RTC_SYNC_MS
     CHECK(rtc.time() == noon);

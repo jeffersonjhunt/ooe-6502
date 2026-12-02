@@ -179,6 +179,13 @@ namespace
                 std::printf("  only %zu of %zu keys were taken\n", next, keys.size());
             return out;
         }
+        /// Run for `d` at the machine's clock, as run() does.
+        std::string run(const Duration &d, const std::string &keys = "", uint64_t key_gap = 20'000)
+        {
+            return run(cycles(d, *this), keys, key_gap);
+        }
+        /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
+        uint32_t cpu_hz() const { return machine->cpu_hz(); }
 
         /// Type on the USB keyboard: each character's key down, a gap, up, a gap.
         /// Letters, digits, space, '.', ':' and CR. @return what the console printed
@@ -251,7 +258,7 @@ namespace
     };
 
     constexpr uint64_t BOOT = 2'000'000; // cycles: the copy, the splash, then the banner at ~3,840 a character
-    constexpr uint64_t SPLASH_TIME = uint64_t{clock::NATIVE_HZ} * 51 / 10; // cycles: the boot splash's 5 s (300 frames), and 0.1 s
+    constexpr Duration SPLASH_TIME = ms(5'100); // the boot splash's 5 s (300 frames), and 0.1 s
     const std::string GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
 
     /// A label's address from the ld65 -Ln file ("al 00C862 .WOZMON"), or 0.
@@ -472,7 +479,7 @@ TEST(without_a_video_card_the_bios_still_runs_the_monitor)
 
 namespace
 {
-    constexpr uint64_t FRAME = VIDEO_FRAME;      // a video frame, in native cycles
+    constexpr Duration FRAME = video_frames(1); // a video frame
 
     /// What the card shows now, as distinct colours.
     size_t colours(const VideoCard &card)
@@ -525,7 +532,7 @@ namespace
                     at_entry();
             }
         };
-        auto type = [&](const std::string &keys) { return usb ? b.type_usb(keys) : b.run(4 * FRAME, keys); };
+        auto type = [&](const std::string &keys) { return usb ? b.type_usb(keys) : b.run(video_frames(4), keys); };
         CHECK(type("C803R\r").find("C803: 4C\\") == std::string::npos); // C803 took the card
         const VideoCard &card = *b.machine->video_card();
         for (int f = 0; f < 60 && card.peek(VideoCard::CTRL) != 0x0F; ++f)
@@ -597,7 +604,7 @@ namespace
     {
         drain(b);
         record(b, cmd, tag, params);
-        b.run(FRAME / 8);
+        b.run(cycles(FRAME, b) / 8);
         std::vector<uint8_t> got;
         while (dev(b).peek(SoundCard3::EVTLEN))
         {
@@ -629,14 +636,14 @@ namespace
     {
         const std::vector<uint8_t> tune = saw_psid();
         record(b, SoundFw::TUNE_LOAD, 1, {0, static_cast<uint8_t>(tune.size()), 0, 0});
-        b.run(FRAME / 8);
+        b.run(cycles(FRAME, b) / 8);
         for (const uint8_t x : tune)
             dev(b).write(SoundCard3::DATA, x);
-        b.run(FRAME / 8);
+        b.run(cycles(FRAME, b) / 8);
         record(b, SoundFw::TUNE_PLAY, 2, {0, 0, 0, 0, 0, 0, 0, 0, 0});
         record(b, SoundFw::STREAM_OPEN, 3, {0, 0, 0x40, 0x1F, 0, 0, 0, 0, 0, 0}); // 8,000 Hz
         record(b, SoundFw::STREAM_DATA, 4, {0, 0x00, 0x00, 0x01});                 // 65,536 bytes
-        b.run(FRAME / 8);
+        b.run(cycles(FRAME, b) / 8);
         for (unsigned i = 0; i < 0x10000; ++i)
             dev(b).write(SoundCard3::DATA, i & 8 ? 0xFF : 0x00);
         record(b, SoundFw::BEEP, 5, {0xE8, 0x03, 0x60, 0xEA, 0}); // 1,000 Hz, 60,000 ms
@@ -672,7 +679,7 @@ namespace
         CHECK(!b.machine->bus().irq());
         b.run(FRAME);
         dev(b).take_tap();
-        b.run(10 * FRAME);
+        b.run(video_frames(10));
         const int after = loudest_tap(b);
         std::printf("    after: the loudest sample %d\n", after);
         CHECK(after < 33);
@@ -743,7 +750,7 @@ TEST(the_splash_sends_bootsound_at_frame_0_s_blank)
     CHECK(watch.blank);        // ... on its vertical blank
     CHECK(fw(b).boot_sound_playing());
     CHECK_EQ(b.run(BOOT), GREETING); // the boot doesn't wait for it
-    b.run(FRAME * 60);
+    b.run(video_frames(60));
     CHECK(card->splash_frame() > 60);
     CHECK(fw(b).boot_sound_playing());
     const int engine = loudest_tap(b); // the first second: the engine, heard
@@ -782,7 +789,7 @@ TEST(break_during_the_boot_splash_stops_it_and_its_sound)
     CHECK(fw(b).boot_sound_playing()); // the splash's sound plays
     dev(b).set_tap(true);
     b.cpu->nmi();
-    b.run(FRAME * 2);
+    b.run(video_frames(2));
     CHECK_EQ(card->splash_frame(), -1);
     check_quiet(b);
 }
@@ -795,7 +802,7 @@ TEST(break_stops_every_sound_on_the_card)
     REQUIRE(b.ok());
     REQUIRE(boot_past_splash(b));
     start_everything(b);
-    b.run(10 * FRAME);
+    b.run(video_frames(10));
     CHECK(fw(b).tune_playing());
     CHECK_EQ(fw(b).stream_state(0), SoundFw::S_PLAYING);
     CHECK(fw(b).beeping());
@@ -817,10 +824,10 @@ TEST(the_demos_end_stops_every_sound_on_the_card)
     start_demo(b);
     REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
     start_everything(b);
-    b.run(5 * FRAME);
+    b.run(video_frames(5));
     CHECK(any_sound(b));
     CHECK(loudest_tap(b) > 1'000);
-    CHECK(has(b.run(10 * FRAME, "X"), "\\")); // the monitor's prompt again
+    CHECK(has(b.run(video_frames(10), "X"), "\\")); // the monitor's prompt again
     check_quiet(b);
 }
 
@@ -832,7 +839,7 @@ TEST(break_stops_a_paused_stream_and_drops_a_half_written_record)
     REQUIRE(b.ok());
     REQUIRE(boot_past_splash(b));
     start_everything(b);
-    b.run(10 * FRAME);
+    b.run(video_frames(10));
     REQUIRE(fw(b).stream_state(0) == SoundFw::S_PLAYING);
     REQUIRE(ask(b, SoundFw::STREAM_PAUSE, 6, {0}) == std::vector<uint8_t>{0});
     b.run(FRAME);
@@ -862,7 +869,7 @@ TEST(the_demo_runs_from_c803_tiles_sprites_scroll_and_fade)
     const VideoCard *card = b.machine->video_card();
     REQUIRE(card != nullptr);
     start_demo(b);
-    b.run(20 * FRAME);                           // past the fade
+    b.run(video_frames(20));                           // past the fade
     using R2 = VideoCard::Rev2;
     const uint8_t l0 = VideoCard::LAYER0, l1 = VideoCard::LAYER1;
     CHECK_EQ(card->peek(VideoCard::CTRL), 0x0F); // display, both layers, sprites
@@ -897,7 +904,7 @@ TEST(the_demo_runs_from_c803_tiles_sprites_scroll_and_fade)
     CHECK_EQ(card->card_peek(DEMO_SPR + 12 * 8 + 6), 0x00); // no 13th
     CHECK_EQ(card->peek(R2::PCTL), 0);           // DRQ off between the copies
     const unsigned at = ball0(), scroll = card->peek(l0 + R2::HSCROLL);
-    b.run(10 * FRAME);
+    b.run(video_frames(10));
     CHECK_NE(ball0(), at);
     CHECK_EQ(static_cast<uint8_t>(card->peek(l0 + R2::HSCROLL) - scroll), 10); // a pixel a frame
 }
@@ -936,7 +943,7 @@ TEST(the_demos_ripple_is_sixteen_bitmaps_in_card_memory_flipped_by_mapbase)
     const uint8_t l0 = VideoCard::LAYER0, l1 = VideoCard::LAYER1;
     const uint64_t first = card->frames();
     for (int i = 0; i < 300 * 64 && card->peek(l0 + VideoCard::CONFIG) != CONFIG_RIPPLE; ++i)
-        b.run(FRAME / 64);                       // still in the vertical blank that wrote it, at the end
+        b.run(cycles(FRAME, b) / 64);                       // still in the vertical blank that wrote it, at the end
     REQUIRE(card->peek(l0 + VideoCard::CONFIG) == CONFIG_RIPPLE);
     std::printf("  the ripple after %llu frames of tiles\n", static_cast<unsigned long long>(card->frames() - first));
     std::vector<uint32_t> ramp;
@@ -968,7 +975,7 @@ TEST(the_demos_ripple_is_sixteen_bitmaps_in_card_memory_flipped_by_mapbase)
     CHECK_EQ(steps, 20u);
     CHECK_EQ(card->peek(l0 + VideoCard::CONFIG), CONFIG_RIPPLE);
     // And after 256 frames of it, the tiles again.
-    b.run(240 * FRAME);
+    b.run(video_frames(240));
     CHECK_EQ(card->peek(l0 + VideoCard::CONFIG), CONFIG_TILES);
     CHECK_EQ(reg16(*card, l0 + R2::MAPBASE), DEMO_MAP / 256);
     CHECK_EQ(reg16(*card, l1 + R2::MAPBASE), DEMO_TEXT1 / 256);
@@ -999,7 +1006,7 @@ TEST(a_key_ends_the_demo_with_the_monitors_screen_as_it_was)
             }
     });
     REQUIRE(card->peek(VideoCard::CTRL) == 0x0F);
-    b.run(20 * FRAME);
+    b.run(video_frames(20));
     const unsigned brk = label(bios_labels(), "BREAK");
     unsigned changed = ~0u;
     b.on_step = [&] {
@@ -1014,7 +1021,7 @@ TEST(a_key_ends_the_demo_with_the_monitors_screen_as_it_was)
                 card->card_poke(a, was[i++]);
             }
     };
-    const std::string out = b.run(10 * FRAME, "X");
+    const std::string out = b.run(video_frames(10), "X");
     b.on_step = nullptr;
     REQUIRE(changed != ~0u);                     // BREAK was reached
     CHECK_EQ(changed, 0u);                       // the BIOS's, OODOS's and Apple II mode's card memory untouched
@@ -1133,7 +1140,7 @@ TEST(a_usb_key_ends_the_demo)
     b.reset();
     b.run(BOOT);
     start_demo(b, true);
-    b.run(20 * FRAME);
+    b.run(video_frames(20));
     REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
     const std::string out = b.type_usb(" ");
     CHECK(has(out, "\\"));
@@ -1606,7 +1613,7 @@ namespace
         const Decoder &bus = b.machine->bus();
         Timed t;
         t.returned = c1 != 0;
-        t.ms = c1 ? static_cast<double>(c1 - c0) * 1000.0 / clock::NATIVE_HZ : 0;
+        t.ms = c1 ? ms_of(c1 - c0, b) : 0;
         t.a = bus.peek_physical(0x310), t.x = bus.peek_physical(0x311), t.y = bus.peek_physical(0x312);
         t.p = bus.peek_physical(0x313), t.w1 = bus.peek_physical(0x314), t.w2 = bus.peek_physical(0x315);
         return t;
@@ -1637,7 +1644,7 @@ TEST(swait_s_millisecond_is_the_clock_s)
     b.run(BOOT / 4, "300R\r");
     b.on_step = nullptr;
     REQUIRE(c1 > c0);
-    const double took = static_cast<double>(c1 - c0) * 1000.0 / clock::NATIVE_HZ;
+    const double took = ms_of(c1 - c0, b);
     std::printf("  SWAIT, Y = 10: %llu cycles, %.3f ms\n", static_cast<unsigned long long>(c1 - c0), took);
     CHECK(std::fabs(took - 10) < 0.1);
 }
@@ -1666,7 +1673,7 @@ TEST(c818_beep_and_stopall)
         CHECK_EQ(t.w1, 0x07);
         CHECK_EQ(t.w2, 0x09);
         CHECK(t.ms < 5);
-        b.run(60 * FRAME);
+        b.run(video_frames(60));
         const std::vector<int16_t> tap = dev(b).take_tap();
         size_t on = 0, off = 0;
         std::vector<size_t> rises;
@@ -1803,7 +1810,7 @@ TEST(break_during_the_demo_puts_the_windows_and_the_screen_back)
     b.reset();
     b.run(BOOT);
     start_demo(b);
-    b.run(20 * FRAME);
+    b.run(video_frames(20));
     const VideoCard *card = b.machine->video_card();
     REQUIRE(card->peek(VideoCard::CTRL) == 0x0F);
     b.cpu->nmi();                                // Pause/Break, mid-frame
@@ -1916,7 +1923,7 @@ TEST(the_demo_balls_bounce_off_the_bottom)
     b.reset();
     b.run(BOOT);
     start_demo(b);
-    b.run(20 * FRAME);
+    b.run(video_frames(20));
     REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
     const VideoCard *card = b.machine->video_card();
     auto y = [&](unsigned n) { return int{card->card_peek(DEMO_SPR + n * 8 + 4)}; };
@@ -2237,11 +2244,11 @@ TEST(the_demo_runs_with_the_dma_master_enable_off)
     b.run(BOOT);
     b.run(BOOT, "C47E: 70\r");
     start_demo(b);
-    b.run(20 * FRAME);
+    b.run(video_frames(20));
     REQUIRE(b.machine->video_card()->peek(VideoCard::CTRL) == 0x0F);
     CHECK_EQ(b.machine->video_card()->card_peek(DEMO_SPR + 11 * 8 + 6), 0x18); // the sprite table, by port DMA
     CHECK_EQ(b.machine->video_card()->card_peek(DEMO_RIPPLE + 239 * 256 + 255) & 0xF0, 0x50); // the ripple, too
-    CHECK(has(b.run(10 * FRAME, "X"), "\\"));
+    CHECK(has(b.run(video_frames(10), "X"), "\\"));
     CHECK_EQ(b.machine->bus().peek(0xC47E), 0x70);
 }
 
@@ -2479,7 +2486,7 @@ namespace
     {
         const VideoCard &card = *b.machine->video_card();
         while (card.frames() < n)
-            b.run(FRAME / 64);
+            b.run(cycles(FRAME, b) / 64);
     }
 
     /// The frame's hash is `want`; if not, say the new one and write the frame as golden-`name`.ppm to look at.
@@ -2544,7 +2551,7 @@ TEST(golden_frames_the_demos_first_its_first_light_and_a_settled_one)
             before.assign(card->frame(), card->frame() + VideoCard::WIDTH * VideoCard::HEIGHT);
         }
     };
-    CHECK(b.run(4 * FRAME, "C803R\r").find("C803: 4C\\") == std::string::npos); // C803 took the card
+    CHECK(b.run(video_frames(4), "C803R\r").find("C803: 4C\\") == std::string::npos); // C803 took the card
     for (int f = 0; f < 60 && !on; ++f)
         b.run(FRAME);
     b.on_step = nullptr;

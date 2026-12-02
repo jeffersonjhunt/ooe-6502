@@ -67,8 +67,6 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = clock::NATIVE_HZ;
-    constexpr uint64_t ms(uint64_t n) { return HZ * n / 1000; }
     constexpr uint32_t BLOCK = 0x4000;
     constexpr uint32_t SCREEN = 0xE02000; // the text layer's cells, card $002000, through aperture slot 0 at $E00000 (AP8 clear in a run)
     constexpr uint32_t P3ADDR = 0xBD1A5; // diag.inc's DG_P3ADDR
@@ -223,6 +221,14 @@ namespace
                 run(20'000);
             return out.find(text, from) != std::string::npos;
         }
+        /// The same, for `d` at the machine's clock.
+        void run(const Duration &d) { run(cycles(d, *this)); }
+        bool until(const std::string &text, const Duration &budget, size_t from = 0)
+        {
+            return until(text, cycles(budget, *this), from);
+        }
+        /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
+        uint32_t cpu_hz() const { return machine->cpu_hz(); }
         /// A key on the serial line, taken.
         void key(char k)
         {
@@ -288,7 +294,7 @@ namespace
         return r.until(" 1  FLASH", ms(500));
     }
     /// Run on to the result line and the keys' line after it. @return whether they came within `budget`
-    bool to_result(Rig &r, uint64_t budget = ms(90'000))
+    bool to_result(Rig &r, const Duration &budget = ms(90'000))
     {
         return r.until("EXAM OR ESC: MONITOR\r", budget);
     }
@@ -329,7 +335,7 @@ TEST(switch_19_and_cont_enter_the_core_and_a_good_run_is_golden)
     r.panel()->press(ConsoleCard::CONT);
     const uint64_t from = r.cpu->cycles();
     REQUIRE(to_result(r));
-    const double seconds = static_cast<double>(r.cpu->cycles() - from) / HZ;
+    const double seconds = seconds_of(r.cpu->cycles() - from, r);
     std::printf("  a quick run (stages 0-14): %.1f s at the native clock\n", seconds);
     CHECK(seconds > 30 && seconds < 75); // hw/diag.md's table: about 40 s; D3b as built: 56.5 s (the serial line's pace)
     const std::string got = masked(report(r)); // the measurements' digits masked (D3b): their bounds are checked below
@@ -374,7 +380,7 @@ TEST(y_on_the_serial_line_or_the_usb_keyboard_enters_and_n_boots)
         const uint64_t asked = r.cpu->cycles();
         r.key('N');
         CHECK(r.until(GREETING, ms(1500)));
-        CHECK(r.cpu->cycles() - asked < ms(1500));
+        CHECK(r.cpu->cycles() - asked < cycles(ms(1500), r));
         CHECK(r.out.find(" 1  FLASH") == std::string::npos);
         CHECK_EQ(r.panel()->peek(0x06) & 0x08, 0); // CTRL's bit 3 off: the lamps the bus's again
     }
@@ -399,10 +405,10 @@ TEST(no_answer_boots_within_6_s_with_ram_untouched)
     };
     REQUIRE(r.until(PROMPT, ms(500)));
     const uint64_t asked = r.cpu->cycles();
-    while (!reached && r.cpu->cycles() - asked < ms(8000))
+    while (!reached && r.cpu->cycles() - asked < cycles(ms(8000), r))
         r.run(ms(10));
     CHECK(reached);
-    const double s = static_cast<double>(r.cpu->cycles() - asked) / HZ;
+    const double s = seconds_of(r.cpu->cycles() - asked, r);
     std::printf("  the prompt waited %.2f s\n", s);
     CHECK(s > 5.0 && s < 6.5);
     CHECK(kept);
@@ -497,7 +503,7 @@ TEST(c815_with_the_token_runs_a_programs_options_whatever_the_switches)
         CHECK(r.out.find("Y TO GO ON") == std::string::npos);
         CHECK(r.until("FULL", ms(500)));
         REQUIRE(to_result(r, ms(300'000)));
-        const double seconds = static_cast<double>(r.cpu->cycles() - from) / HZ;
+        const double seconds = seconds_of(r.cpu->cycles() - from, r);
         std::printf("  a full run (stages 0-14): %.1f s at the native clock\n", seconds);
         CHECK(report(r).find("BACKGROUNDS 00 55 33 0F") != std::string::npos);
         CHECK(report(r).find("RESULT: ALL PASSED") != std::string::npos);
@@ -877,7 +883,7 @@ TEST(the_prompt_times_out_by_the_cpus_count_when_the_clock_doesnt_tick)
     REQUIRE(r.until(PROMPT, ms(500)));
     const uint64_t asked = r.cpu->cycles();
     REQUIRE(r.until("THE CLOCK CHIP DIDN'T TICK", ms(10'000)));
-    const double s = static_cast<double>(r.cpu->cycles() - asked) / HZ;
+    const double s = seconds_of(r.cpu->cycles() - asked, r);
     std::printf("  the prompt counted %.2f s by the CPU\n", s);
     CHECK(s > 6.5 && s < 7.5);
     r.watch = nullptr;
@@ -1221,7 +1227,7 @@ namespace
     };
 
     /// Wait for `text` after `from` on the serial line; then `act`. @return where the text was found, or npos
-    size_t on(Rig &r, const std::string &text, size_t from, const std::function<void()> &act, uint64_t budget)
+    size_t on(Rig &r, const std::string &text, size_t from, const std::function<void()> &act, const Duration &budget)
     {
         if (!r.until(text, budget, from))
         {
@@ -1247,6 +1253,7 @@ TEST(the_card_stages_pass_on_a_good_machine_with_their_measurements_in_bounds)
         CHECK(ends(stage_line(r, n), "PASS"));
     CHECK(ends(stage_line(r, 13), "SKIP"));
     const uint64_t hz = measured(r, "NB5", "CPU "), fhz = measured(r, "NB6", "CPU ");
+    const uint64_t HZ = r.cpu_hz(), video_frame = cycles(video_frames(1), r);
     std::printf("  NB5 %llu Hz, NB6 %llu Hz, V3 %llu cycles, S6 %llu frames, SD4 %llu KB/s\n",
                 static_cast<unsigned long long>(hz), static_cast<unsigned long long>(fhz),
                 static_cast<unsigned long long>(measured(r, "V3", "A FRAME ")),
@@ -1259,7 +1266,7 @@ TEST(the_card_stages_pass_on_a_good_machine_with_their_measurements_in_bounds)
                    left = measured(r, "D5", "PART WAY: ");
     // V3's own frame, by HW_CLOCK (ae842b7): each end is stamped by the poll pass before its change, 11-53 cycles
     // early, and a clean change's gap is 79 cycles, so the frame is within a gap of the true 119,436.6 either way
-    CHECK(frame >= VIDEO_FRAME - 80 && frame <= VIDEO_FRAME + 80);
+    CHECK(frame >= video_frame - 80 && frame <= video_frame + 80);
     CHECK(frames >= 2051 - 2 && frames <= 2051 + 2);
     CHECK(left > 4096 - 16 && left < 4096);
     for (const char *t : {"S1", "S2", "S3", "S4", "S5", "S6"})
@@ -1394,7 +1401,7 @@ TEST(a_card_that_never_comes_ready_fails_s1_and_skips_the_rest)
         CHECK(ends(test_line(r, t), "SKIP"));
         CHECK(after_test(r, t).find("THE FIRMWARE ISN'T READY (S1)") != std::string::npos);
     }
-    const double s = static_cast<double>(failed - asked) / HZ;
+    const double s = seconds_of(failed - asked, r);
     std::printf("  S1 gave up after %.3f s\n", s);
     CHECK(asked && failed && s > 0.24 && s < 0.40); // its wait and the line's own characters
 }
@@ -1461,7 +1468,7 @@ TEST(a_full_run_never_writes_the_sd_card)
     REQUIRE(enter(r));
     const uint64_t from = r.cpu->cycles();
     REQUIRE(to_result(r, ms(300'000)));
-    std::printf("  a full run: %.1f s at the native clock\n", static_cast<double>(r.cpu->cycles() - from) / HZ);
+    std::printf("  a full run: %.1f s at the native clock\n", seconds_of(r.cpu->cycles() - from, r));
     CHECK(report(r).find("QUICK") == std::string::npos);
     CHECK(ends(test_line(r, "SD3"), "PASS"));
     CHECK(!r.media->dirty());
@@ -2170,7 +2177,7 @@ TEST(msfw_waits_1_1_ms_of_the_clock_for_msf)
     r.run(ms(100));
     r.watch = nullptr;
     REQUIRE(c1 > c0);
-    const double took = static_cast<double>(c1 - c0) * 1000.0 / HZ;
+    const double took = ms_of(c1 - c0, r);
     std::printf("  MSFW with MSF never set: %llu cycles, %.3f ms\n", static_cast<unsigned long long>(c1 - c0), took);
     CHECK(took >= 1.1 && took < 1.15);
     CHECK_EQ(r.machine->bus().peek_physical(0x310) & 0x01, 0x01); // carry set: no MSF

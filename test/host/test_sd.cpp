@@ -9,6 +9,7 @@
  */
 
 #include "harness.h"
+#include "test_time.h"
 
 #include "cpu6502.h"
 #include "dma_controller.h"
@@ -28,10 +29,9 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = clock::NATIVE_HZ;
-    constexpr uint64_t cycles_us(uint64_t n) { return HZ * n / 1'000'000; }
-    constexpr uint64_t INIT = cycles_us(uint64_t{SdCard::INIT_MS} * 1000);
-    constexpr uint64_t ACCESS = cycles_us(SdCard::ACCESS_US), SECTOR_TIME = cycles_us(SdCard::SECTOR_US);
+    constexpr uint64_t HZ = clock::NATIVE_HZ; ///< a bare card's clock (set_cpu_hz() never called)
+    constexpr uint64_t INIT = ms(SdCard::INIT_MS).at(HZ);
+    constexpr uint64_t ACCESS = us(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us(SdCard::SECTOR_US).at(HZ);
 
     /// Sector n's byte i: different in every sector.
     uint8_t pattern(uint64_t n, size_t i) { return static_cast<uint8_t>(n * 31 + i * 7 + (i >> 8)); }
