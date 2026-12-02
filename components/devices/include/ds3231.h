@@ -4,8 +4,8 @@
  * @file ds3231.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The DS3231 real-time clock on the CPU card, as its I²C registers.
- * @version 0.1.0
- * @date 2026-10-26
+ * @version 0.2.0
+ * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -23,10 +23,12 @@
  *   $10      aging offset (kept; the crystal here is exact)
  *   $11-$12  temperature, always 25.00 °C ($19, $00)
  *
- * Time is CPU cycles at set_cpu_hz() (0: 7.16 MHz), so a second is that
- * many cycles of emulated time and the clock keeps the CPU's time at any
- * speed. advance() never passes an event (until_event()): a second, or an
- * edge of the square wave, so the bridge sees each one as it happens.
+ * Time is master ticks (timebase.h, phase B), whatever the CPU's clock: a
+ * second is 6,300,000,000 / 22 of them, which the chip counts exactly in
+ * elevenths of a tick (SUBS_PER_TICK), so no second is rounded and none
+ * drifts. advance() never passes an event by a whole tick (until_event():
+ * a second, or an edge of the square wave, rounded up to the tick that
+ * holds it), so the bridge sees each one as it happens.
  *
  * The SQW/INT pin: with INTCN 0 a square wave at RS (1 Hz, 1.024, 4.096 or
  * 8.192 kHz, counted on the 32,768 Hz crystal), falling as each second
@@ -57,7 +59,7 @@
 #include <array>
 #include <cstdint>
 
-#include "oo1_clock.h"
+#include "timebase.h"
 
 namespace ooe::emu
 {
@@ -124,22 +126,27 @@ namespace ooe::emu
         Time time() const;
         /// time() as seconds since 1970-01-01 00:00 (from_seconds() backwards), and the ms into it.
         int64_t seconds() const;
-        unsigned ms() const { return static_cast<unsigned>(phase_ * 1000 / hz_); }
+        unsigned ms() const { return static_cast<unsigned>(phase_ * 1000 / second_); }
         /// Move the count `seconds` on (or back), as the bridge would see it at its next read. The
         /// second's phase, 12 h mode and the day of the week's numbering are kept; no alarm matches.
         void step(int64_t seconds);
         /// Writes of the time, $00-$06 or set_time(): a change says someone set the clock.
         uint32_t sets() const { return sets_; }
 
-        /// The CPU clock advance()'s cycles run at; 0 = clock::NATIVE_HZ.
-        void set_cpu_hz(uint32_t hz);
-        /// Test only: the chip's crystal `ppm` parts per million fast (+) or slow (-) against the CPU clock, so a
-        /// second is that much shorter or longer in cycles (a real crystal's error against the bridge's).
+        /// Elevenths of a master tick: a second is a whole number of them (MASTER_HZ = 6,300,000,000 / 22).
+        static constexpr uint64_t SUBS_PER_TICK = 11;
+        static constexpr uint64_t SECOND_SUBS =
+            timebase::MASTER_HZ.num * SUBS_PER_TICK / timebase::MASTER_HZ.den; ///< 3,150,000,000
+        static_assert(timebase::MASTER_HZ.num * SUBS_PER_TICK % timebase::MASTER_HZ.den == 0);
+        /// Test only: the chip's crystal `ppm` parts per million fast (+) or slow (-) against the master, so a
+        /// second is that much shorter or longer (a real crystal's error against the bridge's).
         void set_skew_ppm(double ppm);
-        /// Cycles to the next second or square-wave edge (at least 1).
+        /// Master ticks to the next second or square-wave edge, rounded up (at least 1).
         uint64_t until_event() const;
-        /// `cycles` (at most until_event()) of emulated time.
-        void advance(uint64_t cycles);
+        /// `ticks` (at most until_event()) of emulated time.
+        void advance(uint64_t ticks);
+        /// Master ticks since the chip was made.
+        uint64_t now() const { return now_; }
         /// The SQW/INT pin fell since the last call.
         bool take_edge();
         /// SQW/INT is low.
@@ -153,7 +160,7 @@ namespace ooe::emu
         void check_alarms();
         bool converting() const { return now_ < conv_until_; }
         bool int_active() const;
-        /// Square-wave period in crystal ticks (RS), and the cycle of its next falling edge after `phase`.
+        /// Square-wave period in crystal ticks (RS), and the sub of its next falling edge after `phase`.
         unsigned square_period() const;
         uint64_t next_square_edge(uint64_t phase) const;
         void start_conversion();
@@ -167,13 +174,12 @@ namespace ooe::emu
         uint8_t aging_{0};
         bool conv_forced_{false};
 
-        uint32_t hz_{clock::NATIVE_HZ};      ///< cycles in the chip's second: base_hz_ with the skew
-        uint32_t base_hz_{clock::NATIVE_HZ}; ///< the CPU clock set_cpu_hz() gave
+        uint64_t second_{SECOND_SUBS}; ///< subs (1/11 tick) in the chip's second: SECOND_SUBS with the skew
         double skew_ppm_{0};
-        void rate(uint32_t hz);
-        uint64_t phase_{0};       ///< cycles into the current second
-        uint64_t now_{0};         ///< cycles since the chip was made
-        uint64_t conv_until_{0};  ///< BSY until this cycle
+        void rate(uint64_t second);
+        uint64_t phase_{0};       ///< subs into the current second
+        uint64_t now_{0};         ///< master ticks since the chip was made
+        uint64_t conv_until_{0};  ///< BSY until this tick
         unsigned seconds_{0};     ///< seconds counted, for the 64-second conversion
         bool edge_{false};
         uint32_t sets_{0};

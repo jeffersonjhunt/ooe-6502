@@ -53,7 +53,7 @@ namespace
                 std::printf("  %s\n", error.c_str());
             bridge = m->backplane_bridge();
             rtc = bridge->rtc().get();
-            bridge->set_cpu_hz(HZ);
+            m->bus().set_cpu_rate(HZ); // the CPU at 400 kHz on the master tick
             m->bus().reset();
         }
         Decoder &bus() { return m->bus(); }
@@ -261,7 +261,7 @@ TEST(set_reads_0_so_a_read_modify_write_does_not_send_it_again)
 TEST(busy_takes_its_bits_at_the_cpu_clock)
 {
     Rig r;
-    r.bridge->set_cpu_hz(0); // the native clock: 132 bits at 400 kHz are 2,363 cycles at 7.16 MHz
+    r.bus().set_cpu_rate(0); // the native clock: 132 bits at 400 kHz are 2,363 cycles at 7.16 MHz
     r.bus().write(RTCREG, Ds3231::STATUS);
     CHECK_EQ(r.settle(), uint64_t{(39 * clock::NATIVE_HZ + 399'999) / 400'000} - 1);
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
@@ -269,7 +269,7 @@ TEST(busy_takes_its_bits_at_the_cpu_clock)
     // The clock changed mid-transaction: what's left of it takes the same time at the new clock.
     r.bus().write(RTCCTL, BackplaneBridge::RTC_SET);
     r.idle(1000); // SET's cycles less the write's and these: 2,005 - 1,001 = 1,004 at 7.16 MHz
-    r.bridge->set_cpu_hz(HZ);
+    r.bus().set_cpu_rate(HZ);
     const uint64_t left = (112 * uint64_t{clock::NATIVE_HZ} + 399'999) / 400'000 - 1001;
     CHECK_EQ(r.settle(), (left * HZ + clock::NATIVE_HZ - 1) / clock::NATIVE_HZ);
 }
@@ -359,7 +359,7 @@ TEST(the_clock_keeps_its_second_through_draws)
                             "rtc3.machine", opt, error);
     REQUIRE(m != nullptr);
     BackplaneBridge *bridge = m->backplane_bridge();
-    bridge->set_cpu_hz(HZ); // a bit a cycle
+    m->bus().set_cpu_rate(HZ); // a bit a cycle
     Decoder &bus = m->bus();
     bus.reset();
     constexpr uint16_t RNGST = NB + BackplaneBridge::RNGST, RNGDATA = NB + BackplaneBridge::RNGDATA;

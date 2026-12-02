@@ -87,7 +87,7 @@ namespace ooe::emu
         month_ = t.month;
         year_ = t.year % 100;
         century_ = t.year >= 2100;
-        phase_ = uint64_t{std::min(ms, 999u)} * hz_ / 1000;
+        phase_ = uint64_t{std::min(ms, 999u)} * second_ / 1000;
         ++sets_;
     }
 
@@ -219,26 +219,20 @@ namespace ooe::emu
             edge_ = true; // INT fell: an alarm enabled with its flag already set, say
     }
 
-    void Ds3231::set_cpu_hz(uint32_t hz)
-    {
-        base_hz_ = hz ? hz : clock::NATIVE_HZ;
-        rate(static_cast<uint32_t>(std::llround(base_hz_ * 1e6 / (1e6 + skew_ppm_))));
-    }
-
     void Ds3231::set_skew_ppm(double ppm)
     {
         skew_ppm_ = ppm;
-        set_cpu_hz(base_hz_);
+        rate(static_cast<uint64_t>(std::llround(static_cast<double>(SECOND_SUBS) * 1e6 / (1e6 + skew_ppm_))));
     }
 
-    void Ds3231::rate(uint32_t hz)
+    void Ds3231::rate(uint64_t second)
     {
-        // The same fraction of the second, and of a conversion's time, at the new clock.
-        const uint32_t was = hz_;
-        hz_ = hz;
-        phase_ = phase_ * hz_ / was;
+        // The same fraction of the second, and of a conversion's time, at the new rate.
+        const uint64_t was = second_;
+        second_ = second;
+        phase_ = static_cast<uint64_t>(timebase::Wide(phase_) * second_ / was);
         if (converting())
-            conv_until_ = now_ + ((conv_until_ - now_) * hz_ + was - 1) / was;
+            conv_until_ = now_ + static_cast<uint64_t>((timebase::Wide(conv_until_ - now_) * second_ + was - 1) / was);
     }
 
     unsigned Ds3231::square_period() const
@@ -251,34 +245,36 @@ namespace ooe::emu
     {
         // Edge k falls at crystal tick k x period: the first cycle at or past it.
         const uint64_t p = square_period();
-        uint64_t k = phase * OSC_HZ / (p * hz_) + 1;
+        uint64_t k = static_cast<uint64_t>(timebase::Wide(phase) * OSC_HZ / (timebase::Wide(p) * second_)) + 1;
         for (;; ++k)
         {
-            const uint64_t at = (k * p * hz_ + OSC_HZ - 1) / OSC_HZ;
+            const uint64_t at =
+                static_cast<uint64_t>((timebase::Wide(k) * p * second_ + OSC_HZ - 1) / OSC_HZ);
             if (at > phase)
-                return std::min<uint64_t>(at, hz_);
+                return std::min<uint64_t>(at, second_);
         }
     }
 
     uint64_t Ds3231::until_event() const
     {
         if (!(control_ & INTCN) && square_period() != OSC_HZ)
-            return next_square_edge(phase_) - phase_;
-        return hz_ - phase_;
+            return (next_square_edge(phase_) - phase_ + SUBS_PER_TICK - 1) / SUBS_PER_TICK;
+        return (second_ - phase_ + SUBS_PER_TICK - 1) / SUBS_PER_TICK;
     }
 
-    void Ds3231::advance(uint64_t cycles)
+    void Ds3231::advance(uint64_t ticks)
     {
         const bool square = !(control_ & INTCN);
-        const uint64_t edge_at = square && square_period() != OSC_HZ ? next_square_edge(phase_) : hz_;
+        const uint64_t edge_at = square && square_period() != OSC_HZ ? next_square_edge(phase_) : second_;
         const bool low = pin_low();
-        now_ += cycles;
-        phase_ += cycles;
-        if (square && phase_ == edge_at)
-            edge_ = true; // the second's own edge too, when edge_at is hz_
-        if (phase_ >= hz_)
+        const uint64_t was = phase_;
+        now_ += ticks;
+        phase_ += ticks * SUBS_PER_TICK;
+        if (square && was < edge_at && phase_ >= edge_at)
+            edge_ = true; // the second's own edge too, when edge_at is second_
+        if (phase_ >= second_)
         {
-            phase_ -= hz_;
+            phase_ -= second_; // what passed the second's end is into the next: none lost
             count_second();
             if (!square && !low && pin_low())
                 edge_ = true;
@@ -304,7 +300,7 @@ namespace ooe::emu
         if (control_ & INTCN)
             return int_active();
         const uint64_t p = square_period();
-        return phase_ * OSC_HZ / hz_ % p < p / 2; // low for the first half of each period
+        return static_cast<uint64_t>(timebase::Wide(phase_) * OSC_HZ / second_) % p < p / 2; // low for the first half
     }
 
     void Ds3231::count_second()
@@ -359,7 +355,9 @@ namespace ooe::emu
 
     void Ds3231::start_conversion()
     {
-        conv_until_ = std::max(conv_until_, now_ + uint64_t{hz_} * CONVERSION_MS / 1000);
+        // CONVERSION_MS on the master tick, rounded up: BSY never ends early.
+        const uint64_t subs = SECOND_SUBS / 1000 * CONVERSION_MS;
+        conv_until_ = std::max(conv_until_, now_ + (subs + SUBS_PER_TICK - 1) / SUBS_PER_TICK);
     }
 
     void Ds3231::power_off()

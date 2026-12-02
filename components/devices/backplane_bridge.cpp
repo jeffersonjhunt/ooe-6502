@@ -35,7 +35,6 @@ namespace ooe::emu
           chip_(std::make_unique<Atecc608>())
     {
         apply_reset();
-        retime();
     }
 
     void BackplaneBridge::apply_reset()
@@ -61,6 +60,7 @@ namespace ooe::emu
 
     void BackplaneBridge::reset()
     {
+        catch_up_self(); // the decoder's reset, between instructions: the timebase up to now first
         apply_reset(); // a hard reset clears APPLE too: the one way back to native mode
         apple_io_.reset();
         reset_wanted_ = false;
@@ -76,14 +76,15 @@ namespace ooe::emu
             read_status();
             latch_ = time_;
             // The timebase from 0, R at the release (the power-on read's end), not in step until an edge's read.
-            osc_ = frac_ = 0;
+            osc_ = 0;
+            osc_zero_ = now_;
+            seen_tick_ = now_;
             r_osc_ = 0;
             edge_osc_ = 0;
             synced_ = false;
             // The random source's set-up, all while /RESET is held.
             if (chip_)
             {
-                chip_->set_cpu_hz(hz_);
                 setup_ = true;
                 rng_start();
                 rng_now();
@@ -93,10 +94,12 @@ namespace ooe::emu
         // A hard reset: the counter and the divider held at 0, starting at the release.
         tb_base_ = osc_;
         ticks_ = 0;
+        // TBSUB from the release, which is tick 0: seen, as every tick is, once OSC has counted past it.
+        seen_tick_ = cycle_start(osc_zero_ + (tick_at(0) + 1) * osc_ticks_);
         ms_ = ms_latch_ = 0;
         tbsub_latch_ = 0;
         rtc_reset();
-        retime();
+        reschedule();
         apple_io_.clock_changed(false); // native mode again (the card caught up at the old clock in its reset)
     }
 
@@ -109,12 +112,13 @@ namespace ooe::emu
 
     void BackplaneBridge::reset_pulse()
     {
+        catch_up_self();
         const uint8_t apple = mode_ & MODE_APPLE;
         apply_reset();
         mode_ = apple; // /RESET alone never clears it
         apple_io_.reset();
         rtc_reset();
-        retime();
+        reschedule();
     }
 
     bool BackplaneBridge::take_reset()
@@ -329,7 +333,6 @@ namespace ooe::emu
                 reset_wanted_ = true; // the switch pulses /RESET
             }
             mode_ = static_cast<uint8_t>((data & (MODE_APPLE | MODE_TURBO)) | (mode_ & MODE_APPLE)); // APPLE only sets
-            retime();
             apple_io_.clock_changed(apple()); // the Disk II caught up at the old clock, then counting by the new
             break;
         case RTCCTL:
@@ -436,65 +439,11 @@ namespace ooe::emu
 
     // The real-time clock
 
-    void BackplaneBridge::set_cpu_hz(uint32_t hz)
+    timebase::Tick BackplaneBridge::cycle_start(timebase::Tick t) const
     {
-        cpu_hz_ = hz ? hz : clock::NATIVE_HZ;
-        retime();
-    }
-
-    void BackplaneBridge::retime()
-    {
-        // What's left of the transaction under way takes the same time at the new clock, as a DS3231 conversion does.
-        const uint32_t hz = apple() ? clock::APPLE_HZ : cpu_hz_;
-        if (!queue_.empty())
-            left_ = (left_ * hz + hz_ - 1) / hz_;
-        if (rng_wait_)
-            rng_wait_ = std::max<uint64_t>(1, (rng_wait_ * hz + hz_ - 1) / hz_);
-        since_command_ = since_command_ * hz / hz_;
-        if (chip_)
-            chip_->set_cpu_hz(hz);
-        hz_ = hz;
-        rtc_->set_cpu_hz(hz);
-        osc_rate();
-    }
-
-    void BackplaneBridge::osc_rate()
-    {
-        // A native cycle is NATIVE_OSC_NUM / NATIVE_OSC_DEN OSC clocks by definition (oo1_clock.h), and a cycle at
-        // another CPU clock is longer by its ratio to NATIVE_HZ; Apple II mode's cycle is 14 OSC clocks, every 65th
-        // 16: 912 in 65.
-        uint64_t num = clock::NATIVE_OSC_NUM, den = clock::NATIVE_OSC_DEN;
-        if (apple())
-            num = 912, den = 65;
-        else if (hz_ != clock::NATIVE_HZ)
-            num = clock::NATIVE_OSC_NUM * clock::NATIVE_HZ, den = clock::NATIVE_OSC_DEN * hz_;
-        const uint64_t g = std::gcd(num, den);
-        num /= g;
-        den /= g;
-        frac_ = frac_ * den / den_; // the same fraction of an OSC clock
-        num_ = num;
-        den_ = den;
-    }
-
-    uint64_t BackplaneBridge::until_tick() const
-    {
-        // A tick at OSC clock T lands in the cycle holding T and is seen from the cycle after: osc_ > T.
-        if (osc_ > tick_at(ticks_ + 1))
-            return 1; // (count_osc() takes every tick it reaches: never so)
-        const uint64_t need = (tick_at(ticks_ + 1) + 1 - osc_) * den_ - frac_; // den_ths of OSC to go (> 0)
-        return (need + num_ - 1) / num_;
-    }
-
-    void BackplaneBridge::count_osc(uint64_t cycles)
-    {
-        const uint64_t total = frac_ + cycles * num_;
-        osc_ += total / den_;
-        frac_ = total % den_;
-        while (osc_ > tick_at(ticks_ + 1))
-        {
-            ++ticks_;
-            on_tick();
-        }
+        if (const Timeline *tl = timeline())
+            return t ? tl->tick_of(tl->cycle_at(t - 1) + 1) : 0;
+        return (t + native_ticks_ - 1) / native_ticks_ * native_ticks_; // off a bus: native cycles from 0
     }
 
     void BackplaneBridge::on_tick()
@@ -568,7 +517,7 @@ namespace ooe::emu
             bits = WRITE_BITS + 9 + READ_BITS + 9;
             break;
         case Op::Wake:
-            return (uint64_t{WAKE_BITS} * hz_ + WAKE_HZ - 1) / WAKE_HZ;
+            return bit_ticks(WAKE_BITS, WAKE_HZ);
         case Op::Check:
             bits = CHECK_BITS;
             break;
@@ -588,7 +537,14 @@ namespace ooe::emu
             bits = RESET_BITS;
             break;
         }
-        return (uint64_t{bits} * hz_ + I2C_HZ - 1) / I2C_HZ;
+        return bit_ticks(bits, I2C_HZ);
+    }
+
+    uint64_t BackplaneBridge::bit_ticks(uint64_t bits, uint32_t hz)
+    {
+        const timebase::Wide n = timebase::Wide(bits) * timebase::MASTER_HZ.num,
+                             d = timebase::Wide(timebase::MASTER_HZ.den) * hz;
+        return static_cast<uint64_t>(n / d + (n % d != 0 ? 1 : 0));
     }
 
     void BackplaneBridge::queue(const Transaction &t)
@@ -602,40 +558,56 @@ namespace ooe::emu
         queue_.push_back(t);
     }
 
-    void BackplaneBridge::tick(uint64_t cycles)
+    timebase::Tick BackplaneBridge::next_event() const
     {
-        while (cycles)
+        timebase::Tick e = std::min(tick_due(), now_ + rtc_->until_event());
+        if (!queue_.empty())
+            e = std::min(e, now_ + left_);
+        if (rng_wait_)
+            e = std::min(e, now_ + rng_wait_);
+        return e;
+    }
+
+    void BackplaneBridge::advance_to(timebase::Tick t)
+    {
+        while (now_ < t)
         {
-            uint64_t step = std::min(cycles, rtc_->until_event());
+            uint64_t step = std::min(t - now_, rtc_->until_event());
             if (!queue_.empty())
                 step = std::min(step, left_);
-            step = std::min(step, until_tick()); // each tick on its own cycle
+            step = std::min(step, tick_due() - now_); // each tick at its own tick
             if (rng_wait_)
                 step = std::min(step, rng_wait_);
             rtc_->advance(step);
             if (chip_)
                 chip_->advance(step);
-            count_osc(step);
+            now_ += step;
+            osc_ = (now_ - osc_zero_) / osc_ticks_;
+            while (now_ >= tick_due())
+            {
+                seen_tick_ = cycle_start(tick_due()); // TBSUB counts from the cycle that sees it
+                ++ticks_;
+                on_tick();
+            }
             since_command_ += step;
-            cycles -= step;
             // The random source's wait first: one set by the transaction finishing below starts after this step.
             const bool waited = rng_wait_ && (rng_wait_ -= step) == 0;
             if (!queue_.empty() && (left_ -= step) == 0)
             {
-                const Transaction t = queue_.front();
+                const Transaction tr = queue_.front();
                 queue_.pop_front();
                 if (!queue_.empty())
                     left_ = cost(queue_.front());
-                finish(t);
+                finish(tr);
             }
             if (waited)
                 queue(Transaction{rng_next_});
             if (rtc_->take_edge())
             {
                 edge_osc_ = osc_;
-                Transaction t{Op::Refresh};
-                t.osc = osc_;
-                queue(t);
+                Transaction tr{Op::Refresh};
+                tr.osc = osc_;
+                queue(tr);
             }
         }
     }
@@ -680,7 +652,7 @@ namespace ooe::emu
                 status_ = rtc_data_;
             break;
         case Op::Wake:
-            chip_->wake(uint64_t{WAKE_LOW_US} * hz_ / 1'000'000);
+            chip_->wake(Atecc608::ticks_of(WAKE_LOW_US));
             rng_after(Op::Check, WAKE_DELAY_US);
             break;
         case Op::Check:
@@ -726,7 +698,7 @@ namespace ooe::emu
             if (first_poll_)
             {
                 // From the command's end to this poll's start.
-                counts_.first_poll = since_command_ - cost(t);
+                counts_.first_poll = (since_command_ - cost(t)) / native_ticks_;
                 first_poll_ = false;
             }
             if (chip_->address(true))
@@ -736,7 +708,7 @@ namespace ooe::emu
                 r.reg = resp_[0];
                 queue(r);
             }
-            else if (since_command_ >= uint64_t{GIVE_UP_US} * hz_ / 1'000'000)
+            else if (since_command_ >= Atecc608::ticks_of(GIVE_UP_US))
                 rng_fail(); // the give-up
             else
                 rng_after(Op::Poll, POLL_US);
@@ -813,7 +785,7 @@ namespace ooe::emu
     void BackplaneBridge::rng_after(Op op, uint32_t us)
     {
         rng_next_ = op;
-        rng_wait_ = std::max<uint64_t>(1, uint64_t{us} * hz_ / 1'000'000);
+        rng_wait_ = std::max<uint64_t>(1, Atecc608::ticks_of(us));
     }
 
     void BackplaneBridge::rng_now()
@@ -867,6 +839,7 @@ namespace ooe::emu
 
     void BackplaneBridge::set_rtc_time(const Ds3231::Time &t, unsigned ms)
     {
+        catch_up_self(); // the host's call: the bridge's time is now's
         rtc_->set_time(t, ms);
         read_time();
         r_osc_ = static_cast<int64_t>(osc_) - static_cast<int64_t>(uint64_t{std::min(ms, MSS_MAX)} * OSC_11MS / 11);

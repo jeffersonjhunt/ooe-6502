@@ -2093,7 +2093,7 @@ TEST(break_clears_the_clocks_tick_and_the_time_runs_on)
     REQUIRE(b.ok());
     BackplaneBridge *bridge = b.machine->backplane_bridge();
     REQUIRE(bridge != nullptr);
-    bridge->set_cpu_hz(1'000'000); // a second in a million cycles
+    b.machine->bus().set_cpu_rate(1'000'000); // a second in a million cycles
     b.reset();
     b.run(BOOT);
     Decoder &bus = b.machine->bus();

@@ -4,8 +4,8 @@
  * @file atecc608.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The ATECC608B random number chip on the north bridge's I²C bus, as the bridge sees it.
- * @version 0.1.0
- * @date 2026-11-22
+ * @version 0.2.0
+ * @date 2026-12-01
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -49,7 +49,7 @@
 #include <functional>
 #include <vector>
 
-#include "oo1_clock.h"
+#include "timebase.h"
 
 namespace ooe::emu
 {
@@ -85,14 +85,20 @@ namespace ooe::emu
         /// `config_locked`, `data_locked`: the lock bytes; `source`: empty for splitmix(1).
         explicit Atecc608(bool config_locked = true, bool data_locked = true, Source source = {});
 
-        /// The CPU's clock: the deadlines already set keep their time, rescaled from now (as Ds3231::rate does).
-        void set_cpu_hz(uint32_t hz);
-        void advance(uint64_t cycles);
+        /// `ticks` master ticks of time (timebase.h): the chip's times are real time, whatever the CPU's clock.
+        void advance(uint64_t ticks);
+        /// `us` microseconds in master ticks, rounded up (a time that mustn't end early).
+        static constexpr uint64_t ticks_of(uint64_t us)
+        {
+            const timebase::Wide n = timebase::Wide(us) * timebase::MASTER_HZ.num,
+                                 d = timebase::Wide(timebase::MASTER_HZ.den) * 1'000'000u;
+            return static_cast<uint64_t>(n / d + (n % d != 0 ? 1 : 0));
+        }
         Timing &timing() { return timing_; }
 
         // The bus
-        /// SDA held low for `cycles`: a wake if long enough.
-        void wake(uint64_t cycles);
+        /// SDA held low for `ticks`: a wake if long enough.
+        void wake(uint64_t ticks);
         /// The address byte, for a read or a write: true for ACK.
         bool address(bool read);
         /// After an ACKed write: the word address and the bytes after it.
@@ -117,7 +123,6 @@ namespace ooe::emu
         void set_fixed_pattern(bool on) { pattern_ = on; }
 
     private:
-        uint64_t cycles_of(uint32_t us) const { return uint64_t{us} * hz_ / 1'000'000; }
         void status(uint8_t code);
         void group(const std::vector<uint8_t> &payload);
         void execute(const std::vector<uint8_t> &g);
@@ -126,8 +131,7 @@ namespace ooe::emu
         bool config_locked_, data_locked_;
         Source source_;
         Timing timing_;
-        uint32_t hz_{clock::NATIVE_HZ};
-        uint64_t now_{0};
+        uint64_t now_{0}; ///< master ticks
         bool awake_{false};
         uint64_t ready_at_{0}, watchdog_at_{0}, busy_until_{0};
         bool pending_{false};            ///< a command's result waits for busy_until_

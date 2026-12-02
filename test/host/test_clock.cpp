@@ -157,8 +157,10 @@ TEST(the_test_time_helpers_convert_at_the_rate_they_are_given)
 
 TEST(the_ds3231_s_second_is_the_clock)
 {
+    // Phase B: the chip keeps the master tick, its second exact (the owner, 2026-12-02): 6,300,000,000 / 22 ticks,
+    // the first second's edge in the tick that holds it (286,363,637), not 8,181,818 whole CPU cycles.
     Ds3231 c(Ds3231::Time{2026, 11, 28, 12, 0, 0, 6});
-    CHECK_EQ(c.until_event(), uint64_t{PIN_HZ});
+    CHECK_EQ(c.until_event(), (timebase::MASTER_HZ.num + timebase::MASTER_HZ.den - 1) / timebase::MASTER_HZ.den);
 }
 
 TEST(the_flash_s_byte_program_is_14_us_of_the_clock)
@@ -241,10 +243,11 @@ namespace
 TEST(each_tick_is_8181_or_8182_cycles_and_tbsub_counts_them)
 {
     // The switch (phase 2, step 6): the bridge's tick still counts OSC (157,500 clocks in 11 ms), so at 8.18 MHz a
-    // millisecond is 8,181 or 8,182 native cycles (90,000 in 11), and TBSUB, OSC clocks since the tick x DEN / NUM
-    // (native_since_tick()), reaches a period's cycles: 8,182 at most, OSC's 14,319 x 4 / 7 in the cycle holding the
-    // next tick (7,159 at 7.16 MHz, 14,319 / 2). Over 1,100 ticks, from outside. Seen failing with the bridge's OSC
-    // ratio left at 2 / 1 (7,159 and 7,160 a tick), and with TBSUB left at OSC / 2 (7,159 at most).
+    // millisecond is 8,181 or 8,182 native cycles (90,000 in 11), and TBSUB, native cycles since the cycle that saw
+    // the tick (native_since_tick()), reaches a period's cycles less one: 8,181 at most, the design's range (the
+    // owner's approved fix, phase B; the emulator read 8,182 before, OSC's 14,319 x 4 / 7 in the cycle holding the
+    // next tick). Over 1,100 ticks, from outside. Seen failing with the bridge's OSC ratio left at 2 / 1 (7,159 and
+    // 7,160 a tick), and with TBSUB left at OSC / 2 (7,159 at most).
     auto m = bridge_machine();
     REQUIRE(m != nullptr);
     BackplaneBridge *bridge = m->backplane_bridge();
@@ -268,7 +271,7 @@ TEST(each_tick_is_8181_or_8182_cycles_and_tbsub_counts_them)
     }
     std::printf("  TBSUB's highest: %llu\n", static_cast<unsigned long long>(top));
     CHECK_EQ(wrong, 0u);
-    CHECK_EQ(top, 14'319 * ticks(*m->clock("osc")) / ticks(*m->clock("cpu"))); // the file's 20 and 35: 4 / 7
+    CHECK_EQ(top, 8'181u); // the design's 0-8,181 (was 8,182: the owner's approved fix)
     CHECK(top >= lo && top <= hi);
     CHECK_EQ(bus.now() - 1, PIN_11MS * 100); // tick 1,100 seen from the cycle after 1.1 s
 }

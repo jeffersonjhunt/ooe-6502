@@ -815,6 +815,14 @@ namespace ooe::emu
         // fixes it.
         if (const timebase::ClockDomain *cpu = m->clock("cpu"))
             m->bus_.set_cpu_domains(*cpu, m->clock("apple") ? std::optional(*m->clock("apple")) : std::nullopt);
+        // The bridge counts the file's `osc`, and TBSUB the `cpu` domain's native cycles (both locked).
+        if (BackplaneBridge *bridge = m->backplane_bridge())
+        {
+            const timebase::ClockDomain *osc = m->clock("osc"), *cpu = m->clock("cpu");
+            bridge->set_clocks(osc && osc->kind() == timebase::ClockDomain::Kind::Locked ? osc->ticks_per_cycle().num : 20,
+                               cpu && cpu->kind() == timebase::ClockDomain::Kind::Locked ? cpu->ticks_per_cycle().num
+                                                                                        : Timeline::DEFAULT_TICKS);
+        }
         EMU_LOGI(TAG, "%s: %zu devices", origin.c_str(), m->devices_.size());
         return m;
     }
@@ -842,8 +850,6 @@ namespace ooe::emu
             usb_card_->set_cpu_hz(hz); // key repeat and the paddles
         if (sound_device_)
             sound_device_->set_cpu_hz(hz); // the firmware keeps the card's own time
-        if (BackplaneBridge *bridge = backplane_bridge())
-            bridge->set_cpu_hz(hz); // the DS3231's second
         if (disk2_card_)
             disk2_card_->set_cpu_hz(hz); // native mode's sequencer steps
     }
