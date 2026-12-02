@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.16.0
- * @date 2026-11-27
+ * @version 0.17.0
+ * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -47,11 +47,30 @@
  *
  * Time is bus cycles. Every CPU cycle is exactly one read() or write(), or
  * an idle() while the CPU waits, so the decoder counts them itself and needs
- * no wiring to the CPU. Timed devices (Device::timed()) are caught up to the
- * cycle before an access to them, and all of them by irq(), which the run
- * loop calls after every instruction. poke() and peek() are not CPU cycles
- * and do not count; a debugger store through write() does, as a Store from
- * the console takes a bus cycle on the board.
+ * no wiring to the CPU. poke() and peek() are not CPU cycles and do not
+ * count; a debugger store through write() does, as a Store from the console
+ * takes a bus cycle on the board.
+ *
+ * The scheduler (phase B, B-3a). The devices keep the master tick
+ * (timebase.h), and the decoder's Timeline puts the CPU's cycles on it: the
+ * CPU runs on one clock domain at a time, the machine's own (set_cpu_domains())
+ * or a speed picked (set_cpu_rate()), or the one the north bridge's mode fixes
+ * (Apple II mode's, NorthBridge::clock_hz() not 0), and the timeline is
+ * re-anchored where that changes, at an instruction's end with every device
+ * caught up. The CPU sees only whole cycles: a device is brought up to the
+ * tick a cycle starts at (Device::advance_to()), never called in the middle
+ * of one, and a wait state is a whole cycle.
+ *
+ * Lazy catch-up on access stays: a timed device (Device::timed()) is caught
+ * up to the start of an access's cycle just before the access. The event
+ * queue decides the rest: irq(), which the run loop calls after every
+ * instruction, catches up each device on the adapter (not yet on the tick,
+ * device.h) as before, and a scheduled device (Device::scheduled()) only when
+ * its next event (Device::next_event()) is due, a min-heap of (tick, device)
+ * holding them. A scheduled device is asked for its next event again after
+ * each catch-up and each access to it, and when it says the event moved
+ * (Scheduler::reschedule()). sync() catches every timed device up, for a
+ * host that reads a device's state between runs.
  *
  * Wait states (/WAIT, hw/design.md "Wait states and the read budget"): a
  * card that needs them pulls the backplane's /WAIT line, and a mapping's
@@ -132,6 +151,8 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "bus.h"
@@ -271,14 +292,19 @@ namespace ooe::emu
         bool word{false};           ///< a bus master's word cycle (D0-D15, `physical` even)
     };
 
-    class Decoder : public Bus
+    class Decoder : public Bus, public Scheduler
     {
     public:
+        using Tick = timebase::Tick;
+        using ClockDomain = timebase::ClockDomain;
+
         static constexpr uint8_t UNMAPPED_READ = 0xFF;
         static constexpr uint16_t UNMAPPED_WORD = 0xFFFF; ///< a word cycle no mapping answers: pull-ups
 
         /// `bridge` is not owned and must outlive the decoder; nullptr = default.
         explicit Decoder(NorthBridge *bridge = nullptr);
+        Decoder(const Decoder &) = delete; // the devices hold its timeline
+        Decoder &operator=(const Decoder &) = delete;
 
         /// Replace the north bridge (nullptr = default). Not owned.
         void set_bridge(NorthBridge *bridge);
@@ -387,12 +413,26 @@ namespace ooe::emu
         /// The backplane's lines on the latest read() or write().
         const Access &last_access() const { return last_; }
 
-        /// Catch timed devices up, then: is any device with a wired IRQ asserting it?
+        /// Catch up the devices on the adapter, and the scheduled ones whose event is due, then: is any
+        /// device with a wired IRQ asserting it? Takes a change of the bridge's clock first.
         bool irq();
         /// Catch every timed device up to now().
         void sync();
         /// Bus cycles so far: accesses plus idle cycles.
         uint64_t now() const { return now_; }
+        /// The master tick now(): where the next cycle starts.
+        Tick now_tick() const { return timeline_.tick_of(now_); }
+        /// The CPU's cycles on the master tick.
+        const Timeline &timeline() const { return timeline_; }
+
+        /// The machine's CPU domains: its own (`clock cpu`), and the one the bridge's mode fixes while
+        /// clock_hz() isn't 0 (`clock apple`; without one, that rate as a crystal of its own).
+        void set_cpu_domains(const ClockDomain &own, const std::optional<ClockDomain> &mode);
+        /// A speed picked (the CLI's --clock, the page's): `hz` cycles a second, a whole number of ticks
+        /// where it is one; 0, or the machine's own rate, is the own domain. Re-anchors at now().
+        void set_cpu_rate(uint32_t hz);
+        /// Scheduler: `device`'s next event moved.
+        void reschedule(const Device &device) override;
 
         const std::vector<Mapping> &mappings() const { return mappings_; }
 
@@ -402,16 +442,51 @@ namespace ooe::emu
         struct Slot
         {
             Device *device;
-            uint64_t synced;  ///< cycles the device has been ticked through
+            uint64_t synced;  ///< the cycle the device has been caught up to the start of
             bool timed;
+            bool scheduled;   ///< on the tick, with events (Device::scheduled())
+            Tick event;       ///< its event in the queue, or Device::NO_EVENT
         };
+        /// The event queue's entries: a tick, and a slot.
+        using Event = std::pair<Tick, size_t>;
 
         void reset_cards();
         const Mapping *find(uint32_t where) const;
         /// The offset a bus address is at in mapping `m`'s device, mirrored into its size().
         uint32_t device_offset(const Mapping &m, uint32_t where) const;
-        /// Bring a timed mapping's device up to the cycle before this access.
-        void catch_up(const Mapping &m);
+        /// Bring a timed mapping's device up to the cycle before this access. @return its slot
+        size_t catch_up(const Mapping &m);
+        /// After an access to mapping `m` (or nothing): a scheduled device's event again.
+        void accessed(const Mapping *m)
+        {
+            if (m && slots_[slot_of_[static_cast<size_t>(m - mappings_.data())]].scheduled)
+                schedule(slot_of_[static_cast<size_t>(m - mappings_.data())]);
+        }
+        /// Slot `i` up to the start of cycle `cycle`.
+        void bring(Slot &s, uint64_t cycle)
+        {
+            if (s.timed && s.synced < cycle)
+            {
+                if (s.scheduled)
+                    s.device->advance_to(timeline_.tick_of(cycle));
+                else
+                    s.device->adapt_to(cycle); // the adapter: advance_to(tick_of(cycle)), without the round trip
+                s.synced = cycle;
+            }
+        }
+        /// Ask slot `i`'s device for its next event and queue it if it moved.
+        void schedule(size_t i);
+        /// The domain the CPU runs on now: the mode's, else the rate's.
+        void retime_cpu();
+        /// The bridge's clock changed (its mode): retime.
+        void check_clock()
+        {
+            if (const uint32_t hz = bridge_->clock_hz(); hz != mode_hz_)
+            {
+                mode_hz_ = hz;
+                retime_cpu();
+            }
+        }
         /// Route a CPU access, count its cycles (wait states and any bus
         /// master's cycles too) and record it in last_.
         const Mapping *access(uint16_t addr, Route &r, bool write);
@@ -463,6 +538,14 @@ namespace ooe::emu
         std::vector<uint32_t> mirror_;    ///< per mapping: the device's size() if the mapping is larger, else 0
         std::vector<Slot> slots_;         ///< distinct devices, in mapping order
         std::vector<size_t> timed_;       ///< slots of timed devices
+        std::vector<size_t> every_;       ///< slots of timed devices on the adapter: caught up at every irq()
+        std::vector<Event> events_;       ///< the event queue: a min-heap on the tick (std::greater)
+        std::vector<size_t> due_;         ///< irq()'s scratch: the slots whose event came
+        Timeline timeline_;
+        ClockDomain own_{*ClockDomain::locked(Timeline::DEFAULT_TICKS)}; ///< the CPU's own domain
+        std::optional<ClockDomain> mode_;  ///< the domain the bridge's mode fixes, if the machine names it
+        std::optional<ClockDomain> rate_;  ///< a speed picked (set_cpu_rate()), or none: own_
+        uint32_t mode_hz_{0};              ///< the bridge's clock_hz() as last seen
         std::vector<Device *> irq_wired_; ///< distinct devices with an IRQ wire
         std::vector<size_t> dreq_wired_;  ///< per distinct device wired to /DREQ: its first such mapping
         std::array<int, MODULE_IDS> dreq_module_; ///< per module ID: the wired mapping answering it, or -1

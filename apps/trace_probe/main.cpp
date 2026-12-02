@@ -8,6 +8,7 @@
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  *   trace_probe SCENARIO OUT [--window FROM TO]
+ *   trace_probe SCENARIO --bench
  *
  * B-3 moves the devices' time from CPU cycles to the master tick (timebase.h), one device a commit, and each
  * move must leave what the CPU sees unchanged, or change it by an amount that can be explained. This runs the
@@ -30,6 +31,9 @@
  * the 2^16-cycle step it runs in. A build whose timing moves sends them at the same cycle unless the text
  * came in a different step; either way the first digest that differs is at or before the move.
  *
+ * --bench runs the scenario with no trace and says how fast it ran, in emulated MHz (the speed before and
+ * after a change to the scheduler; B-6's ledger is the lasting record).
+ *
  * A developer's tool, not shipped: it is built with the tests (EMU_BUILD_TESTS) and not for the web. It goes
  * when B-3 is done (the plan's answers: trace_diff is B-3's safety net only).
  */
@@ -37,6 +41,7 @@
 #include "session.h"
 #include "console_card.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -85,9 +90,10 @@ namespace
     {
     public:
         Probe(Session &s, std::FILE *out, uint64_t win_from, uint64_t win_to)
-            : s_(s), out_(out), from_(win_from), to_(win_to), rows_(RING)
+            : s_(s), out_(out), from_(win_from), to_(win_to), rows_(out ? RING : 0)
         {
-            s_.set_trace(true, RING);
+            if (out_)
+                s_.set_trace(true, RING);
         }
 
         /// Run to cycle `end` (absolute), or until `done` says so at a step's boundary.
@@ -116,6 +122,8 @@ namespace
         /// The digest's last segment, the serial line's text, the totals.
         void finish()
         {
+            if (!out_)
+                return;
             flush_segment();
             if (from_ == to_)
             {
@@ -134,6 +142,8 @@ namespace
     private:
         void drain()
         {
+            if (!out_)
+                return;
             const size_t n = s_.trace(rows_.data(), rows_.size());
             size_t first = n;
             for (size_t i = 0; i < n; ++i)
@@ -284,7 +294,7 @@ int main(int argc, char **argv)
 {
     if (argc != 3 && !(argc == 6 && std::strcmp(argv[3], "--window") == 0))
     {
-        std::fprintf(stderr, "usage: trace_probe splash|oodos|diag|timer OUT [--window FROM TO]\n");
+        std::fprintf(stderr, "usage: trace_probe splash|oodos|diag|timer OUT [--window FROM TO] | --bench\n");
         return 2;
     }
     const std::string scenario = argv[1];
@@ -315,15 +325,18 @@ int main(int argc, char **argv)
         s->start();
     }
 
-    std::FILE *out = std::fopen(argv[2], "w");
-    if (!out)
+    const bool bench = std::strcmp(argv[2], "--bench") == 0;
+    std::FILE *out = bench ? nullptr : std::fopen(argv[2], "w");
+    if (!out && !bench)
     {
         std::fprintf(stderr, "trace_probe: cannot write %s\n", argv[2]);
         return 2;
     }
-    std::fprintf(out, "# ooe-bus-trace 1\n# trace_probe %s%s\n", scenario.c_str(),
-                 from != to ? " (a window)" : " (digests)");
+    if (out)
+        std::fprintf(out, "# ooe-bus-trace 1\n# trace_probe %s%s\n", scenario.c_str(),
+                     from != to ? " (a window)" : " (digests)");
     Probe p(*s, out, from, to);
+    const auto start = std::chrono::steady_clock::now();
     bool ok = false;
     if (scenario == "splash")
         ok = splash(p);
@@ -336,6 +349,13 @@ int main(int argc, char **argv)
     else
         std::fprintf(stderr, "trace_probe: no scenario '%s'\n", scenario.c_str());
     p.finish();
-    std::fclose(out);
+    if (out)
+        std::fclose(out);
+    if (bench)
+    {
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        std::printf("%s: %llu cycles in %.2f s: %.1f emulated MHz\n", scenario.c_str(),
+                    static_cast<unsigned long long>(s->cycles()), secs, static_cast<double>(s->cycles()) / secs / 1e6);
+    }
     return ok ? 0 : 1;
 }
