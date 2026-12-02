@@ -35,6 +35,7 @@ ALLOWED = {
     "components/devices/include/es5503.h": "the ES5503's own clock (as on the IIgs), not the CPU's",
     "tools/clock_literals.py": "the figures it looks for, in its own docstring",
     "test/host/test_clock.cpp": "the pins of the constants",
+    "test/host/test_timebase.cpp": "the 40- and 35-tick domains' rates as a whole clock, and the ES5503's crystal as a foreign domain",
     "test/host/test_via.cpp": "a VIA timer's reload counted in cycles",
     "test/host/test_joyports.cpp": "a VIA timer's reload counted in cycles",
 }
