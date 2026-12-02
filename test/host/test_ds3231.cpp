@@ -6,8 +6,9 @@
  * Maxim's datasheet is the spec (ds3231.h): BCD counting and its rollovers
  * to the century, 12 h mode, both alarms in each mask mode with their
  * flags and the INT pin, the square wave's edges, the control and status
- * bits, aging and the fixed temperature. Time is CPU cycles; a small clock
- * keeps the cases quick.
+ * bits, aging and the fixed temperature. Time is the master tick (phase B);
+ * the cases step it in milliseconds, each step rounded up to a whole tick
+ * (test_time's rounding: never early).
  */
 
 #include "harness.h"
@@ -21,26 +22,32 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint32_t HZ = 1000; ///< a CPU at 1 kHz: a second is 1000 cycles
+    constexpr uint32_t HZ = 1000; ///< the cases' unit, the millisecond: a second is 1000 of them
+    constexpr uint64_t TICKS_PER_S_NUM = timebase::MASTER_HZ.num, TICKS_PER_S_DEN = timebase::MASTER_HZ.den;
+    /// `m` milliseconds in master ticks, rounded up.
+    uint64_t tick_of_ms(uint64_t m)
+    {
+        const timebase::Wide n = timebase::Wide(m) * TICKS_PER_S_NUM, d = timebase::Wide(1000) * TICKS_PER_S_DEN;
+        return static_cast<uint64_t>(n / d + (n % d != 0 ? 1 : 0));
+    }
 
     using Time = Ds3231::Time;
 
     Ds3231 chip(const Time &t, bool lost = false)
     {
-        Ds3231 c(t, lost);
-        c.set_cpu_hz(HZ);
-        return c;
+        return Ds3231(t, lost);
     }
 
-    /// Run `cycles`, an event at a time as the bridge does; @return falling edges seen.
-    unsigned run(Ds3231 &c, uint64_t cycles)
+    /// Run `ms` milliseconds (rounded up to a tick), an event at a time as the bridge does; @return falling edges
+    /// seen.
+    unsigned run(Ds3231 &c, uint64_t ms)
     {
         unsigned edges = 0;
-        while (cycles)
+        const uint64_t end = c.now() + tick_of_ms(ms);
+        while (c.now() < end)
         {
-            const uint64_t step = cycles < c.until_event() ? cycles : c.until_event();
-            c.advance(step);
-            cycles -= step;
+            const uint64_t left = end - c.now();
+            c.advance(left < c.until_event() ? left : c.until_event());
             edges += c.take_edge() ? 1u : 0u;
         }
         return edges;
@@ -75,16 +82,22 @@ TEST(the_registers_are_the_time_in_bcd)
     CHECK_EQ(lost.read(Ds3231::STATUS), Ds3231::OSF | Ds3231::EN32KHZ);
 }
 
-TEST(a_second_is_cpu_hz_cycles)
+TEST(a_second_is_a_second_of_master_ticks)
 {
+    // 6,300,000,000 / 22 ticks, counted exactly: the first second's edge in the tick that holds it, and every
+    // later one keeps the exact time (the 1,000th second within the steps' rounding, a tick each).
     Ds3231 c = chip(Time{2026, 10, 26, 13, 45, 7, 2});
-    CHECK_EQ(c.until_event(), uint64_t{HZ});
+    CHECK_EQ(c.until_event(), tick_of_ms(1000));
     run(c, HZ - 1);
     CHECK_EQ(c.read(Ds3231::SECONDS), 0x07);
     run(c, 1);
     CHECK_EQ(c.read(Ds3231::SECONDS), 0x08);
-    c.set_cpu_hz(0); // 7.16 MHz
-    CHECK_EQ(c.until_event(), uint64_t{clock::NATIVE_HZ});
+    run(c, 999 * uint64_t{HZ} - 1);
+    CHECK_EQ(c.read(Ds3231::SECONDS), 0x46); // 999.999 s from 13:45:07: 14:01:46.999
+    run(c, 1);
+    CHECK_EQ(c.read(Ds3231::MINUTES), 0x01);
+    CHECK_EQ(c.read(Ds3231::SECONDS), 0x47);
+    CHECK(c.now() >= tick_of_ms(1'000'000) && c.now() <= tick_of_ms(1'000'000) + 4);
 }
 
 TEST(seconds_roll_over_to_the_century)
@@ -259,13 +272,12 @@ TEST(the_square_wave_falls_as_each_second_starts)
     CHECK(c.pin_low());
     // 1.024 kHz: an edge every 32 crystal ticks, 1,024 a second
     Ds3231 f(Time{}, false);
-    f.set_cpu_hz(Ds3231::OSC_HZ * 4);
     f.write(Ds3231::CONTROL, Ds3231::RS1);
     f.take_edge();
-    CHECK_EQ(run(f, Ds3231::OSC_HZ * 4), 1024u);
+    CHECK_EQ(run(f, HZ), 1024u);
     f.write(Ds3231::CONTROL, Ds3231::RS2 | Ds3231::RS1); // 8.192 kHz
     f.take_edge();
-    CHECK_EQ(run(f, Ds3231::OSC_HZ * 4), 8192u);
+    CHECK_EQ(run(f, HZ), 8192u);
 }
 
 TEST(control_and_status_bits_conv_and_bsy)
@@ -333,26 +345,12 @@ TEST(set_time_restarts_the_second_and_leaves_osf)
     CHECK(c.read(Ds3231::STATUS) & Ds3231::OSF);
 }
 
-TEST(a_clock_change_keeps_the_second_and_a_conversion_in_real_time)
+TEST(a_conversion_is_125_ms_of_real_time)
 {
+    // The chip keeps the master tick, not a CPU clock (phase B): CONV's BSY lasts CONVERSION_MS whatever the CPU runs at.
     Ds3231 c = chip(Time{2026, 10, 26, 13, 45, 7, 2});
-    run(c, HZ / 2);
-    c.set_cpu_hz(4 * HZ); // half a second in: 2000 cycles of 4 kHz to go
-    run(c, 2 * HZ - 1);
-    CHECK_EQ(c.read(Ds3231::SECONDS), 0x07);
-    run(c, 1);
-    CHECK_EQ(c.read(Ds3231::SECONDS), 0x08);
-    run(c, 3 * HZ);
-    c.set_cpu_hz(HZ); // three quarters in: 250 cycles of 1 kHz, not the last one
-    run(c, HZ / 4 - 1);
-    CHECK_EQ(c.read(Ds3231::SECONDS), 0x08);
-    run(c, 1);
-    CHECK_EQ(c.read(Ds3231::SECONDS), 0x09);
-    // A conversion's 125 ms too: 50 ms in, the other 75 ms at 4 kHz are 300 cycles
     c.write(Ds3231::CONTROL, Ds3231::CONV);
-    run(c, 50);
-    c.set_cpu_hz(4 * HZ);
-    run(c, 299);
+    run(c, Ds3231::CONVERSION_MS - 1);
     CHECK(c.read(Ds3231::STATUS) & Ds3231::BSY);
     run(c, 1);
     CHECK_EQ(c.read(Ds3231::STATUS) & Ds3231::BSY, 0);
@@ -366,14 +364,11 @@ TEST(set_time_takes_the_milliseconds_into_the_second)
     CHECK_EQ(c.time().second, 0u);
     run(c, 1);
     CHECK_EQ(c.time().second, 1u);
-    // A new chip likewise, made at the native clock and then set to the CPU's clock: its 100 ms left within a cycle
-    // of the 1 kHz clock, as the native clock's whole cycles round them (at 8.18 MHz 818,182 cycles are left,
-    // 100.00002 ms: 101 cycles once rescaled; at 7.16 MHz, 715,909, exactly 100)
+    // A new chip likewise: 900 ms in, its second ends 100 ms on, exactly
     Ds3231 d(Time{2030, 6, 15, 8, 0, 0, 7}, false, 900);
-    d.set_cpu_hz(HZ);
     run(d, 99);
     CHECK_EQ(d.time().second, 0u);
-    run(d, 2);
+    run(d, 1);
     CHECK_EQ(d.time().second, 1u);
 }
 

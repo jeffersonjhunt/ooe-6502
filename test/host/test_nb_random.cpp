@@ -88,12 +88,12 @@ TEST(the_model_wakes_naks_and_sleeps)
     // expiring.
     Atecc608 chip;
     CHECK(!chip.address(true));
-    chip.wake(us(59).at(HZ));
+    chip.wake(Atecc608::ticks_of(59));
     CHECK(!chip.awake());
-    chip.wake(us(80).at(HZ));
+    chip.wake(Atecc608::ticks_of(80));
     CHECK(chip.awake());
     CHECK(!chip.address(true)); // the wake delay
-    chip.advance(us(1500).at(HZ));
+    chip.advance(Atecc608::ticks_of(1500));
     REQUIRE(chip.address(true));
     std::vector<uint8_t> w;
     for (int i = 0; i < 4; ++i)
@@ -102,9 +102,9 @@ TEST(the_model_wakes_naks_and_sleeps)
     REQUIRE(chip.address(false));
     chip.write(Atecc608::WA_COMMAND, {0x07, 0x1B, 0x00, 0x00, 0x00, 0x24, 0xCD});
     CHECK(!chip.address(true)); // executing
-    chip.advance(us(22'000).at(HZ));
+    chip.advance(Atecc608::ticks_of(22'000));
     CHECK(!chip.address(true));
-    chip.advance(us(23'000).at(HZ) - us(22'000).at(HZ)); // to the 23 ms, to the cycle
+    chip.advance(Atecc608::ticks_of(23'000) - Atecc608::ticks_of(22'000)); // to the 23 ms, to the tick
     REQUIRE(chip.address(true));
     std::vector<uint8_t> r;
     for (int i = 0; i < 35; ++i)
@@ -112,9 +112,9 @@ TEST(the_model_wakes_naks_and_sleeps)
     CHECK_EQ(r[0], 35);
     CHECK_EQ(Atecc608::crc(r.data(), 33), static_cast<uint16_t>(r[33] | r[34] << 8));
     CHECK_EQ(chip.randoms(), 1u);
-    chip.advance(us(1'300'000).at(HZ) - us(1500).at(HZ) - us(23'000).at(HZ) - us(10).at(HZ)); // (from the wake)
+    chip.advance(Atecc608::ticks_of(1'300'000) - Atecc608::ticks_of(1500) - Atecc608::ticks_of(23'000) - Atecc608::ticks_of(10)); // (from the wake)
     CHECK(chip.address(true)); // still awake, just before the watchdog
-    chip.advance(us(20).at(HZ));
+    chip.advance(Atecc608::ticks_of(20));
     CHECK(!chip.awake());
     CHECK(!chip.address(true));
 }
@@ -195,25 +195,22 @@ namespace
     };
 } // namespace
 
-TEST(a_clock_change_keeps_the_chips_deadlines_in_time)
+TEST(a_randoms_deadline_is_real_time)
 {
-    // Review r1's C3. A Random started at the native clock, then the CPU's clock cut to a seventh (as Apple II
-    // mode's) 10 ms into its 23 ms: the chip answers after 13 ms more of time, at the new clock, not 13 ms of the old
-    // clock's cycles (about 91 ms). Must fail with set_cpu_hz changing only the clock (the deadline kept in cycles).
+    // Review r1's C3, on the master tick (phase B): the chip keeps real time, so a Random is 23 ms whatever the CPU's
+    // clock. 10 ms in, 12.9 ms more and it still works; 0.2 ms more and it answers.
     Atecc608 chip;
-    chip.wake(us(80).at(HZ));
-    chip.advance(us(1500).at(HZ));
+    chip.wake(Atecc608::ticks_of(80));
+    chip.advance(Atecc608::ticks_of(1500));
     REQUIRE(chip.address(true));
     for (int i = 0; i < 4; ++i)
         chip.read();
     REQUIRE(chip.address(false));
     chip.write(Atecc608::WA_COMMAND, {0x07, 0x1B, 0x00, 0x00, 0x00, 0x24, 0xCD});
-    chip.advance(us(10'000).at(HZ));
-    const uint32_t slow = clock::NATIVE_HZ / 7;
-    chip.set_cpu_hz(slow);
-    chip.advance(us(12'900).at(slow));
+    chip.advance(Atecc608::ticks_of(10'000));
+    chip.advance(Atecc608::ticks_of(12'900));
     CHECK(!chip.address(true)); // still working
-    chip.advance(us(200).at(slow));
+    chip.advance(Atecc608::ticks_of(200));
     CHECK(chip.address(true)); // done at 23 ms in time
 }
 

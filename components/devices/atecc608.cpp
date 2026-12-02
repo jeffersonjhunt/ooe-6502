@@ -10,18 +10,6 @@
 
 namespace ooe::emu
 {
-    void Atecc608::set_cpu_hz(uint32_t hz)
-    {
-        const uint32_t was = hz_;
-        hz_ = hz ? hz : clock::NATIVE_HZ;
-        if (hz_ == was)
-            return;
-        // Each deadline still ahead: the same time left, in the new clock's cycles (rounded up). Review r1's C3.
-        for (uint64_t *at : {&ready_at_, &watchdog_at_, &busy_until_})
-            if (*at > now_)
-                *at = now_ + ((*at - now_) * hz_ + was - 1) / was;
-    }
-
     Atecc608::Source Atecc608::splitmix(uint64_t seed)
     {
         struct State
@@ -66,9 +54,9 @@ namespace ooe::emu
     {
     }
 
-    void Atecc608::advance(uint64_t cycles)
+    void Atecc608::advance(uint64_t ticks)
     {
-        now_ += cycles;
+        now_ += ticks;
         if (awake_ && now_ >= watchdog_at_)
         {
             awake_ = false; // the watchdog: asleep, whatever it was doing
@@ -80,13 +68,13 @@ namespace ooe::emu
             finish();
     }
 
-    void Atecc608::wake(uint64_t cycles)
+    void Atecc608::wake(uint64_t ticks)
     {
-        if (awake_ || cycles < cycles_of(timing_.wake_low_us))
+        if (awake_ || ticks < ticks_of(timing_.wake_low_us))
             return; // a wake while awake is ignored
         awake_ = true;
-        ready_at_ = now_ + cycles_of(timing_.wake_delay_us);
-        watchdog_at_ = now_ + cycles_of(timing_.watchdog_us);
+        ready_at_ = now_ + ticks_of(timing_.wake_delay_us);
+        watchdog_at_ = now_ + ticks_of(timing_.watchdog_us);
         busy_until_ = 0;
         pending_ = false;
         status(ST_WOKEN);
@@ -184,7 +172,7 @@ namespace ooe::emu
             status(ST_EXEC);
             return;
         }
-        busy_until_ = now_ + cycles_of(us);
+        busy_until_ = now_ + ticks_of(us);
         pending_ = true;
         out_.clear();
         at_ = 0;

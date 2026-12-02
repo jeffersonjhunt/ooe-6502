@@ -108,15 +108,15 @@
  * - TICK is a flag: RTCCTL's TIE reads 0, so the clock never interrupts.
  *
  * The timebase: the bridge counts OSC, the 14.31818 MHz master
- * clock, which is native cycles x 2 and, in Apple II mode, 912 clocks in 65
- * cycles (any other CPU clock by its ratio to clock::NATIVE_HZ). The k-th tick comes
- * floor(157,500 k / 11) OSC clocks after a hard reset's release, and tick()
- * steps to its exact cycle, as it steps to the DS3231's edges, so DMA's cycles
- * count. At each tick MS (32 bits) gains 1 and MSF is set, OVR too if MSF
+ * clock, on the master tick (timebase.h, phase B: the `osc` domain, 20 ticks
+ * an OSC clock), whatever the CPU runs at. The k-th tick comes
+ * floor(157,500 k / 11) OSC clocks after a hard reset's release; it is seen
+ * once OSC has counted past it, from the first CPU cycle that starts there
+ * (next_event()), as the DS3231's edges are, so DMA's cycles count. At each tick MS (32 bits) gains 1 and MSF is set, OVR too if MSF
  * already was; MSF && MSIE is the interrupt, IRQH bit 5. TBCTL: a read clears
  * nothing, a 1 written to MSF or OVR clears it, MSIE takes the value written.
- * Reading MS0 latches MS1-MS3 and TBSUB (native cycles since the tick:
- * native_since_tick()); reading SEC latches MSS too. MSS is min(999, the whole
+ * Reading MS0 latches MS1-MS3 and TBSUB (native cycles since the cycle the
+ * tick was seen in, 0-8,181: native_since_tick()); reading SEC latches MSS too. MSS is min(999, the whole
  * milliseconds since R), counted by its own 2-in-11 divider from R, the
  * SQW edge whose Refresh last landed (SET's end, after a SET; the host's
  * clock's fraction after set_rtc_time()). SYNC: set when an edge's read lands,
@@ -328,6 +328,7 @@ namespace ooe::emu
         bool take_reset() override;
         void vector_fetch(uint16_t addr, uint8_t last_write) override;
         /// Apple II mode's clock: 14.31818 MHz / 14, with the long cycle every 65th: 65 cycles in 912 master clocks.
+        /// The decoder takes it as the CPU's domain (`clock apple`) while it isn't 0.
         uint32_t clock_hz() const override { return apple() ? clock::APPLE_HZ : 0; }
 
         /// In Apple II mode: the IIe's map, and the run loop's Apple clock.
@@ -344,7 +345,19 @@ namespace ooe::emu
 
         bool irq() const override { return msf_ && msie_; }
         bool timed() const override { return true; }
-        void tick(uint64_t cycles) override;
+        bool scheduled() const override { return true; }
+        void advance_to(timebase::Tick t) override;
+        /// The next tick, I²C transaction's end, random source's wait or DS3231 edge.
+        timebase::Tick next_event() const override;
+        /// The clocks it counts (the machine file's `osc`, and `cpu` for TBSUB's native cycles): 20 and 35
+        /// master ticks a cycle until a machine says.
+        void set_clocks(uint64_t osc_ticks, uint64_t native_ticks)
+        {
+            osc_ticks_ = osc_ticks;
+            native_ticks_ = native_ticks;
+        }
+        /// A host's look between instructions: the bridge, its DS3231 and chip brought up to now.
+        void catch_up() { catch_up_self(); }
         /// DMA channel 7's fly-by: the mirror's next byte of MS0-MS3, its latch taken at the first.
         uint8_t dack_read(bool tc) override;
 
@@ -367,8 +380,6 @@ namespace ooe::emu
         static constexpr uint16_t HOLE_BASE = 0xF800; ///< the hole: $F800-$FFFF
 
         // The real-time clock
-        /// The CPU clock tick()'s cycles run at in native mode (0: clock::NATIVE_HZ); Apple II mode's is clock::APPLE_HZ.
-        void set_cpu_hz(uint32_t hz);
         const std::shared_ptr<Ds3231> &rtc() const { return rtc_; }
         /// Set the DS3231 from outside (the host's clock, `ms` into the second), and read it into SEC-YEAR at once.
         void set_rtc_time(const Ds3231::Time &t, unsigned ms = 0);
@@ -385,18 +396,24 @@ namespace ooe::emu
         /// The millisecond counter, live, taking no latch.
         uint32_t ms() const { return ms_; }
         /// Test hook: put the counter at `value` (just before a carry, say); the divider runs on.
-        void set_ms(uint32_t value) { ms_ = value; }
+        void set_ms(uint32_t value)
+        {
+            catch_up_self();
+            ms_ = value;
+        }
         /// Test hook: a tick now, out of the divider's turn, as one lands (MS one on, MSF set, OVR if MSF was).
-        void inject_tick() { on_tick(); }
+        void inject_tick()
+        {
+            catch_up_self();
+            on_tick();
+        }
         uint8_t tbctl() const;
         uint8_t mirctl() const { return static_cast<uint8_t>((mire_ ? MIR_MIRE : 0) | (mlate_ ? MIR_MLATE : 0)); }
         uint16_t tbdiv() const { return tbdiv_; } ///< the divider's period
-        /// TBSUB's count: native cycles since the tick, OSC x NATIVE_OSC_DEN / NATIVE_OSC_NUM (oo1_clock.h): OSC / 2
-        /// at 7.16 MHz, OSC x 4 / 7 at 8.18 MHz, counted from the 57.27 MHz master.
-        uint64_t native_since_tick() const
-        {
-            return (osc_ - tick_at(ticks_)) * clock::NATIVE_OSC_DEN / clock::NATIVE_OSC_NUM;
-        }
+        /// TBSUB's count: native cycles (the `cpu` domain's, 35 ticks) since the start of the CPU cycle the tick
+        /// was seen in, 0-8,181 at 8.18 MHz (a period is 8,181 or 8,182 cycles). Phase B: it was OSC since the
+        /// tick x 4 / 7, whose top reading, in the cycle holding the next tick, was 8,182.
+        uint64_t native_since_tick() const { return now_ > seen_tick_ ? (now_ - seen_tick_) / native_ticks_ : 0; }
         /// MSS live: the whole milliseconds since R, at most 999 (not SEC's latch).
         unsigned mss() const;
         /// OSC clocks since power-on.
@@ -412,8 +429,8 @@ namespace ooe::emu
         Atecc608 *rng_chip() { return chip_.get(); }
         uint8_t rngst() const;
         size_t pool_size() const { return pool_.size(); }
-        /// What the engine did: draws started, tries failed, polls made, and for the last draw the cycles from
-        /// the command's end to its first poll.
+        /// What the engine did: draws started, tries failed, polls made, and for the last draw the native cycles
+        /// (whole) from the command's end to its first poll.
         struct RngCounts
         {
             unsigned draws{0}, failures{0}, polls{0};
@@ -459,8 +476,10 @@ namespace ooe::emu
 
         void apply_reset();
         void rtc_reset();
-        void retime();
+        /// A transaction's time on the bus, in master ticks, rounded up.
         uint64_t cost(const Transaction &t) const;
+        /// `bits` at `hz`, in master ticks, rounded up.
+        static uint64_t bit_ticks(uint64_t bits, uint32_t hz);
         static bool clock_op(Op op) { return op <= Op::Write; }
         void rng_start();
         void rng_fail();
@@ -470,14 +489,12 @@ namespace ooe::emu
         void finish(const Transaction &t);
         void read_time();
         void read_status();
-        /// The timebase: OSC clocks per CPU cycle at hz_, as num_ / den_.
-        void osc_rate();
         /// The OSC clock of tick k since the hard reset's release.
         uint64_t tick_at(uint64_t k) const { return tb_base_ + k * OSC_11MS / 11; }
-        /// CPU cycles until the next tick (at least 1).
-        uint64_t until_tick() const;
-        /// `cycles` of OSC counted, and any tick they reach.
-        void count_osc(uint64_t cycles);
+        /// The master tick the next 1 kHz tick is seen at: OSC counted past it.
+        timebase::Tick tick_due() const { return osc_zero_ + (tick_at(ticks_ + 1) + 1) * osc_ticks_; }
+        /// The start of the CPU cycle that sees a tick due at `t` (the first that starts at or after it).
+        timebase::Tick cycle_start(timebase::Tick t) const;
         /// A tick: MS one on, the divider (MSF, OVR) and the mirror's request.
         void on_tick();
         /// IRQL (high = false) or IRQH: 0 bits for interrupting modules.
@@ -499,8 +516,9 @@ namespace ooe::emu
         AppleIo apple_io_;
 
         std::shared_ptr<Ds3231> rtc_;
-        uint32_t cpu_hz_{clock::NATIVE_HZ};
-        uint32_t hz_{clock::NATIVE_HZ}; ///< the clock left_ counts: cpu_hz_, or clock::APPLE_HZ
+        timebase::Tick now_{0};          ///< the master tick the bridge has been brought to
+        uint64_t osc_ticks_{20};         ///< master ticks an OSC clock (`clock osc`)
+        uint64_t native_ticks_{35};      ///< master ticks a native cycle (`clock cpu`): TBSUB's unit
         std::array<uint8_t, TIME_REGS> time_{};   ///< SEC-YEAR as last read
         std::array<uint8_t, TIME_REGS> latch_{};  ///< what reading SEC caught
         std::array<uint8_t, TIME_REGS> staged_{}; ///< what SET will send
@@ -508,11 +526,12 @@ namespace ooe::emu
         bool tick_{false};
         uint8_t rtc_reg_{0}, rtc_data_{0};
         std::deque<Transaction> queue_; ///< the front is under way
-        uint64_t left_{0};              ///< its cycles still to go
+        uint64_t left_{0};              ///< its master ticks still to go
 
         // The timebase
-        uint64_t num_{clock::NATIVE_OSC_NUM}, den_{clock::NATIVE_OSC_DEN}; ///< OSC clocks a CPU cycle, num_ / den_
-        uint64_t osc_{0}, frac_{0};      ///< OSC clocks since power-on, and den_ths of one
+        uint64_t osc_{0};                ///< OSC clocks since power-on: (now_ - osc_zero_) / osc_ticks_
+        timebase::Tick osc_zero_{0};     ///< the master tick of power-on's OSC clock 0
+        timebase::Tick seen_tick_{0};    ///< where the CPU cycle that saw the last tick started (TBSUB's 0)
         uint64_t tb_base_{0};            ///< osc_ at the hard reset's release: tick 0
         uint64_t ticks_{0};              ///< ticks since then
         uint32_t ms_{0}, ms_latch_{0};   ///< MS, and MS0's latch of it
@@ -540,9 +559,9 @@ namespace ooe::emu
         bool reading_lock_{false};        ///< the command under way is the lock byte's Read
         unsigned try_{0};
         After after_{After::Done};
-        uint64_t rng_wait_{0};            ///< cycles until rng_next_ is queued (0: nothing waits)
+        uint64_t rng_wait_{0};            ///< master ticks until rng_next_ is queued (0: nothing waits)
         Op rng_next_{Op::Wake};
-        uint64_t since_command_{0};       ///< cycles since the command's end, for the give-up
+        uint64_t since_command_{0};       ///< master ticks since the command's end, for the give-up
         bool first_poll_{false};
         std::vector<uint8_t> resp_;
         RngCounts counts_;

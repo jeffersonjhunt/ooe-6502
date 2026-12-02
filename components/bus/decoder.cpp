@@ -532,7 +532,10 @@ namespace ooe::emu
         const size_t slot = catch_up(*m);
         m->device->write(device_offset(*m, r.where), data);
         if (slots_[slot].scheduled)
+        {
             schedule(slot);
+            check_clock(); // a write to the bridge may change its mode, and the CPU's clock with it
+        }
     }
 
     void Decoder::poke(uint16_t addr, uint8_t data)
@@ -586,6 +589,7 @@ namespace ooe::emu
 
     void Decoder::sync()
     {
+        check_clock();
         for (const size_t i : timed_)
         {
             bring(slots_[i], now_);

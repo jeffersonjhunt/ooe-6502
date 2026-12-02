@@ -464,8 +464,6 @@ namespace ooe::emu
             usb->set_cpu_hz(hz);
         if (SoundCard3 *sound = machine_->sound_device())
             sound->set_cpu_hz(hz); // the card's time is the CPU's cycles at this clock
-        if (BackplaneBridge *b = machine_->backplane_bridge())
-            b->set_cpu_hz(cpu_hz_); // it knows Apple II mode's clock itself
         if (Disk2Card *d = machine_->disk2_card())
             d->set_cpu_hz(cpu_hz_); // native mode's steps; Apple II mode's it knows itself
     }
@@ -478,9 +476,10 @@ namespace ooe::emu
 
     void Session::sync_rtc(int64_t host_ms)
     {
-        const BackplaneBridge *b = machine_->backplane_bridge();
+        BackplaneBridge *b = machine_->backplane_bridge();
         if (!b)
             return;
+        b->catch_up(); // the chip's count as of now, between runs
         Ds3231 &rtc = *b->rtc();
         const int64_t chip_ms = rtc.seconds() * 1000 + rtc.ms();
         if (rtc_synced_ != &rtc || rtc_sets_ != rtc.sets())
