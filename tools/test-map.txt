@@ -45,6 +45,7 @@ cmake/                                          all
 test/host/CMakeLists.txt                        blocks
 test/host/harness.h                             all
 test/host/test_support.h                        all
+test/host/test_time.h                           all
 
 # --- the debugger and the bus trace ------------------------------------------------------------------
 components/debug/                               debug web

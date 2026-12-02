@@ -55,7 +55,6 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
     const std::string CARD = "oodos.sparse";
     constexpr size_t SECTOR = 512, RECORD = 128, ENTRY = 32;
@@ -306,7 +305,7 @@ namespace
         if (hook.act)
         {
             // An instruction at a time to the label (OOLDR is in RAM at $1000-$3FFF, block 0).
-            const uint64_t limit = b.s->cycles() + 300 * FRAME;
+            const uint64_t limit = b.s->cycles() + cycles(frames(300), *b.s);
             while (b.s->cycles() < limit && !(b.s->regs().pc == hook.at && b.s->peek(0xC683) == (0x40 | 63)))
                 b.s->run(1);
             if (b.s->regs().pc == hook.at)
@@ -316,14 +315,14 @@ namespace
         }
         for (int i = 0; i < 900 && !b.s->stopped(); ++i)
         {
-            b.s->run(FRAME);
+            run_for(*b.s, frames(1));
             b.out += b.s->take_output();
             const size_t ldr = b.out.find("\rOOLDR ");
             if (ldr != std::string::npos && b.out.find("\r\\\r", ldr) != std::string::npos)
             {
                 // The monitor's whole prompt, and a frame more: the screen's copy of it drawn (VPUTC has W2 on
                 // video memory while it draws), so the windows read are the ones the monitor waits with.
-                b.s->run(FRAME);
+                run_for(*b.s, frames(1));
                 b.out += b.s->take_output();
                 break;
             }
@@ -344,7 +343,7 @@ namespace
         std::string out;
         for (int i = 0; i < 120 && out.find("BACKPLANE BIOS 0.26\r\\\r") == std::string::npos; ++i)
         {
-            b.s->run(FRAME);
+            run_for(*b.s, frames(1));
             out += b.s->take_output();
         }
         if (!b.s->insert_sd(std::move(media), error))
@@ -637,7 +636,7 @@ TEST(drive_a_gone_or_changed_before_oodos_sys_is_read)
         sd.write(SdCard::CMD, cmd);
         for (size_t i = 0; !param.empty() && i < SECTOR; ++i)
             sd.write(SdCard::DATA, i < param.size() ? static_cast<uint8_t>(param[i]) : 0);
-        s.run(FRAME / 10);
+        s.run(cycles(frames(1), s) / 10);
     };
     const Bytes card = with_drives("A: /OODOS/A.IMG\n");
     refused(card, "DRIVES.TXT LINE 1: /OODOS/A.IMG IS NOT MOUNTED",

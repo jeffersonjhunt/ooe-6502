@@ -199,6 +199,15 @@ namespace ooe::emu
         /// one clock, as the CLI runs them, at its start and on each clock change; the Session has its
         /// own rule for Apple II mode's clock (Session::clock_cards).
         void set_cpu_hz(uint32_t hz);
+        /// The rate the CPU's cycles keep time at: the clock the north bridge's mode fixes (Apple II mode's), else
+        /// what set_cpu_hz() last gave, else (never given, or 0: flat out, the cards keeping native time)
+        /// clock::NATIVE_HZ. Read-only; the tests' time helpers (test/host/test_time.h) convert by it.
+        uint32_t cpu_hz() const
+        {
+            if (const uint32_t fixed = bus_.clock_hz())
+                return fixed;
+            return cpu_hz_ ? cpu_hz_ : clock::NATIVE_HZ;
+        }
 
         /// The device given `name=` in the description, or nullptr.
         Device *find(const std::string &name) const;
@@ -222,6 +231,7 @@ namespace ooe::emu
 
         Decoder bus_;
         std::string cpu_{"nmos6502"};
+        uint32_t cpu_hz_{0}; ///< what set_cpu_hz() last gave (0: never, or flat out)
         std::vector<std::unique_ptr<Device>> devices_;
         std::unordered_map<std::string, Device *> named_;
         NorthBridge *bridge_{nullptr}; ///< the description's own, owned through devices_

@@ -30,7 +30,6 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
     constexpr size_t SECTOR = 512, RECORD = 128, ENTRY = 32, HEADER = 16;
     constexpr uint8_t SENTINEL = 0x5A;
@@ -89,14 +88,14 @@ namespace
         std::shared_ptr<MemoryMedia> card;
         std::string out;
 
-        /// Run until `text` appears in the output after `from`, or `frames` pass.
-        bool until(const std::string &text, size_t from, int frames = 600)
+        /// Run until `text` appears in the output after `from`, or `limit` frames pass.
+        bool until(const std::string &text, size_t from, int limit = 600)
         {
-            for (int i = 0; i < frames && !s->stopped(); ++i)
+            for (int i = 0; i < limit && !s->stopped(); ++i)
             {
                 if (out.find(text, from) != std::string::npos)
                     return true;
-                s->run(FRAME);
+                run_for(*s, frames(1));
                 out += s->take_output();
             }
             const bool found = out.find(text, from) != std::string::npos;

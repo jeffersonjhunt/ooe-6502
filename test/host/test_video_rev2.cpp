@@ -989,7 +989,7 @@ TEST(revision_2_apple_text_reads_the_character_rom_from_card_1e0000)
     bus.pulse_reset();
     bus.write(0x0400, 0xC1);                                // row 0, column 0
     bus.write(0x0400 + 0x28 * 2 + 0x80 * 7 + 39, 0x2A);     // row 23, column 39 (inverse)
-    card->tick(2 * VIDEO_FRAME);                            // two frames
+    card->tick(video_frames(2).at(clock::NATIVE_HZ));       // two frames at the card's clock (never told another)
     auto dot = [&](unsigned x, unsigned y) { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; };
     auto lit = [](unsigned code, unsigned r, unsigned b) { return !(((code ^ r) >> b) & 1); };
     const uint32_t white = rgba(0xFFF), black = rgba(0x000);
@@ -1036,7 +1036,7 @@ namespace
         }
         bool ok() const { return card != nullptr; }
         Decoder &bus() { return m->bus(); }
-        void show() { card->tick(2 * VIDEO_FRAME); } // two frames at the card's clock
+        void show() { card->tick(video_frames(2).at(clock::NATIVE_HZ)); } // two frames at the card's clock
         /// The screen pixel of Apple dot (x, y): its top left (40-column text and graphics are 2x2).
         uint32_t dot(unsigned x, unsigned y) const { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; }
         uint32_t px(unsigned x, unsigned y) const { return card->frame()[y * 640 + x]; }
@@ -1063,7 +1063,7 @@ TEST(apple_flashing_and_the_alternate_set)
                        a.dot(1, 0) == (AppleScreen::lit(0x01, 0, 1) ? A_WHITE : A_BLACK);
     CHECK(first);                                // inverse first: code & $3F
     while (a.card->frames() < 18)
-        a.card->tick(VIDEO_FRAME);
+        a.card->tick(video_frames(1).at(clock::NATIVE_HZ));
     size_t as_normal = 0;
     for (unsigned b = 0; b < 7; ++b)
         as_normal += a.dot(b, 3) == (AppleScreen::lit(0x81, 3, b) ? A_WHITE : A_BLACK);

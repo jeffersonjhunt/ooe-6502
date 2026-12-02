@@ -12,6 +12,7 @@
  */
 
 #include "harness.h"
+#include "test_time.h"
 
 #include "backplane_bridge.h"
 #include "cpu6502.h"
@@ -47,7 +48,6 @@ namespace
     constexpr uint32_t MIRROR_AT = 0x0F000; ///< where the tests' channel 7 writes MS0-MS3
     constexpr uint8_t MSF = BackplaneBridge::TB_MSF, OVR = BackplaneBridge::TB_OVR, MSIE = BackplaneBridge::TB_MSIE,
                       SYNC = BackplaneBridge::TB_SYNC;
-    constexpr uint64_t HZ = clock::NATIVE_HZ;
     const Ds3231::Time START{2026, 11, 22, 9, 30, 0, 1};
 
     /// The cycle (from the release, counted from 0) tick k lands in.
@@ -87,6 +87,8 @@ namespace
             m->bus().reset();
         }
         Decoder &bus() { return m->bus(); }
+        /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
+        uint32_t cpu_hz() const { return m->cpu_hz(); }
         /// `n` idle bus cycles, then everything caught up.
         void idle(uint64_t n)
         {
@@ -299,7 +301,7 @@ TEST(mss_restarts_with_each_second)
         uint8_t last_sec = r.bus().read(SEC);
         unsigned last_ms = r.bus().read(MSSL) | r.bus().read(MSSH) << 8;
         bool busy_seen = false;
-        const uint64_t end = 30 * HZ;
+        const uint64_t end = cycles(ooe::test::seconds(30), r);
         while (r.bus().now() < end)
         {
             r.idle(300);
@@ -353,11 +355,11 @@ TEST(the_tick_needs_no_clock_chip)
     r.settle();
     CHECK(r.bus().read(TBCTL) & SYNC);
     r.rtc->write(Ds3231::CONTROL, Ds3231::INTCN); // SQW stopped: no more edges
-    r.to(edge + HZ * 11 / 10 - 200);
+    r.to(edge + cycles(ms(1'100), r) - 200);
     CHECK(r.bus().read(TBCTL) & SYNC);
-    r.to(edge + HZ * 11 / 10 + 200);
+    r.to(edge + cycles(ms(1'100), r) + 200);
     CHECK_EQ(r.bus().read(TBCTL) & SYNC, 0);
-    r.to(edge + 3 * HZ);
+    r.to(edge + cycles(seconds(3), r));
     r.bus().read(SEC);
     CHECK_EQ(r.bus().read(MSSL) | r.bus().read(MSSH) << 8, 999);
     const uint64_t c = r.bus().now();
@@ -391,13 +393,13 @@ TEST(resets_and_apple_ii_mode)
     // fail with the divider counting the CPU's cycles (sevenfold slow in Apple II mode), or the pulse clearing MS.
     Rig r;
     r.bus().write(TBCTL, MSIE);
-    r.idle(HZ / 10);
+    r.idle(cycles(ms(100), r));
     REQUIRE(r.bridge->ms() >= 99);
     r.bus().reset();
     CHECK_EQ(r.bridge->ms(), 0u);
     CHECK_EQ(r.bus().read(TBCTL) & (MSF | OVR | MSIE), 0);
     r.bus().write(TBCTL, MSIE);
-    r.idle(HZ / 10);
+    r.idle(cycles(ms(100), r));
     const uint32_t before = r.bridge->ms();
     r.bus().write(NB + BackplaneBridge::MODE, BackplaneBridge::MODE_APPLE);
     REQUIRE(r.bridge->take_reset());
@@ -406,7 +408,7 @@ TEST(resets_and_apple_ii_mode)
     CHECK(r.bridge->ms() >= before);
     CHECK_EQ(r.bridge->tbctl() & MSIE, 0); // (in Apple II mode the CPU's $C6A8 is the IIe's)
     const uint32_t from = r.bridge->ms();
-    r.idle(clock::APPLE_HZ); // a second at 1,020,484 Hz
+    r.idle(cycles(seconds(1), r)); // a second at Apple II mode's 1,020,484 Hz
     const uint32_t gained = r.bridge->ms() - from;
     std::printf("  a second in Apple II mode: MS gained %u\n", gained);
     CHECK(gained >= 999 && gained <= 1001);

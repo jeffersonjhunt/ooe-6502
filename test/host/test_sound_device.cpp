@@ -71,7 +71,9 @@ namespace
                 bus().irq();
             }
         }
-        void run_ms(unsigned ms) { run(static_cast<uint64_t>(ms) * clock::NATIVE_HZ / 1000); }
+        void run_ms(unsigned n) { run(cycles(ms(n), *this)); }
+        /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
+        uint32_t cpu_hz() const { return m->cpu_hz(); }
         std::vector<Event> events()
         {
             std::vector<Event> out;
@@ -311,14 +313,16 @@ TEST(a_record_runs_20_us_after_its_last_byte_wherever_in_a_sample_it_lands)
     // The last byte at each place in a sample (the bus ticked a cycle at a time): its reply comes no sooner
     // than LATENCY_US (20 µs, 143 cycles at 7.16 MHz) after it, and no later than a sample past that; and with the
     // test hook at 100 µs, no sooner than 716 cycles (at 7.16 MHz).
-    for (const uint32_t us : {20u, 100u})
+    for (const uint32_t latency : {20u, 100u})
     {
         unsigned soonest = 1'000'000, latest = 0;
+        uint32_t hz = 0; // the cards' clock
         for (unsigned offset = 0; offset < 160; offset += 7)
         {
             SoundCard3 card; // alone, a tick a host cycle at the native clock
-            card.firmware().set_latency_us(us);
-            card.tick(clock::NATIVE_HZ / 1000 * (SoundFw::STARTUP_MS + 1) + offset);
+            card.firmware().set_latency_us(latency);
+            hz = card.cpu_hz();
+            card.tick(cycles(ms(1), card) * (SoundFw::STARTUP_MS + 1) + offset); // whole ms of its clock
             card.write(SoundCard3::CMD, SoundFw::NOP);
             card.write(SoundCard3::CMD, 0);
             card.write(SoundCard3::CMD, 1); // its last byte, now
@@ -328,10 +332,10 @@ TEST(a_record_runs_20_us_after_its_last_byte_wherever_in_a_sample_it_lands)
             soonest = std::min(soonest, cycles);
             latest = std::max(latest, cycles);
         }
-        const unsigned want = us * clock::NATIVE_HZ / 1'000'000u;
-        std::printf("  %u µs: the reply %u to %u cycles after the last byte (at least %u)\n", us, soonest, latest, want);
+        const auto want = static_cast<unsigned>(us(latency).at(hz));
+        std::printf("  %u µs: the reply %u to %u cycles after the last byte (at least %u)\n", latency, soonest, latest, want);
         CHECK(soonest >= want);
-        CHECK(latest <= want + clock::NATIVE_HZ / 48'000 + 2); // and within a sample of it (151 at 7.16 MHz)
+        CHECK(latest <= want + hz / 48'000 + 2); // and within a sample of it (151 at 7.16 MHz)
     }
 }
 

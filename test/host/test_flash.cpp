@@ -13,6 +13,7 @@
  */
 
 #include "harness.h"
+#include "test_time.h"
 
 #include "backplane_bridge.h"
 #include "decoder.h"
@@ -28,8 +29,9 @@ namespace
 {
     constexpr uint16_t NB = 0xC680; ///< the north bridge's registers
     constexpr uint16_t W1 = 0x4000; ///< where W1 shows its block
-    /// `n` us at the native clock, rounded up, as a chip counts its busy times (14 us: 101 cycles at 7.16 MHz)
-    constexpr uint64_t us(uint64_t n) { return (uint64_t{clock::NATIVE_HZ} * n + 999'999) / 1'000'000; }
+    /// A bare chip's clock (set_cpu_hz() never called): its busy times are us_ceil() at it, rounded up as a chip
+    /// counts them (14 us: 115 cycles at 8.18 MHz)
+    constexpr uint64_t HZ = clock::NATIVE_HZ;
 
     /// The bridge on a decoder with RAM and ROM A as a Flash, as backplane.machine wires them.
     struct Rig
@@ -341,9 +343,9 @@ TEST(a_busy_chip_ignores_writes_and_a_broken_sequence_reads_again)
 TEST(busy_times_are_the_parts_at_the_cpu_clock_and_the_change_lands_at_once)
 {
     Rig r;
-    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), us(14));     // 14 us at the clock, rounded up: 101 at 7.16 MHz
-    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::SectorErase), us(18'000));
-    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::ChipErase), us(70'000));
+    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), us_ceil(14).at(HZ));     // 14 us at the clock, rounded up: 101 at 7.16 MHz
+    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::SectorErase), us_ceil(18'000).at(HZ));
+    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::ChipErase), us_ceil(70'000).at(HZ));
     const auto lasts = [&r](auto start, unsigned chip) {
         start();
         const uint64_t t0 = r.bus.now();
@@ -352,21 +354,21 @@ TEST(busy_times_are_the_parts_at_the_cpu_clock_and_the_change_lands_at_once)
         return r.bus.now() - t0;
     };
     const uint64_t p = lasts([&r] { r.program(0x0100, 0x00); }, 0);
-    CHECK(p >= us(14) - 6 && p <= us(14)); // less the cycles of the store and the bridge write after it started
+    CHECK(p >= us_ceil(14).at(HZ) - 6 && p <= us_ceil(14).at(HZ)); // less the cycles of the store and the bridge write after it started
     r.rom_a.poke(0x0102, 0xFF);
     r.program(0x0102, 0x12);
     CHECK(r.rom_a.busy(0));
     CHECK_EQ(r.array(0x0102), 0x12); // in the array already
     r.wait(200);
     const uint64_t s = lasts([&r] { r.sector_erase(1, 0); }, 1);
-    CHECK(s >= us(18'000) - 4 && s <= us(18'000));
+    CHECK(s >= us_ceil(18'000).at(HZ) - 4 && s <= us_ceil(18'000).at(HZ));
     const uint64_t c = lasts([&r] { r.chip_erase(0); }, 0);
-    CHECK(c >= us(70'000) - 7 && c <= us(70'000));
+    CHECK(c >= us_ceil(70'000).at(HZ) - 7 && c <= us_ceil(70'000).at(HZ));
     r.rom_a.set_cpu_hz(1'000'000);   // a slower clock: fewer cycles, the same time
     CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), 14u);
     CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::SectorErase), 18'000u);
     r.rom_a.set_cpu_hz(0);
-    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), us(14));
+    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), us_ceil(14).at(HZ));
 }
 
 // §4 case 6. Through the machine's windows: with RO set a full sequence reaches neither chip; with RO clear it
@@ -436,12 +438,12 @@ TEST(the_test_hooks_make_a_byte_that_wont_program_and_a_slower_part)
     CHECK_EQ(r.array(0x0101), 0x00);
     r.rom_a.set_busy_cycles(5000, 0, 0);
     CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), 5000u);
-    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::SectorErase), us(18'000));
+    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::SectorErase), us_ceil(18'000).at(HZ));
     r.program(0x0103, 0x00);
     r.wait(1000);
     CHECK(r.rom_a.busy(1));
     r.rom_a.set_busy_cycles(0, 0, 0);
-    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), us(14));
+    CHECK_EQ(r.rom_a.busy_cycles(Flash::Op::Program), us_ceil(14).at(HZ));
 }
 #endif
 

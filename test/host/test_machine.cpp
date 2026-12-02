@@ -10,6 +10,7 @@
 
 #include "harness.h"
 #include "scratch.h"
+#include "test_time.h"
 
 #include "acia6551.h"
 #include "backplane_bridge.h"
@@ -364,9 +365,10 @@ TEST(set_cpu_hz_tells_every_flash_the_clock)
     REQUIRE(m != nullptr);
     REQUIRE(m->flashes().size() == 2u);
     const auto sector = [&m](size_t i) { return m->flashes()[i]->busy_cycles(Flash::Op::SectorErase); };
-    const uint64_t native = (uint64_t{clock::NATIVE_HZ} * 18 + 999) / 1000;
+    const uint64_t native = cycles(ms_ceil(18), *m); // the machine's clock, never set: the native one
     CHECK_EQ(sector(0), native); // 18 ms at the native clock a chip assumes until told (128,864 at 7.16 MHz)
     m->set_cpu_hz(1'000'000);      // the clock at start
+    CHECK_EQ(m->cpu_hz(), 1'000'000u); // what the tests' durations are converted at
     CHECK_EQ(sector(0), 18'000u);
     CHECK_EQ(sector(1), 18'000u);
     m->set_cpu_hz(2'000'000);      // and changed

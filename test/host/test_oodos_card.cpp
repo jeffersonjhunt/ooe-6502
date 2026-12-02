@@ -58,10 +58,9 @@ using namespace ooe::emu;
 
 namespace
 {
-    constexpr uint64_t HZ = clock::NATIVE_HZ;
-    constexpr uint64_t cycles_us(uint64_t n) { return HZ * n / 1'000'000; }
-    constexpr uint64_t INIT = cycles_us(uint64_t{SdCard::INIT_MS} * 1000);
-    constexpr uint64_t ACCESS = cycles_us(SdCard::ACCESS_US), SECTOR_TIME = cycles_us(SdCard::SECTOR_US);
+    constexpr uint64_t HZ = clock::NATIVE_HZ; ///< a bare card's clock (set_cpu_hz() never called)
+    constexpr uint64_t INIT = ms(SdCard::INIT_MS).at(HZ);
+    constexpr uint64_t ACCESS = us(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us(SdCard::SECTOR_US).at(HZ);
     constexpr size_t SECTOR = SdCard::SECTOR;
     constexpr unsigned RECORD = 128, ENTRY = 32;
     const std::string CARD = "oodos.sparse";
@@ -610,15 +609,14 @@ namespace
             stand_in_bdos(a, NEW_USER, NEW_NAME, pattern_file(NEW_SEED, NEW_SIZE), NEW_MADE, NEW_UPDATED, fault);
             return;
         }
-        constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
         std::string error, out;
         std::unique_ptr<Session> s = Session::create({EMU_MACHINE_DIR "/backplane.machine", EMU_BIOS_ROM, EMU_BIOS_ROM ".lbl"}, error);
         auto card = std::make_shared<MemoryMedia>(r.media->bytes(), CARD);
         REQUIRE(s != nullptr && s->insert_sd(card, error));
-        auto until = [&](const std::string &text, size_t from, int frames) {
-            for (int i = 0; i < frames && out.find(text, from) == std::string::npos && !s->stopped(); ++i)
+        auto until = [&](const std::string &text, size_t from, int limit) {
+            for (int i = 0; i < limit && out.find(text, from) == std::string::npos && !s->stopped(); ++i)
             {
-                s->run(FRAME);
+                run_for(*s, frames(1));
                 out += s->take_output();
             }
             const bool found = out.find(text, from) != std::string::npos;
@@ -642,7 +640,6 @@ namespace
     std::string ccp_on_the_oo1(Rig &r, const std::vector<std::string> &lines, bool from_boot = false,
                                const std::function<void(Session &)> &ready = {})
     {
-        constexpr uint64_t FRAME = SIXTIETH; // a 60th of a second
         std::string error, out;
         std::unique_ptr<Session> s = Session::create({EMU_MACHINE_DIR "/backplane.machine", EMU_BIOS_ROM, EMU_BIOS_ROM ".lbl"}, error);
         auto card = std::make_shared<MemoryMedia>(r.media->bytes(), CARD);
@@ -651,10 +648,10 @@ namespace
             CHECK(false);
             return {};
         }
-        auto until = [&](const std::string &text, size_t from, int frames) {
-            for (int i = 0; i < frames && out.find(text, from) == std::string::npos && !s->stopped(); ++i)
+        auto until = [&](const std::string &text, size_t from, int limit) {
+            for (int i = 0; i < limit && out.find(text, from) == std::string::npos && !s->stopped(); ++i)
             {
-                s->run(FRAME);
+                run_for(*s, frames(1));
                 out += s->take_output();
             }
             const bool found = out.find(text, from) != std::string::npos;
@@ -677,10 +674,10 @@ namespace
             for (int i = 0; i < 600 && out.find("A>", from + line.size()) == std::string::npos &&
                                 out.find("(Y/N)?", from + line.size()) == std::string::npos; ++i)
             {
-                s->run(FRAME);
+                run_for(*s, frames(1));
                 out += s->take_output();
             }
-            s->run(10 * FRAME);
+            run_for(*s, frames(10));
             out += s->take_output();
         }
         r.media = card;
