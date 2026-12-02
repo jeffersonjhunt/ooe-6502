@@ -38,6 +38,7 @@ namespace ooe::emu
         sid_ = *timebase::ClockDomain::rational({sid_hz(), 1});
         from_ = at_;
         from_clocks_ = counted_;
+        next_clock_ = from_ + sid_.time_of(1);
     }
 
     void SoundCard::reset_for_tune(bool keep_b)
@@ -69,7 +70,10 @@ namespace ooe::emu
         if (t <= at_)
             return;
         at_ = t;
+        if (t < next_clock_)
+            return; // inside a SID clock: nothing is due
         const uint64_t whole = from_clocks_ + sid_.cycles_at(t - from_);
+        next_clock_ = from_ + sid_.time_of(whole - from_clocks_ + 1);
         const uint64_t due = whole - counted_;
         counted_ = whole;
         if (!(ctrl_ & CTRL_RUN))

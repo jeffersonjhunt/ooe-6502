@@ -386,6 +386,7 @@ namespace ooe::emu
         timebase::Tick from_{0};     ///< where it was chosen
         uint64_t from_clocks_{0};    ///< SID clocks counted by then
         uint64_t counted_{0};        ///< SID clocks counted, to at_
+        timebase::Tick next_clock_{0}; ///< the tick the next SID clock is whole at
         int64_t owed_{0};   ///< SID clocks the 6510 is behind (negative: ahead)
         uint64_t clock_{0}; ///< SID clocks passed, to the end of the 6510's last instruction
         uint64_t step_start_{0};

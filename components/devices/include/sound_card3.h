@@ -15,8 +15,8 @@
  *
  * Time (phase B, B-3b): the card keeps the master tick (advance_to()). The codec's 48 kHz is a clock domain of
  * its own (timebase.h): sample k ends at the tick k / 48,000 s after power-on (rounded up to a tick), whatever
- * the CPU's clock, so how the card is caught up changes nothing. The firmware and the chips act at a sample's
- * end and nothing of theirs shows inside one, so a catch-up within a sample only moves the card's tick. The SIDs' card inside keeps its own crystal
+ * the CPU's clock, so how the card is caught up changes nothing. The firmware acts at a sample's end, so a
+ * catch-up within a sample only runs the chips on. The SIDs' card inside keeps its own crystal
  * (sound_card.h), and the ES5503 its own, 7,159,090 Hz, counted against the codec's samples exactly.
  *
  * Registers (offset, name): $00 CTRL (bit 0 DRQ; bit 6 FWRESTART and bit 7 RESET, strobes), $01 STATUS
@@ -233,7 +233,7 @@ namespace ooe::emu
         SoundFw fw_;
         timebase::Tick now_{0}; ///< the master tick the card has been brought to
         uint64_t samples_{0};   ///< the codec's samples whole by now_, since power-on
-        timebase::Tick next_sample_{0}; ///< the tick the next sample ends at: until then a catch-up is only now_
+        timebase::Tick next_sample_{0}; ///< the tick the next sample ends at: until then the firmware waits
         uint8_t ctrl_{0}, ien_{0}, isr_{0};
         uint32_t xlatch_{0};
         uint64_t dropped_{0};

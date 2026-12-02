@@ -144,7 +144,10 @@ namespace ooe::emu
             return;
         now_ = t;
         if (t < next_sample_)
-            return; // inside a sample: the firmware and the chips act at its end, and nothing shows before
+        {
+            run_chips(t); // inside a sample: the firmware acts at its end; the chips run on
+            return;
+        }
         const uint64_t whole = CODEC.cycles_at(t); // the samples ended by t
         while (samples_ < whole)
         {
@@ -154,6 +157,7 @@ namespace ooe::emu
             samples_ = at;
         }
         next_sample_ = CODEC.time_of(samples_ + 1);
+        run_chips(t);
         take_edges();
     }
 
