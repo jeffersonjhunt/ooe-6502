@@ -1,7 +1,7 @@
 # The W65C816S proof (the OO-2's CPU, before the OO-2): the clock proof's machine (machines/clock-proof) with a
 # 65816 and a bank of RAM above bank 0. Its CPU runs at 10.23 MHz, the OO-2 kickoff's clock, because the `clock cpu`
-# line says so. test_cpu65816's `the_proof_machine_says_ok` boots it on a Cpu65816; the Session and apps/emu run
-# only 6502 machines, so they refuse it.
+# line says so. test_cpu65816's `the_proof_machine_says_ok` boots it on a Cpu65816, and
+# `the_session_runs_a_65816_machine` on the Session (the OO-2's M1 gave the Session and apps/emu the 65816's run loop).
 #
 # The ROM (w65c816-proof.rom, 256 bytes at FF00-FFFF, the rest $FF) resets in emulation mode, goes native, writes
 # "OK" to bank 1 with a 16-bit store, reads it back long-indexed onto the ACIA, and then counts in $0000-$0001,

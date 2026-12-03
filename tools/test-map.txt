@@ -73,6 +73,8 @@ components/devices/*serial_card*                serial backplane web
 components/devices/*serial_line*                serial acia backplane web
 components/devices/*apple_io*                   iie bridge backplane web
 components/devices/*backplane_bridge*           bridge backplane web
+# The OO-2's north bridge (its M1): its suite and the proof machine's; in oo1.wasm too, as every device is.
+components/devices/*oo2_bridge*                 oo2 web
 components/devices/*atecc608*                   rng bridge backplane web
 components/devices/*console_card*               console backplane web
 components/devices/*disk2_card*                 disk2 backplane web
@@ -135,6 +137,8 @@ test/perf.json                                  none
 test/host/sd/                                   sd oodos web
 test/host/mp3/                                  sound web
 # Our own Apple-1 and Eater test ROMs (their sums: tools/check_kit.py, every tier): the suites that run them.
+# The OO-2 proof machine's ROM (oo2proof.s, its layout, the image) is its suite's alone.
+test/host/roms/oo2proof*                        test_oo2_proof
 test/host/roms/                                 test_rom_boot test_eater test_app_tty test_app_debug test_app_eater
 test/host/fixtures/                             none
 test/host/README.md                             none
@@ -160,6 +164,7 @@ machines/apple1*                                apple1 web mac
 machines/eater*                                 eater
 machines/clock-proof/                           test_machine
 machines/w65c816-proof/                         test_cpu65816
+machines/oo2-proof/                             test_oo2_proof
 docs/                                           none
 README.md                                       none
 .clangd                                         none

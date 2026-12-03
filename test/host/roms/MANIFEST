@@ -1,6 +1,6 @@
 # The emulator's test ROMs (test/host/roms): our own programs, assembled by ca65/ld65 V2.18 from the sources
-# here (make), committed built. tools/check_kit.py holds each image to its sum; `make check` holds the images
-# to their sources.
+# here (make), committed built; oo2proof.rom is the OO-2 proof machine's (machines/oo2-proof). tools/check_kit.py
+# holds each image to its sum; `make check` holds the images to their sources.
 04981a35b71a1fb5160fa5fe0e6d035a237465d073469d91445d49fcd7b29817  test/host/roms/a1mon.rom
 88e93eb7a63b0556b4e1735e40f985e4a5216d3e1e324e64df903e9d15b65688  test/host/roms/blink.rom
 881a5a27fd209c85ddce21dc4e87aad83c93d1d81895243c7ed1e4172d5bf788  test/host/roms/kbd.rom
@@ -8,3 +8,4 @@
 3cb9647e751e65d2e8324938a1a7aebb98628cdf7b21110b563cfb39e807833c  test/host/roms/lcd8.rom
 fc9cb4fd04f10ffdecc410ff113ed24006e7708cd8bbf071a5ab1ee0dc48d314  test/host/roms/sermon.rom
 7c405b618da8f03c0afad7bbde6f01cdac808bcb23da7d0861ebcf3204ec426a  test/host/roms/a1mon.lbl
+1f3d59969f1a324d5083c5969ae2c0a302392db9e43da67c4864fb967e46d589  test/host/roms/oo2proof.rom

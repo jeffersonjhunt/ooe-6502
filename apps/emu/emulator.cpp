@@ -21,12 +21,16 @@ namespace ooe::emu
         constexpr uint8_t CTRL_C = 0x03;
     } // namespace
 
-    void Emulator::run(RunSignals &signals)
+    template <typename Cpu>
+    void BasicEmulator<Cpu>::run(RunSignals &signals)
     {
         using clock = std::chrono::steady_clock;
         const volatile std::sig_atomic_t &quit = signals.quit;
-        debugger_.on_step([this] { after_step(); });
-        debugger_.on_interrupt([&signals] { return signals.quit != 0 || signals.interrupt != 0; });
+        if constexpr (DEBUGGER)
+        {
+            debugger_->on_step([this] { after_step(); });
+            debugger_->on_interrupt([&signals] { return signals.quit != 0 || signals.interrupt != 0; });
+        }
 
         // Paced from (start, start_cycles), re-based whenever the rate changes
         // or running resumes; the totals are only for the log.
@@ -43,21 +47,21 @@ namespace ooe::emu
             start_cycles = cpu_.cycles();
         };
 
-        while (!quit && !debugger_.quit())
+        while (!quit && !quit_asked())
         {
-            if (debugger_.halted())
+            if (halted())
             {
                 std::string line;
                 if (!terminal_.read_line("debug> ", line, signals.quit))
                     break; // end of input, or a signal: either way, done
                 signals.interrupt = 0;
                 signals.in_command = 1;
-                const std::string out = debugger_.command(line);
+                const std::string out = command(line);
                 signals.in_command = 0;
                 terminal_.write(out);
                 terminal_.update_screen();
                 update_clock(); // a step can enter Apple II mode, a reset leave it
-                if (!debugger_.halted())
+                if (!halted())
                 {
                     if (card_)
                         card_->resume(); // if the card stopped it, it lets go too
@@ -68,7 +72,7 @@ namespace ooe::emu
 
             if (!handle_key(terminal_.poll_key()))
                 break;
-            if (!debugger_.halted())
+            if (!halted())
                 run_slice();
             terminal_.update_screen();
             const bool new_rate = update_clock();
@@ -78,7 +82,7 @@ namespace ooe::emu
                 rebase(); // pace from here, at the new rate, or not racing back a stop
             }
 
-            if (debugger_.halted())
+            if (halted())
             {
                 add_stretch();
                 continue;
@@ -91,15 +95,19 @@ namespace ooe::emu
                     std::this_thread::sleep_until(due);
             }
         }
-        if (!debugger_.halted())
+        if (!halted())
             add_stretch();
-        debugger_.on_step(nullptr); // it outlives this loop
-        debugger_.on_interrupt(nullptr);
+        if constexpr (DEBUGGER)
+        {
+            debugger_->on_step(nullptr); // it outlives this loop
+            debugger_->on_interrupt(nullptr);
+        }
         EMU_LOGI(TAG, "%llu cycles in %.2f s running (%.3f MHz)", static_cast<unsigned long long>(run_cycles),
                  run_secs, run_secs > 0 ? static_cast<double>(run_cycles) / run_secs / 1e6 : 0.0);
     }
 
-    bool Emulator::update_clock()
+    template <typename Cpu>
+    bool BasicEmulator<Cpu>::update_clock()
     {
         const uint32_t fixed = bus_.clock_hz(); // Apple II mode: the clock card's
         const uint32_t hz = fixed ? fixed : base_hz_;
@@ -112,36 +120,45 @@ namespace ooe::emu
         return true;
     }
 
-    void Emulator::run_slice()
+    template <typename Cpu>
+    void BasicEmulator<Cpu>::run_slice()
     {
         unsigned ran = 0;
         while (ran < SLICE_CYCLES)
         {
-            if (debugger_.check(cpu_.regs().pc))
+            if constexpr (DEBUGGER)
             {
-                terminal_.write("\n" + debugger_.halt("break"));
-                break;
+                if (debugger_->check(cpu_.regs().pc))
+                {
+                    terminal_.write("\n" + debugger_->halt("break"));
+                    break;
+                }
             }
             if (card_ && !card_->may_run(cpu_.regs().pc))
             {
-                terminal_.write("\n" + debugger_.halt("panel"));
-                break;
+                if constexpr (DEBUGGER)
+                    terminal_.write("\n" + debugger_->halt("panel"));
+                break; // without a debugger the card holds the CPU until it lets go
             }
             ran += cpu_.step();
             after_step();
         }
 
         // STP stops the clock for good; say so once rather than idle silently.
-        if (cpu_.state() == Cpu6502::State::Stopped && !stop_reported_ && !debugger_.halted())
+        if (cpu_.state() == Cpu::State::Stopped && !stop_reported_ && !halted())
         {
             stop_reported_ = true;
-            terminal_.write("\n" + debugger_.halt("STP"));
+            if constexpr (DEBUGGER)
+                terminal_.write("\n" + debugger_->halt("STP"));
+            else
+                terminal_.write("\n[STP: the 65816 has stopped; only START or a reset gets out]\n");
         }
-        else if (cpu_.state() != Cpu6502::State::Stopped)
+        else if (cpu_.state() != Cpu::State::Stopped)
             stop_reported_ = false;
     }
 
-    void Emulator::after_step()
+    template <typename Cpu>
+    void BasicEmulator<Cpu>::after_step()
     {
         // Level-sensitive, sampled after every instruction (devices keep
         // time in lockstep, so a timer fires at the right instruction).
@@ -162,17 +179,24 @@ namespace ooe::emu
         }
     }
 
-    bool Emulator::handle_key(uint8_t key)
+    template <typename Cpu>
+    bool BasicEmulator<Cpu>::handle_key(uint8_t key)
     {
         if (key == 0)
             return true;
         EMU_LOGD(TAG, "key %02X", key);
         if (key == Terminal::DEBUG_KEY)
         {
-            terminal_.write("\n" + debugger_.halt("Ctrl-]"));
+            if constexpr (DEBUGGER)
+                terminal_.write("\n" + debugger_->halt("Ctrl-]"));
+            else
+                terminal_.write("\n[no debugger for the 65816 yet: the OO-2's M2 brings it]\n");
             return true;
         }
         // Only reached with ISIG off; normally Ctrl-C arrives as SIGINT.
         return key != CTRL_C;
     }
+
+    template class BasicEmulator<Cpu6502>;
+    template class BasicEmulator<Cpu65816>;
 } // namespace ooe::emu

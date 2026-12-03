@@ -1,0 +1,56 @@
+# The OO-2 proof machine (milestone M1): ooe-6502's copy of oo-2.machine (the oo-2 repository's hw/design.md,
+# "`oo-2.machine`", main 22ef0ca) with a test ROM of its own, until the OO-2's first kit (oo2/0.1) brings its ROM
+# (hw/design.md, "The kit"; hw/plans/spec.md, batch 6's 1). The master copy of the machine file is oo-2's.
+#
+# M1 builds the CPU, the RAM, the north bridge (its decode, the boot shadow, BOOTCTL, ROMPG0-ROMPG2, ROMCTL, MODE
+# native only, STATUS and ID), the banked 2 MB flash and the serial card, with its VIA and the joystick ports
+# carried. The cards whose models come later are here as comments, with the milestone that brings each.
+#
+# The ROM (test/host/roms/oo2proof.s, committed built as oo2proof.rom: the flash's pages 0-2, the rest erased)
+# comes out of reset through the boot shadow, goes native, jumps long into ROM_FIXED, copies the vectors into bank
+# 0, turns the shadow off, shows slot 0's page before and after setting ROMPG0, and prints its banner on COM1.
+# test_oo2_proof boots it on the test API's Rig.
+#
+#   emulator --machine machines/oo2-proof/oo2-proof.machine --clock 0
+#
+# The OO-2: a W65C816S at 10.23 MHz, its north bridge revision 5 with the 2 MB banked flash, 16 MB of RAM and the
+# cards. Addresses in space=io are offsets into the I/O region at $F80000: module n's 4 KB block is n000-nFFF.
+
+cpu          w65c816s
+northbridge  oo2  rng_chip=locked              # ID $D5 at $F8D000; add `bootsel` to start from RAM
+
+clock  master  hz=6300000000/22         # the emulator's master tick: 20 x OSC
+clock  osc     ticks=20                 # 14.31818 MHz: the north bridge's timebase counts it (M2)
+clock  cpu     ticks=28                 # native mode's PHI2: 10,227,272 Hz (7 OSC clocks in 5 cycles)
+clock  apple   ticks=280  long=320/65   # Apple IIe mode: 64 cycles of 280 and the 65th of 320, 18,240 ticks
+clock  disk2   ticks=140                # the Disk II's sequencer: OSC / 7
+# clock  snes  ticks=13  long=14/3      # reserved: the SNES's 21.477 MHz master, 13, 13 and 14 ticks
+# clock  spc   hz=24576000              # reserved: the SNES sound chip's own crystal
+
+# The RAM card: eight 1M x 16 parts, 2 MB each. `topram`: the part answers /TOPRAM, so DMA reaches the top
+# megabyte's RAM under the aperture, the I/O and the ROM (DMA's revision 4, M3).
+ram    000000-1FFFFF  name=ram0
+ram    200000-3FFFFF  name=ram1
+ram    400000-5FFFFF  name=ram2
+ram    600000-7FFFFF  name=ram3
+ram    800000-9FFFFF  name=ram4
+ram    A00000-BFFFFF  name=ram5
+ram    C00000-DFFFFF  name=ram6
+ram    E00000-FFFFFF  name=ram7  topram
+
+# The CPU card's flash: 32 pages of 64 KB in a space of its own; the bridge shows page 0 at $FF0000 and
+# ROMPG0-ROMPG2's pages at $FC0000-$FEFFFF, and DMA reads it by ASPACE's FLASH (M3). The image is pages 0-2.
+flash  000000-1FFFFF  space=rom  name=flash  ../../test/host/roms/oo2proof.rom
+
+# dma       8000-807F  space=io  name=dma  irq  rev=4            # ID $84; ASPACE, DSPACE, /TOPRAM (M3)
+# dpvideo   9000-9FFF  space=io  name=video  irq  drq            # ID $93: the device protocol, 8 MB (M4)
+# aperture  F00000-F7FFFF  name=aperture  video=video            # 512 KB, one wait state on a read (M4)
+# dpsound   A000-AFFF  space=io  name=sound  irq  drq            # ID $A3: the device protocol, 8 MB (later)
+# sd        7000-707F  space=io  name=sd  irq  drq  rev=2        # ID $72: DATAW and word grants (M3)
+serial    6000-607F  space=io  name=serial  irq  drq  wait=0   # ID $61: COM1 (the terminal), COM2, the LPT
+via6522   6040-604F  space=io  name=via  irq                   # the serial card's VIA, in its block
+joyports  name=joysticks  via=via                              # on PA0-4 and PB0-4
+# usb       B000-B07F  space=io  name=usb  irq  rev=2            # ID $B2: four gamepads (M5)
+# disk2     C000-C07F  space=io  name=disk2                      # slot 6 in Apple IIe mode (later)
+# console   E000-E07F  space=io  name=console  irq  rev=2        # ID $E2: 24-bit, TOPRAM, the grant (M5)
+# ooap    5000-5FFF  space=io  name=ooap  irq  drq             # ID $51, when its model is built

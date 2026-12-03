@@ -33,7 +33,7 @@ namespace ooe::emu
     uint8_t Cpu65816::read(uint32_t addr, uint8_t pins)
     {
         ++cycles_;
-        const uint8_t v = bus_.read_long(addr);
+        const uint8_t v = bus_.read_cycle(addr, static_cast<uint8_t>(pins | (regs_.e ? BusCycle::STATUS_E : 0)));
         cycles_ += bus_.wait_states();
         if (observer_)
         {
@@ -51,7 +51,7 @@ namespace ooe::emu
     {
         ++cycles_;
         if (pins)
-            bus_.write_long(addr, data);
+            bus_.write_cycle(addr, data, static_cast<uint8_t>(pins | (regs_.e ? BusCycle::STATUS_E : 0)));
         else
             bus_.idle();
         cycles_ += bus_.wait_states();

@@ -4,8 +4,8 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.1.0
- * @date 2026-10-23
+ * @version 0.2.0
+ * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -31,6 +31,13 @@
  * machine without a `console` line has no panel: those calls do nothing,
  * card_read() returns $FF, and only STP and the budget stop a run.
  *
+ * The CPU is the machine file's: a Cpu6502 (nmos6502, w65c02s) or a Cpu65816 (w65c816s, the OO-2's). The run
+ * loop is written once over either core (run_core()), so the 6502's is compiled as it was; regs() is a 6502's
+ * registers and regs816() a 65816's (each a set at its defaults on the other core), cpu() says which, and peek_long()
+ * reads a 24-bit address as the CPU would now, through the north bridge's map (the OO-2's boot shadow too).
+ * The trace's rows carry the bank (A16-A23 of the CPU's address). The Debugger's 65816 stepping is the OO-2's
+ * M2, not here.
+ *
  * Inspection never takes a bus cycle: registers, peek() (CPU address, with
  * the windows) and peek_physical() (A0-A23, the CPU card's view: bank 8 is
  * the aperture while the north bridge sends it there, by MAP's AP8), the
@@ -53,6 +60,7 @@
 #include "console.h"
 #include "console_card.h"
 #include "cpu6502.h"
+#include "cpu65816.h"
 #include "disk2_card.h"
 #include "dma_controller.h"
 #include "joystick_ports.h"
@@ -106,6 +114,7 @@ namespace ooe::emu
             uint8_t data{0};
             uint8_t module{NO_MODULE};
             uint8_t flags{0};     ///< TRACE_WRITE, TRACE_SYNC, TRACE_VPB
+            uint8_t bank{0};      ///< A16-A23 of the CPU's address: a 65816's bank byte; 0 on a 6502
         };
         static constexpr uint8_t TRACE_WRITE = 0x01, TRACE_SYNC = 0x02, TRACE_VPB = 0x04;
 
@@ -213,10 +222,21 @@ namespace ooe::emu
         std::string take_output();
 
         // Inspection
-        const Registers &regs() const { return cpu_->regs(); }
-        uint64_t cycles() const { return cpu_->cycles(); }
+        /// The machine's CPU: "nmos6502", "w65c02s" or "w65c816s" (its file's `cpu` line).
+        const std::string &cpu() const { return machine_->cpu(); }
+        /// A 6502's registers; on a 65816 machine, a set at its defaults (regs816()).
+        const Registers &regs() const { return cpu_ ? cpu_->regs() : NO_REGS; }
+        /// A 65816's registers (C, X, Y, S, D, DBR, PBR, PC, P and E); on a 6502 machine, a set at its defaults.
+        const Registers816 &regs816() const { return cpu816_ ? cpu816_->regs() : NO_REGS816; }
+        uint64_t cycles() const { return cpu_ ? cpu_->cycles() : cpu816_->cycles(); }
         bool halted() const { return card_ && card_->halted(); }
-        bool stopped() const { return cpu_->state() == Cpu6502::State::Stopped; }
+        bool stopped() const
+        {
+            return cpu_ ? cpu_->state() == Cpu6502::State::Stopped : cpu816_->state() == Cpu65816::State::Stopped;
+        }
+        /// A 24-bit address as the CPU would read it now (Decoder::peek_long(): the north bridge's map, the OO-2's
+        /// boot shadow included), no bus cycle taken.
+        uint8_t peek_long(uint32_t addr) const { return machine_->bus().peek_long(addr); }
         /// The /IRQ line: some device with a wired interrupt is asserting it
         /// (the panel's IRQ lamp). Brings timed devices up to now, which
         /// changes nothing they would not do anyway.
@@ -307,6 +327,11 @@ namespace ooe::emu
                                                  const std::string &apple_chars);
 
         Session() = default;
+        static constexpr Registers NO_REGS{};
+        static constexpr Registers816 NO_REGS816{};
+        /// The run loop, over either core.
+        template <typename Cpu>
+        RunResult run_core(Cpu &cpu, uint64_t budget);
         /// Build everything from config_, with ROM A's blocks 0-5 as the running machine has them;
         /// `new_cartridge`: but image 0 and set 0 from config_'s files (none: erased), as a first
         /// build does too; either records their bytes in row_.
@@ -325,7 +350,8 @@ namespace ooe::emu
         Symbols symbols_;
         std::unique_ptr<Machine> machine_;
         std::unique_ptr<Console> console_;
-        std::unique_ptr<Cpu6502> cpu_;
+        std::unique_ptr<Cpu6502> cpu_;      ///< the CPU of a 6502 machine, else nullptr
+        std::unique_ptr<Cpu65816> cpu816_;  ///< the CPU of a 65816 machine, else nullptr
         ConsoleCard *card_{nullptr};
         /// The machine's cards the Session wraps, found by type (Machine::find<T>()) once per build: the run loop
         /// and the page's calls don't search. Each nullptr if the machine has none.

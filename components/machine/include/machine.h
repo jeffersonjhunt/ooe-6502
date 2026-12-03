@@ -4,7 +4,7 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.15.0
+ * @version 0.16.0
  * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -105,7 +105,24 @@
  *
  * The CPU's keyword is one of CPU_TYPES, a list rather than a registration: the cores have no common interface
  * for a registry's factory to build (cpu65816.h). `w65c816s` is the OO-2's W65C816S (Cpu65816): a machine file
- * may name it, and its caller builds the core; the Session and apps/emu build a Cpu6502, so they refuse it.
+ * may name it, and its caller builds the core, as the Session and apps/emu do (the OO-2's M1).
+ *
+ * The OO-2's words (its M1; oo-2's hw/design.md, "`oo-2.machine`"), each meaning nothing new to the OO-1 kit's
+ * lines:
+ *
+ *   northbridge oo2 [bootsel] [rng_chip=...]   the north bridge revision 5, ID $D5 (oo2_bridge.h): the 16 MB
+ *                                              map, the boot shadow, the ROM's pages; behind `cpu w65c816s`,
+ *                                              and above every space=io line (rng_chip= is M2's: no effect yet)
+ *   space=io under it                          the I/O region at $F80000: offsets 0000-FFFF, 4 KB a module ID,
+ *                                              the module A12-A15 (the decoder takes the geometry from the
+ *                                              bridge: Decoder::io_space()); a line may not cross a block
+ *   space=rom                                  the CPU card's flash, 000000-1FFFFF (Space::Rom), reached only
+ *                                              through the bridge's pages; only behind `northbridge oo2`. A
+ *                                              `flash` line there is two halves, even and odd bytes, and an
+ *                                              image shorter than the line leaves the rest erased
+ *   ram ... topram                             the RAM card's part under the top megabyte, which answers a bus
+ *                                              master's cycle with /TOPRAM low (Mapping::topram, recorded for
+ *                                              DMA's revision 4, M3): a ram line reaching F00000-FFFFFF only
  *
  * Machines as config (phase B, B-4): Machine knows only what every line has in common. Each chip, card and
  * peripheral above is a registered device type (device_registry.h; the emulator's own in builtin_devices.cpp):

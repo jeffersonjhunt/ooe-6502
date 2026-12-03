@@ -19,7 +19,7 @@ endif()
 
 # The API's version: reported (version(), the package's OOE_TEST_API_VERSION, the .pc's Version), never checked.
 set(EMU_TEST_API_VERSION_MAJOR 0)
-set(EMU_TEST_API_VERSION_MINOR 1)
+set(EMU_TEST_API_VERSION_MINOR 2)
 set(EMU_TEST_API_VERSION_PATCH 0)
 set(EMU_TEST_API_VERSION "${EMU_TEST_API_VERSION_MAJOR}.${EMU_TEST_API_VERSION_MINOR}.${EMU_TEST_API_VERSION_PATCH}")
 
@@ -28,7 +28,7 @@ target_compile_definitions(emu_test_api PRIVATE OOE_TEST_API_MAJOR=${EMU_TEST_AP
         OOE_TEST_API_MINOR=${EMU_TEST_API_VERSION_MINOR} OOE_TEST_API_PATCH=${EMU_TEST_API_VERSION_PATCH})
 target_include_directories(emu_test_api PUBLIC include)
 target_link_libraries(emu_test_api PUBLIC emu_test_time emu_session_testhooks emu_machine_testhooks
-        emu_devices_testhooks emu_debug emu_cpu6502 emu_bus PRIVATE emu_log)
+        emu_devices_testhooks emu_debug emu_cpu6502 emu_cpu65816 emu_bus PRIVATE emu_log)
 emu_house_flags(emu_test_api)
 set_target_properties(emu_test_api PROPERTIES EXPORT_NAME test_api)
 # A consumer of a sanitizer or coverage build links the runtime the libraries were built for.
@@ -46,7 +46,7 @@ endif()
 
 # --- the CMake package (the build tree's) ----------------------------------------------------------------
 export(TARGETS emu_test_api emu_test_time emu_session_testhooks emu_machine_testhooks emu_devices_testhooks
-               emu_minimp3 emu_debug emu_cpu6502 emu_bus emu_timebase emu_log
+               emu_minimp3 emu_debug emu_cpu6502 emu_cpu65816 emu_bus emu_timebase emu_log
        NAMESPACE ooe:: FILE "${PROJECT_BINARY_DIR}/ooe-6502Targets.cmake")
 file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/ooe-6502Config.cmake" CONTENT [[# ooe-6502's build tree as a package (components/test_api/CMakeLists.txt). Components: test_api (ooe::test_api).
 foreach(_ooe_c ${ooe-6502_FIND_COMPONENTS})
@@ -72,13 +72,13 @@ endif()
 # --- the pkg-config file ----------------------------------------------------------------------------------
 set(emu_pc_libs)
 foreach(t emu_test_api emu_session_testhooks emu_machine_testhooks emu_devices_testhooks emu_debug emu_cpu6502
-          emu_bus emu_minimp3 emu_log) # each before what it needs
+          emu_cpu65816 emu_bus emu_minimp3 emu_log) # each before what it needs
     get_target_property(dir ${t} BINARY_DIR) # a single-config build's: the presets' (Makefiles, Ninja)
     file(RELATIVE_PATH dir "${PROJECT_BINARY_DIR}" "${dir}")
     string(APPEND emu_pc_libs " \${builddir}/${dir}/$<TARGET_FILE_NAME:${t}>")
 endforeach()
 set(emu_pc_cflags "-std=c++17 -I\${srcdir}/components/test_api/include")
-foreach(c session machine devices debug cpu6502 bus timebase emu_log)
+foreach(c session machine devices debug cpu6502 cpu65816 bus timebase emu_log)
     string(APPEND emu_pc_cflags " -I\${srcdir}/components/${c}/include")
 endforeach()
 string(APPEND emu_pc_cflags " -I\${builddir}/variants/testhooks/include") # emu_build_config.h: EMU_FAULT_HOOKS

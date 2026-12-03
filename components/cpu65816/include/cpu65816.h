@@ -4,7 +4,7 @@
  * @file cpu65816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The WDC W65C816S, native and emulation modes, bus-cycle accurate.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-12-02
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -15,7 +15,8 @@
  *
  * Every cycle is one bus cycle, made in order at the address the chip drives, and classed by its VDA and VPA
  * pins: an opcode fetch has both, an operand or other program byte VPA, a data byte VDA, and an internal
- * operation neither. A cycle with VDA or VPA reads or writes the bus at A0-A23 (Bus::read_long()); an internal
+ * operation neither. A cycle with VDA or VPA reads or writes the bus at A0-A23 with those pins and E
+ * (Bus::read_cycle(), write_cycle(): the north bridge decodes them with the address); an internal
  * one is Bus::idle(): its address is on the pins but no chip is selected, so a device sees nothing (the decoder
  * still counts the cycle, and offers it to a bus master). A CycleObserver sees all of them, with the bank, the
  * pins (BusCycle::status: VDA, VPA, E, M, X, MLB), SYNC as VDA and VPA, and VPB. Verified cycle by cycle against
