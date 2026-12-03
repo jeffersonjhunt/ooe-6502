@@ -556,7 +556,8 @@ TEST(time_counts_milliseconds_and_latches)
     CHECK_EQ(t, 300u);
     run_ms(c, 0x100);
     CHECK_EQ(c.read(dp::TIME + 1), 1); // still the latched byte
-    CHECK_EQ(c.read(dp::TIME) | c.read(dp::TIME + 1) << 8, 300 + 0x100);
+    const uint8_t lo2 = c.read(dp::TIME); // the low byte first: it latches the rest
+    CHECK_EQ(lo2 | c.read(dp::TIME + 1) << 8, 300 + 0x100);
 }
 
 TEST(reset_keeps_memory_and_handles_and_fwrestart_empties_them)

@@ -1254,7 +1254,7 @@ namespace ooe::emu
         n.mappable = flags & dp::MA_MAPPABLE;
         used_[at] = size;
         if (flags & dp::MA_CLEAR)
-            std::fill_n(mem_.begin() + at, size, uint8_t{0});
+            std::fill_n(mem_.data() + at, size, uint8_t{0});
         out = &(handles_[h] = n);
         return 0;
     }
@@ -1334,7 +1334,8 @@ namespace ooe::emu
         const Handle *p = handle(h);
         if (!p || !in_range(*p, offset, static_cast<uint32_t>(n)))
             return {};
-        return std::vector<uint8_t>(mem_.begin() + p->addr + offset, mem_.begin() + p->addr + offset + n);
+        const uint8_t *from = mem_.data() + p->addr + offset;
+        return std::vector<uint8_t>(from, from + n);
     }
 
     bool DpCard::handle_write(uint16_t h, uint32_t offset, const std::vector<uint8_t> &bytes)
@@ -1342,7 +1343,7 @@ namespace ooe::emu
         const Handle *p = handle(h);
         if (!p || !in_range(*p, offset, static_cast<uint32_t>(bytes.size())))
             return false;
-        std::copy(bytes.begin(), bytes.end(), mem_.begin() + p->addr + offset);
+        std::copy(bytes.begin(), bytes.end(), mem_.data() + p->addr + offset);
         return true;
     }
 
@@ -1364,8 +1365,8 @@ namespace ooe::emu
             cmd_[head] = dp::WRAP;
             head = 0;
         }
-        std::fill_n(cmd_.begin() + head, rec, uint8_t{0});
-        std::copy(record.begin(), record.end(), cmd_.begin() + head);
+        std::fill_n(cmd_.data() + head, rec, uint8_t{0});
+        std::copy(record.begin(), record.end(), cmd_.data() + head);
         head = (head + rec) & (dp::CMD_SIZE - 1);
         write(dp::CMDHEAD, static_cast<uint8_t>(head));
         write(dp::CMDHEAD + 1, static_cast<uint8_t>(head >> 8));

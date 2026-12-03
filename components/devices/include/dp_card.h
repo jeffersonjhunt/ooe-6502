@@ -480,7 +480,7 @@ namespace ooe::emu
         uint16_t cmd_head_{0}, cmd_tail_{0}, evt_head_{0}, evt_tail_{0};
         uint8_t head_lo_{0}, tail_lo_{0};          ///< the host's low bytes, until their high bytes come
         uint8_t ctrl_{0}, ien_{0}, edges_{0}, error_{0};
-        bool cmderr_{false}, full_seen_{false}, pumping_{false};
+        bool cmderr_{false}, pumping_{false};
         uint16_t mask_{0xFFFF};
         std::deque<Pending> waiting_; ///< protocol events (and LOSTs) waiting for room, in order
         struct Deferred
