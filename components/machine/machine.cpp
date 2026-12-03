@@ -237,6 +237,13 @@ namespace ooe::emu
                     const std::string key = eq == std::string::npos ? arg : arg.substr(0, eq);
                     if (arg == "irq")
                         map.irq_wired = true;
+                    else if (arg == "topram")
+                    {
+                        if (type != "ram")
+                            return fail("topram: only a ram line answers /TOPRAM (the RAM card's part under the "
+                                        "top megabyte)");
+                        map.topram = true;
+                    }
                     else if (arg == "drq")
                         map.drq = Dreq::Wired; // the card pulls /DREQ; its module, from its I/O block, names it
                     else if (eq == std::string::npos)
@@ -263,8 +270,10 @@ namespace ooe::emu
                             args.space = Space::Flash;
                         else if (s == "io")
                             args.space = Space::Io;
+                        else if (s == "rom")
+                            args.space = Space::Rom;
                         else
-                            return fail("space: want memory, flash or io");
+                            return fail("space: want memory, flash, io or rom");
                     }
                     else if (key == "name")
                         args.name = arg.substr(eq + 1);
@@ -289,13 +298,27 @@ namespace ooe::emu
                     return fail(type + ": the flash is 00000-FFFFF (memory F00000-FFFFFF)");
                 if (args.space == Space::Io)
                 {
-                    if (map.last >= IO_SIZE)
-                        return fail(type + ": the I/O hole is 000-7FF");
-                    if (map.first >> 7 != map.last >> 7) // a card matches one module ID and decodes A0-A6
-                        return fail(type + ": " + w[1] + " crosses a module's 128-byte block");
+                    // The bridge's geometry: the OO-1's hole of 128-byte blocks, or the OO-2's 64 KB of 4 KB ones.
+                    const IoSpace &io = m->bus_.io_space();
+                    const bool hole = io.block == 0x80;
+                    if (map.last >= io.size)
+                        return fail(type + (hole ? ": the I/O hole is 000-7FF" : ": the I/O region is 0000-FFFF"));
+                    if (map.first / io.block != map.last / io.block) // a card matches one module ID
+                        return fail(type + ": " + w[1] +
+                                    (hole ? " crosses a module's 128-byte block" : " crosses a module's 4 KB block"));
                     if (map.module == NO_MODULE)
-                        map.module = static_cast<uint8_t>(map.first >> 7);
+                        map.module = static_cast<uint8_t>(map.first / io.block);
                 }
+                if (args.space == Space::Rom)
+                {
+                    if (!m->bus_.rom_space())
+                        return fail("space=rom: the CPU card's flash, behind 'northbridge oo2' (a line above this "
+                                    "one)");
+                    if (map.last >= ROM_SPACE)
+                        return fail(type + ": the rom space is 000000-1FFFFF (the CPU card's 2 MB flash)");
+                }
+                if (map.topram && (args.space != Space::Memory || map.last < TOP_MEGABYTE))
+                    return fail("topram: the line must be memory reaching the top megabyte (F00000-FFFFFF)");
                 if (map.drq == Dreq::Wired && map.module == NO_MODULE) // wired, but no CARD could ever name it
                     return fail("drq: the card needs a module ID (space=io, or module=) for a DMA channel's CARD "
                                 "to name it");

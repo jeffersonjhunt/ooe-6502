@@ -25,6 +25,7 @@
 #include "joystick_ports.h"
 #include "machine.h"
 #include "memory_devices.h"
+#include "oo2_bridge.h"
 #include "pia6821.h"
 #include "ps2_keyboard.h"
 #include "sd_card.h"
@@ -266,6 +267,27 @@ namespace ooe::emu
             ctx.via_users[via_name] = line.type;
             return Built{nullptr, std::move(p)};
         }
+        /**
+         * @brief The OO-2's north bridge, revision 5 (oo2_bridge.h): `northbridge oo2 [bootsel] [rng_chip=...]`.
+         * It maps its own 128 bytes at I/O $D000 and gives the decoder its geometry, so the `space=io` lines must
+         * come after it. `rng_chip=` is taken for the random source, whose model is M2's: it changes nothing yet.
+         */
+        Built oo2_bridge(BuildContext &ctx, DeviceLine &line, bool bootsel, std::string &error)
+        {
+            for (const Mapping &map : ctx.bus.mappings())
+                if (space_of(map.first) == Space::Io)
+                {
+                    error = "northbridge oo2: put it above the space=io lines (its I/O region decodes them)";
+                    return {};
+                }
+            auto bridge = std::make_unique<Oo2Bridge>(bootsel);
+            ctx.bus.set_bridge(bridge.get());
+            ctx.bus.map(Mapping{bus_address(Space::Io, Oo2Bridge::REGISTERS),
+                                bus_address(Space::Io, Oo2Bridge::REGISTERS + 0x7F), bridge.get(), Oo2Bridge::MODULE,
+                                false}); // its interrupts (the timebase's tick) are M2's
+            line.name = "northbridge";
+            return Built{std::move(bridge), nullptr};
+        }
     } // namespace
 
     void register_builtin_devices(DeviceRegistry &registry)
@@ -281,8 +303,9 @@ namespace ooe::emu
             t.default_clocks = oo1_clocks;
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 const std::string want = "northbridge: want 'northbridge backplane [bootsel] "
+                                         "[rng_chip=locked|unlocked|none]' or 'northbridge oo2 [bootsel] "
                                          "[rng_chip=locked|unlocked|none]'";
-                if (line.words.empty() || line.words[0] != "backplane")
+                if (line.words.empty() || (line.words[0] != "backplane" && line.words[0] != "oo2"))
                 {
                     error = want;
                     return {};
@@ -314,6 +337,8 @@ namespace ooe::emu
                     error = "name 'northbridge' is already used";
                     return {};
                 }
+                if (line.words[0] == "oo2")
+                    return oo2_bridge(ctx, line, bootsel, error);
                 std::shared_ptr<Ds3231> rtc = options.rtc;
                 if (!rtc && options.rtc_time)
                     rtc = std::make_shared<Ds3231>(*options.rtc_time);
@@ -340,7 +365,9 @@ namespace ooe::emu
             };
             // The bridge counts the file's `osc`, and TBSUB the `cpu` domain's native cycles (both locked).
             t.bind = [](BuildContext &ctx, DeviceInstance &inst) {
-                auto *bridge = static_cast<BackplaneBridge *>(inst.device);
+                auto *bridge = dynamic_cast<BackplaneBridge *>(inst.device);
+                if (!bridge)
+                    return; // the OO-2's: its timebase is M2's
                 const timebase::ClockDomain *osc = ctx.machine.clock("osc"), *cpu = ctx.machine.clock("cpu");
                 bridge->set_clocks(osc && osc->kind() == timebase::ClockDomain::Kind::Locked ? osc->ticks_per_cycle().num
                                                                                             : 20,
@@ -640,6 +667,12 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
+        // The OO-2's bridge decodes a 65816's 24-bit cycles: a 6502 behind it would see only bank 0.
+        registry.add_finisher([](BuildContext &ctx) -> std::string {
+            if (ctx.machine.find<Oo2Bridge>() && ctx.machine.cpu() != "w65c816s")
+                return ctx.origin + ": northbridge oo2: wants 'cpu w65c816s' (the OO-2's CPU)";
+            return {};
+        });
         // Disk II PROMs need the card.
         registry.add_finisher([](BuildContext &ctx) -> std::string {
             if ((!ctx.options.disk2_boot.empty() || !ctx.options.disk2_sequencer.empty()) &&
