@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.19.0
- * @date 2026-12-02
+ * @version 0.20.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -61,6 +61,16 @@
  * - NOWHERE: a route to it answers nothing (a read $FF, a write lost), for
  *   the top megabyte's reserved range and, until the video card's model,
  *   the aperture.
+ * - A cycle the bridge answers itself (Route::driven): the OO-2's native
+ *   IRQ vector, IVBASE + 4 x ID, made from the interrupt poll it runs in
+ *   the vector fetch's first cycle (NorthBridge::vector_fetch_long(), told
+ *   the CPU's pins). No device is read; PS0-PS3 carry the bridge's own ID.
+ * - ABORTB (Route::abort): a write the bridge drops and answers with the
+ *   CPU's ABORTB (the OO-2's system-area guard, EMUCTL's SYSRO and ABORT).
+ *   The decoder keeps it for the CPU's next Bus::take_abort().
+ * - physical_long() and module_at_long(): what A0-A23 and PS0-PS3 carry for
+ *   a 65816's address now, as access_long() puts them on the backplane (the
+ *   OO-2's 4 KB I/O blocks, its ROM and idle cycles), for the debugger.
  *
  * Mappings in one space may overlap; the later one wins, which is how a
  * 4-byte PIA sits inside a 32 KB ROM image on the Apple-1 without splitting
@@ -246,6 +256,12 @@ namespace ooe::emu
         /// The bridge's built-in wait states on this cycle (the OO-2's I/O and ROM reads), before any card's
         /// /WAIT. Only a 65816's cycles (route_long()) take them.
         uint8_t wait{0};
+        /// The write is dropped and the bridge pulls the CPU's ABORTB in its cycle (the OO-2's system-area
+        /// guard). Only a 65816's writes (route_long()) take it.
+        bool abort{false};
+        /// The bridge answers the read itself, with `data`, and no device is read (the OO-2's IRQ vector).
+        bool driven{false};
+        uint8_t data{0};
     };
 
     /// The I/O space as the north bridge decodes it: where its offset 0 is on A0-A23, its size, and each
@@ -316,6 +332,14 @@ namespace ooe::emu
             if ((cpu_addr & 0xFF0000) == 0)
                 return route(static_cast<uint16_t>(cpu_addr), vector_pull, write);
             return Route{bus_address(Space::Memory, cpu_addr), true};
+        }
+        /// A 65816's vector fetch in bank 0 (VPB low), `addr` the byte about to be read, with the CPU's pins
+        /// (`status`, BusCycle::STATUS_*: E says which mode's vectors). Called as vector_fetch() is, before the
+        /// read is routed. Default: vector_fetch(), the pins not looked at.
+        virtual void vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write)
+        {
+            (void)status;
+            vector_fetch(static_cast<uint16_t>(addr), last_write);
         }
         /// The I/O space's geometry. Default: the OO-1's hole, 2 KB of 128-byte blocks at CPU $C000.
         virtual IoSpace io_space() const { return IoSpace{0xC000, 0x800, 0x80}; }
@@ -412,6 +436,13 @@ namespace ooe::emu
         void idle() override;
         void vector_pull(bool active) override { vector_pull_ = active; }
         unsigned wait_states() const override { return last_wait_; }
+        /// ABORTB: the bridge dropped the CPU's last write and pulled it (Route::abort). Taken once.
+        bool take_abort() override
+        {
+            const bool a = abort_;
+            abort_ = false;
+            return a;
+        }
         /// Of the latest CPU access's wait_states(), the cycles a bus master took first.
         unsigned stolen() const { return last_stolen_; }
         /// Of stolen(), the cycles spent taking the bus (dma_idle()), which no observer saw.
@@ -498,6 +529,13 @@ namespace ooe::emu
         /// module ID in the I/O hole; on a memory cycle the bridge's memory_select(), or the
         /// mapping's module on a bus with no /MEM.
         uint8_t module_at(uint16_t addr, bool vector_pull = false) const;
+        /// What A0-A23 carry for a 65816's address now (NorthBridge::route_long(), with the CPU's last pins), as
+        /// a CPU read's cycle puts them on the backplane: memory's physical address, an I/O cycle's (the OO-2's
+        /// $F8xxxx, the OO-1's hole as physical() gives it), or the CPU's own address on a ROM or idle cycle.
+        uint32_t physical_long(uint32_t addr) const { return lines_long(addr).physical; }
+        /// What PS0-PS3 carry for a 65816's read of `addr` now: a card's module ID on an I/O cycle, the bridge's
+        /// memory_select() on a memory cycle, $F (the pull-ups: no card) on a ROM or idle cycle.
+        uint8_t module_at_long(uint32_t addr) const { return lines_long(addr).module; }
         /// The backplane's lines on the latest read() or write().
         const Access &last_access() const { return last_; }
 
@@ -591,6 +629,10 @@ namespace ooe::emu
         /// access() for a 65816's cycle: routed by NorthBridge::route_long(), the bridge's built-in wait states
         /// added; bank 0's vector fetch told to the bridge as access() tells it.
         const Mapping *access_long(uint32_t addr, Route &r, bool write);
+        /// The backplane's lines for a 65816's cycle to `addr` routed to `r` (mapping `m`): access_long()'s record.
+        Access lines_long(uint32_t addr, const Route &r, const Mapping *m) const;
+        /// The same for a read of `addr` routed now, with the CPU's last pins.
+        Access lines_long(uint32_t addr) const;
         /// Count one bus master cycle to memory at `where` (a bus address, redirected), stretched by
         /// the memory's /WAIT or `card_wait`, whichever is longer; @return the mapping (or nullptr)
         /// and its cycles in `cycles`.
@@ -633,6 +675,7 @@ namespace ooe::emu
         unsigned last_granted_{0};
         unsigned granting_{0}; ///< dma_idle() cycles of the take_bus() under way
         bool vector_pull_{false};
+        bool abort_{false}; ///< ABORTB pulled by the bridge in the CPU's last cycle, not yet taken
         uint8_t last_cpu_write_{0}; ///< the data of the CPU's last write (NorthBridge::vector_fetch())
         unsigned last_wait_{0};
         Access last_;

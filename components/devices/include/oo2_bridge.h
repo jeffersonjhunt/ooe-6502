@@ -3,22 +3,26 @@
 /**
  * @file oo2_bridge.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow and the ROM's pages.
- * @version 0.1.0
- * @date 2026-12-02
+ * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
+ *        vectored IRQs, EMUCTL, the timebase, the real-time clock and the random source.
+ * @version 0.2.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The spec is the oo-2 repository's hw/design.md (main 22ef0ca): "Memory", "The north bridge", "Module decode",
- * "Boot" and "Emulator"; its register map is backplane/bios/backplane.inc's OO-2 part. This is milestone M1's
- * model (hw/design.md, "The order of work"): the decode, the boot shadow, BOOTCTL, ROMPG0-ROMPG2, ROMCTL, MODE
- * (native only), STATUS and the ID byte, and the I/O and ROM wait states. A machine file names it as
- * `northbridge oo2 [bootsel] [rng_chip=...]`, behind a `cpu w65c816s`.
+ * The spec is the oo-2 repository's hw/design.md (main 9c2c3e4): "Memory", "The north bridge", "Module decode",
+ * "Boot", "Interrupts" and "Emulator"; its register map is backplane/bios/backplane.inc's OO-2 part. Milestone
+ * M1 built the decode, the boot shadow, BOOTCTL, ROMPG0-ROMPG2, ROMCTL, MODE (native only), STATUS and the ID
+ * byte, and the I/O and ROM wait states; M2 ("The order of work") adds the vectored IRQs with IVBASE, IRQWHO and
+ * the poll (IRQL, IRQH), EMUCTL with the E pin and ABORTB, and the timebase, the RTC and the random source,
+ * carried from revision 4. A machine file names it as `northbridge oo2 [bootsel] [rng_chip=...]`, behind a
+ * `cpu w65c816s`.
  *
  * The decode (route_long(), every bank of a 65816's 24-bit address, VDA or VPA set; "Module decode"):
  *
  *   $000000-$00FFFF  bank 0: RAM; with the boot shadow on, a read comes from the flash's page 0 (ROM_FIXED's
- *                    bytes, one wait state, opcode fetches and vector pulls included) and a write goes to RAM
+ *                    bytes, one wait state, opcode fetches and vector pulls included) and a write goes to RAM;
+ *                    in emulation mode EMUCTL's IOVIEW and SYSRO first (below)
  *   $000000-$EFFFFF  RAM, no wait state
  *   $F00000-$F7FFFF  the video card's aperture: nothing answers it yet (M4's model), a read $FF
  *   $F80000-$F8FFFF  I/O (Space::Io, offsets $0000-$FFFF): module A12-A15's 4 KB block, one wait state
@@ -26,45 +30,86 @@
  *   $FC0000-$FEFFFF  the ROM's three slots, each the flash page ROMPG0-ROMPG2 names (Space::Rom)
  *   $FF0000-$FFFFFF  the ROM's fixed page: flash page 0
  *
- * A ROM read takes one wait state, a ROM write none (hw/plans/spec.md, batch 6's 7: "one on I/O, on a ROM read
- * and on a flash DMA read"), and reaches the flash only while ROMCTL's FLWE is set; with it clear the write is
- * dropped, so no stray store starts the flash's command sequence. The CPU never reaches the RAM card's top
- * megabyte: that is DMA's, by /TOPRAM (M3).
+ * A ROM read takes one wait state, a ROM write none, and reaches the flash only while ROMCTL's FLWE is set.
+ *
+ * Vectored IRQs ("Interrupts", "Vectored IRQs"). In native mode (the E pin low) the CPU's IRQ vector fetch,
+ * $00FFEE-$00FFEF with VPB, is the bridge's: in its first cycle it runs the interrupt poll instead of a memory
+ * read (vector_fetch_long(): one cycle reading all 16 IDs, each card with its interrupt pending pulling D(ID);
+ * here, each mapping with a wired IRQ whose device asserts it, by its module ID), takes the interrupting ID of
+ * highest priority, the lowest, and gives the CPU IVBASE + 4 x ID as the vector, the low byte in that cycle (one
+ * wait state: the poll is an I/O cycle) and the high byte in the next (none). No card interrupting (one let go
+ * between /IRQ and the fetch) gives entry 15, the spurious one. The bridge has no mask: each card's IEN masks
+ * its own, and the CPU's I flag all. In emulation mode the fetch at $00FFFE is IRQ's and BRK's alike, so the
+ * bridge leaves it to memory; emulation-mode entry code reads IRQWHO instead.
+ *
+ * EMUCTL ("Emulation mode: the OO-1's I/O view and the system area's guard"), acting on the CPU's cycles with
+ * the E pin high only, and 0 at every reset:
+ *
+ *   IOVIEW  $00C000-$00C7FF is the OO-1's I/O hole: $00C000 + n x $80 + r reaches module n's block at
+ *           $F80000 + n x $1000 + r, an I/O cycle with its wait state. Ahead of the boot shadow, as the OO-1's
+ *           hole was decoded ahead of its windows.
+ *   SYSRO   a write to $00F800-$00FFFF (BANK0_SYS) is dropped.
+ *   ABORT   a write SYSRO drops also pulls ABORTB in that cycle (Route::abort): the 65816 finishes the
+ *           instruction, puts its registers back and takes the ABORT vector, the instruction's own address
+ *           pushed (cpu65816.h, "ABORT").
+ *
+ * In native mode none of them acts: $00C000 stays RAM and the system area is written freely. DMA never meets
+ * them (they are the CPU's decode).
  *
  * Its registers, the 128 bytes at $F8D000 (module D, its block's first 128 bytes; the rest of the block reads
  * $FF), as backplane.inc names them:
  *
+ *   $00 IVBASEL  the vector table's address in bank 0, low byte: bits 5-0 read 0 (64-byte aligned); reset $80
+ *   $01 IVBASEH  its high byte; reset $FF: the table at $00FF80
+ *   $02 IRQWHO   runs the poll: bits 3-0 the ID it would vector to; bit 7 NONE (bits 3-0 then $F)
+ *   $03 EMUCTL   bit 7 IOVIEW, bit 6 SYSRO, bit 5 ABORT; bits 4-0 read 0; $00 at every reset
  *   $04 BOOTCTL  bit 0 SHADOW: 1 at every reset (0 with `bootsel`); a write of 0 turns it off from the next
  *                cycle, a write of 1 is ignored; bits 7-1 read 0
- *   $05 MODE     reads $00: native only in M1 (APPLE and Apple IIe mode's map are later); writes ignored
+ *   $05 MODE     reads $00: native only (APPLE and Apple IIe mode's map are later); writes ignored
  *   $06 STATUS   bit 0 BOOTSEL, bit 1 POWERON (the last reset was the power-on one), bits 7-4 the revision, 5
+ *   $07 RTCCTL   \
+ *   $10-$18      | the real-time clock, the random source and the timebase: revision 4's model (below)
+ *   $19-$1D      |
+ *   $28-$31      /
+ *   $08 IRQL     the poll, IDs 0-7: bit n 0 while ID n interrupts
+ *   $09 IRQH     IDs 8-F
  *   $0A-$0C ROMPG0-ROMPG2  bits 4-0 the page slot 0, 1 or 2 shows; reset 1, 2 and 3; bits 7-5 read 0
  *   $0D ROMCTL   bit 0 FLWE: CPU writes to the ROM's region reach the flash; reset 0; bits 7-1 read 0
+ *   $40-$4F      reserved for a dual-CPU card: read $FF, writes ignored (as every free offset)
  *   $7F ID       $D5
  *
- * Every other register of the spec's table (IVBASE, IRQWHO, EMUCTL, the RTC's, IRQL and IRQH, the random
- * source's, the timebase's, MIRCTL, TBDIV) is M2's or later: until its model they read $FF and drop writes, as an
- * unimplemented offset does ("Every other offset in the first 128 bytes is free: it reads $FF and drops
- * writes"). So the ROM sees no interrupt poll, no timebase and no clock yet; the vectored IRQs, EMUCTL with the E
- * pin, and ABORT come with M2.
+ * IRQWHO, IRQL and IRQH each make a poll cycle when read: every timed card is caught up first, so the poll sees
+ * them as of that cycle. peek() polls without catching up.
  *
- * The E pin and VDA/VPA come with every access (the 65816's status, Bus::read_cycle()); M1's decode doesn't
- * depend on them (the map is the same in both modes, hw/design.md "CPU and clocks"), and an internal cycle never
- * reaches route_long() at all. EMUCTL (M2) is where E will matter.
+ * The timebase, the RTC and the random source are carried from revision 4 ("What revision 4 carries, and what
+ * goes": RTCCTL, SEC-YEAR, RTCREG, RTCDATA, MSS; RNGST, RNGCNT, RNGDATA; TBCTL, MS0-MS3, TBSUB, MIRCTL, TBDIV),
+ * at revision 4's offsets, so they are revision 4's model itself (backplane_bridge.h): a BackplaneBridge held
+ * inside this one, its registers reached at those offsets only, its time this device's (advance_to(),
+ * next_event(), and its catch-ups and reschedules passed through this one's scheduler). What differs is only the
+ * clock it counts by: the machine's `osc` for the tick and the `cpu` domain's cycles for TBSUB, which at the
+ * OO-2's 28 ticks are 10.23 MHz cycles, 0-10,227 since the tick. Its interrupt (MSF with MSIE) is ID $D's, this
+ * bridge's own, in the poll. The rest of revision 4 (its windows, VEC, MAP, HOLE, the window shadow, WAIT0-WAIT3,
+ * MODE, the Apple II map) is never reached.
+ *
+ * The E pin and VDA/VPA come with every access (the 65816's status, Bus::read_cycle()); an internal cycle never
+ * reaches route_long() at all.
  */
 
 #include <array>
 #include <cstdint>
+#include <memory>
 
+#include "backplane_bridge.h"
 #include "decoder.h"
 #include "device.h"
+#include "ds3231.h"
 
 namespace ooe::emu
 {
-    class Oo2Bridge : public Device, public NorthBridge
+    class Oo2Bridge : public Device, public NorthBridge, private Scheduler
     {
     public:
-        // The map (backplane.inc's OO-2 part, oo-2 main 22ef0ca).
+        // The map (backplane.inc's OO-2 part, oo-2 main 9c2c3e4).
         static constexpr uint32_t BANK = 0x10000;
         static constexpr uint32_t TOPMB = 0xF00000;
         static constexpr uint32_t VIDEO_APERTURE = 0xF00000;
@@ -78,13 +123,29 @@ namespace ooe::emu
         static constexpr uint32_t FLASH_PAGE_SIZE = 0x10000;
         static constexpr unsigned FLASH_PAGES = FLASH_SIZE / FLASH_PAGE_SIZE;
         static constexpr unsigned SLOTS = 3;
+        static constexpr uint32_t BANK0_SYS = 0x00F800; ///< bank 0's system area, $00F800-$00FFFF
+        static constexpr uint32_t OO1_IO = 0x00C000;    ///< IOVIEW's window: the OO-1's I/O hole
+        static constexpr uint32_t OO1_IO_SIZE = 0x800;
+        static constexpr uint32_t OO1_IO_BLOCK = 0x80;
+        static constexpr uint16_t IRQ_VECTOR = 0xFFEE; ///< native mode's IRQ vector: the fetch the bridge answers
 
         // Its block: module D, at IO_BASE + $D000.
         static constexpr uint8_t MODULE = 0xD;
         static constexpr uint32_t REGISTERS = MODULE * IO_BLOCK; ///< in Space::Io
-        static constexpr uint32_t BOOTCTL = 0x04, MODE = 0x05, STATUS = 0x06, ROMPG0 = 0x0A, ROMCTL = 0x0D, ID = 0x7F;
+        static constexpr uint32_t IVBASEL = 0x00, IVBASEH = 0x01, IRQWHO = 0x02, EMUCTL = 0x03, BOOTCTL = 0x04,
+                                  MODE = 0x05, STATUS = 0x06, RTCCTL = 0x07, IRQL = 0x08, IRQH = 0x09,
+                                  ROMPG0 = 0x0A, ROMCTL = 0x0D, SEC = 0x10, RTCREG = 0x17, RTCDATA = 0x18,
+                                  RNGST = 0x19, RNGCNT = 0x1A, RNGDATA = 0x1B, MSSL = 0x1C, MSSH = 0x1D,
+                                  TBCTL = 0x28, MS0 = 0x29, TBSUBL = 0x2D, TBSUBH = 0x2E, MIRCTL = 0x2F,
+                                  TBDIVL = 0x30, TBDIVH = 0x31, ID = 0x7F;
         static constexpr uint8_t ID_V5 = 0xD5;
         static constexpr uint8_t BOOT_SHADOW = 0x01, STATUS_BOOTSEL = 0x01, STATUS_POWERON = 0x02, ROM_FLWE = 0x01;
+        static constexpr uint8_t EMU_IOVIEW = 0x80, EMU_SYSRO = 0x40, EMU_ABORT = 0x20;
+        static constexpr uint8_t IRQWHO_NONE = 0x80;
+        static constexpr uint8_t IV_ENTRY = 4;     ///< bytes a vector table entry: a JML
+        static constexpr uint8_t IV_SPURIOUS = 15; ///< the entry no card has
+        static constexpr uint16_t IVBASE_RESET = 0xFF80;
+        static constexpr uint8_t IVBASE_ALIGN = 0xC0; ///< IVBASEL's bits that are kept: a 64-byte table
         static constexpr uint8_t REVISION = 5;
 
         // The built-in wait states (hw/design.md, "Wait states and the read budget").
@@ -92,13 +153,30 @@ namespace ooe::emu
         static constexpr uint8_t ROM_READ_WAIT = 1;
 
         /// `bootsel`: /BOOTSEL held at every reset (the bus spy loaded RAM): the shadow starts off.
-        explicit Oo2Bridge(bool bootsel = false) : bootsel_(bootsel), shadow_(!bootsel) {}
+        /// `rtc`: the DS3231 on the CPU card; nullptr, a new one at 2000-01-01 00:00:00 (as revision 4's).
+        explicit Oo2Bridge(bool bootsel = false, std::shared_ptr<Ds3231> rtc = nullptr)
+            : bootsel_(bootsel), shadow_(!bootsel), clock_(false, std::move(rtc))
+        {
+        }
 
-        // Device: its 128 bytes of registers.
+        /// The decoder whose cards the interrupt poll reads, and whose timeline the timebase keeps. Not owned;
+        /// after the bridge is mapped on it (Machine::build's bind).
+        void attach(Decoder *decoder)
+        {
+            decoder_ = decoder;
+            clock_.attach_time(&decoder->timeline(), this);
+        }
+
+        // Device: its 128 bytes of registers, and the timebase's time.
         size_t size() const override { return 0x80; }
-        uint8_t read(uint32_t offset) override { return peek(offset); }
+        uint8_t read(uint32_t offset) override;
         uint8_t peek(uint32_t offset) const override;
         void write(uint32_t offset, uint8_t data) override;
+        bool irq() const override { return clock_.irq(); } ///< ID $D: the timebase's tick (MSF with MSIE)
+        bool timed() const override { return true; }
+        bool scheduled() const override { return true; }
+        void advance_to(timebase::Tick t) override { clock_.advance_to(t); }
+        timebase::Tick next_event() const override { return clock_.next_event(); }
 
         // NorthBridge.
         Route route(uint16_t cpu_addr, bool vector_pull, bool write) const override
@@ -106,6 +184,7 @@ namespace ooe::emu
             return route_long(cpu_addr, 0, vector_pull, write);
         }
         Route route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const override;
+        void vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write) override;
         void reset() override;
         uint8_t memory_select(Master master) const override { return master == Master::Cpu ? MODULE : 0x8; }
         IoSpace io_space() const override { return IoSpace{IO_BASE, IO_SIZE, IO_BLOCK}; }
@@ -117,13 +196,41 @@ namespace ooe::emu
         uint8_t page(unsigned n) const { return rompg_[n % SLOTS]; }
         /// ROMCTL's FLWE.
         bool flash_writable() const { return (romctl_ & ROM_FLWE) != 0; }
+        /// IVBASE: where the vector table is in bank 0.
+        uint16_t ivbase() const { return ivbase_; }
+        /// EMUCTL.
+        uint8_t emuctl() const { return emuctl_; }
+        /// The interrupt poll as IRQL (bits 0-7) and IRQH (8-15) read it: bit n 0 while ID n interrupts. Taken
+        /// from the cards as they were last caught up.
+        uint16_t poll() const;
+        /// The ID the poll vectors to now: the lowest interrupting, or IV_SPURIOUS for none.
+        uint8_t poll_id() const;
+        /// The timebase, the RTC and the random source: revision 4's model, held here (its registers at
+        /// their offsets; set_clocks(), set_rng_chip(), rtc(), describe_clock() and the test hooks are its).
+        BackplaneBridge &clock() { return clock_; }
+        const BackplaneBridge &clock() const { return clock_; }
 
     private:
+        /// The carried model's registers: RTCCTL, SEC-YEAR, RTCREG, RTCDATA, the random source's, MSS, TBCTL,
+        /// MS0-MS3, TBSUB, MIRCTL, TBDIV.
+        static bool clock_register(uint32_t offset)
+        {
+            return offset == RTCCTL || (offset >= SEC && offset <= MSSH) || (offset >= TBCTL && offset <= TBDIVH);
+        }
+        /// Scheduler, for the carried model: its catch-ups and reschedules are this device's.
+        void reschedule(const Device &) override { Device::reschedule(); }
+        void bring_up(const Device &) override { catch_up_self(); }
+
         bool bootsel_;
         bool fresh_{true};     ///< no reset yet: the first is the power-on one
         bool poweron_{true};   ///< STATUS's POWERON: the last reset was the power-on one
         bool shadow_;
         std::array<uint8_t, SLOTS> rompg_{1, 2, 3};
         uint8_t romctl_{0};
+        uint16_t ivbase_{IVBASE_RESET};
+        uint8_t emuctl_{0};
+        uint16_t vector_{IVBASE_RESET + IV_SPURIOUS * IV_ENTRY}; ///< the IRQ vector the last poll gave
+        Decoder *decoder_{nullptr};
+        BackplaneBridge clock_; ///< revision 4's timebase, RTC and random source
     };
 } // namespace ooe::emu

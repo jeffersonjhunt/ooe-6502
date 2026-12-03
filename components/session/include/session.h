@@ -4,8 +4,8 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.2.0
- * @date 2026-12-02
+ * @version 0.3.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -35,8 +35,9 @@
  * loop is written once over either core (run_core()), so the 6502's is compiled as it was; regs() is a 6502's
  * registers and regs816() a 65816's (each a set at its defaults on the other core), cpu() says which, and peek_long()
  * reads a 24-bit address as the CPU would now, through the north bridge's map (the OO-2's boot shadow too).
- * The trace's rows carry the bank (A16-A23 of the CPU's address). The Debugger's 65816 stepping is the OO-2's
- * M2, not here.
+ * The trace's rows carry the bank (A16-A23 of the CPU's address); resolve_long() reads a 24-bit address or label,
+ * and physical_long() and module_at_long() say what the backplane carries for one (the OO-2's geometry). The
+ * Debugger's 65816 stepping is the emu app's (Debugger816), not here.
  *
  * Inspection never takes a bus cycle: registers, peek() (CPU address, with
  * the windows) and peek_physical() (A0-A23, the CPU card's view: bank 8 is
@@ -253,10 +254,15 @@ namespace ooe::emu
         uint32_t physical(uint16_t addr) const { return machine_->bus().physical(addr); }
         /// "C800", "$C800" or a label (a label wins over hex; `$` forces hex).
         bool resolve(const std::string &text, uint16_t &addr) const;
+        /// A 24-bit address: "FF1234", "$FF1234", "FF:1234" or a label of any address (resolve_long(), symbols.h).
+        bool resolve_long(const std::string &text, uint32_t &addr) const { return ooe::emu::resolve_long(symbols_, text, addr); }
+        /// What A0-A23 and PS0-PS3 carry for a 65816's read of `addr` now (Decoder::physical_long(), module_at_long()).
+        uint32_t physical_long(uint32_t addr) const { return machine_->bus().physical_long(addr); }
+        uint8_t module_at_long(uint32_t addr) const { return machine_->bus().module_at_long(addr); }
         const Symbols &symbols() const { return symbols_; }
         const std::string &machine_name() const { return config_.machine; }
 
-        // The DS3231 on the CPU card (nothing without the backplane's bridge). Its battery
+        // The DS3231 on the CPU card (the backplane's bridge's, or the OO-2's; nothing without one). Its battery
         // keeps it through power cycles, as a real one does.
         /// Set its time (the host's clock, say), `ms` into the second, and the bridge's SEC-YEAR with it.
         void set_rtc_time(const Ds3231::Time &t, unsigned ms = 0);
@@ -384,6 +390,8 @@ namespace ooe::emu
         std::array<std::shared_ptr<DiskImage>, Disk2Card::DRIVES> disks_{};
         std::shared_ptr<SdMedia> sd_;
         std::shared_ptr<Ds3231> rtc_; ///< the DS3231, once a machine has made one
+        /// The model that owns the DS3231: the backplane's bridge, or the one inside the OO-2's (Oo2Bridge::clock()).
+        BackplaneBridge *rtc_bridge_{nullptr};
         const Ds3231 *rtc_synced_{nullptr}; ///< sync_rtc()'s chip, its sets() then and its time less the host's
         uint32_t rtc_sets_{0};
         int64_t rtc_offset_ms_{0};

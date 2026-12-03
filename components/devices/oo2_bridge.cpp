@@ -1,6 +1,6 @@
 /**
  * @file oo2_bridge.cpp
- * @brief The OO-2's north bridge, revision 5: its decode and its M1 registers.
+ * @brief The OO-2's north bridge, revision 5: its decode, the vectored IRQs, EMUCTL and its registers.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  */
 
@@ -15,19 +15,49 @@ namespace ooe::emu
         shadow_ = !bootsel_;
         rompg_ = {1, 2, 3};
         romctl_ = 0;
+        ivbase_ = IVBASE_RESET;
+        emuctl_ = 0; // at every reset: the ROM never runs under IOVIEW, SYSRO or ABORT
+        vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
+        clock_.reset(); // the timebase, the RTC and the random source as revision 4's: its first is power-on's
     }
 
     Route Oo2Bridge::route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const
     {
-        (void)status;      // the map is the same in both modes (EMUCTL, which reads E, is M2's)
-        (void)vector_pull; // the vectors are bank 0's, as any read: the shadow covers them
         const uint32_t a = cpu_addr & (PHYSICAL_SPACE - 1);
-        if (a < TOPMB)
+        if (a < BANK)
         {
-            if (a < BANK && shadow_ && !write) // the boot shadow: bank 0's reads from the fixed page
+            if (!(status & BusCycle::STATUS_E))
+            {
+                // Native mode's IRQ vector: the bridge's answer, from the poll it ran in the first cycle.
+                if (vector_pull && !write && (a == IRQ_VECTOR || a == IRQ_VECTOR + 1u))
+                {
+                    Route r{NOWHERE, false, a == IRQ_VECTOR ? IO_WAIT : uint8_t{0}};
+                    r.driven = true;
+                    r.data = static_cast<uint8_t>(a == IRQ_VECTOR ? vector_ : vector_ >> 8);
+                    return r;
+                }
+            }
+            else if (emuctl_)
+            {
+                // EMUCTL, with the E pin high: the OO-1's I/O view, then the system area's guard.
+                if ((emuctl_ & EMU_IOVIEW) && a >= OO1_IO && a < OO1_IO + OO1_IO_SIZE)
+                {
+                    const uint32_t n = (a - OO1_IO) / OO1_IO_BLOCK;
+                    return Route{bus_address(Space::Io, n * IO_BLOCK + (a & (OO1_IO_BLOCK - 1))), true, IO_WAIT};
+                }
+                if (write && (emuctl_ & EMU_SYSRO) && a >= BANK0_SYS)
+                {
+                    Route r{bus_address(Space::Memory, a), false, 0};
+                    r.abort = (emuctl_ & EMU_ABORT) != 0;
+                    return r;
+                }
+            }
+            if (shadow_ && !write) // the boot shadow: bank 0's reads from the fixed page
                 return Route{bus_address(Space::Rom, a), true, ROM_READ_WAIT};
             return Route{bus_address(Space::Memory, a), true, 0};
         }
+        if (a < TOPMB)
+            return Route{bus_address(Space::Memory, a), true, 0};
         if (a < IO_BASE) // the aperture: M4's model; until then nothing answers
             return Route{NOWHERE, false, 0};
         if (a < IO_BASE + IO_SIZE)
@@ -40,10 +70,66 @@ namespace ooe::emu
                      write ? uint8_t{0} : ROM_READ_WAIT};
     }
 
+    void Oo2Bridge::vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write)
+    {
+        (void)last_write;
+        if ((status & BusCycle::STATUS_E) || static_cast<uint16_t>(addr) != IRQ_VECTOR)
+            return; // emulation mode's $FFFE is BRK's too: memory's, as stored; the high byte uses this poll
+        if (decoder_)
+            decoder_->sync(); // the poll cycle: every card as of now
+        vector_ = static_cast<uint16_t>(ivbase_ + poll_id() * IV_ENTRY);
+    }
+
+    uint16_t Oo2Bridge::poll() const
+    {
+        uint16_t v = 0xFFFF; // the weak pull-ups: no card
+        if (!decoder_)
+            return v;
+        for (const Mapping &m : decoder_->mappings())
+            if (m.irq_wired && m.module < MODULE_IDS && m.device->irq())
+                v = static_cast<uint16_t>(v & ~(1u << m.module)); // D(ID) pulled low
+        return v;
+    }
+
+    uint8_t Oo2Bridge::poll_id() const
+    {
+        const uint16_t lines = poll();
+        for (uint8_t id = 0; id < IV_SPURIOUS; ++id) // the lowest ID first
+            if (!(lines & (1u << id)))
+                return id;
+        return IV_SPURIOUS;
+    }
+
+    uint8_t Oo2Bridge::read(uint32_t offset)
+    {
+        if (offset == IRQWHO || offset == IRQL || offset == IRQH)
+        {
+            if (decoder_)
+                decoder_->sync(); // a poll cycle: the cards as of this one
+            return peek(offset);
+        }
+        if (clock_register(offset))
+            return clock_.read(offset); // SEC and MS0 latch, RNGDATA gives up its byte
+        return peek(offset);
+    }
+
     uint8_t Oo2Bridge::peek(uint32_t offset) const
     {
+        if (clock_register(offset))
+            return clock_.peek(offset);
         switch (offset)
         {
+        case IVBASEL:
+            return static_cast<uint8_t>(ivbase_);
+        case IVBASEH:
+            return static_cast<uint8_t>(ivbase_ >> 8);
+        case IRQWHO:
+        {
+            const uint8_t id = poll_id();
+            return id == IV_SPURIOUS ? static_cast<uint8_t>(IRQWHO_NONE | IV_SPURIOUS) : id;
+        }
+        case EMUCTL:
+            return emuctl_;
         case BOOTCTL:
             return shadow_ ? BOOT_SHADOW : 0;
         case MODE:
@@ -51,6 +137,10 @@ namespace ooe::emu
         case STATUS:
             return static_cast<uint8_t>(REVISION << 4 | (poweron_ ? STATUS_POWERON : 0) |
                                         (bootsel_ ? STATUS_BOOTSEL : 0));
+        case IRQL:
+            return static_cast<uint8_t>(poll());
+        case IRQH:
+            return static_cast<uint8_t>(poll() >> 8);
         case ROMPG0:
         case ROMPG0 + 1:
         case ROMPG0 + 2:
@@ -60,14 +150,28 @@ namespace ooe::emu
         case ID:
             return ID_V5;
         default:
-            return 0xFF; // a free offset, or a register whose model is M2's or later
+            return 0xFF; // a free offset, $40-$4F's reserve among them
         }
     }
 
     void Oo2Bridge::write(uint32_t offset, uint8_t data)
     {
+        if (clock_register(offset))
+        {
+            clock_.write(offset, data);
+            return;
+        }
         switch (offset)
         {
+        case IVBASEL:
+            ivbase_ = static_cast<uint16_t>((ivbase_ & 0xFF00) | (data & IVBASE_ALIGN));
+            break;
+        case IVBASEH:
+            ivbase_ = static_cast<uint16_t>((ivbase_ & 0x00FF) | data << 8);
+            break;
+        case EMUCTL:
+            emuctl_ = static_cast<uint8_t>(data & (EMU_IOVIEW | EMU_SYSRO | EMU_ABORT));
+            break;
         case BOOTCTL:
             if (!(data & BOOT_SHADOW))
                 shadow_ = false; // a 1 is ignored: only a reset turns it on
@@ -81,7 +185,7 @@ namespace ooe::emu
             romctl_ = static_cast<uint8_t>(data & ROM_FLWE);
             break;
         default:
-            break; // MODE in M1, the read-only registers, and the free offsets
+            break; // MODE (native only), the read-only registers, and the free offsets
         }
     }
 } // namespace ooe::emu
