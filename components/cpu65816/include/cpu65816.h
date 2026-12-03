@@ -4,8 +4,8 @@
  * @file cpu65816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The WDC W65C816S, native and emulation modes, bus-cycle accurate.
- * @version 0.2.0
- * @date 2026-12-02
+ * @version 0.3.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -28,9 +28,18 @@
  * registers; setting X clears XH and YH, and B (C's high byte) keeps its value while M is 1.
  *
  * Interrupts are taken between instructions, as Cpu6502's are: the run loop calls irq(), nmi() or abort(). Native
- * mode pushes PBR, PC and P and takes $FFEx's vectors; emulation mode pushes PC and P and takes $FFFx's. ABORT is
- * modelled at an instruction boundary: the instruction it stops is the next one, which isn't run, and its address
- * is what's pushed, so RTI runs it again. WAI and STP idle the clock as on the W65C02S. MVN and MVP move a byte an
+ * mode pushes PBR, PC and P and takes $FFEx's vectors; emulation mode pushes PC and P and takes $FFFx's. WAI and
+ * STP idle the clock as on the W65C02S.
+ *
+ * ABORT as the chip does it (oo-2's hw/design.md, "The 65C816 core's remaining work", item 2; spec batch 6's 9):
+ * ABORTB is sampled in every cycle of an instruction (Bus::take_abort(), after each read, write and internal
+ * cycle). Pulled in any of them, the instruction still makes all its cycles, so its other writes happen (a 16-bit
+ * store whose high byte is refused writes its low byte); at its end its registers are put back as they were before
+ * it (PC, P, A, X, Y, S, D, DBR, PBR and E), and the ABORT sequence follows at once: native mode pushes PBR, PC and
+ * P, emulation mode PC and P, with that instruction's own address, so RTI runs it again; then $FFE8 or $FFF8.
+ * The pin is not sampled for the instruction while an interrupt's own sequence runs (irq(), nmi(): their pushes
+ * are to the stack, which no guard refuses). abort() is the pin pulled between instructions, by a host: the next
+ * instruction isn't run, and its address is what's pushed. MVN and MVP move a byte an
  * execution and step PC back until the count runs out, so an interrupt comes between bytes and RTI resumes the
  * move.
  */
@@ -101,7 +110,8 @@ namespace ooe::emu
         void irq();
         /// Take an NMI now; ends WAI.
         void nmi();
-        /// ABORT: the next instruction isn't run; its address is pushed and the ABORT vector taken. Ends WAI.
+        /// ABORT between instructions: the next instruction isn't run; its address is pushed and the ABORT vector
+        /// taken. Ends WAI. (ABORTB pulled during an instruction comes through the bus: Bus::take_abort().)
         void abort();
 
         const Registers816 &regs() const { return regs_; }
@@ -213,6 +223,7 @@ namespace ooe::emu
         void block_move(int step);
         void software_interrupt(uint16_t native_vector, uint16_t emu_vector);
         void interrupt(uint16_t native_vector, uint16_t emu_vector, uint8_t pushed_p);
+        uint8_t hardware_p() const; ///< P as IRQ, NMI and ABORT push it: in emulation mode B clear
         void transfer_flags_x(uint16_t v) { set_nz(v, !x8()); }
 
         void execute(uint8_t opcode);
@@ -224,5 +235,6 @@ namespace ooe::emu
         CycleObserver *observer_{nullptr};
         bool lock_{false}; ///< MLB: a read-modify-write's cycles
         bool vpb_{false};  ///< VPB: a vector's bytes
+        bool abort_pin_{false}; ///< ABORTB was pulled in a cycle of the instruction under way
     };
 } // namespace ooe::emu

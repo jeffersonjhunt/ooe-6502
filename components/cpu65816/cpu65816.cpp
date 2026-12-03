@@ -35,6 +35,8 @@ namespace ooe::emu
         ++cycles_;
         const uint8_t v = bus_.read_cycle(addr, static_cast<uint8_t>(pins | (regs_.e ? BusCycle::STATUS_E : 0)));
         cycles_ += bus_.wait_states();
+        if (bus_.take_abort())
+            abort_pin_ = true;
         if (observer_)
         {
             BusCycle c{cycles_, static_cast<uint16_t>(addr), v, false, pins == (VDA | VPA), vpb_};
@@ -55,6 +57,8 @@ namespace ooe::emu
         else
             bus_.idle();
         cycles_ += bus_.wait_states();
+        if (bus_.take_abort())
+            abort_pin_ = true;
         if (observer_)
         {
             BusCycle c{cycles_, static_cast<uint16_t>(addr), data, true, false, vpb_};
@@ -71,6 +75,8 @@ namespace ooe::emu
         ++cycles_;
         bus_.idle();
         cycles_ += bus_.wait_states();
+        if (bus_.take_abort())
+            abort_pin_ = true;
         if (observer_)
         {
             BusCycle c{cycles_, static_cast<uint16_t>(addr), 0, false, false, false};
@@ -251,9 +257,21 @@ namespace ooe::emu
             return 1 + held;
         }
         const uint64_t start = cycles_;
+        const Registers816 before = regs_; // what ABORTB puts back
+        abort_pin_ = false;
         const uint8_t opcode = read(pc_addr(), VDA | VPA);
         ++regs_.pc;
         execute(opcode);
+        if (abort_pin_)
+        {
+            // ABORTB was pulled in one of its cycles: the instruction has made all of them (its other writes
+            // stand), and now its registers are put back, so the address pushed is its own and RTI runs it again.
+            abort_pin_ = false;
+            regs_ = before;
+            state_ = State::Running; // an aborted WAI or STP didn't happen either
+            lock_ = false;
+            abort();
+        }
         return static_cast<unsigned>(cycles_ - start);
     }
 
@@ -266,7 +284,7 @@ namespace ooe::emu
             return;
         io(pc_addr());
         io(pc_addr());
-        interrupt(IRQ_VECTOR, EMU_IRQ_VECTOR, regs_.p);
+        interrupt(IRQ_VECTOR, EMU_IRQ_VECTOR, hardware_p());
     }
 
     void Cpu65816::nmi()
@@ -276,7 +294,7 @@ namespace ooe::emu
         state_ = State::Running;
         io(pc_addr());
         io(pc_addr());
-        interrupt(NMI_VECTOR, EMU_NMI_VECTOR, regs_.p);
+        interrupt(NMI_VECTOR, EMU_NMI_VECTOR, hardware_p());
     }
 
     void Cpu65816::abort()
@@ -286,7 +304,7 @@ namespace ooe::emu
         state_ = State::Running;
         io(pc_addr());
         io(pc_addr());
-        interrupt(ABORT_VECTOR, EMU_ABORT_VECTOR, regs_.p);
+        interrupt(ABORT_VECTOR, EMU_ABORT_VECTOR, hardware_p());
     }
 
     void Cpu65816::interrupt(uint16_t native_vector, uint16_t emu_vector, uint8_t pushed_p)
@@ -303,6 +321,13 @@ namespace ooe::emu
         const unsigned lo = vector_read(vector);
         const unsigned hi = vector_read(static_cast<uint16_t>(vector + 1));
         regs_.pc = static_cast<uint16_t>(lo | hi << 8);
+    }
+
+    uint8_t Cpu65816::hardware_p() const
+    {
+        // In emulation mode a pushed P has bit 5 set and B (bit 4) clear for IRQ, NMI and ABORT, whatever the
+        // register holds there (PLP and RTI leave 1s in bits 4 and 5), so a handler tells them from a BRK.
+        return regs_.e ? static_cast<uint8_t>((regs_.p | 0x20) & ~0x10) : regs_.p;
     }
 
     void Cpu65816::software_interrupt(uint16_t native_vector, uint16_t emu_vector)
