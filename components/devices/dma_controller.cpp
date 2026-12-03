@@ -1,6 +1,6 @@
 /**
  * @file dma_controller.cpp
- * @brief The backplane's DMA controller, revision 3, with channel 7's internal line.
+ * @brief The backplane's DMA controller, revisions 3 and 4, with channel 7's internal line.
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  */
 
@@ -147,7 +147,110 @@ namespace ooe::emu
         unsigned n = 0; // fixed priority: channel 0 first
         while (!(grant & bit(n)))
             ++n;
-        return cycles + transfer(bus, n);
+        return cycles + (rev4_ ? transfer4(bus, n) : transfer(bus, n));
+    }
+
+    uint32_t DmaController::step_in(uint32_t addr, uint8_t mode, unsigned width, uint8_t space)
+    {
+        const uint32_t next = step(addr, mode, width);
+        if (space != SPACE_FLASH)
+            return next;
+        return (addr & ~FLASH_MASK & ADDR_MASK) | (next & FLASH_MASK); // it counts within the flash's 21 bits
+    }
+
+    // Kept out of take_bus(), so revision 3's transfer() is inlined there as before: with both inlined, the OO-1's
+    // splash ran about 3% slower (trace_probe --bench).
+    __attribute__((noinline)) unsigned DmaController::transfer4(Decoder &bus, unsigned n)
+    {
+        // Revision 3's transfer() with each memory cycle routed by its side's space (NorthBridge::master_route()):
+        // the RAM under the top megabyte by /TOPRAM, the flash by its offset, and the built-in wait states.
+        Channel &c = ch_[n];
+        const uint8_t xfer = c.mode & XFER;
+        const bool mem_to_mem = (c.mode & DIR) == MEM_TO_MEM;
+        const unsigned burst = static_cast<unsigned>((control_ >> 4) & 7);
+        const uint32_t limit = xfer == SINGLE && !mem_to_mem ? 1
+                               : burst == 7                  ? std::numeric_limits<uint32_t>::max()
+                                                             : 1u << burst;
+        if (xfer == BLOCK || mem_to_mem)
+            c.running = true;
+        const uint8_t module = c.card & CARD_MODULE;
+        Device *bridge = !mem_to_mem && n == MIRROR_CHANNEL && module == MIRROR_MODULE ? mirror_device_ : nullptr;
+        const Mapping *card = mem_to_mem || module == CARD_NONE || bridge ? nullptr : bus.dreq_card(module);
+        const bool wide = (c.card & WIDE) && !(c.mode & (DEC | HOLD)) && (!mem_to_mem || !((c.addr ^ c.dest) & 1)) &&
+                          !bridge;
+        const uint8_t aspace = source_space(c.aspace), dspace = dest_space(c.dspace);
+
+        unsigned cycles = 0;
+        for (uint32_t moved = 0; moved < limit; ++moved)
+        {
+            if (!c.count)
+                c.count = FULL_COUNT;
+            const bool word = wide && !(c.addr & 1) && c.count >= 2;
+            const unsigned width = word ? 2u : 1u;
+            const bool tc = c.count == width;
+            if (mem_to_mem)
+            {
+                const Route from = bus.master_route(c.addr, aspace, false);
+                const Route to = bus.master_route(c.dest, dspace, true);
+                if (word)
+                {
+                    uint16_t v = 0;
+                    cycles += bus.dma_read_word(from, v);
+                    cycles += bus.dma_write_word(to, v);
+                }
+                else
+                {
+                    uint8_t v = 0;
+                    cycles += bus.dma_read(from, v);
+                    cycles += bus.dma_write(to, v);
+                }
+                c.addr = step_in(c.addr, c.mode, width, aspace);
+                c.dest = step_in(c.dest, static_cast<uint8_t>(c.mode & ~HOLD), width, dspace);
+            }
+            else
+            {
+                const bool to_memory = (c.mode & DIR) == TO_MEMORY;
+                const Route at = bus.master_route(c.addr, aspace, to_memory);
+                if (bridge)
+                    cycles += bus.dma_fly_by(at, *bridge, to_memory, tc);
+                else if (card)
+                    cycles += word ? bus.dma_fly_by_word(at, *card, module, to_memory, tc)
+                                   : bus.dma_fly_by(at, *card, module, to_memory, tc);
+                else if (to_memory) // no card: a floating bus
+                    cycles += word ? bus.dma_write_word(at, Decoder::UNMAPPED_WORD)
+                                   : bus.dma_write(at, Decoder::UNMAPPED_READ);
+                else if (word)
+                {
+                    uint16_t ignored = 0;
+                    cycles += bus.dma_read_word(at, ignored);
+                }
+                else
+                {
+                    uint8_t ignored = 0;
+                    cycles += bus.dma_read(at, ignored);
+                }
+                c.addr = step_in(c.addr, c.mode, width, aspace);
+            }
+            c.count -= width;
+            if (tc)
+            {
+                tc_ = static_cast<uint8_t>(tc_ | bit(n));
+                c.ctrl = static_cast<uint8_t>(c.ctrl & ~REQ);
+                c.running = false;
+                if (c.mode & AUTO)
+                {
+                    c.addr = c.base_addr;
+                    c.dest = c.base_dest;
+                    c.count = c.base_count;
+                }
+                else
+                    c.ctrl = static_cast<uint8_t>(c.ctrl & ~ENABLE);
+                break;
+            }
+            if (xfer == DEMAND && !mem_to_mem && !(card && card->device->drq()))
+                break;
+        }
+        return cycles;
     }
 
     unsigned DmaController::transfer(Decoder &bus, unsigned n)
@@ -244,10 +347,14 @@ namespace ooe::emu
         return cycles;
     }
 
-    uint8_t DmaController::window(const Channel &c, unsigned reg)
+    uint8_t DmaController::window(const Channel &c, unsigned reg) const
     {
         switch (reg)
         {
+        case ASPACE:
+            return rev4_ ? c.aspace : 0xFF;
+        case DSPACE:
+            return rev4_ ? c.dspace : 0xFF;
         case ADDR:
         case ADDR + 1:
         case ADDR + 2:
@@ -266,7 +373,7 @@ namespace ooe::emu
         case CARD:
             return c.card;
         default:
-            return 0xFF; // reserved: $03, $0B, $0D-$0F
+            return 0xFF; // reserved: $0D-$0F (and revision 3's $03 and $0B)
         }
     }
 
@@ -289,7 +396,7 @@ namespace ooe::emu
         case CONTROL:
             return control_;
         case ID_REG:
-            return ID;
+            return rev4_ ? ID_V4 : ID;
         default:
             return 0xFF; // ABORT is write-only; the other spare bytes are reserved
         }
@@ -344,6 +451,14 @@ namespace ooe::emu
             break;
         case CARD:
             c.card = static_cast<uint8_t>(data & CARD_BITS);
+            break;
+        case ASPACE:
+            if (rev4_)
+                c.aspace = static_cast<uint8_t>(data & SPACE_BITS);
+            break;
+        case DSPACE:
+            if (rev4_)
+                c.dspace = static_cast<uint8_t>(data & SPACE_BITS);
             break;
         default:
             break; // reserved

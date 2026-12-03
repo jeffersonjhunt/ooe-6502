@@ -70,6 +70,26 @@ namespace ooe::emu
                      write ? uint8_t{0} : ROM_READ_WAIT};
     }
 
+    Route Oo2Bridge::master_route(uint32_t physical, uint8_t space, bool write) const
+    {
+        const uint32_t a = physical & (PHYSICAL_SPACE - 1);
+        if (space == SPACE_FLASH) // ASPACE's FLASH: any page, by its 21-bit offset; reads only
+            return write ? Route{NOWHERE, false, 0}
+                         : Route{bus_address(Space::Rom, a & FLASH_MASK), false, FLASH_DMA_WAIT};
+        if (a < TOPMB)
+            return Route{bus_address(Space::Memory, a), true, 0}; // the RAM bit changes nothing here
+        if (space == SPACE_RAM) // /TOPRAM: the RAM card's part, whatever is over it
+            return Route{bus_address(Space::TopRam, a), true, 0};
+        if (a < ROM_BASE) // the aperture (M4's model), the I/O and the reserved range: nothing answers
+            return Route{NOWHERE, false, 0};
+        if (write) // DMA never writes the flash
+            return Route{NOWHERE, false, 0};
+        const uint32_t slot = (a - ROM_BASE) / FLASH_PAGE_SIZE; // the CPU's view: the slots, then the fixed page
+        const uint32_t page = slot < SLOTS ? rompg_[slot] : 0;
+        return Route{bus_address(Space::Rom, page * FLASH_PAGE_SIZE + (a & (FLASH_PAGE_SIZE - 1))), false,
+                     FLASH_DMA_WAIT};
+    }
+
     void Oo2Bridge::vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write)
     {
         (void)last_write;

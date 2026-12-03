@@ -121,8 +121,14 @@
  *                                              `flash` line there is two halves, even and odd bytes, and an
  *                                              image shorter than the line leaves the rest erased
  *   ram ... topram                             the RAM card's part under the top megabyte, which answers a bus
- *                                              master's cycle with /TOPRAM low (Mapping::topram, recorded for
- *                                              DMA's revision 4, M3): a ram line reaching F00000-FFFFFF only
+ *                                              master's cycle with /TOPRAM low (Mapping::topram: DMA revision
+ *                                              4's RAM bit), never the CPU's: a ram line reaching F00000-FFFFFF
+ *                                              only
+ *   dma ... rev=4                              the DMA controller's revision 4, ID $84 (dma_controller.h):
+ *                                              ASPACE and DSPACE, /TOPRAM and the flash by DMA (M3); without
+ *                                              it, revision 3, the OO-1's
+ *   sd ... rev=2                               the SD card's revision 2, ID $72 (sd_card.h): DATAW and word
+ *                                              grants (M3); without it, revision 1, the OO-1's
  *
  * Machines as config (phase B, B-4): Machine knows only what every line has in common. Each chip, card and
  * peripheral above is a registered device type (device_registry.h; the emulator's own in builtin_devices.cpp):

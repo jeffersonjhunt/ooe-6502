@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <ctime>
 #include <fstream>
+#include <initializer_list>
 
 #include "acia6551.h"
 #include "backplane_bridge.h"
@@ -255,6 +256,35 @@ namespace ooe::emu
             return via;
         }
 
+        /// What a line that takes no `rev=` is told.
+        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, or an sd line, 1 or 2, chooses a "
+                                    "revision)";
+
+        /// A line's `rev=`: one of `allowed`, the first the default. @return false, with `error`
+        bool revision(const DeviceLine &line, std::initializer_list<unsigned> allowed, unsigned &rev,
+                      std::string &error)
+        {
+            rev = *allowed.begin();
+            for (const auto &[key, value] : line.options) // rev, the only one
+            {
+                bool ok = false;
+                for (const unsigned a : allowed)
+                    if (value == std::to_string(a))
+                    {
+                        rev = a;
+                        ok = true;
+                    }
+                if (!ok)
+                {
+                    error = line.type + ": rev= wants";
+                    for (const unsigned a : allowed)
+                        error += (a == *allowed.begin() ? " " : " or ") + std::to_string(a);
+                    return false;
+                }
+            }
+            return true;
+        }
+
         /// The peripheral's options all taken: refuse what is left, else note it on its VIA.
         Built peripheral(BuildContext &ctx, DeviceLine &line, const std::string &via_name, std::unique_ptr<Peripheral> p,
                          std::string &error)
@@ -393,13 +423,18 @@ namespace ooe::emu
         registry.add(plain<Via6522>("via6522"));
         registry.add(plain<Acia6551>("acia6551"));
 
-        // The DMA controller (dma_controller.h): it takes the bus from the CPU.
+        // The DMA controller (dma_controller.h): it takes the bus from the CPU. `rev=4` the OO-2's (ASPACE, DSPACE,
+        // /TOPRAM, the flash), else revision 3, the OO-1's.
         {
             DeviceType t;
             t.keyword = "dma";
             t.unique = true;
-            t.make = [](BuildContext &ctx, DeviceLine &, std::string &) {
-                auto dma = std::make_unique<DmaController>();
+            t.options = {{"rev", REV_WHY}};
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                unsigned rev = 3;
+                if (!revision(line, {3, 4}, rev, error))
+                    return {};
+                auto dma = std::make_unique<DmaController>(rev);
                 dma->attach(&ctx.bus);
                 ctx.bus.set_master(dma.get());
                 return device(std::move(dma));
@@ -538,10 +573,18 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The mass storage card (sd_card.h).
+        // The mass storage card (sd_card.h): `rev=2` the OO-2's (DATAW, word grants), else revision 1, the OO-1's.
         {
-            DeviceType t = plain<SdCard>("sd");
+            DeviceType t;
+            t.keyword = "sd";
             t.unique = true;
+            t.options = {{"rev", REV_WHY}};
+            t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
+                unsigned rev = 1;
+                if (!revision(line, {1, 2}, rev, error))
+                    return {};
+                return device(std::make_unique<SdCard>(rev));
+            };
             registry.add(std::move(t));
         }
 

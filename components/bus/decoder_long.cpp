@@ -6,10 +6,14 @@
  * Every bank, bank 0 included, goes through NorthBridge::route_long() with the CPU's pins, and takes the bridge's
  * built-in wait states with the card's /WAIT; a read the bridge answers itself (Route::driven), and a write it
  * drops with ABORTB (Route::abort). A file of their own so that decoder.cpp, the 6502's hot path, is
- * compiled as it was.
+ * compiled as it was. A bus master's routed cycles (DMA revision 4's spaces, NorthBridge::master_route()) and
+ * /TOPRAM's reach for tools are here too, for the same reason: the OO-1's DMA cycles stay decoder.cpp's.
  */
 
 #include "decoder.h"
+
+#include <algorithm>
+#include <cassert>
 
 namespace ooe::emu
 {
@@ -95,6 +99,136 @@ namespace ooe::emu
             schedule(slot);
             check_clock();
         }
+    }
+
+    uint8_t Decoder::peek_physical(uint32_t physical, bool topram) const
+    {
+        physical &= PHYSICAL_SPACE - 1;
+        if (!topram || physical < TOP_MEGABYTE)
+            return peek_physical(physical);
+        const Mapping *m = find(bus_address(Space::TopRam, physical));
+        return m ? m->device->peek(device_offset(*m, bus_address(Space::TopRam, physical))) : UNMAPPED_READ;
+    }
+
+    void Decoder::write_physical(uint32_t physical, uint8_t data, bool topram)
+    {
+        physical &= PHYSICAL_SPACE - 1;
+        if (!topram || physical < TOP_MEGABYTE)
+        {
+            write_physical(physical, data);
+            return;
+        }
+        const uint32_t where = bus_address(Space::TopRam, physical);
+        if (const Mapping *m = find(where))
+            m->device->write(device_offset(*m, where), data);
+    }
+
+    const Mapping *Decoder::dma_cycle(const Route &r, unsigned &cycles, unsigned card_wait)
+    {
+        const Mapping *m = find(r.where);
+        // The bridge's built-in wait states, then /WAIT (one open-drain line: the longer of those holding it).
+        cycles = 1u + r.wait + std::max(m ? unsigned{m->wait} : 0u, card_wait);
+        now_ += cycles;
+        if (m)
+            catch_up(*m);
+        return m;
+    }
+
+    unsigned Decoder::dma_read(const Route &r, uint8_t &data)
+    {
+        unsigned cycles = 0;
+        const Mapping *m = dma_cycle(r, cycles);
+        data = m ? m->device->read(device_offset(*m, r.where)) : UNMAPPED_READ;
+        accessed(m);
+        dma_seen(r.where, m, false, NO_MODULE, cycles, data, false);
+        return cycles;
+    }
+
+    unsigned Decoder::dma_write(const Route &r, uint8_t data)
+    {
+        unsigned cycles = 0;
+        const Mapping *m = dma_cycle(r, cycles);
+        if (m && r.writable)
+            m->device->write(device_offset(*m, r.where), data);
+        accessed(m);
+        dma_seen(r.where, m, false, NO_MODULE, cycles, data, true);
+        return cycles;
+    }
+
+    unsigned Decoder::dma_read_word(const Route &r, uint16_t &data)
+    {
+        assert(!(r.where & 1));
+        unsigned cycles = 0;
+        const Mapping *m = dma_cycle(r, cycles);
+        data = m ? read_word(*m, r.where) : UNMAPPED_WORD;
+        accessed(m);
+        dma_seen(r.where, m, false, NO_MODULE, cycles, static_cast<uint8_t>(data), false, true,
+                 static_cast<uint8_t>(data >> 8));
+        return cycles;
+    }
+
+    unsigned Decoder::dma_write_word(const Route &r, uint16_t data)
+    {
+        assert(!(r.where & 1));
+        unsigned cycles = 0;
+        const Mapping *m = dma_cycle(r, cycles);
+        if (m && r.writable)
+            write_word(*m, r.where, data);
+        accessed(m);
+        dma_seen(r.where, m, false, NO_MODULE, cycles, static_cast<uint8_t>(data), true, true,
+                 static_cast<uint8_t>(data >> 8));
+        return cycles;
+    }
+
+    unsigned Decoder::dma_fly_by(const Route &r, const Mapping &card, uint8_t module, bool to_memory, bool tc)
+    {
+        return routed_fly_by(r, *card.device, card.wait, module, to_memory, tc, false);
+    }
+
+    unsigned Decoder::dma_fly_by(const Route &r, Device &card, bool to_memory, bool tc)
+    {
+        const Mapping *cm = io_mapping_of(card); // the card's I/O block: its /WAIT and its module
+        return routed_fly_by(r, card, cm ? cm->wait : 0u, cm ? cm->module : NO_MODULE, to_memory, tc, false);
+    }
+
+    unsigned Decoder::dma_fly_by_word(const Route &r, const Mapping &card, uint8_t module, bool to_memory, bool tc)
+    {
+        return routed_fly_by(r, *card.device, card.wait, module, to_memory, tc, true);
+    }
+
+    unsigned Decoder::routed_fly_by(const Route &r, Device &card, unsigned card_wait, uint8_t module, bool to_memory,
+                                    bool tc, bool word)
+    {
+        assert(!word || !(r.where & 1));
+        unsigned cycles = 0;
+        const Mapping *m = dma_cycle(r, cycles, card_wait); // one cycle, one /WAIT stretch, a byte or a word
+        catch_up_device(card);
+        uint16_t v = word ? UNMAPPED_WORD : UNMAPPED_READ;
+        if (to_memory)
+        {
+            v = word ? card.dack_read_word(tc) : card.dack_read(tc);
+            if (m && r.writable) // a write the route refuses (the flash) is lost on the bus
+            {
+                if (word)
+                    write_word(*m, r.where, v);
+                else
+                    m->device->write(device_offset(*m, r.where), static_cast<uint8_t>(v));
+            }
+        }
+        else
+        {
+            if (m)
+                v = word ? read_word(*m, r.where) : m->device->read(device_offset(*m, r.where));
+            if (word)
+                card.dack_write_word(v, tc);
+            else
+                card.dack_write(static_cast<uint8_t>(v), tc);
+        }
+        accessed(m);
+        reschedule(card);
+        dma_seen(r.where, m, true, module, cycles, static_cast<uint8_t>(v), to_memory, word,
+                 static_cast<uint8_t>(v >> 8));
+        return cycles;
     }
 
     uint8_t Decoder::peek_long(uint32_t addr) const

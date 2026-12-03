@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.20.0
+ * @version 0.21.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -57,7 +57,23 @@
  * - Built-in wait states (Route::wait): the bridge's own, given with the
  *   route (one on an I/O cycle and on a ROM read), added to the card's
  *   /WAIT. Only a cycle with VDA or VPA is an access, so an internal cycle
- *   (an idle()) never takes one. DMA's built-in wait (a flash read) is M3's.
+ *   (an idle()) never takes one. A bus master's routed cycles (below) take
+ *   the bridge's too: one on a flash read by DMA.
+ * - A bus master's spaces (M3: DMA revision 4's ASPACE and DSPACE): a routed
+ *   cycle asks NorthBridge::master_route() where its address goes with its
+ *   side's space byte. SPACE_RAM pulls /TOPRAM for a top-megabyte address,
+ *   which only a `topram` mapping answers (Space::TopRam, below); SPACE_FLASH
+ *   makes the address a 21-bit offset into Space::Rom, read with one wait
+ *   state and never written. With neither, the CPU's view as the CPU card
+ *   drives it for a master: RAM, the aperture, nothing at the I/O and the
+ *   reserved range (/MEM low: no card answers), the ROM's slots and fixed
+ *   page. The default bridge (an OO-1's) ignores the spaces: memory at the
+ *   address, redirected, as dma_read() and the others reach it.
+ * - /TOPRAM: a `topram` mapping (Mapping::topram, the RAM card's part under
+ *   the top megabyte) answers in Space::Memory only below TOP_MEGABYTE; its
+ *   top-megabyte part is mapped again in Space::TopRam, which no CPU route and
+ *   no unrouted master cycle reaches: only a routed cycle with /TOPRAM, and
+ *   peek_physical() and write_physical() given the flag.
  * - NOWHERE: a route to it answers nothing (a read $FF, a write lost), for
  *   the top megabyte's reserved range and, until the video card's model,
  *   the aperture.
@@ -219,6 +235,9 @@ namespace ooe::emu
         Io = 1,     ///< the I/O hole, CPU $C000-$C7FF
         Flash = 2,  ///< not a space of its own: memory F00000-FFFFFF, ROM A then ROM B
         Rom = 3,    ///< the OO-2's: the CPU card's flash, 21-bit offsets, reached only through the bridge's pages
+        /// The OO-2's: the top megabyte of a `topram` mapping as a bus master's cycle with /TOPRAM low reaches it.
+        /// Not a machine file's space: map() puts a `topram` mapping's top part here itself.
+        TopRam = 4,
     };
     constexpr uint32_t SPACE_COUNT = 2; ///< the spaces an OO-1's bus address can be in: Memory and Io
     /// A bus address no mapping can have (space 2 is Flash's name, never a bus address's): a route there answers
@@ -350,6 +369,19 @@ namespace ooe::emu
         virtual IoSpace io_space() const { return IoSpace{0xC000, 0x800, 0x80}; }
         /// Whether the bridge reaches a `space=rom` flash (Space::Rom). Default: no.
         virtual bool rom_space() const { return false; }
+        /// A bus master's side's space (DMA revision 4's ASPACE and DSPACE, their bits): the top megabyte's RAM by
+        /// /TOPRAM, or an offset into the CPU card's flash.
+        static constexpr uint8_t SPACE_RAM = 0x01, SPACE_FLASH = 0x02;
+        /// Where a bus master's memory cycle at `physical` (A0-A23; a 21-bit flash offset with SPACE_FLASH) goes,
+        /// with `space`, its side's space byte (SPACE_RAM, SPACE_FLASH, or 0: the CPU card's view), and its
+        /// built-in wait states. `write`: RWB low. Default: memory at the address, redirected, no wait; the
+        /// spaces ignored (an OO-1's bridge has neither).
+        virtual Route master_route(uint32_t physical, uint8_t space, bool write) const
+        {
+            (void)space;
+            (void)write;
+            return Route{bus_address(Space::Memory, redirect(physical)), true};
+        }
     };
 
     struct Mapping
@@ -362,7 +394,7 @@ namespace ooe::emu
         uint8_t wait{0};            ///< cycles the card holds /WAIT for on every access, the CPU's and DMA's
         Dreq drq{Dreq::None};       ///< the device's DMA request reaches /DREQ (by `module`)
         /// The RAM card's part under the OO-2's top megabyte (`topram`): it answers a bus master's cycle with
-        /// /TOPRAM low. Recorded for DMA's revision 4 (the OO-2's M3); the CPU never reaches it there.
+        /// /TOPRAM low (map() puts its top part in Space::TopRam); the CPU never reaches it there.
         bool topram{false};
     };
 
@@ -515,6 +547,33 @@ namespace ooe::emu
         /// A store at a physical address with no bus cycle counted, as the CPU
         /// card reaches it (peek_physical()). A device write: ROM ignores it.
         void write_physical(uint32_t physical, uint8_t data);
+        /// The same with /TOPRAM as given: `topram` true reaches the RAM under the top megabyte (a `topram`
+        /// mapping's, Space::TopRam) where the address is in it; false is peek_physical(physical).
+        uint8_t peek_physical(uint32_t physical, bool topram) const;
+        void write_physical(uint32_t physical, uint8_t data, bool topram);
+
+        // A bus master's routed cycles (DMA revision 4, the OO-2's: decoder_long.cpp). Each takes the Route
+        // master_route() gave: its bus address, whether it may write (a dropped write still takes its cycle) and
+        // its built-in wait states, which the memory's /WAIT and the card's add to.
+        /// NorthBridge::master_route(): where a bus master's cycle at `physical` goes with its side's `space`.
+        Route master_route(uint32_t physical, uint8_t space, bool write) const
+        {
+            return bridge_->master_route(physical & (PHYSICAL_SPACE - 1), space, write);
+        }
+        /// dma_read() at a route. @return cycles used
+        unsigned dma_read(const Route &r, uint8_t &data);
+        /// dma_write() at a route. @return cycles used
+        unsigned dma_write(const Route &r, uint8_t data);
+        /// dma_read_word() at a route (its address even). @return cycles used
+        unsigned dma_read_word(const Route &r, uint16_t &data);
+        /// dma_write_word() at a route (its address even). @return cycles used
+        unsigned dma_write_word(const Route &r, uint16_t data);
+        /// dma_fly_by()'s grant at a route: `card` the mapping wired to /DREQ, `module` on PS0-PS3. @return cycles
+        unsigned dma_fly_by(const Route &r, const Mapping &card, uint8_t module, bool to_memory, bool tc);
+        /// dma_fly_by() with a card by its device (channel 7's bridge) at a route. @return cycles used
+        unsigned dma_fly_by(const Route &r, Device &card, bool to_memory, bool tc);
+        /// dma_fly_by_word()'s grant at a route (its address even). @return cycles used
+        unsigned dma_fly_by_word(const Route &r, const Mapping &card, uint8_t module, bool to_memory, bool tc);
 
         /// Where a CPU address goes now (with VPB as given).
         Route route(uint16_t addr, bool vector_pull = false, bool write = false) const
@@ -586,6 +645,8 @@ namespace ooe::emu
         using Event = std::pair<Tick, size_t>;
 
         void reset_cards();
+        /// map()'s mapping added, checked.
+        void add(const Mapping &m);
         const Mapping *find(uint32_t where) const;
         /// The offset a bus address is at in mapping `m`'s device, mirrored into its size().
         uint32_t device_offset(const Mapping &m, uint32_t where) const;
@@ -642,6 +703,12 @@ namespace ooe::emu
         /// the memory's /WAIT or `card_wait`, whichever is longer; @return the mapping (or nullptr)
         /// and its cycles in `cycles`.
         const Mapping *dma_cycle(uint32_t where, unsigned &cycles, unsigned card_wait = 0);
+        /// The same at a route: its built-in wait states first, then the longer /WAIT (decoder_long.cpp).
+        const Mapping *dma_cycle(const Route &r, unsigned &cycles, unsigned card_wait = 0);
+        /// One routed fly-by, a byte or (`word`) a word, of `card` with its side of /WAIT `card_wait` and
+        /// `module` on PS0-PS3: routed_fly_by() and the word one share it (decoder_long.cpp).
+        unsigned routed_fly_by(const Route &r, Device &card, unsigned card_wait, uint8_t module, bool to_memory,
+                               bool tc, bool word);
         /// The bus address a CPU card cycle for `physical` reaches (NorthBridge::redirect()).
         uint32_t memory(uint32_t physical) const
         {

@@ -10,17 +10,26 @@
  * one at a time, on the same machine with the CPU left out: the boot shadow (reads from the fixed page, writes to
  * RAM, BOOTCTL written to 0 only), ROMPG0-ROMPG2, ROMCTL's FLWE, the I/O and ROM wait states, the registers M1
  * leaves to M2, and the machine file's new words.
+ *
+ * M3 (DMA and storage): the ROM's lines for the RAM under the top megabyte, the flash by DMA, a fly-by from the
+ * flash and the SD card's word port, on a card built here; and, on the bus by hand, DMA revision 4's registers,
+ * /TOPRAM, the flash's space and its wait state, the mirror on channel 7, and the SD card's revision 2.
  */
 
 #include "harness.h"
 #include "test_support.h"
 
+#include "dma_controller.h"
 #include "flash.h"
 #include "machine.h"
 #include "oo2_bridge.h"
+#include "sd_card.h"
+#include "sd_media.h"
+#include "serial_card.h"
 #include "tl16c552a.h"
 #include "ooe/test_api.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -38,6 +47,8 @@ namespace
 
     constexpr uint32_t NB = 0xF8D000;
     constexpr uint32_t COM1_SCR = 0xF86007;
+    constexpr uint32_t DMA = 0xF88000; // M3: revision 4's block
+    constexpr uint32_t SD = 0xF87000;  // M3: the SD card's revision 2
 
     /// The proof machine, built and reset, with no CPU: the bus driven by hand.
     struct Board
@@ -78,7 +89,81 @@ namespace
             bus().write_cycle(addr, data, BusCycle::STATUS_VDA);
             return bus().now() - t0;
         }
+        /// M3: bytes into RAM at a physical address, no cycle.
+        void write_physical_bytes(uint32_t at, const std::vector<uint8_t> &bytes)
+        {
+            for (size_t i = 0; i < bytes.size(); ++i)
+                bus().write_physical(static_cast<uint32_t>(at + i), bytes[i]);
+        }
+        /// M3: a DMA register's bytes, low first, as the CPU writes them.
+        void dma_reg(uint32_t offset, uint32_t value, unsigned bytes)
+        {
+            for (unsigned i = 0; i < bytes; ++i)
+                write_cycles(DMA + offset + i, static_cast<uint8_t>(value >> (8 * i)));
+        }
+        /// M3: channel `n`'s registers but CTRL, and the master enable with no burst limit.
+        void channel(unsigned n, uint32_t addr, uint8_t aspace, uint32_t dest, uint8_t dspace, uint16_t count,
+                     uint8_t mode, uint8_t card)
+        {
+            const uint32_t c = n * DmaController::BLOCK_SIZE;
+            dma_reg(c + DmaController::ADDR, addr, 3);
+            dma_reg(c + DmaController::ASPACE, aspace, 1);
+            dma_reg(c + DmaController::DEST, dest, 3);
+            dma_reg(c + DmaController::DSPACE, dspace, 1);
+            dma_reg(c + DmaController::COUNT, count, 2);
+            dma_reg(c + DmaController::MODE, mode, 1);
+            dma_reg(c + DmaController::CARD, card, 1);
+            dma_reg(DmaController::CONTROL, 0x71, 1);
+        }
+        /// M3: channel 3's copy started, and the CPU's next read of RAM (bank 1: the shadow's bank 0 takes a wait
+        /// state), which waits for it: @return its cycles
+        uint64_t copy(uint32_t from, uint8_t aspace, uint32_t to, uint8_t dspace, uint16_t count, bool wide = false)
+        {
+            channel(3, from, aspace, to, dspace, count, DmaController::MEM_TO_MEM | DmaController::BLOCK,
+                    static_cast<uint8_t>(DmaController::CARD_NONE | (wide ? DmaController::WIDE : 0)));
+            dma_reg(3 * DmaController::BLOCK_SIZE + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ,
+                    1);
+            return read_cycles(0x010100);
+        }
+        /// M3: idle cycles until DMA's STATUS has `bits`, at most `limit`, the timed cards caught up as a CPU's
+        /// run loop does. @return the cycles the bus master took in them
+        uint64_t run_until_tc(uint8_t bits, uint64_t limit = 2'000'000)
+        {
+            uint64_t taken = 0;
+            for (uint64_t i = 0; i < limit && !(m->find<DmaController>()->peek(DmaController::STATUS) & bits); ++i)
+            {
+                bus().idle();
+                taken += bus().wait_states();
+                if (!(i % 32))
+                    bus().irq();
+            }
+            return taken;
+        }
+        /// M3: `n` idle cycles, the timed cards caught up.
+        void idle(uint64_t n)
+        {
+            for (uint64_t i = 0; i < n; ++i)
+            {
+                bus().idle();
+                if (!(i % 32))
+                    bus().irq();
+            }
+        }
     };
+
+    /// M3's SD card, built here (no fixture): eight sectors, 1 and 2 each beginning with the line the proof ROM
+    /// prints from it.
+    const std::string SECTOR1 = "sector 1 through DATAW", SECTOR2 = "sector 2 by DMA";
+    std::vector<uint8_t> proof_card()
+    {
+        std::vector<uint8_t> card(8 * 512, 0);
+        std::copy(SECTOR1.begin(), SECTOR1.end(), card.begin() + 512);
+        std::copy(SECTOR2.begin(), SECTOR2.end(), card.begin() + 1024);
+        for (size_t i = 0; i < card.size(); ++i)
+            if (!card[i] && i % 512 >= 64)
+                card[i] = static_cast<uint8_t>(i * 7); // the rest of each sector not all zeros
+        return card;
+    }
 
     /// A machine file from text, `lines` after the OO-2's cpu and clock lines. @return the error, or "" if it built
     std::string build_error(const std::string &lines)
@@ -94,13 +179,15 @@ namespace
 
 TEST(the_proof_rom_prints_its_banner)
 {
-    // M1's done-check, on the test API's Rig: the ROM's own checks of what it did, then its slot's pages.
+    // M1's done-check, on the test API's Rig: the ROM's own checks of what it did, then its slot's pages; M2's and
+    // M3's lines after (M3's SD card built here, in the slot before the ROM runs).
     Rig rig;
     REQUIRE(rig.load(MACHINE));
+    REQUIRE(rig.insert_sd(proof_card(), "proof"));
     CHECK(rig.cpu() == "w65c816s");
     CHECK(rig.regs816().e); // out of reset in emulation mode
-    CHECK(rig.wait_for("ready\r\n", ms(200)));
-    CHECK_EQ(rig.take_output(), std::string("\r\nOO-2 proof ROM (ooe-6502, M2)\r\n"
+    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK_EQ(rig.take_output(), std::string("\r\nOO-2 proof ROM (ooe-6502, M3)\r\n"
                                             "bridge D5: shadow off, vectors in RAM, bank 0 written under the shadow\r\n"
                                             "slot 0: page 1\r\n"
                                             "slot 0: page 2\r\n"
@@ -109,6 +196,12 @@ TEST(the_proof_rom_prints_its_banner)
                                             "timebase: 5 ms counted\r\n"
                                             "rtc: BUSY clear, SEC in BCD; rng: RNGST E0, RNGCNT 20\r\n"
                                             "guard: ABORT from F805, the store run again\r\n"
+                                            "dma 84: 256 bytes to the RAM under F00000 and back; the CPU reads "
+                                            "FF there\r\n"
+                                            "flash: page 3 by DMA, as slot 1 shows it\r\n"
+                                            "page 3 to COM1 by a fly-by\r\n"
+                                            "sd 72: IDENTIFY's word port; DATAW: " + SECTOR1 + "\r\n"
+                                            "sd by DMA, WIDE: " + SECTOR2 + "\r\n"
                                             "ready\r\n"));
     const auto &r = rig.regs816();
     CHECK(!r.e);              // native
@@ -119,6 +212,14 @@ TEST(the_proof_rom_prints_its_banner)
     REQUIRE(bridge != nullptr);
     CHECK_EQ(bridge->peek(Oo2Bridge::BOOTCTL), 0x00);
     CHECK_EQ(bridge->peek(Oo2Bridge::ROMPG0), 0x02);
+    // M3's copy left its pattern in the RAM under $F00000, which only the /TOPRAM flag reaches (test API 0.4.0).
+    const auto hidden = rig.read_physical(0xF00000, 256, true);
+    bool pattern = true;
+    for (unsigned i = 0; i < 256; ++i)
+        pattern = pattern && hidden[i] == static_cast<uint8_t>(i ^ 0x5A);
+    CHECK(pattern);
+    CHECK_EQ(rig.peek_physical(0xF00000), 0xFF); // without it: the aperture's address, nothing answering yet
+    CHECK_EQ(rig.peek_cpu(0xF00000), 0xFF);
 }
 
 TEST(the_session_runs_the_proof_machine_at_its_clock)
@@ -136,7 +237,7 @@ TEST(the_session_runs_the_proof_machine_at_its_clock)
     std::string error;
     REQUIRE(rig.session().power_cycle(error));
     CHECK(rig.regs816().e);
-    CHECK(rig.wait_for("ready\r\n", ms(200)));
+    CHECK(rig.wait_for("ready\r\n", ms(500))); // M3's lines too: about 300 ms of COM1 at 19,200
 }
 
 TEST(the_boot_shadow_reads_the_fixed_page_and_writes_ram)
@@ -205,7 +306,8 @@ TEST(rompg_chooses_each_slots_page)
     CHECK_EQ(v, 'p'); // "page 1"
     CHECK_EQ(b.bus().peek_long(0xFC0005), '1');
     CHECK_EQ(b.bus().peek_long(0xFD0005), '2');
-    CHECK_EQ(b.bus().peek_long(0xFE0000), 0xFF); // page 3: erased
+    CHECK_EQ(b.bus().peek_long(0xFE0005), '3'); // page 3: M3's line for DMA ("page 3 by DMA")
+    CHECK_EQ(b.flash_at(4, 0), 0xFF);           // page 4 on: erased
     CHECK_EQ(b.bus().peek_long(0xFF0000), b.flash_at(0, 0));
     // Any page in any slot, page 0 included; bits 7-5 read 0, so page 33 is page 1.
     b.write_cycles(NB + Oo2Bridge::ROMPG0 + 2, 0x00);
@@ -505,7 +607,7 @@ TEST(the_guard_aborts_the_cpus_store_and_its_handler_returns_to_it)
 {
     Rig rig;
     REQUIRE(rig.load(MACHINE));
-    CHECK(rig.wait_for("ready\r\n", ms(200)));
+    CHECK(rig.wait_for("ready\r\n", ms(500)));
     const std::string out = rig.take_output();
     CHECK(out.find("guard: ABORT from F805, the store run again") != std::string::npos);
     CHECK_EQ(rig.peek_cpu(0x00F900), 0xA5);
@@ -581,6 +683,250 @@ TEST(the_machine_files_oo2_words)
         else if (inst.type == "ram" && inst.map.first == bus_address(Space::Memory, 0xE00000))
             CHECK(inst.map.topram);
     CHECK(found);
+}
+
+TEST(dma_revision_4_at_the_oo2s_block)
+{
+    // ID $84 at $F8807F, an I/O cycle; ASPACE ($n3) and DSPACE ($nB) bits 1-0, 0 at /RESET.
+    Board b;
+    REQUIRE(b.ok());
+    auto *dma = b.m->find<DmaController>();
+    REQUIRE(dma != nullptr);
+    CHECK_EQ(dma->revision(), 4u);
+    uint8_t v = 0;
+    CHECK_EQ(b.read_cycles(DMA + DmaController::ID_REG, &v), 2u);
+    CHECK_EQ(v, 0x84);
+    b.read_cycles(DMA + 0x53, &v); // channel 5's ASPACE, DSPACE
+    CHECK_EQ(v, 0x00);
+    b.write_cycles(DMA + 0x53, 0xFF);
+    b.write_cycles(DMA + 0x5B, 0xFE);
+    b.read_cycles(DMA + 0x53, &v);
+    CHECK_EQ(v, 0x03); // bits 7-2 read 0
+    b.read_cycles(DMA + 0x5B, &v);
+    CHECK_EQ(v, 0x02);
+    CHECK_EQ(dma->peek_channel(5, DmaController::ASPACE), 0x03);
+    b.bus().reset();
+    CHECK_EQ(dma->peek_channel(5, DmaController::ASPACE), 0x00);
+    CHECK_EQ(dma->peek_channel(5, DmaController::DSPACE), 0x00);
+    CHECK_EQ(dma->peek(DmaController::CONTROL), 0x70);
+    // Its terminal count interrupts as ID 8 in the bridge's poll.
+    b.write_physical_bytes(0x020000, {1, 2});
+    b.dma_reg(DmaController::IEN, 0x08, 1);
+    b.copy(0x020000, 0, 0x020100, 0, 2);
+    b.read_cycles(NB + Oo2Bridge::IRQWHO, &v);
+    CHECK_EQ(v, 0x08);
+    // Revision 3 stays the OO-1's: no spaces, ID $83.
+    DmaController rev3;
+    CHECK_EQ(rev3.peek(DmaController::ID_REG), 0x83);
+    rev3.write(0x03, 0x01);
+    CHECK_EQ(rev3.peek(0x03), 0xFF);
+    CHECK_EQ(rev3.peek(0x0B), 0xFF);
+}
+
+TEST(topram_reaches_the_ram_under_the_top_megabyte_by_dma_only)
+{
+    Board b;
+    REQUIRE(b.ok());
+    std::vector<uint8_t> pattern(16);
+    for (unsigned i = 0; i < pattern.size(); ++i)
+        pattern[i] = static_cast<uint8_t>(0xA0 + i);
+    b.write_physical_bytes(0x020000, pattern);
+    // To $F00000 with DSPACE's RAM bit: the RAM under the aperture. 16 bytes, memory to memory: the takeover and
+    // 2 cycles a byte, no wait state; the CPU's read of RAM after it, 1.
+    CHECK_EQ(b.copy(0x020000, 0, 0xF00000, DmaController::SPACE_RAM, 16), 1u + 1u + 32u);
+    for (unsigned i = 0; i < pattern.size(); ++i)
+        CHECK_EQ(b.bus().peek_physical(0xF00000 + i, true), pattern[i]);
+    // The CPU never sees it: its read there is the aperture's (nothing yet), and so is a plain physical peek.
+    uint8_t v = 0;
+    b.read_cycles(0xF00000, &v);
+    CHECK_EQ(v, 0xFF);
+    CHECK_EQ(b.bus().peek_long(0xF00000), 0xFF);
+    CHECK_EQ(b.bus().peek_physical(0xF00000), 0xFF);
+    // Back with ASPACE's RAM bit, WIDE: 2 cycles a word.
+    CHECK_EQ(b.copy(0xF00000, DmaController::SPACE_RAM, 0x030000, 0, 16, true), 1u + 1u + 16u);
+    for (unsigned i = 0; i < pattern.size(); ++i)
+        CHECK_EQ(b.bus().peek_physical(0x030000 + i), pattern[i]);
+    // Without the bit the top megabyte is the CPU card's view for a master: under the aperture, the I/O and the
+    // ROM nothing is written, and the RAM there keeps its bytes.
+    for (const uint32_t at : {0xF00000u, 0xF8D00Au, 0xFF8000u})
+    {
+        b.bus().write_physical(at, 0x11, true);
+        b.copy(0x020000, 0, at, 0, 1);
+        CHECK_EQ(b.bus().peek_physical(at, true), 0x11);
+    }
+    CHECK_EQ(b.bridge->page(0), 1u); // ROMPG0 untouched: a /MEM-low cycle never reaches a register
+    CHECK_EQ(b.flash_at(0, 0x8000), b.bus().peek_long(0xFF8000));
+    // Below $F00000 the RAM bit changes nothing: RAM as ever.
+    b.copy(0x020000, 0, 0x040000, DmaController::SPACE_RAM, 4);
+    CHECK_EQ(b.bus().peek_physical(0x040003), pattern[3]);
+    CHECK_EQ(b.bus().peek_physical(0x040003, true), pattern[3]);
+}
+
+TEST(the_flash_by_dma_with_one_wait_state)
+{
+    Board b;
+    REQUIRE(b.ok());
+    // ASPACE's FLASH: ADDR a 21-bit offset, page 3 at $030000. A read takes one wait state: 3 cycles a byte.
+    CHECK_EQ(b.copy(0x030000, DmaController::SPACE_FLASH, 0x050000, 0, 16), 1u + 1u + 48u);
+    for (uint32_t i = 0; i < 16; ++i)
+        CHECK_EQ(b.bus().peek_physical(0x050000 + i), b.flash_at(3, i));
+    CHECK_EQ(b.bus().peek_physical(0x050005), '3'); // "page 3 by DMA"
+    // WIDE: 3 cycles a word, the flash 16 bits wide.
+    CHECK_EQ(b.copy(0x030000, DmaController::SPACE_FLASH, 0x060000, 0, 16, true), 1u + 1u + 24u);
+    CHECK_EQ(b.bus().peek_physical(0x06000F), b.flash_at(3, 15));
+    // Any page, without a slot: page 0's last byte, then ADDR wraps within 21 bits, the bits above kept.
+    auto *dma = b.m->find<DmaController>();
+    b.copy(0xFFFFFF, DmaController::SPACE_FLASH, 0x070000, 0, 2); // offset $1FFFFF, then 0 with $E00000 kept
+    CHECK_EQ(b.bus().peek_physical(0x070000), b.flash_at(31, 0xFFFF));
+    CHECK_EQ(b.bus().peek_physical(0x070001), b.flash_at(0, 0x0000));
+    CHECK_EQ(dma->peek_channel(3, DmaController::ADDR + 2), 0xE0);
+    CHECK_EQ(dma->peek_channel(3, DmaController::ADDR), 0x01);
+    // Space 0's ROM region: the slots and the fixed page as the CPU sees them, one wait state too.
+    CHECK_EQ(b.copy(0xFD0000, 0, 0x070100, 0, 6), 1u + 1u + 18u);
+    CHECK_EQ(b.bus().peek_physical(0x070105), '2'); // slot 1: page 2 at reset
+    // ASPACE with both bits is reserved and acts as 0; DSPACE's FLASH too: DMA never writes the flash.
+    b.write_physical_bytes(0x030000, {0x77});
+    b.copy(0x030000, 0x03, 0x070200, DmaController::SPACE_FLASH, 1);
+    CHECK_EQ(b.bus().peek_physical(0x070200), 0x77);
+    // A card's write to the flash's space is lost: a block from no card (a floating bus) leaves page 3 as it was.
+    b.channel(4, 0x030000, DmaController::SPACE_FLASH, 0, 0, 4, DmaController::BLOCK | DmaController::TO_MEMORY,
+              DmaController::CARD_NONE);
+    b.dma_reg(4 * DmaController::BLOCK_SIZE + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ, 1);
+    b.read_cycles(0x000100);
+    CHECK_EQ(dma->peek_channel(4, DmaController::COUNT), 0x00);
+    CHECK_EQ(b.flash_at(3, 0), 'p');
+}
+
+TEST(a_fly_by_from_the_flash_to_the_serial_card)
+{
+    // The splash's image and the IIe images go to a card this way: memory to card, the flash driving the data. Here
+    // page 3's line to COM1's transmitter, on demand, two cycles a byte (the flash's wait state; the card none).
+    Board b;
+    REQUIRE(b.ok());
+    auto *serial = b.m->find<SerialCard>();
+    REQUIRE(serial != nullptr);
+    std::string sent;
+    serial->chip().com(0).on_transmit([&](uint8_t c) { sent += static_cast<char>(c); });
+    for (const auto &[reg, v] : std::vector<std::pair<uint32_t, uint8_t>>{
+             {3, 0x80}, {0, 6}, {1, 0}, {3, 0x03}, {2, 0x09}, {4, 0x0B}}) // 19,200 8-N-1, FIFOs and DMA mode 1
+        b.write_cycles(0xF86000 + reg, v);
+    b.write_cycles(0xF86020, 2); // DMASEL1: COM1's transmitter
+    const std::string line = "page 3 by DMA";
+    b.channel(4, 0x030000, DmaController::SPACE_FLASH, 0, 0, static_cast<uint16_t>(line.size()),
+              DmaController::DEMAND | DmaController::TO_CARD, 0x06);
+    b.dma_reg(4 * DmaController::BLOCK_SIZE + DmaController::CTRL, DmaController::ENABLE, 1);
+    // One take: the takeover, the poll, and 13 transfers of 2 cycles while the FIFO has room.
+    CHECK_EQ(b.run_until_tc(0x10), 2u + 2u * line.size());
+    b.idle(200'000); // the line's time on the wire
+    CHECK_EQ(sent, line);
+}
+
+TEST(the_mirror_on_channel_7_through_the_oo2_bridge)
+{
+    // MIRCTL's mirror (revision 4's, carried): each tick asks channel 7 to write MS0-MS3, fly-by from the bridge;
+    // here into the RAM under the top megabyte, ASPACE's RAM bit on a fly-by grant.
+    Board b;
+    REQUIRE(b.ok());
+    b.channel(7, 0xF20000, DmaController::SPACE_RAM, 0, 0, 4, 0x42, 0x0D); // DMA_MIRROR, CARD $0D
+    b.dma_reg(7 * DmaController::BLOCK_SIZE + DmaController::CTRL, DmaController::ENABLE, 1);
+    b.write_cycles(NB + Oo2Bridge::MIRCTL, 0x80); // MIRE
+    b.idle(3 * 10'228);                           // three ticks
+    const uint32_t ms = b.bus().peek_physical(0xF20000, true) | b.bus().peek_physical(0xF20001, true) << 8 |
+                        b.bus().peek_physical(0xF20002, true) << 16 | b.bus().peek_physical(0xF20003, true) << 24;
+    CHECK(ms >= 2 && ms <= 3);
+    CHECK(b.m->find<DmaController>()->peek(DmaController::STATUS) & 0x80);
+}
+
+TEST(the_sd_cards_word_port)
+{
+    // Revision 2 (ID $72): DATAW at $14-$15 is DATA's port at two addresses; IDENTIFY's flag bit 2.
+    Board b;
+    REQUIRE(b.ok());
+    auto *sd = b.m->find<SdCard>();
+    REQUIRE(sd != nullptr);
+    CHECK_EQ(sd->revision(), 2u);
+    sd->insert(std::make_shared<MemoryMedia>(proof_card(), "proof"), false);
+    b.idle(600'000); // started up: about 50 ms
+    uint8_t v = 0;
+    b.read_cycles(SD + SdCard::ID_REG, &v);
+    CHECK_EQ(v, 0x72);
+    b.read_cycles(SD + SdCard::STATUS, &v);
+    CHECK(v & SdCard::READY);
+    // IDENTIFY, its flags read through DATA.
+    b.write_cycles(SD + SdCard::CMD, SdCard::IDENTIFY);
+    b.idle(2'000);
+    std::vector<uint8_t> id;
+    for (unsigned i = 0; i < 512; ++i)
+        id.push_back(b.read_cycles(SD + SdCard::DATA, &v) ? v : 0);
+    CHECK_EQ(id[5] & SdCard::ID_WORD, SdCard::ID_WORD);
+    // Sector 1 through DATAW: $14, then $15, a byte each, in order.
+    for (const auto &[reg, val] : std::vector<std::pair<uint32_t, uint8_t>>{
+             {SdCard::LBA, 1}, {SdCard::LBA + 1, 0}, {SdCard::LBA + 2, 0}, {SdCard::LBA + 3, 0},
+             {SdCard::COUNT, 1}, {SdCard::COUNT + 1, 0}, {SdCard::CMD, SdCard::READ}})
+        b.write_cycles(SD + reg, val);
+    b.idle(2'000);
+    CHECK_EQ(sd->peek(SdCard::DATAW), 's');
+    CHECK_EQ(sd->peek(SdCard::DATAW + 1), 's'); // peeks take nothing
+    std::string got;
+    for (unsigned i = 0; i < 256; ++i)
+    {
+        b.read_cycles(SD + SdCard::DATAW, &v);
+        got += static_cast<char>(v);
+        b.read_cycles(SD + SdCard::DATAW + 1, &v);
+        got += static_cast<char>(v);
+    }
+    CHECK_EQ(got.substr(0, SECTOR1.size()), SECTOR1);
+    b.read_cycles(SD + SdCard::DATAW, &v); // DATA clear now: $FF
+    CHECK_EQ(v, 0xFF);
+    // Sector 2 by DMA, WIDE: a word a grant, one cycle each (no wait state on a fly-by), in one demand take.
+    b.channel(0, 0x080000, 0, 0, 0, 512, DmaController::DEMAND | DmaController::TO_MEMORY,
+              SdCard::MODULE | DmaController::WIDE);
+    b.dma_reg(DmaController::CTRL, DmaController::ENABLE, 1);
+    b.write_cycles(SD + SdCard::CTRL, SdCard::CTRL_DMA);
+    b.write_cycles(SD + SdCard::COUNT, 1);
+    b.write_cycles(SD + SdCard::CMD, SdCard::READ); // LBA moved on to 2
+    CHECK_EQ(b.run_until_tc(0x01), 2u + 256u);
+    std::string sector;
+    for (uint32_t i = 0; i < SECTOR2.size(); ++i)
+        sector += static_cast<char>(b.bus().peek_physical(0x080000 + i));
+    CHECK_EQ(sector, SECTOR2);
+    CHECK_EQ(b.bus().peek_physical(0x0801FF), proof_card()[1024 + 511]);
+    // Revision 1 stays the OO-1's: ID $71, no DATAW, no flag, a WIDE grant a byte with D8-D15 floating.
+    SdCard rev1;
+    CHECK_EQ(rev1.peek(SdCard::ID_REG), 0x71);
+    CHECK_EQ(rev1.peek(SdCard::DATAW), 0xFF);
+    CHECK_EQ(rev1.dack_read_word(false), 0xFFFF);
+}
+
+TEST(the_proof_rom_with_no_sd_card)
+{
+    Rig rig;
+    REQUIRE(rig.load(MACHINE));
+    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    const std::string out = rig.take_output();
+    CHECK(out.find("sd 72: no card\r\nready\r\n") != std::string::npos);
+    CHECK(out.find("dma 84: 256 bytes to the RAM under F00000 and back") != std::string::npos);
+}
+
+TEST(the_machine_files_rev_words)
+{
+    const std::string bridge = "northbridge oo2\n";
+    CHECK_EQ(build_error(bridge + "dma 8000-807F space=io rev=4\n"), "");
+    CHECK_EQ(build_error(bridge + "sd 7000-707F space=io drq rev=2\n"), "");
+    CHECK(build_error(bridge + "dma 8000-807F space=io rev=5\n").find("rev= wants 3 or 4") != std::string::npos);
+    CHECK(build_error(bridge + "sd 7000-707F space=io rev=3\n").find("rev= wants 1 or 2") != std::string::npos);
+    // Another line's rev= is still an unknown option (test_video_rev2's video and usb), saying who takes one.
+    CHECK(build_error(bridge + "via6522 6040-604F space=io rev=2\n").find("unknown option 'rev' (only a dma line") !=
+          std::string::npos);
+    // Without rev=, the OO-1's revisions.
+    std::string error;
+    auto m = Machine::build("cpu w65c816s\nclock master hz=6300000000/22\nclock osc ticks=20\nclock cpu ticks=28\n"
+                            "clock apple ticks=280 long=320/65\nnorthbridge oo2\ndma 8000-807F space=io\n"
+                            "sd 7000-707F space=io\n",
+                            "inline", {}, error);
+    REQUIRE(m != nullptr);
+    CHECK_EQ(m->find<DmaController>()->peek(DmaController::ID_REG), 0x83);
+    CHECK_EQ(m->find<SdCard>()->peek(SdCard::ID_REG), 0x71);
 }
 
 int main()

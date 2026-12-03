@@ -1,15 +1,17 @@
-# The OO-2 proof machine (milestone M1): ooe-6502's copy of oo-2.machine (the oo-2 repository's hw/design.md,
+# The OO-2 proof machine (milestones M1-M3): ooe-6502's copy of oo-2.machine (the oo-2 repository's hw/design.md,
 # "`oo-2.machine`", main 22ef0ca) with a test ROM of its own, until the OO-2's first kit (oo2/0.1) brings its ROM
 # (hw/design.md, "The kit"; hw/plans/spec.md, batch 6's 1). The master copy of the machine file is oo-2's.
 #
 # M1 builds the CPU, the RAM, the north bridge (its decode, the boot shadow, BOOTCTL, ROMPG0-ROMPG2, ROMCTL, MODE
 # native only, STATUS and ID), the banked 2 MB flash and the serial card, with its VIA and the joystick ports
-# carried. The cards whose models come later are here as comments, with the milestone that brings each.
+# carried; M2 the bridge's interrupts and time; M3 the DMA controller's revision 4 (ASPACE, DSPACE, /TOPRAM and the
+# flash by DMA) and the SD card's revision 2 (DATAW and word grants). The cards whose models come later are here as
+# comments, with the milestone that brings each.
 #
 # The ROM (test/host/roms/oo2proof.s, committed built as oo2proof.rom: the flash's pages 0-2, the rest erased)
 # comes out of reset through the boot shadow, goes native, jumps long into ROM_FIXED, copies the vectors into bank
-# 0, turns the shadow off, shows slot 0's page before and after setting ROMPG0, and prints its banner on COM1.
-# test_oo2_proof boots it on the test API's Rig.
+# 0, turns the shadow off, shows slot 0's page before and after setting ROMPG0, and prints its banner on COM1; then
+# M2's and M3's checks, a line each. test_oo2_proof boots it on the test API's Rig (with an SD card it builds).
 #
 #   emulator --machine machines/oo2-proof/oo2-proof.machine --clock 0
 #
@@ -28,7 +30,7 @@ clock  disk2   ticks=140                # the Disk II's sequencer: OSC / 7
 # clock  spc   hz=24576000              # reserved: the SNES sound chip's own crystal
 
 # The RAM card: eight 1M x 16 parts, 2 MB each. `topram`: the part answers /TOPRAM, so DMA reaches the top
-# megabyte's RAM under the aperture, the I/O and the ROM (DMA's revision 4, M3).
+# megabyte's RAM under the aperture, the I/O and the ROM (DMA's revision 4).
 ram    000000-1FFFFF  name=ram0
 ram    200000-3FFFFF  name=ram1
 ram    400000-5FFFFF  name=ram2
@@ -39,14 +41,14 @@ ram    C00000-DFFFFF  name=ram6
 ram    E00000-FFFFFF  name=ram7  topram
 
 # The CPU card's flash: 32 pages of 64 KB in a space of its own; the bridge shows page 0 at $FF0000 and
-# ROMPG0-ROMPG2's pages at $FC0000-$FEFFFF, and DMA reads it by ASPACE's FLASH (M3). The image is pages 0-2.
+# ROMPG0-ROMPG2's pages at $FC0000-$FEFFFF, and DMA reads it by ASPACE's FLASH. The image is pages 0-3.
 flash  000000-1FFFFF  space=rom  name=flash  ../../test/host/roms/oo2proof.rom
 
-# dma       8000-807F  space=io  name=dma  irq  rev=4            # ID $84; ASPACE, DSPACE, /TOPRAM (M3)
+dma       8000-807F  space=io  name=dma  irq  rev=4            # ID $84; ASPACE, DSPACE, /TOPRAM
 # dpvideo   9000-9FFF  space=io  name=video  irq  drq            # ID $93: the device protocol, 8 MB (M4)
 # aperture  F00000-F7FFFF  name=aperture  video=video            # 512 KB, one wait state on a read (M4)
 # dpsound   A000-AFFF  space=io  name=sound  irq  drq            # ID $A3: the device protocol, 8 MB (later)
-# sd        7000-707F  space=io  name=sd  irq  drq  rev=2        # ID $72: DATAW and word grants (M3)
+sd        7000-707F  space=io  name=sd  irq  drq  rev=2        # ID $72: DATAW and word grants
 serial    6000-607F  space=io  name=serial  irq  drq  wait=0   # ID $61: COM1 (the terminal), COM2, the LPT
 via6522   6040-604F  space=io  name=via  irq                   # the serial card's VIA, in its block
 joyports  name=joysticks  via=via                              # on PA0-4 and PB0-4

@@ -465,7 +465,7 @@ namespace ooe::emu
         out[4] = bytes <= SDSC_MAX ? CARD_SDSC : bytes <= SDHC_MAX ? CARD_SDHC : CARD_SDXC;
         std::string error;
         out[5] = static_cast<uint8_t>((media_->write_protected() ? ID_WP : 0) |
-                                      (FatVolume::open(*media_, error) ? ID_FAT : 0));
+                                      (FatVolume::open(*media_, error) ? ID_FAT : 0) | (rev2_ ? ID_WORD : 0));
         out[6] = VERSION_MAJOR;
         out[7] = VERSION_MINOR;
         const std::string &name = media_->name();
@@ -484,13 +484,15 @@ namespace ooe::emu
 
     uint8_t SdCard::read(uint32_t offset)
     {
-        if (offset == DATA)
+        if (data_port(offset))
             return take_byte();
         return peek(offset);
     }
 
     uint8_t SdCard::peek(uint32_t offset) const
     {
+        if (data_port(offset))
+            offset = DATA; // DATAW: the same port
         switch (offset)
         {
         case CTRL:
@@ -521,7 +523,7 @@ namespace ooe::emu
         case ISR:
             return isr_;
         case ID_REG:
-            return ID;
+            return rev2_ ? ID_V2 : ID;
         default:
             return 0xFF; // CMD is write-only; the rest reserved
         }
@@ -529,6 +531,8 @@ namespace ooe::emu
 
     void SdCard::write(uint32_t offset, uint8_t data)
     {
+        if (data_port(offset))
+            offset = DATA; // DATAW: the same port
         switch (offset)
         {
         case CTRL:
@@ -584,4 +588,23 @@ namespace ooe::emu
     uint8_t SdCard::dack_read(bool) { return take_byte(); }
 
     void SdCard::dack_write(uint8_t data, bool) { put_byte(data); }
+
+    uint16_t SdCard::dack_read_word(bool tc)
+    {
+        if (!rev2_)
+            return Device::dack_read_word(tc); // a byte card: D8-D15 float
+        const uint8_t even = take_byte();
+        return static_cast<uint16_t>(take_byte() << 8 | even);
+    }
+
+    void SdCard::dack_write_word(uint16_t data, bool tc)
+    {
+        if (!rev2_)
+        {
+            Device::dack_write_word(data, tc);
+            return;
+        }
+        put_byte(static_cast<uint8_t>(data));
+        put_byte(static_cast<uint8_t>(data >> 8));
+    }
 } // namespace ooe::emu
