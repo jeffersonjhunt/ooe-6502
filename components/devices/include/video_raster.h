@@ -1,0 +1,138 @@
+#pragma once
+
+/**
+ * @file video_raster.h
+ * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
+ * @brief The video cards' drawing: the layers, the sprites, the compositor and the boot splash's renderer.
+ * @version 0.1.0
+ * @date 2026-12-03
+ *
+ * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
+ *
+ * The OO-1's revision 2 card (video_card.h) drew these itself; the OO-2's card (dp_video.h) carries them (oo-2's
+ * hw/design.md, "Video": "the OO-1's `VideoCard` drawing code ... carried on the base"), so they live here, once,
+ * and both cards call them. Each reads card memory through a Memory view (a byte past what is fitted reads $FF,
+ * as the OO-1's card_peek()), with each layer's geometry given (LayerView): where its map and tiles are, its
+ * scrolls, and for a bitmap or mono layer the row's bytes and where the scrolls wrap. The OO-1's card gives its
+ * fixed rows (256, 80, 1,024 or 1,280 bytes) and wraps; the OO-2's gives a surface's pitch, width and height. The
+ * arithmetic is the OO-1's, unchanged, so the OO-1's card draws exactly as before.
+ *
+ * A layer's line is int16_t a pixel: UNCOVERED (-1) where the layer doesn't reach (the border shows), 0
+ * transparent, 1-255 a palette entry, DIRECT | 12 bits a direct 640 colour.
+ *
+ * The splash (Splash) is the OO-1's renderer over an image in splashgen.py's version 3 layout, wherever the image
+ * is: the OO-1's card's own ROM (splash_rom.h), or the OO-2's handle, its image loaded from the system flash.
+ */
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace ooe::emu::raster
+{
+    constexpr unsigned WIDTH = 640, HEIGHT = 480;
+    constexpr uint32_t BLACK = 0xFF000000;
+    constexpr int16_t UNCOVERED = -1;
+    /// A direct 640 pixel in the line: DIRECT | its 12 bits (all > 0, so it covers as a palette index does).
+    constexpr int16_t DIRECT = 0x1000;
+    constexpr unsigned BLINK_FRAMES = 16; ///< on, then off: about 1.9 Hz, as on the PC
+    constexpr uint8_t TEXT80 = 0, TEXT40 = 1, TILE = 2, BITMAP256 = 3, BITMAP512 = 4, MONO = 5, BITMAP640 = 6,
+                      DIRECT640 = 7;
+    constexpr uint8_t BLINK = 0x80, TILE16 = 0x08, TILE8BPP = 0x10, MAP_W64 = 0x20, MAP_H64 = 0x40; ///< CONFIG
+    constexpr uint8_t DISPLAY = 0x01, LAYER0_ON = 0x02, LAYER1_ON = 0x04, SPRITES_ON = 0x08;     ///< CTRL
+    constexpr uint8_t SPRX_FULL = 0x80; ///< a sprite entry's byte 3 (X high) bit 7
+
+    /// 12-bit palette colour (0x0RGB) as a frame pixel: R, G, B, A bytes in memory.
+    uint32_t rgba(uint16_t rgb12);
+    /// Direct 640's colours: the 4,096 rgba() values.
+    extern const std::array<uint32_t, 4096> DIRECT_RGBA;
+
+    /// Card memory as the drawing reads it: a byte past `size` reads $FF.
+    struct Memory
+    {
+        const uint8_t *bytes{nullptr};
+        size_t size{0};
+        uint8_t operator()(uint32_t addr) const { return addr < size ? bytes[addr] : 0xFF; }
+    };
+
+    /// One layer as it is drawn: CONFIG, and where its registers point now.
+    struct LayerView
+    {
+        uint8_t config{0};
+        uint32_t map{0}, tile{0}; ///< card addresses
+        uint16_t hscroll{0}, vscroll{0};
+        uint8_t palofs{0};
+        /// A bitmap or mono layer's: a row's bytes, and the width and height its scrolls wrap at.
+        uint32_t stride{0};
+        unsigned wrap_w{1}, wrap_h{1};
+    };
+
+    struct SpritePixel
+    {
+        uint8_t colour{0};
+        uint8_t depth{0}; ///< 0: no sprite here
+    };
+
+    /// Line `y` of layer `l` into `line`, by its type; `frames` the frames since reset (text's blink).
+    void draw_layer(const Memory &vram, const LayerView &l, unsigned y, int16_t *line, uint64_t frames);
+    void draw_text(const Memory &vram, const LayerView &l, unsigned y, int16_t *line, bool wide, uint64_t frames);
+    void draw_mono(const Memory &vram, const LayerView &l, unsigned y, int16_t *line);
+    void draw_bitmap(const Memory &vram, const LayerView &l, unsigned y, int16_t *line, bool bpp8);
+    void draw_bitmap640(const Memory &vram, const LayerView &l, unsigned y, int16_t *line);
+    void draw_direct640(const Memory &vram, const LayerView &l, unsigned y, int16_t *line);
+    void draw_tiles(const Memory &vram, const LayerView &l, unsigned y, int16_t *line);
+
+    constexpr unsigned SPRITES = 64, SPRITES_PER_LINE = 32, SPRITE_WIDTH = WIDTH / 2;
+    /// Line `ly` of the 320x240 sprite space, every sprite doubled (SPRCTL 0), from the table at `table` and the
+    /// images at `images` + an entry's offset x 256; collisions' groups ORed into `coll`.
+    void draw_sprites320(const Memory &vram, uint32_t table, uint32_t images, unsigned ly, SpritePixel *line,
+                         uint8_t &coll);
+    /// Screen line `y`, 640 wide (SPRCTL 1): doubled and full-resolution sprites; collisions per screen pixel.
+    void draw_sprites640(const Memory &vram, uint32_t table, uint32_t images, unsigned y, SpritePixel *line,
+                         uint8_t &coll);
+
+    /// The compositor's inputs for a line: the palette (256 entries already looked up), CTRL, BORDER, the
+    /// layers to draw (nullptr: that layer shows nothing), and the sprites' table and images (`sprites` false: none).
+    struct Scene
+    {
+        const std::array<uint32_t, 256> *palette{nullptr};
+        uint8_t ctrl{0}, border{0};
+        bool full{false}; ///< SPRCTL's FULL
+        const LayerView *layer0{nullptr}, *layer1{nullptr};
+        bool sprites{false};
+        uint32_t sprtab{0}, sprimg{0};
+    };
+    /// Line `y` of the display, CTRL's display bit set: back to front the border or entry 0, depth-1 sprites,
+    /// layer 0, depth-2 sprites, layer 1, depth-3 sprites. Sprite collisions ORed into `coll`.
+    void compose_line(const Memory &vram, const Scene &s, unsigned y, uint64_t frames, uint8_t &coll, uint32_t *out);
+    /// The palette at card address `at` (256 entries of 2 bytes, `$0RGB`), as compose_line() takes it.
+    void read_palette(const Memory &vram, uint32_t at, std::array<uint32_t, 256> &pal);
+
+    /**
+     * @brief The boot splash's image (splashgen.py's version 3: 'OOES', its header, palette, parts, curves and
+     * images), drawn a line at a time. `rom` must hold the whole image; valid() checks what can be checked.
+     */
+    class Splash
+    {
+    public:
+        explicit Splash(const uint8_t *rom = nullptr, size_t size = 0) : rom_(rom), size_(size) {}
+        /// The header's magic and counts in range, every part's, curve's and image's bytes inside the image.
+        bool valid() const;
+        unsigned frames() const { return u16(8); }
+        /// Line `y` of splash frame `frame` into `out` (WIDTH pixels).
+        void draw_line(unsigned frame, unsigned y, uint32_t *out) const;
+
+    private:
+        unsigned u16(unsigned at) const { return static_cast<unsigned>(rom_[at] | rom_[at + 1] << 8); }
+        unsigned raw(unsigned c, int t) const;
+        struct Step
+        {
+            bool visible{true};
+            int offset{0};
+            unsigned blur{0}, flash{0};
+        };
+        Step step(unsigned c, int t) const;
+        const uint8_t *rom_;
+        size_t size_;
+    };
+} // namespace ooe::emu::raster

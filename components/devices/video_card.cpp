@@ -8,6 +8,7 @@
 
 #include "backplane_bridge.h"
 #include "splash_rom.h"
+#include "video_raster.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,75 +19,17 @@ namespace ooe::emu
 {
     namespace
     {
-        constexpr uint32_t BLACK = 0xFF000000;
-        constexpr int16_t UNCOVERED = -1;
-        /// A direct 640 pixel in the line: DIRECT | its 12 bits (all > 0, so it covers as a palette index does).
-        constexpr int16_t DIRECT = 0x1000;
+        constexpr uint32_t BLACK = raster::BLACK;
         constexpr uint16_t SCROLL_MASK = 0x3FF;
-        constexpr unsigned BLINK_FRAMES = 16; ///< on, then off: about 1.9 Hz, as on the PC
+        constexpr unsigned BLINK_FRAMES = raster::BLINK_FRAMES; ///< Apple II mode's flashing characters
 
         uint8_t lo(uint16_t v) { return static_cast<uint8_t>(v); }
         uint8_t hi(uint16_t v) { return static_cast<uint8_t>(v >> 8); }
         void set_lo(uint16_t &v, uint8_t b) { v = static_cast<uint16_t>((v & 0xFF00) | b); }
         void set_hi(uint16_t &v, uint8_t b, uint16_t mask) { v = static_cast<uint16_t>(((b << 8) | (v & 0xFF)) & mask); }
 
-        // The splash ROM's layout, version 3 (splashgen.py's docstring).
-        namespace splash
-        {
-            const uint8_t *const ROM = splash_rom::DATA;
-            unsigned u16(unsigned at) { return static_cast<unsigned>(ROM[at] | ROM[at + 1] << 8); }
-            unsigned parts() { return ROM[5]; }
-            unsigned curves() { return ROM[6]; }
-            unsigned band() { return ROM[7]; }
-            unsigned frames() { return u16(8); }
-            unsigned glint_start() { return u16(10); }
-            unsigned glint_speed() { return ROM[12]; }
-            unsigned fade() { return ROM[13]; }
-            unsigned shake_start() { return u16(14); }
-            unsigned shake_curve() { return ROM[16]; }
-            constexpr unsigned PALETTE = 0x20, PARTS = 0x80, CURVES = 0xE0, PART_SIZE = 12;
-            constexpr uint8_t MIRROR = 0x01, ZOOM = 0x02, INK = 0x04;
-            /// Curve c's raw entry for frame t of it; 0 past its end (home, sharp, whole).
-            unsigned raw(unsigned c, int t)
-            {
-                if (c >= curves() || t < 0 || t >= ROM[CURVES + 4 * c + 2])
-                    return 0;
-                return u16(u16(CURVES + 4 * c) + 2 * static_cast<unsigned>(t));
-            }
-
-            struct Step
-            {
-                bool visible{true};
-                int offset{0};
-                unsigned blur{0}, flash{0};
-            };
-            /// A moving part's (or the shake's) entry: offset, blur, flash.
-            Step step(unsigned c, int t)
-            {
-                Step s;
-                const unsigned e = raw(c, t);
-                if (!e)
-                    return s;
-                s.visible = e & 0x8000;
-                s.offset = static_cast<int>(e & 0x7FF);
-                if (s.offset & 0x400)
-                    s.offset -= 0x800;
-                s.blur = (e >> 11) & 7;
-                s.flash = (e >> 14) & 1;
-                return s;
-            }
-        } // namespace splash
-    } // namespace
-
-    namespace
-    {
-        /// Direct 640's colours: the 4,096 rgba() values, built once.
-        const std::array<uint32_t, 4096> DIRECT_RGBA = [] {
-            std::array<uint32_t, 4096> t{};
-            for (unsigned i = 0; i < t.size(); ++i)
-                t[i] = VideoCard::rgba(static_cast<uint16_t>(i));
-            return t;
-        }();
+        /// The card's own splash ROM (splashgen.py's image, splash_rom.h): the shared renderer draws it.
+        const raster::Splash SPLASH_ROM{splash_rom::DATA, splash_rom::SIZE};
     } // namespace
 
     VideoCard::VideoCard() : memory_(MEMORY_SIZE, 0), front_(WIDTH * HEIGHT, BLACK), back_(WIDTH * HEIGHT, BLACK)
@@ -95,11 +38,7 @@ namespace ooe::emu
         plan();
     }
 
-    uint32_t VideoCard::rgba(uint16_t rgb12)
-    {
-        const uint32_t r = (rgb12 >> 8) & 0xF, g = (rgb12 >> 4) & 0xF, b = rgb12 & 0xF;
-        return 0xFF000000 | (b * 17) << 16 | (g * 17) << 8 | (r * 17);
-    }
+    uint32_t VideoCard::rgba(uint16_t rgb12) { return raster::rgba(rgb12); }
 
     void VideoCard::reset()
     {
@@ -483,321 +422,65 @@ namespace ooe::emu
                 out[x] = BLACK;
             return;
         }
-        // The palette as it is now: a fade by DMA shows from the next line.
+        // The palette as it is now: a fade by DMA shows from the next line. The layers and sprites as
+        // video_raster.h draws them, at revision 2's fixed rows.
+        const raster::Memory mem{memory_.data(), memory_.size()};
         std::array<uint32_t, 256> pal;
-        const uint32_t pal_at = base(live_palbase_);
-        for (unsigned i = 0; i < 256; ++i)
-            pal[i] = rgba(static_cast<uint16_t>((vram(pal_at + 2 * i + 1) & 0x0F) << 8 | vram(pal_at + 2 * i)));
-
-        // Back to front: border or entry 0, sprites at depth 1, layer 0, depth 2, layer 1, depth 3.
-        std::array<int16_t, WIDTH> l0, l1;
-        l0.fill(UNCOVERED);
-        l1.fill(UNCOVERED);
-        if (ctrl_ & LAYER0_ON)
-            draw_layer(layers_[0], y, l0.data());
-        if (ctrl_ & LAYER1_ON)
-            draw_layer(layers_[1], y, l1.data());
-        // SPRCTL 0: the 320-wide sprite line, read at x / 2. SPRCTL 1: the 640-wide one.
-        const bool full = sprctl_ & Rev2::SPR_FULL;
-        std::array<SpritePixel, WIDTH> spr{};
-        if (ctrl_ & SPRITES_ON)
-        {
-            if (full)
-                draw_sprites640(y, spr.data());
-            else
-                draw_sprites320(y / 2, spr.data());
-        }
-        const unsigned shift = full ? 0 : 1;
-        for (unsigned x = 0; x < WIDTH; ++x)
-        {
-            const SpritePixel s = spr[x >> shift];
-            int c = l0[x] == UNCOVERED && l1[x] == UNCOVERED ? UNCOVERED : 0;
-            if (s.depth == 1)
-                c = s.colour;
-            if (l0[x] > 0)
-                c = l0[x];
-            if (s.depth == 2)
-                c = s.colour;
-            if (l1[x] > 0)
-                c = l1[x];
-            if (s.depth == 3)
-                c = s.colour;
-            out[x] = c == UNCOVERED ? pal[border_] : c >= DIRECT ? DIRECT_RGBA[c & 0xFFF] : pal[static_cast<uint8_t>(c)];
-        }
+        raster::read_palette(mem, base(live_palbase_), pal);
+        const raster::LayerView v0 = view(layers_[0]), v1 = view(layers_[1]);
+        raster::Scene scene;
+        scene.palette = &pal;
+        scene.ctrl = ctrl_;
+        scene.border = border_;
+        scene.full = sprctl_ & Rev2::SPR_FULL;
+        scene.layer0 = &v0;
+        scene.layer1 = &v1;
+        scene.sprites = true;
+        scene.sprtab = base(live_sprbase_);
+        scene.sprimg = 0; // an entry's image is a card address in 256-byte units
+        raster::compose_line(mem, scene, y, frames_, frame_coll_, out);
     }
 
-    void VideoCard::draw_sprites640(unsigned y, SpritePixel *line)
+    raster::LayerView VideoCard::view(const Layer &l) const
     {
-        // SPRCTL 1 (hw/sprites640.md): the line 640 wide. An entry with byte 3 bit 7 set is full resolution: its
-        // row from the screen line, its pixel at x (0-639). The others are doubled: the row from y / 2, the pixel
-        // at 2x and 2x + 1 (x 0-319). One count of 32 and one front order cover both sizes; each screen pixel has
-        // its own collision mask, so two doubled sprites collide just as in the 320-wide space.
-        std::array<uint8_t, WIDTH> masks{};
-        const uint32_t table = base(live_sprbase_);
-        unsigned drawn = 0;
-        for (unsigned n = 0; n < SPRITES && drawn < SPRITES_PER_LINE; ++n)
+        raster::LayerView v;
+        v.config = l.config;
+        v.map = base(l.live_mapbase);
+        v.tile = base(l.live_tilebase);
+        v.hscroll = l.live_hscroll;
+        v.vscroll = l.live_vscroll;
+        v.palofs = l.palofs;
+        switch (l.config & 0x07) // revision 2's rows, and where its scrolls wrap
         {
-            const uint32_t e = table + n * 8;
-            const uint8_t flags = vram(e + 6), size = vram(e + 7), xhi = vram(e + 3);
-            const unsigned depth = (flags >> 2) & 3;
-            if (!depth)
-                continue;
-            const bool one = xhi & Rev2::SPRX_FULL;
-            const unsigned w = 8u << ((size >> 4) & 3), h = 8u << (size >> 6);
-            const unsigned sx = (vram(e + 2) | (xhi & 3u) << 8);
-            const unsigned sy = (vram(e + 4) | (vram(e + 5) & 3u) << 8);
-            const unsigned row = ((one ? y : y / 2) - sy) & 0x3FF;
-            if (row >= h)
-                continue;
-            ++drawn;
-            const unsigned image = vram(e) | (vram(e + 1) & 0x7Fu) << 8; // 15 bits
-            const bool bpp8 = vram(e + 1) & 0x80;
-            const unsigned ty = flags & 0x02 ? h - 1 - row : row;
-            const uint32_t at = uint32_t{image} * 256 + ty * (bpp8 ? w : w / 2);
-            const uint8_t group = flags >> 4, palofs = size & 0x0F;
-            const unsigned span = one ? WIDTH : SPRITE_WIDTH, k = one ? 1 : 2; // k: screen pixels a sprite pixel
-            for (unsigned i = 0; i < w; ++i)
-            {
-                const unsigned x = (sx + i) & 0x3FF;
-                if (x >= span)
-                    continue;
-                const unsigned tx = flags & 0x01 ? w - 1 - i : i;
-                unsigned v;
-                if (bpp8)
-                    v = vram(at + tx);
-                else
-                {
-                    const uint8_t b = vram(at + tx / 2);
-                    v = tx & 1 ? b & 0x0F : b >> 4;
-                }
-                if (!v)
-                    continue; // transparent
-                const uint8_t colour = static_cast<uint8_t>(bpp8 ? v : (unsigned{palofs} << 4) | v);
-                for (unsigned q = x * k, end = q + k; q < end; ++q)
-                {
-                    if (masks[q] & group)
-                        frame_coll_ |= static_cast<uint8_t>(masks[q] & group);
-                    masks[q] |= group;
-                    if (line[q].depth)
-                        continue; // a lower-numbered sprite is already here, in front
-                    line[q].colour = colour;
-                    line[q].depth = static_cast<uint8_t>(depth);
-                }
-            }
-        }
-    }
-
-    void VideoCard::draw_sprites320(unsigned ly, SpritePixel *line)
-    {
-        // 64 entries of 8 bytes (VERA's): the lowest-numbered 32 on this line are drawn, and a
-        // lower number is in front. Collision groups (masks) record where opaque pixels overlap.
-        std::array<uint8_t, SPRITE_WIDTH> masks{};
-        const uint32_t table = base(live_sprbase_);
-        unsigned drawn = 0;
-        for (unsigned n = 0; n < SPRITES && drawn < SPRITES_PER_LINE; ++n)
-        {
-            const uint32_t e = table + n * 8;
-            const uint8_t flags = vram(e + 6), size = vram(e + 7);
-            const unsigned depth = (flags >> 2) & 3;
-            if (!depth)
-                continue;
-            const unsigned w = 8u << ((size >> 4) & 3), h = 8u << (size >> 6);
-            const unsigned sx = (vram(e + 2) | (vram(e + 3) & 3u) << 8);
-            const unsigned sy = (vram(e + 4) | (vram(e + 5) & 3u) << 8);
-            const unsigned row = (ly - sy) & 0x3FF;
-            if (row >= h)
-                continue;
-            ++drawn;
-            // The image: 15 bits of 256-byte units.
-            const unsigned image = vram(e) | (vram(e + 1) & 0x7Fu) << 8;
-            const bool bpp8 = vram(e + 1) & 0x80;
-            const unsigned ty = flags & 0x02 ? h - 1 - row : row;
-            const uint32_t at = uint32_t{image} * 256 + ty * (bpp8 ? w : w / 2);
-            const uint8_t group = flags >> 4, palofs = size & 0x0F;
-            for (unsigned i = 0; i < w; ++i)
-            {
-                const unsigned x = (sx + i) & 0x3FF;
-                if (x >= SPRITE_WIDTH)
-                    continue;
-                const unsigned tx = flags & 0x01 ? w - 1 - i : i;
-                unsigned v;
-                if (bpp8)
-                    v = vram(at + tx);
-                else
-                {
-                    const uint8_t b = vram(at + tx / 2);
-                    v = tx & 1 ? b & 0x0F : b >> 4;
-                }
-                if (!v)
-                    continue; // transparent
-                if (masks[x] & group)
-                    frame_coll_ |= static_cast<uint8_t>(masks[x] & group);
-                masks[x] |= group;
-                if (line[x].depth)
-                    continue; // a lower-numbered sprite is already here, in front
-                line[x].colour = static_cast<uint8_t>(bpp8 ? v : (unsigned{palofs} << 4) | v);
-                line[x].depth = static_cast<uint8_t>(depth);
-            }
-        }
-    }
-
-    void VideoCard::draw_layer(const Layer &l, unsigned y, int16_t *line) const
-    {
-        switch (l.config & 0x07)
-        {
-        case TEXT80:
-            draw_text(l, y, line, false);
-            break;
-        case TEXT40:
-            draw_text(l, y, line, true);
-            break;
         case MONO:
-            draw_mono(l, y, line);
+            v.stride = WIDTH / 8;
+            v.wrap_w = WIDTH;
+            v.wrap_h = HEIGHT;
             break;
         case BITMAP256:
-            draw_bitmap(l, y, line, true);
+            v.stride = 256;
+            v.wrap_w = 256;
+            v.wrap_h = 240;
             break;
         case BITMAP512:
-            draw_bitmap(l, y, line, false);
-            break;
-        case TILE:
-            draw_tiles(l, y, line);
+            v.stride = 256;
+            v.wrap_w = 512;
+            v.wrap_h = HEIGHT;
             break;
         case BITMAP640:
-            draw_bitmap640(l, y, line);
+            v.stride = BITMAP640_ROW;
+            v.wrap_w = BITMAP640_ROW;
+            v.wrap_h = HEIGHT;
             break;
         case DIRECT640:
-            draw_direct640(l, y, line);
+            v.stride = DIRECT640_ROW;
+            v.wrap_w = WIDTH;
+            v.wrap_h = HEIGHT;
             break;
         default:
             break;
         }
-    }
-
-    namespace
-    {
-        /// One layer pixel: a nonzero value (before PALOFS) covers what is below.
-        void put(int16_t &px, unsigned value, uint8_t palofs)
-        {
-            if (value)
-                px = static_cast<int16_t>(static_cast<uint8_t>((unsigned{palofs} << 4) + value));
-            else if (px == UNCOVERED)
-                px = 0; // the layer covers it, transparently: palette entry 0 shows
-        }
-    } // namespace
-
-    void VideoCard::draw_text(const Layer &l, unsigned y, int16_t *line, bool wide) const
-    {
-        const unsigned cols = wide ? 40 : 80, width = cols * 8;
-        const unsigned sy = (y + l.live_vscroll) % HEIGHT;
-        const uint32_t map = base(l.live_mapbase) + (sy / 16) * cols * 2;
-        const uint32_t font = base(l.live_tilebase) + sy % 16;
-        const bool blink_mode = l.config & BLINK;
-        const bool blink_off = (frames_ / BLINK_FRAMES) & 1;
-        for (unsigned x = 0; x < WIDTH; ++x)
-        {
-            const unsigned sx = ((wide ? x / 2 : x) + l.live_hscroll) % width;
-            const uint32_t cell = map + (sx / 8) * 2;
-            const uint8_t ch = vram(cell), attr = vram(cell + 1);
-            unsigned fg = attr & 0x0F, bg = attr >> 4;
-            bool on = (vram(font + uint32_t{ch} * 16) >> (7 - sx % 8)) & 1;
-            if (blink_mode)
-            {
-                if ((bg & 0x08) && blink_off)
-                    on = false;
-                bg &= 0x07;
-            }
-            put(line[x], on ? fg : bg, l.palofs);
-        }
-    }
-
-    void VideoCard::draw_mono(const Layer &l, unsigned y, int16_t *line) const
-    {
-        const unsigned sy = (y + l.live_vscroll) % HEIGHT;
-        const uint32_t row = base(l.live_mapbase) + sy * (WIDTH / 8);
-        for (unsigned x = 0; x < WIDTH; ++x)
-        {
-            const unsigned sx = (x + l.live_hscroll) % WIDTH;
-            put(line[x], (vram(row + sx / 8) >> (7 - sx % 8)) & 1, l.palofs);
-        }
-    }
-
-    void VideoCard::draw_bitmap(const Layer &l, unsigned y, int16_t *line, bool bpp8) const
-    {
-        // Both are 256 bytes a row, centred: 256x240 doubled, or 512x480 at 4 bits, left pixel high.
-        constexpr unsigned LEFT = (WIDTH - 512) / 2;
-        const unsigned h = bpp8 ? 240 : HEIGHT, w = bpp8 ? 256 : 512;
-        const unsigned sy = ((bpp8 ? y / 2 : y) + l.live_vscroll) % h;
-        const uint32_t row = base(l.live_mapbase) + sy * 256;
-        for (unsigned x = LEFT; x < LEFT + 512; ++x)
-        {
-            const unsigned sx = ((bpp8 ? (x - LEFT) / 2 : x - LEFT) + l.live_hscroll) % w;
-            if (bpp8)
-                put(line[x], vram(row + sx), 0); // PALOFS is for 4-bit pixels
-            else
-            {
-                const uint8_t b = vram(row + sx / 2);
-                put(line[x], sx & 1 ? b & 0x0F : b >> 4, l.palofs);
-            }
-        }
-    }
-
-    void VideoCard::draw_bitmap640(const Layer &l, unsigned y, int16_t *line) const
-    {
-        // Type 6 (hw/video640.md): 1,024x480 at 8 bits, rows of 1,024 bytes, 640 shown across
-        // the whole screen. The colour is the pixel: PALOFS isn't used.
-        const unsigned sy = (y + l.live_vscroll) % HEIGHT;
-        const uint32_t row = base(l.live_mapbase) + sy * BITMAP640_ROW;
-        for (unsigned x = 0; x < WIDTH; ++x)
-            put(line[x], vram(row + ((x + l.live_hscroll) % BITMAP640_ROW)), 0);
-    }
-
-    void VideoCard::draw_direct640(const Layer &l, unsigned y, int16_t *line) const
-    {
-        // Type 7: 640x480 of words, $0RGB low byte first (a palette entry's layout), rows of
-        // 1,280 bytes. Bit 15 set is transparent; bits 12-14 are ignored; 0 is opaque black.
-        const unsigned sy = (y + l.live_vscroll) % HEIGHT;
-        const uint32_t row = base(l.live_mapbase) + sy * DIRECT640_ROW;
-        unsigned sx = l.live_hscroll % WIDTH;
-        for (unsigned x = 0; x < WIDTH; ++x, sx = sx + 1 == WIDTH ? 0 : sx + 1)
-        {
-            const uint32_t at = row + sx * 2;
-            const unsigned w = vram(at) | unsigned{vram(at + 1)} << 8;
-            // Without a branch (a picture's transparent pixels are no pattern a predictor learns): opaque, the
-            // direct colour; transparent, what is below, or 0 (covered, transparently) where nothing was.
-            const int16_t below = line[x] == UNCOVERED ? int16_t{0} : line[x];
-            line[x] = !(w & 0x8000) ? static_cast<int16_t>(DIRECT | (w & 0x0FFF)) : below;
-        }
-    }
-
-    void VideoCard::draw_tiles(const Layer &l, unsigned y, int16_t *line) const
-    {
-        // 320x240, doubled. The map is 32 or 64 entries each way of 2 bytes (VERA's): tile number
-        // bits 0-7, then bits 0-1 tile bits 8-9, bit 2 H flip, bit 3 V flip, bits 4-7 palette offset.
-        const unsigned size = l.config & TILE16 ? 16 : 8;
-        const bool bpp8 = l.config & TILE8BPP;
-        const unsigned map_w = l.config & MAP_W64 ? 64 : 32, map_h = l.config & MAP_H64 ? 64 : 32;
-        const unsigned tile_bytes = size * size / (bpp8 ? 1 : 2);
-        const unsigned ly = (y / 2 + l.live_vscroll) % (map_h * size);
-        const uint32_t map_row = base(l.live_mapbase) + (ly / size) * map_w * 2;
-        const uint32_t tiles = base(l.live_tilebase);
-        for (unsigned x = 0; x < WIDTH; ++x)
-        {
-            const unsigned lx = (x / 2 + l.live_hscroll) % (map_w * size);
-            const uint32_t entry = map_row + (lx / size) * 2;
-            const uint8_t lo = vram(entry), hi = vram(entry + 1);
-            const unsigned tile = lo | (hi & 0x03u) << 8;
-            const unsigned tx = hi & 0x04 ? size - 1 - lx % size : lx % size;
-            const unsigned ty = hi & 0x08 ? size - 1 - ly % size : ly % size;
-            const uint32_t at = tiles + tile * tile_bytes;
-            if (bpp8)
-                put(line[x], vram(at + ty * size + tx), 0); // 8 bits: no offsets
-            else
-            {
-                const uint8_t b = vram(at + (ty * size + tx) / 2);
-                put(line[x], tx & 1 ? b & 0x0F : b >> 4, static_cast<uint8_t>(((hi >> 4) + l.palofs) & 0x0F));
-            }
-        }
+        return v;
     }
 
     namespace
@@ -976,7 +659,7 @@ namespace ooe::emu
             splash_live_ = true; // started: frame 0 is the frame about to be drawn
             splash_frame_ = 0;
         }
-        else if (++splash_frame_ >= splash::frames())
+        else if (++splash_frame_ >= SPLASH_ROM.frames())
         {
             splash_live_ = false; // over: the layers again, and SPLASH reads 0
             splash_ = 0;
@@ -984,101 +667,5 @@ namespace ooe::emu
         }
     }
 
-    void VideoCard::draw_splash(unsigned y, uint32_t *out) const
-    {
-        const int f = static_cast<int>(splash_frame_);
-        const int shake = splash::shake_curve() < splash::curves()
-                              ? splash::step(splash::shake_curve(), f - static_cast<int>(splash::shake_start())).offset
-                              : 0;
-        std::array<uint8_t, WIDTH> v{};    // palette index 0-47 at each x
-        std::array<uint8_t, WIDTH> best{}; // its intensity: the brightest part wins, a later one on a tie
-        std::array<int, 1024> sums{};      // a row's coverage (0-3) as prefix sums
-        auto put = [&](int x, int i, unsigned high) {
-            const auto at = static_cast<size_t>(x);
-            if (i > 0 && i >= best[at])
-            {
-                best[at] = static_cast<uint8_t>(i);
-                v[at] = static_cast<uint8_t>(static_cast<unsigned>(i) | high);
-            }
-        };
-        for (unsigned p = 0; p < splash::parts(); ++p)
-        {
-            const unsigned e = splash::PARTS + p * splash::PART_SIZE;
-            const unsigned image = splash::u16(e), w = splash::u16(e + 2), h = splash::u16(e + 4);
-            const int home_x = static_cast<int>(splash::u16(e + 6)), home_y = static_cast<int>(splash::u16(e + 8));
-            const int t = f - splash::ROM[e + 10];
-            const uint8_t flags = splash::ROM[e + 11];
-            const unsigned curve = (flags >> 4) & 3, ink = flags & splash::INK ? 32 : 0;
-            if (t < 0 || w + 1 > sums.size())
-                continue;
-            const unsigned stride = (w + 3) / 4;
-            const int iw = static_cast<int>(w), ih = static_cast<int>(h);
-            auto cov = [&](unsigned c, unsigned sy) { return (splash::ROM[image + sy * stride + (c >> 2)] >> (6 - 2 * (c & 3))) & 3; };
-            auto floor_div256 = [](int n) { return n >= 0 ? n / 256 : -((-n + 255) / 256); };
-            if (flags & splash::ZOOM)
-            {
-                // Scaled about its centre: the source steps inv/256 a pixel. (On the card: an
-                // accumulator stepped by inv each pixel, another each line; one read a pixel.)
-                const unsigned c = splash::raw(curve, t);
-                if (c && !(c & 0x8000))
-                    continue;
-                const int inv = c ? static_cast<int>(c & 0x7FF) : 256, level = c ? static_cast<int>((c >> 11) & 15) : 15;
-                const int cx = home_x + iw / 2, cy = home_y + ih / 2 + shake;
-                const int sy = ih / 2 + floor_div256((static_cast<int>(y) - cy) * inv);
-                if (sy < 0 || sy >= ih || inv <= 0)
-                    continue;
-                for (int x = 0; x < static_cast<int>(WIDTH); ++x)
-                {
-                    const int sx = iw / 2 + floor_div256((x - cx) * inv);
-                    if (sx >= 0 && sx < iw)
-                        put(x, (cov(static_cast<unsigned>(sx), static_cast<unsigned>(sy)) * 5 * (level + 1)) >> 4, ink);
-                }
-                continue;
-            }
-            splash::Step s = splash::step(curve, t);
-            if (!s.visible)
-                continue;
-            if (flags & splash::MIRROR)
-                s.offset = -s.offset;
-            const int sy = static_cast<int>(y) - (home_y + shake);
-            if (sy < 0 || sy >= ih)
-                continue;
-            // The row's coverage as prefix sums: a box of any width is one subtraction. (The card
-            // keeps a running sum over a delay line instead, as the pixels stream past.)
-            for (unsigned c = 0; c < w; ++c)
-                sums[c + 1] = sums[c] + cov(c, static_cast<unsigned>(sy));
-            const int bw = 1 << s.blur, lo = bw / 2, hi = bw - lo;
-            const int left = home_x + s.offset;
-            for (int x = std::max(0, left - hi + 1); x < std::min<int>(WIDTH, left + iw + lo); ++x)
-            {
-                const int sx = x - left; // the box is sx - lo .. sx + hi - 1, clipped to the image
-                const int a = std::clamp(sx - lo, 0, iw), b = std::clamp(sx + hi, 0, iw);
-                put(x, ((sums[static_cast<size_t>(b)] - sums[static_cast<size_t>(a)]) * 5) >> s.blur, s.flash << 4 | ink);
-            }
-        }
-        if (f >= static_cast<int>(splash::glint_start()))
-        {
-            const int pos = (f - static_cast<int>(splash::glint_start())) * static_cast<int>(splash::glint_speed()) -
-                            static_cast<int>(splash::band()) - 240;
-            if (pos < static_cast<int>(WIDTH))
-                for (unsigned x = 0; x < WIDTH; ++x)
-                {
-                    const int d = static_cast<int>(x + y / 2) - pos;
-                    if (v[x] && v[x] < 32 && d >= 0 && d < static_cast<int>(splash::band())) // ink doesn't shine
-                        v[x] |= 16;
-                }
-        }
-        const int k = static_cast<int>(splash::frames()) - f;
-        if (k <= 1 << splash::fade())
-            for (uint8_t &c : v)
-            {
-                const int i = ((c & 15) * k) >> splash::fade();
-                c = i ? static_cast<uint8_t>((c & 0x30) | i) : 0;
-            }
-        for (unsigned x = 0; x < WIDTH; ++x)
-        {
-            const unsigned at = splash::PALETTE + 2u * v[x];
-            out[x] = rgba(static_cast<uint16_t>((splash::ROM[at + 1] & 0x0F) << 8 | splash::ROM[at]));
-        }
-    }
+    void VideoCard::draw_splash(unsigned y, uint32_t *out) const { SPLASH_ROM.draw_line(splash_frame_, y, out); }
 } // namespace ooe::emu

@@ -117,13 +117,6 @@ namespace ooe::emu
         }
     } // namespace
 
-    void Crc32::add(uint8_t b)
-    {
-        state_ ^= b;
-        for (int i = 0; i < 8; ++i)
-            state_ = (state_ >> 1) ^ (0xEDB88320u & (0u - (state_ & 1u)));
-    }
-
     SoundFw::SoundFw(SoundFwPort &port, unsigned memsize_units)
         : port_(port), memsize_units_(memsize_units), store_(static_cast<size_t>(memsize_units) * 0x10000u)
     {
