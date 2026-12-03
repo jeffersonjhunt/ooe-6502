@@ -256,13 +256,18 @@ namespace ooe::emu
         /// The bridge's built-in wait states on this cycle (the OO-2's I/O and ROM reads), before any card's
         /// /WAIT. Only a 65816's cycles (route_long()) take them.
         uint8_t wait{0};
-        /// The write is dropped and the bridge pulls the CPU's ABORTB in its cycle (the OO-2's system-area
-        /// guard). Only a 65816's writes (route_long()) take it.
-        bool abort{false};
-        /// The bridge answers the read itself, with `data`, and no device is read (the OO-2's IRQ vector).
-        bool driven{false};
+        /// ABORT: the write is dropped and the bridge pulls the CPU's ABORTB in its cycle (the OO-2's
+        /// system-area guard). DRIVEN: the bridge answers the read itself, with `data`, and no device is read
+        /// (the OO-2's IRQ vector). Only a 65816's cycles (route_long()) take them. One byte of flags, so that a
+        /// Route stays the eight bytes every CPU cycle of every machine returns.
+        uint8_t flags{0};
         uint8_t data{0};
+        static constexpr uint8_t ABORT = 0x01, DRIVEN = 0x02;
+        bool abort() const { return flags & ABORT; }
+        bool driven() const { return flags & DRIVEN; }
     };
+    // Eight bytes, as before M2's fields: every CPU cycle of every machine returns one.
+    static_assert(sizeof(Route) == 8, "Route stays two words' worth");
 
     /// The I/O space as the north bridge decodes it: where its offset 0 is on A0-A23, its size, and each
     /// module ID's block (module = offset / block).

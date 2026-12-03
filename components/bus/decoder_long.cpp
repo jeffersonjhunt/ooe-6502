@@ -28,7 +28,7 @@ namespace ooe::emu
     Access Decoder::lines_long(uint32_t addr, const Route &r, const Mapping *m) const
     {
         const Space space = space_of(r.where);
-        if (r.driven) // the bridge's own answer (the interrupt poll): its ID on PS0-PS3
+        if (r.driven()) // the bridge's own answer (the interrupt poll): its ID on PS0-PS3
             return Access{addr & (PHYSICAL_SPACE - 1), bridge_->memory_select(NorthBridge::Master::Cpu)};
         if (space == Space::Memory)
             return Access{offset_of(r.where), select(NorthBridge::Master::Cpu, m)};
@@ -54,7 +54,7 @@ namespace ooe::emu
         if (vector_pull_ && !write && (addr & 0xFF0000) == 0)
             bridge_->vector_fetch_long(addr, status_, last_cpu_write_); // as access() does, with the pins
         r = bridge_->route_long(addr, status_, vector_pull_, write);
-        const Mapping *m = r.driven ? nullptr : find(r.where);
+        const Mapping *m = r.driven() ? nullptr : find(r.where);
         const unsigned waits = r.wait + (m ? m->wait : 0u); // the bridge's own, then a card's /WAIT
         now_ += 1 + waits;
         last_wait_ = stolen + waits;
@@ -67,7 +67,7 @@ namespace ooe::emu
     {
         Route r;
         const Mapping *m = access_long(addr, r, false);
-        if (r.driven)
+        if (r.driven())
             return r.data;
         if (!m)
             return UNMAPPED_READ;
@@ -85,7 +85,7 @@ namespace ooe::emu
         const Mapping *m = access_long(addr, r, true);
         if (!m || !r.writable)
         {
-            abort_ = abort_ || r.abort; // a write the bridge drops and answers with ABORTB
+            abort_ = abort_ || r.abort(); // a write the bridge drops and answers with ABORTB
             return;
         }
         const size_t slot = catch_up(*m);

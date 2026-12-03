@@ -32,7 +32,7 @@ namespace ooe::emu
                 if (vector_pull && !write && (a == IRQ_VECTOR || a == IRQ_VECTOR + 1u))
                 {
                     Route r{NOWHERE, false, a == IRQ_VECTOR ? IO_WAIT : uint8_t{0}};
-                    r.driven = true;
+                    r.flags = Route::DRIVEN;
                     r.data = static_cast<uint8_t>(a == IRQ_VECTOR ? vector_ : vector_ >> 8);
                     return r;
                 }
@@ -48,7 +48,7 @@ namespace ooe::emu
                 if (write && (emuctl_ & EMU_SYSRO) && a >= BANK0_SYS)
                 {
                     Route r{bus_address(Space::Memory, a), false, 0};
-                    r.abort = (emuctl_ & EMU_ABORT) != 0;
+                    r.flags = (emuctl_ & EMU_ABORT) ? Route::ABORT : uint8_t{0};
                     return r;
                 }
             }
