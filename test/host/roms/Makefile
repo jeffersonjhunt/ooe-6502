@@ -1,5 +1,5 @@
 # The emulator's test ROMs: our own small programs for the Apple-1 and Eater machines, and the OO-2 proof
-# machine's 65816 ROM (oo2proof.s, its own layout oo2proof.cfg: three 64 KB flash pages), assembled with
+# machine's 65816 ROM (oo2proof.s, its own layout oo2proof.cfg: four 64 KB flash pages), assembled with
 # cc65's ca65 and ld65 (V2.18 or later). The built images are committed with their sums (MANIFEST, held by
 # tools/check_kit.py), so the suites need no cc65; this Makefile is for changing a source.
 #

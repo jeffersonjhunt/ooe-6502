@@ -24,7 +24,8 @@
  *                    bytes, one wait state, opcode fetches and vector pulls included) and a write goes to RAM;
  *                    in emulation mode EMUCTL's IOVIEW and SYSRO first (below)
  *   $000000-$EFFFFF  RAM, no wait state
- *   $F00000-$F7FFFF  the video card's aperture: nothing answers it yet (M4's model), a read $FF
+ *   $F00000-$F7FFFF  the video card's aperture (its `aperture` line, dp_video.h's DpAperture): one wait state on a
+ *                    read, none on a write (hw/design.md, "The aperture"; batch 2's 13); with no card a read $FF
  *   $F80000-$F8FFFF  I/O (Space::Io, offsets $0000-$FFFF): module A12-A15's 4 KB block, one wait state
  *   $F90000-$FBFFFF  reserved: nothing answers, a read $FF, a write lost, no wait state
  *   $FC0000-$FEFFFF  the ROM's three slots, each the flash page ROMPG0-ROMPG2 names (Space::Rom)
@@ -102,9 +103,10 @@
  *                       state (as the CPU's); a write lost (DMA never writes the flash)
  *   SPACE_RAM           a top-megabyte address goes to the RAM under it by /TOPRAM (Space::TopRam); below
  *                       $F00000 it changes nothing
- *   0 (and both set,    the CPU card's view for a master: RAM below $F00000; the aperture (nothing yet, M4's
- *   reserved, as 0)     model); the I/O and the reserved range nothing (a /MEM-low cycle no card answers); the
- *                       ROM's slots and fixed page as the CPU reads them, one wait state, and a write lost
+ *   0 (and both set,    the CPU card's view for a master: RAM below $F00000; the aperture as the CPU reaches it
+ *   reserved, as 0)     (M4: a read one wait state, a write none); the I/O and the reserved range nothing (a
+ *                       /MEM-low cycle no card answers); the ROM's slots and fixed page as the CPU reads them, one
+ *                       wait state, and a write lost
  *
  * Channel 7's millisecond mirror (MIRCTL, carried from revision 4) reaches the controller through this bridge:
  * it is the MirrorSource on module D, passing the request and the fly-by's bytes through to the timebase it holds.
@@ -167,6 +169,7 @@ namespace ooe::emu
         static constexpr uint8_t IO_WAIT = 1;
         static constexpr uint8_t ROM_READ_WAIT = 1;
         static constexpr uint8_t FLASH_DMA_WAIT = 1; ///< a flash read by DMA, as the CPU's
+        static constexpr uint8_t APERTURE_READ_WAIT = 1; ///< an aperture read, the CPU's or DMA's; a write none
         static constexpr uint32_t FLASH_MASK = FLASH_SIZE - 1; ///< a flash offset: 21 bits
 
         /// `bootsel`: /BOOTSEL held at every reset (the bus spy loaded RAM): the shadow starts off.
