@@ -144,26 +144,31 @@ final class OO1Stage2bUITests: XCTestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
-    /// Not a check: pictures of the app for the record (the CRT look on; the debugger open), written as PNGs to the
-    /// folder OO1_SHOTS names (TEST_RUNNER_OO1_SHOTS to xcodebuild). Skipped without it.
+    /// Not a check: pictures of the app's own windows for the record (the CRT look on; the debugger open), kept in
+    /// the result bundle as attachments (xcresulttool export attachments). Run only when OO1_SHOTS is set
+    /// (TEST_RUNNER_OO1_SHOTS=1 to xcodebuild); skipped otherwise.
     func testScreenshotsForTheRecord() throws {
-        guard let dir = ProcessInfo.processInfo.environment["OO1_SHOTS"], !dir.isEmpty else {
-            throw XCTSkip("OO1_SHOTS names no folder")
+        guard let shots = ProcessInfo.processInfo.environment["OO1_SHOTS"], !shots.isEmpty else {
+            throw XCTSkip("OO1_SHOTS isn't set")
         }
-        let folder = URL(fileURLWithPath: dir)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        func keep(_ shot: XCUIScreenshot, _ name: String) {
+            let a = XCTAttachment(screenshot: shot)
+            a.name = name
+            a.lifetime = .keepAlways
+            add(a)
+        }
         let app = launch(["OO1_CRT": "1"])
         let screen = app.images["screen"]
         XCTAssertTrue(eventually { (screen.value as? String) == "lit" })
         RunLoop.current.run(until: Date().addingTimeInterval(3)) // the BIOS's screen settled
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        try main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("oo1-crt.png"))
+        keep(main.screenshot(), "oo1-crt")
         menu(app, "View", "CRT Look") // off again: the debugger's picture with the plain screen beside it
         openDebugger(app)
         app.buttons["dbg-halt"].click()
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         let debugger = app.windows.containing(.button, identifier: "dbg-halt").firstMatch
-        try debugger.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("oo1-debugger.png"))
+        keep(debugger.screenshot(), "oo1-debugger")
         app.buttons["dbg-run"].click()
     }
 
