@@ -4,7 +4,7 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.14.0
+ * @version 0.15.0
  * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -12,7 +12,7 @@
  * One line per chip, so a memory map can be read, diffed and commented
  * like the schematic it mirrors (see machines/apple1.machine):
  *
- *   cpu      nmos6502                (or w65c02s; nmos6502 if omitted)
+ *   cpu      nmos6502                (or w65c02s, or w65c816s; nmos6502 if omitted)
  *   ram      0000-7FFF
  *   rom      8000-FFFF               ibasic.rom
  *   pia6821  D010-D013  name=terminal
@@ -103,6 +103,10 @@
  * while the bridge's mode fixes it), the bridge's `osc`, the Disk II's `disk2`; a card's own crystal (the dot
  * clock, the UART's, the SIDs', the codec's) stays with its model, as its registers do.
  *
+ * The CPU's keyword is one of CPU_TYPES, a list rather than a registration: the cores have no common interface
+ * for a registry's factory to build (cpu65816.h). `w65c816s` is the OO-2's W65C816S (Cpu65816): a machine file
+ * may name it, and its caller builds the core; the Session and apps/emu build a Cpu6502, so they refuse it.
+ *
  * Machines as config (phase B, B-4): Machine knows only what every line has in common. Each chip, card and
  * peripheral above is a registered device type (device_registry.h; the emulator's own in builtin_devices.cpp):
  * its keyword, its options, the clocks it needs and how it is wired to the others, so a new machine needs only its
@@ -187,6 +191,9 @@ namespace ooe::emu
         /// build() from a file.
         static std::unique_ptr<Machine> load(const std::string &path, const MachineOptions &options,
                                              std::string &error);
+
+        /// The `cpu` line's keywords: the NMOS 6502, the W65C02S (Cpu6502's models) and the W65C816S (Cpu65816).
+        static constexpr std::array<const char *, 3> CPU_TYPES{"nmos6502", "w65c02s", "w65c816s"};
 
         Decoder &bus() { return bus_; }
         const std::string &cpu() const { return cpu_; }

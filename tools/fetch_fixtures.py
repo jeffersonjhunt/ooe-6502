@@ -10,7 +10,10 @@ of git (test/host/fixtures/.gitignore).
 
 Two CPUs, each with a Dormann image and a Harte set: the NMOS 6502 (244
 opcodes: all but the jams) and the WDC 65C02, the real board's W65C02S (254
-opcodes; Harte has no cases for WAI and STP).
+opcodes; Harte has no cases for WAI and STP). And Harte's 65816 set (MIT,
+SingleStepTests/65816), the OO-2's W65C816S: all 256 opcodes, each in native
+and emulation mode, into harte65816/ (a folder of its own, not harte/, which a
+worktree links to another checkout's).
 
 Harte files are fetched with an HTTP Range request rather than whole: the
 first N cases are all a test needs, and taking a prefix of each file keeps the
@@ -31,6 +34,16 @@ JSON parser (format 2, which added the bus cycles):
   \\_ initial _______________/  \\_ final ________________/   \\_ bus cycles __/
 
 where w is 1 for a write and 0 for a read.
+
+The 65816's lines (harte65816/<op>.n.txt and <op>.e.txt, native and
+emulation) are format 2 with its registers and pins:
+
+  pc s a x y p dbr d pbr e  n (addr val)*n   (the same, final)   c (addr val pins)*c
+
+where addr is A0-A23 (-1 where Harte has null), val is -1 where Harte has null (a read on a cycle with
+neither VDA nor VPA, which selects nothing), and pins is the bit set of Harte's
+signal string: 1 VDA, 2 VPA, 4 VPB, 8 a write (RWB low), 16 E, 32 M, 64 X,
+128 MLB.
 """
 
 import argparse
@@ -70,6 +83,18 @@ assert len(NMOS_OPCODES) == 244, len(NMOS_OPCODES)
 WDC_OPCODES = [op for op in range(256) if op not in (0xCB, 0xDB)]
 
 HARTE_SETS = {"6502": NMOS_OPCODES, "wdc65c02": WDC_OPCODES}
+
+# The 65816's: one set, every opcode in both modes. MVN and MVP have 100 cases a file (each a whole move of up to
+# 1,000 bytes, ~50 kB a case), so they come whole; the rest by prefix, ~700 bytes a case on average.
+H816_COMMIT = "307c63f5673c8c6b861c52f71ddb89212a227480"
+H816_URL = ("https://raw.githubusercontent.com/SingleStepTests/65816/"
+            f"{H816_COMMIT}/v1/{{op:02x}}.{{mode}}.json")
+H816_SET = "harte65816"
+H816_MODES = ("n", "e")
+H816_BLOCK_MOVES = (0x44, 0x54)
+H816_BLOCK_MOVE_CASES = 100  # a file: 200 an opcode, native and emulation
+H816_BYTES_PER_CASE = 2500
+H816_PINS = (("d", 1), ("p", 2), ("v", 4), ("w", 8), ("e", 16), ("m", 32), ("x", 64), ("l", 128))
 
 # Bytes per case is ~550 on average and ~1 kB for the longest (BRK, JSR, RTI);
 # asking for 1.5 kB per case covers the worst opcode with room to spare.
@@ -136,9 +161,79 @@ def harte_cases(cpu, op, cases):
     return op, rows
 
 
-def sweep(harte):
+def state816_fields(st):
+    ram = st["ram"]
+    out = [st["pc"], st["s"], st["a"], st["x"], st["y"], st["p"], st["dbr"], st["d"], st["pbr"], st["e"], len(ram)]
+    for addr, val in ram:
+        out += [addr, val]
+    return out
+
+
+def pins816(signals):
+    if len(signals) != 8:
+        raise ValueError(f"signals {signals!r}")
+    return sum(bit for (ch, bit), got in zip(H816_PINS, signals) if got == ch)
+
+
+def harte816_cases(op, mode, cases):
+    block_move = op in H816_BLOCK_MOVES
+    want = min(cases, H816_BLOCK_MOVE_CASES) if block_move else cases
+    text = fetch(H816_URL.format(op=op, mode=mode),
+                 None if block_move else cases * H816_BYTES_PER_CASE).decode("utf-8", "replace")
+    dec = json.JSONDecoder()
+    pos = text.index("[") + 1
+    rows = []
+    while len(rows) < want:
+        while pos < len(text) and text[pos] in " \t\r\n,":
+            pos += 1
+        try:
+            case, pos = dec.raw_decode(text, pos)
+        except json.JSONDecodeError:
+            break  # reached the truncated tail of the ranged download
+        init, cycles = case["initial"], case["cycles"]
+        where = init["pbr"] << 16 | init["pc"]
+        if (not cycles or cycles[0][:2] != [where, op] or [where, op] not in init["ram"]
+                or init["e"] != (mode == "e")):
+            sys.exit(f"harte: 65816/{op:02x}.{mode}: case {len(rows)} does not run opcode {op:02x} in that mode; "
+                     "not the pinned file?")
+        row = state816_fields(init) + state816_fields(case["final"]) + [len(cycles)]
+        for addr, val, signals in cycles:
+            row += [-1 if addr is None else addr, -1 if val is None else val, pins816(signals)]
+        rows.append(" ".join(str(v) for v in row))
+    return op, mode, want, rows
+
+
+def fetch_harte816(out_dir, cases):
+    """The 65816's set: fetched into a scratch folder beside the old one and swapped in whole, on its own."""
+    harte = out_dir / H816_SET
+    harte.mkdir(parents=True, exist_ok=True)
+    sets = {"65816": None}
+    sweep(harte, sets)
+    fetched = {}
+    try:
+        new_dir = fetched["65816"] = pathlib.Path(tempfile.mkdtemp(prefix=".65816.", dir=harte))
+        jobs = [(op, mode) for op in range(256) for mode in H816_MODES]
+        short = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            for op, mode, want, rows in pool.map(lambda j: harte816_cases(j[0], j[1], cases), jobs):
+                if len(rows) < want:
+                    short.append(f"65816/{op:02x}.{mode}:{len(rows)}")
+                (new_dir / f"{op:02x}.{mode}.txt").write_text("\n".join(rows) + "\n")
+        (new_dir / "SOURCE").write_text(
+            f"format {HARTE_FORMAT}\nSingleStepTests/65816 {H816_COMMIT} v1, {cases} cases/opcode/mode "
+            f"(MVN and MVP at most {H816_BLOCK_MOVE_CASES})\n")
+        if short:
+            sys.exit(f"harte: fewer cases than asked for {', '.join(short)}; raise H816_BYTES_PER_CASE")
+        swap_in(harte, fetched)
+        print(f"harte: 65816: 256 opcodes x 2 modes x {cases} cases -> {harte / '65816'}")
+    finally:
+        for d in fetched.values():
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def sweep(harte, sets=None):
     """What a killed run left: an old set moved out with no new one in goes back; scratch sets go."""
-    for cpu in HARTE_SETS:
+    for cpu in (sets or HARTE_SETS):
         dest_dir, old_dir = harte / cpu, harte / f".{cpu}.old"
         if old_dir.is_dir() and not dest_dir.exists():
             old_dir.rename(dest_dir)
@@ -203,6 +298,7 @@ def main():
                     default=pathlib.Path(__file__).resolve().parent.parent / "test" / "host" / "fixtures")
     ap.add_argument("--skip-harte", action="store_true")
     ap.add_argument("--skip-dormann", action="store_true")
+    ap.add_argument("--skip-harte65816", action="store_true", help="not the 65816's set (~150 MB at 100 cases)")
     args = ap.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)
@@ -210,6 +306,8 @@ def main():
         fetch_dormann(args.out)
     if not args.skip_harte:
         fetch_harte(args.out, args.cases)
+    if not args.skip_harte65816:
+        fetch_harte816(args.out, args.cases)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,33 @@
+# The W65C816S proof (the OO-2's CPU, before the OO-2): the clock proof's machine (machines/clock-proof) with a
+# 65816 and a bank of RAM above bank 0. Its CPU runs at 10.23 MHz, the OO-2 kickoff's clock, because the `clock cpu`
+# line says so. test_cpu65816's `the_proof_machine_says_ok` boots it on a Cpu65816; the Session and apps/emu run
+# only 6502 machines, so they refuse it.
+#
+# The ROM (w65c816-proof.rom, 256 bytes at FF00-FFFF, the rest $FF) resets in emulation mode, goes native, writes
+# "OK" to bank 1 with a 16-bit store, reads it back long-indexed onto the ACIA, and then counts in $0000-$0001,
+# 16 bits at a time, for ever:
+#
+#   FF00  18           CLC                  FF20  BF 00 00 01  LDA $010000,X
+#   FF01  FB           XCE  (native)        FF24  8D 00 80     STA $8000
+#   FF02  C2 30        REP #$30             FF27  E8           INX
+#   FF04  A2 FF 01     LDX #$01FF           FF28  E0 02 00     CPX #$0002
+#   FF07  9A           TXS                  FF2B  D0 F3        BNE $FF20
+#   FF08  A9 4F 4B     LDA #$4B4F  ("OK")   FF2D  A9 0D        LDA #$0D
+#   FF0B  8F 00 00 01  STA $010000          FF2F  8D 00 80     STA $8000
+#   FF0F  A9 00 00     LDA #$0000           FF32  A9 0A        LDA #$0A
+#   FF12  AF 00 00 01  LDA $010000          FF34  8D 00 80     STA $8000
+#   FF16  E2 20        SEP #$20             FF37  C2 20        REP #$20
+#   FF18  A9 0B        LDA #$0B             FF39  EE 00 00     INC $0000
+#   FF1A  8D 02 80     STA $8002            FF3C  80 FB        BRA $FF39
+#   FF1D  A2 00 00     LDX #$0000           FF3E  40           RTI   (every interrupt)
+#
+#   FFE4-FFEF  native COP, BRK, ABORT, NMI, IRQ: FF3E    FFF4-FFFF  emulation COP, ABORT, NMI: FF3E; RESET FF00; IRQ FF3E
+
+cpu      w65c816s
+clock    master  hz=6300000000/22
+clock    cpu     ticks=28              # 10.23 MHz: every cycle 28 master ticks
+
+ram      0000-7FFF
+acia6551 8000-8003  name=terminal      # the console's line: DTR and the transmitter on ($0B), then the bytes
+ram      10000-1FFFF                   # bank 1
+rom      FF00-FFFF  w65c816-proof.rom

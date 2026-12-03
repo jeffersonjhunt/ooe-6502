@@ -134,6 +134,11 @@ namespace ooe::emu
         std::unique_ptr<Machine> machine = Machine::load(config_.machine, options, error);
         if (!machine)
             return false;
+        if (machine->cpu() == "w65c816s") // a Cpu65816's machine: the Session runs a Cpu6502
+        {
+            error = config_.machine + ": cpu w65c816s: the session runs only nmos6502 and w65c02s machines";
+            return false;
+        }
         std::unique_ptr<Console> console = make_console(*machine, error);
         if (!console)
             return false;

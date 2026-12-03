@@ -9,7 +9,9 @@ download that fails, or brings back cases that are not the opcode asked
 for, leaves the set already there as it was; a good one replaces it whole,
 stale opcodes and all; one interrupted mid-swap puts the old sets back, and
 what a killed run left is swept up by the next; --cases outside what the
-suite has is refused.
+suite has is refused. And the 65816's set: both modes of every opcode
+written, its null values and signal strings in the line format, and a wrong
+opcode refused with the old set kept.
 """
 
 import importlib.util
@@ -49,6 +51,28 @@ def fake_fetch(fail=None, wrong=None):
         if fail == (cpu, op):
             raise OSError("connection reset")
         data = fake_cases(op, wrong=wrong == (cpu, op))
+        return data[:byte_range] if byte_range else data
+    return fetch
+
+
+def fake816_cases(op, mode, n=20, wrong=False):
+    cases = []
+    for i in range(n):
+        pc = 0x1000 + i
+        state = {"pc": pc, "s": 0x1FD, "p": 0x34, "a": i, "x": 0, "y": 0, "dbr": 0, "d": 0, "pbr": 2,
+                 "e": 1 if mode == "e" else 0, "ram": [[0x20000 | pc, op]]}
+        read = (op + 1) & 0xFF if wrong else op
+        cases.append({"name": f"{op:02x} {mode} {i}", "initial": state, "final": dict(state, pc=pc + 1),
+                      "cycles": [[0x20000 | pc, read, "dp-remx-"], [0x20000 | pc + 1, None, "---r-mxl"],
+                                 [0x1FD, 7, "d--w----"]]})
+    return json.dumps(cases, indent=1).encode()
+
+
+def fake816_fetch(wrong=None):
+    def fetch(url, byte_range=None):
+        m = re.search(r"/v1/([0-9a-f]{2})\.([ne])\.json$", url)
+        op, mode = int(m.group(1), 16), m.group(2)
+        data = fake816_cases(op, mode, wrong=wrong == (op, mode))
         return data[:byte_range] if byte_range else data
     return fetch
 
@@ -154,6 +178,29 @@ def main():
             except SystemExit as e:
                 check(f"--cases {cases}: usage error", e.code == 2, str(e.code))
         check("--cases: old set kept", snapshot(out) == before)
+
+        # The 65816's set, in its own folder: both modes, null as -1, the signals as bits.
+        tool.fetch = fake816_fetch()
+        tool.fetch_harte816(out, 5)
+        h816 = out / "harte65816" / "65816"
+        check("65816: files", len(list(h816.glob("*.txt"))) == 512, str(len(list(h816.glob("*.txt")))))
+        check("65816: SOURCE", (h816 / "SOURCE").read_text().startswith("format 2\n"))
+        row = (h816 / "a9.e.txt").read_text().splitlines()[0].split()
+        check("65816: e in the state", row[9] == "1", row[9])
+        check("65816: cycles", row[-10:] == ["3", str(0x21000), "169", "115", str(0x21001), "-1", "224", "509", "7",
+                                            "9"], str(row[-10:]))
+        rows = (h816 / "44.n.txt").read_text().splitlines()
+        check("65816: block move cases", len(rows) == 5, str(len(rows)))
+        before816 = snapshot(out)
+        tool.fetch = fake816_fetch(wrong=(0x10, "n"))
+        try:
+            tool.fetch_harte816(out, 7)
+            check("65816 wrong opcode: accepted", False)
+        except SystemExit as e:
+            check("65816 wrong opcode: says which", "65816/10.n" in str(e.code), str(e.code))
+        check("65816 wrong opcode: old set kept", snapshot(out) == before816)
+        check("65816 wrong opcode: nothing left over", os.listdir(out / "harte65816") == ["65816"],
+              str(os.listdir(out / "harte65816")))
 
     for f in failures:
         print(f"FAIL {f}")

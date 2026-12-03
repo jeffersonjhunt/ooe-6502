@@ -211,6 +211,11 @@ namespace
             }
         }
 
+        if (machine.cpu() == "w65c816s") // the run loop is a Cpu6502's
+        {
+            std::fprintf(stderr, "emulator: cpu w65c816s: this emulator runs only nmos6502 and w65c02s machines\n");
+            return 1;
+        }
         const auto model = machine.cpu() == "w65c02s" ? Cpu6502::Model::W65C02S : Cpu6502::Model::Nmos6502;
         Cpu6502 cpu(machine.bus(), model);
 

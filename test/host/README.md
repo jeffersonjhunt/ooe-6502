@@ -39,6 +39,8 @@ OOE_TEST_SHARD=2/3 ./build/fast/test/host/test_bios_sd           # the second of
 | `test_cpu_smoke` | hand-checked datasheet facts: reset vector, N/Z, binary overflow, valid-BCD ADC/SBC, NMOS `JMP ($xxFF)`, JSR/RTS, what BRK and IRQ push; reset/IRQ/NMI sequences, WAI/STP; SYNC and VPB as an observer sees them | none, always runs |
 | `test_dormann_*` | Klaus Dormann's functional tests, three runs: `6502_functional_test` on each model, `65C02_extended_opcodes_test` on the W65C02S. Traps on the first failure | `*.bin` |
 | `test_harte_6502`, `test_harte_wdc65c02` | Tom Harte's SingleStepTests: one instruction from a random state; registers, RAM and **every bus cycle** (address, data, direction) compared | `harte/<cpu>/*.txt` |
+| `test_harte65816_native`, `test_harte65816_emulation` | Harte's SingleStepTests for the 65816 (the OO-2's W65C816S, `cpu65816.h`): every opcode from native and from emulation-mode states; registers, RAM and every cycle's address (A0-A23), direction, data (where Harte has it) and pins (VDA, VPA, VPB, E, M, X, MLB). MVN and MVP run a whole move | `harte65816/65816/*.txt` |
+| `test_cpu65816` | the 65816 beyond one instruction: IRQ, NMI and ABORT in both modes (vectors, what's pushed), WAI and STP, an interrupted MVN resumed by RTI, 24-bit routing on the Decoder, `cpu w65c816s` in a machine file and the Session's refusal of it; and the proof machine (`machines/w65c816-proof`), which resets in emulation mode, goes native, uses 16-bit registers and bank 1, and says OK on its ACIA | none |
 | `test_pia` | the 6821: DDR select, input/output mixing, read-only flags, clear-on-read, write handler, IRQ enable | none |
 | `test_via` | the 6522: ports, PCR edges, IFR/IER, T1 one-shot (N+1.5) and free-run (N+2) with PB7, T2 and pulse counting; a timer interrupt and a WAI wake-up through the CPU to the exact cycle | none |
 | `test_acia` | the W65C51N (Eater's board): stuck TDRE, DTR and transmitter gating, receive and its interrupt, programmed reset | none |
@@ -90,7 +92,9 @@ which is gitignored. Neither is vendored: Dormann's tests are GPL-3.0 and the
 full Harte set is ~1 GB. Dormann's binary is checked against a sha256, because
 `test_dormann` hard-codes its success addresses. Harte defaults to 100 cases
 per opcode for each CPU (~7 MB on disk); `--cases 1000` is ~69 MB and still
-quick to fetch. Fixtures are format 2 (with bus cycles) since Phase 4; older
+quick to fetch. The 65816's set (MIT) goes to `fixtures/harte65816/` on its own
+(MVN and MVP have 100 cases a file, whole moves; `--skip-harte65816` leaves it):
+~38 MB at 100 cases, ~144 MB at 1000. Fixtures are format 2 (with bus cycles) since Phase 4; older
 ones fail with "re-run tools/fetch_fixtures.py".
 
 **Apple IIe ROMs** are Apple's copyright and are never fetched or vendored.
