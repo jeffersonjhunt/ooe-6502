@@ -43,6 +43,7 @@
 #include <string>
 #include <vector>
 
+#include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "sid_plan.h"
 #include "sound_dsp.h"
 

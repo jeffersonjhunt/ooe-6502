@@ -24,6 +24,9 @@
  * OOLDR's labels from the OO-1 1.0 kit (oo1/1.0/ooldr.lbl, built from the
  * same sources as the card's /BOOT.BIN), and builds nothing of OODOS. The
  * cases that held the cards to OODOS's sources stayed in the 6502 archive.
+ *
+ * The test API's proof (phase B, B-5): its machines are ooe::test_api Rigs (ooe/test_api.h), loaded, run,
+ * typed at, read and stopped at OOLDR's labels through the API, its assertions as they were on a Session.
  */
 
 #include "harness.h"
@@ -33,18 +36,15 @@
 #include "fat_volume.h"
 #include "sd_card.h"
 #include "sd_media.h"
-#include "session.h"
+#include "ooe/test_api.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
-#include <map>
-#include <sstream>
+#include <optional>
 #include <memory>
 #include <set>
 #include <string>
@@ -52,6 +52,7 @@
 
 using namespace ooe::test;
 using namespace ooe::emu;
+using ooe::test_api::Rig;
 
 namespace
 {
@@ -67,28 +68,20 @@ namespace
 
     uint8_t pattern(unsigned seed, size_t i) { return static_cast<uint8_t>(((i >> 7) * 31 + i * 7 + seed) & 0xFF); }
 
-    Bytes read_file(const std::string &path)
-    {
-        std::ifstream in(path, std::ios::binary);
-        return Bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    }
     /// A label of OOLDR's, from its ld65 -Ln file in the kit.
     uint16_t ldr_label(const std::string &name)
     {
-        static const std::map<std::string, uint16_t> labels = [] {
-            std::map<std::string, uint16_t> out;
-            const Bytes b = read_file(EMU_OODOS_LDR_DIR "/ooldr.lbl");
-            std::istringstream in(std::string(b.begin(), b.end()));
-            std::string al, hex, n;
-            while (in >> al >> hex >> n)
-                if (al == "al" && n.size() > 1)
-                    out[n.substr(1)] = static_cast<uint16_t>(std::stoul(hex, nullptr, 16));
+        static const ooe::test_api::Labels labels = [] {
+            ooe::test_api::Labels out;
+            std::string error;
+            if (!out.load(EMU_OODOS_LDR_DIR "/ooldr.lbl", error))
+                std::printf("  %s\n", error.c_str());
             return out;
         }();
-        const auto it = labels.find(name);
-        if (it == labels.end())
+        const std::optional<uint16_t> at = labels.find(name);
+        if (!at)
             std::printf("  no label %s in ooldr.lbl\n", name.c_str());
-        return it == labels.end() ? 0 : it->second;
+        return at.value_or(0);
     }
     Bytes text(const std::string &s) { return Bytes(s.begin(), s.end()); }
 
@@ -267,7 +260,7 @@ namespace
 
     struct Boot
     {
-        std::unique_ptr<Session> s;
+        std::unique_ptr<Rig> s;
         std::string out; ///< from C80CR on
         Bytes before;    ///< blocks 29-31 and 57-62, before C80CR (29-31 first)
     };
@@ -289,7 +282,7 @@ namespace
     struct Hook
     {
         uint16_t at{0};
-        std::function<void(Session &)> act{};
+        std::function<void(Rig &)> act{};
     };
 
     /// Run C80CR again on `b`'s session: until the system stops or OOLDR is back at the monitor.
@@ -300,14 +293,12 @@ namespace
             b.before.push_back(b.s->peek_physical(a));
         for (uint32_t a = HIGH; a < HIGH + HIGH_LEN; ++a)
             b.before.push_back(b.s->peek_physical(a));
-        b.s->send("C80CR\r");
+        b.s->type("C80CR\r");
         b.out.clear();
         if (hook.act)
         {
             // An instruction at a time to the label (OOLDR is in RAM at $1000-$3FFF, block 0).
-            const uint64_t limit = b.s->cycles() + cycles(frames(300), *b.s);
-            while (b.s->cycles() < limit && !(b.s->regs().pc == hook.at && b.s->peek(0xC683) == (0x40 | 63)))
-                b.s->run(1);
+            b.s->break_at(hook.at, frames(300), [](const Rig &r) { return r.peek(0xC683) == (0x40 | 63); });
             if (b.s->regs().pc == hook.at)
                 hook.act(*b.s);
             else
@@ -333,22 +324,18 @@ namespace
     Boot boot(std::shared_ptr<SdMedia> media, const Hook &hook = {})
     {
         Boot b;
-        std::string error;
-        b.s = Session::create({MACHINE, EMU_BIOS_ROM, EMU_BIOS_ROM ".lbl"}, error);
-        if (!b.s)
+        b.s = std::make_unique<Rig>();
+        if (!b.s->load(MACHINE, EMU_BIOS_ROM, EMU_BIOS_ROM ".lbl"))
         {
-            std::printf("  %s\n", error.c_str());
+            std::printf("  %s\n", b.s->error().c_str());
+            b.s.reset();
             return b;
         }
-        std::string out;
-        for (int i = 0; i < 120 && out.find("BACKPLANE BIOS 0.26\r\\\r") == std::string::npos; ++i)
+        b.s->wait_for("BACKPLANE BIOS 0.26\r\\\r", frames(120));
+        b.s->take_output();
+        if (!b.s->insert_sd(std::move(media)))
         {
-            run_for(*b.s, frames(1));
-            out += b.s->take_output();
-        }
-        if (!b.s->insert_sd(std::move(media), error))
-        {
-            std::printf("  %s\n", error.c_str());
+            std::printf("  %s\n", b.s->error().c_str());
             b.s.reset();
             return b;
         }
@@ -614,7 +601,7 @@ TEST(drives_txt_of_16_mb_or_more_is_refused)
 TEST(a_card_that_stays_busy_is_an_sd_timeout)
 {
     // As OOLDR starts, a READ through DATA that nobody takes: BUSY until reset.
-    auto stuck = [](Session &s) {
+    auto stuck = [](Rig &s) {
         SdCard &sd = *s.sd();
         sd.write(SdCard::CTRL, 0);
         sd.write(SdCard::UNIT, 0);
@@ -630,7 +617,7 @@ TEST(drive_a_gone_or_changed_before_oodos_sys_is_read)
 {
     // The CP/M reader's CRE_UNIT and CRE_SIZE, by A:'s line: unit 1 unmounted, or mounted
     // again as a file of neither size, as OOLDR goes to read OODOS.SYS.
-    auto command = [](Session &s, uint8_t cmd, const std::string &param) {
+    auto command = [](Rig &s, uint8_t cmd, const std::string &param) {
         SdCard &sd = *s.sd();
         sd.write(SdCard::UNIT, 1);
         sd.write(SdCard::CMD, cmd);
@@ -640,9 +627,9 @@ TEST(drive_a_gone_or_changed_before_oodos_sys_is_read)
     };
     const Bytes card = with_drives("A: /OODOS/A.IMG\n");
     refused(card, "DRIVES.TXT LINE 1: /OODOS/A.IMG IS NOT MOUNTED",
-            {ldr_label("SYS_A"), [&](Session &s) { command(s, 0xA1, ""); }});
+            {ldr_label("SYS_A"), [&](Rig &s) { command(s, 0xA1, ""); }});
     refused(card, "DRIVES.TXT LINE 1: /OODOS/A.IMG IS NOT 8 MB OR 32 MB",
-            {ldr_label("SYS_A"), [&](Session &s) { command(s, SdCard::MOUNT, std::string("\x01\x00/BOOT.BIN", 11)); }});
+            {ldr_label("SYS_A"), [&](Rig &s) { command(s, SdCard::MOUNT, std::string("\x01\x00/BOOT.BIN", 11)); }});
 }
 
 TEST(drives_it_cannot_mount)

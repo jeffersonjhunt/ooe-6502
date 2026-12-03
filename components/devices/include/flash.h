@@ -60,6 +60,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "decoder.h"
 #include "memory_devices.h"
 #include "timebase.h"

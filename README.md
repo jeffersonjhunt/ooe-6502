@@ -53,6 +53,32 @@ them. The Apple-1 and Eater suites (`test_rom_boot`, `test_app_tty`, `test_app_d
 `test_app_eater`) run our own small test ROMs, committed built in [`test/host/roms/`](test/host/roms/Makefile) with
 their sums (held by `tools/check_kit.py`), so they need neither cc65 nor a 6502 checkout.
 
+## The test API
+
+A test outside this tree (OODOS's, OO-Amp's) drives a machine through `ooe::test_api` ([its
+header](components/test_api/include/ooe/test_api.h), version 0.1.0: reported, never checked): a `Rig` loads a machine
+file or a kit (`load_kit("oo1/1.0")`), runs for durations on the machine's own clock (`run_for(ms(500))`,
+[ooe/test_time.h](components/test_api/include/ooe/test_time.h)), types on the serial line (`type`) or the USB keyboard
+(`type_usb`), reads the serial output (`take_output`, `wait_for`) and the video card's text (`screen_text`), reads
+and writes physical memory, puts a card image in the SD slot (`insert_sd`), and stops at a label of an ld65 `-Ln` file
+(`add_labels`, `break_at`). It is built on the libraries' testhooks variant, so a test can use the devices' fault
+hooks too; take it as a package, never by listing libraries or passing `-DEMU_FAULT_HOOKS`:
+
+```
+find_package(ooe-6502 REQUIRED COMPONENTS test_api)    # -Dooe-6502_DIR=<this build tree>
+target_link_libraries(my_test PRIVATE ooe::test_api)
+
+CXXFLAGS += $(shell PKG_CONFIG_PATH=<this build tree>/pkgconfig pkg-config --cflags ooe-test-api)
+LDLIBS   += $(shell PKG_CONFIG_PATH=<this build tree>/pkgconfig pkg-config --libs ooe-test-api)
+```
+
+**The variants** ([cmake/variants.cmake](cmake/variants.cmake)): the libraries whose classes the test-only fault hooks
+change (`emu_devices`, `emu_machine`, `emu_session`) are built twice from the same sources, plain (the apps, the web
+core) and `*_testhooks` (this repository's suites and the API), in a build with tests; the web build and a build
+without tests make only the plain set. Each variant's include path carries a generated `emu_build_config.h`, which
+the hooked headers include, and a symbol only that variant defines, so objects and libraries of different variants
+fail to link. [test_api_consumer/](test/host/test_api_consumer/) is a consumer of both kinds (`test_test_api`).
+
 ## The web app
 
 The same core, as an ES module (`apps/web`): `Session` (`components/session`) behind embind, with the OO-1's
@@ -261,13 +287,14 @@ components/
   machine/     Machine (built from a description), the device registry, Console, apple1::Io, load_image, load_hex
   debug/       Debugger, disassembler, ld65 symbols, BusTrace
   session/     Session: a machine run a budget of cycles at a time (the web app's core)
+  test_api/    ooe::test_api's Rig and ooe/test_time.h, with the build tree's CMake package and ooe-test-api.pc
 machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player
 apps/web/      the WebAssembly module (embind over Session), its Dockerfile and node test
 apps/web/ui/   the web app: TypeScript + Vite, MachinePort (its own README)
-cmake/         roms.cmake: the kit (EMU_OO1_KIT)
+cmake/         roms.cmake: the kit (EMU_OO1_KIT); variants.cmake: the plain and testhooks libraries
 test/host/     tests (test/host/README.md), the frozen cards in sd/
 tools/         check.sh and the test map, fetch_fixtures.py, trace_diff.py, web_build.sh, release/, check_kit.py
 docs/          testing.md, the plan, results, BUS_TRACE.md, MACHINE_PORT.md

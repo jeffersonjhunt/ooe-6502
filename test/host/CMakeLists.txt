@@ -14,12 +14,23 @@
 
 set(EMU_FIXTURE_DIR "${CMAKE_CURRENT_LIST_DIR}/fixtures")
 
+# The suites link the testhooks variant (cmake/variants.cmake), which has the test-only fault hooks; the
+# WebAssembly build has only the plain one, and its suites don't use them.
+set(EMU_TEST_VARIANT plain)
+if(NOT EMSCRIPTEN)
+    set(EMU_TEST_VARIANT testhooks)
+endif()
+emu_variant_target(EMU_TEST_SESSION emu_session ${EMU_TEST_VARIANT})
+emu_variant_target(EMU_TEST_MACHINE emu_machine ${EMU_TEST_VARIANT})
+emu_variant_target(EMU_TEST_DEVICES emu_devices ${EMU_TEST_VARIANT})
+
 function(emu_add_test_exe name)
     add_executable(${name} "${name}.cpp")
     emu_house_flags(${name})
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
     target_compile_definitions(${name} PRIVATE EMU_FIXTURE_DIR="${EMU_FIXTURE_DIR}")
-    target_link_libraries(${name} PRIVATE emu_session emu_debug emu_cpu6502 emu_machine emu_devices emu_bus emu_log)
+    target_link_libraries(${name} PRIVATE ${EMU_TEST_SESSION} emu_debug emu_cpu6502 ${EMU_TEST_MACHINE}
+            ${EMU_TEST_DEVICES} emu_bus emu_log emu_test_time)
 endfunction()
 
 # A suite's CTest entries: EMU_RUNS_<suite>, those that run its cases (the suite's own name, or its parts
@@ -298,6 +309,7 @@ emu_add_test(test_oodos_card)
 emu_suite_properties(test_bios_sd TIMEOUT 300) # the boot at power-on waits out the 5 s splash; with B5's updates 452 s alone under ASan, so split in three
 set_tests_properties(test_oodos_card PROPERTIES TIMEOUT 1800) # each case boots the card through the 5 s splash: about 710 s alone under ASan (2026-11-05)
 emu_add_test(test_oodos_boot)
+target_link_libraries(test_oodos_boot PRIVATE emu_test_api) # the test API's proof (B-5): its rigs are ooe::test_api's
 set_tests_properties(test_oodos_boot PROPERTIES TIMEOUT 600) # dozens of boots from 17-33 MB cards, under ASan
 emu_add_test(test_oodos_e2e)
 set_tests_properties(test_oodos_e2e PROPERTIES TIMEOUT 600) # a few boots of the whole card, under ASan
@@ -373,6 +385,16 @@ target_compile_definitions(test_iie PRIVATE
 target_compile_definitions(test_eater PRIVATE
         EMU_TEST_ROMS="${EMU_TEST_ROMS}"
         EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
+
+# --- the test API (B-5) ---------------------------------------------------------
+#
+# test_api_consumer/, a project of its own, built against this build tree's package and its ooe-test-api.pc,
+# boots the kit to the monitor through ooe/test_api.h (test_test_api.py). test_oodos_boot's rigs are the API's.
+
+add_test(NAME test_test_api
+         COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_LIST_DIR}/test_test_api.py" "${PROJECT_BINARY_DIR}"
+                 "${EMU_OO1_KIT}" "${CMAKE_CXX_COMPILER}" "${CMAKE_BUILD_TYPE}" "${CMAKE_GENERATOR}")
+set_tests_properties(test_test_api PROPERTIES TIMEOUT 300) # two builds of a small project, two boots
 
 # --- the app itself ----------------------------------------------------------
 #
@@ -493,6 +515,7 @@ set(EMU_TEST_LABELS
     test_oodos_card             "oodos bios sd backplane debug"
     test_oodos_boot             "oodos bios sd backplane debug"
     test_oodos_e2e              "oodos bios sd backplane debug"
+    test_test_api               "bios backplane serial usb video sd debug"
     test_iie                    "apple iie bios usb video disk2 backplane"
     test_pacing                 "emu app"
     test_app_tty                "emu app apple1 debug pia"

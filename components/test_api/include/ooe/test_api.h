@@ -1,0 +1,179 @@
+#pragma once
+
+/**
+ * @file ooe/test_api.h
+ * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
+ * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
+ * @version 0.1.0
+ * @date 2026-12-02
+ *
+ * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
+ *
+ * A Rig is one machine under test: loaded from a machine file (or a kit's folder, the file and its images
+ * together), run for lengths of time on its own clock (ooe/test_time.h's durations: `rig.run_for(ms(500))`,
+ * `frames(1)`), typed at on the serial line or the USB keyboard, read on the serial line and the video card's
+ * text, its physical memory read and written, a card image put in the SD slot, and stopped at a label from an
+ * ld65 -Ln file. What it doesn't wrap, session() reaches.
+ *
+ * It is built on the libraries' testhooks variant (cmake/variants.cmake), so a test can use the devices' fault
+ * hooks too. A consumer takes it as a package, never by listing libraries or passing -DEMU_FAULT_HOOKS:
+ *
+ *   find_package(ooe-6502 REQUIRED COMPONENTS test_api)    target_link_libraries(t PRIVATE ooe::test_api)
+ *   c++ ... $(pkg-config --cflags --libs ooe-test-api)     (the build tree's pkgconfig/ooe-test-api.pc)
+ *
+ * The API's version, version(), is reported, never checked, until the API's own 1.0: read it to say what a run
+ * used, not to refuse one.
+ */
+
+#include "ooe/test_time.h"
+
+#include "session.h"
+#include "symbols.h"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ooe::test_api
+{
+    using ooe::test::cpu_cycles;
+    using ooe::test::Duration;
+    using ooe::test::frames;
+    using ooe::test::ms;
+    using ooe::test::seconds;
+    using ooe::test::us;
+    using ooe::test::video_frames;
+
+    /// The API's version: reported, never checked.
+    struct Version
+    {
+        unsigned major{0}, minor{0}, patch{0};
+    };
+    Version version();
+    /// "0.1.0"
+    std::string version_string();
+
+    /// Labels from an ld65 -Ln file (`al 00C800 .NAME`), by name.
+    class Labels
+    {
+    public:
+        /// @return false, with `error` ("path:line: why"), if the file can't be read or a line is wrong
+        bool load(const std::string &path, std::string &error) { return symbols_.load(path, error); }
+        /// The label's address, or nothing.
+        std::optional<uint16_t> find(const std::string &name) const;
+        size_t size() const { return symbols_.size(); }
+
+    private:
+        ooe::emu::Symbols symbols_;
+    };
+
+    class Rig
+    {
+    public:
+        using Session = ooe::emu::Session;
+        using RunResult = Session::RunResult;
+
+        // ---- loading ---------------------------------------------------------------------------------------
+
+        /// A kit's folder (oo1/1.0): its backplane.machine, the images beside it, its bios.rom.lbl's labels
+        /// (when there is one). The machine reset, not yet run. @return false, with error()
+        bool load_kit(const std::string &dir);
+        /// A machine file; `rom` replaces its first rom line's image (empty keeps it); `labels` an ld65 -Ln
+        /// file the session knows too (empty: none). @return false, with error()
+        bool load(const std::string &machine, const std::string &rom = "", const std::string &labels = "");
+        bool loaded() const { return session_ != nullptr; }
+        /// Why the last call that could fail did.
+        const std::string &error() const { return error_; }
+
+        // ---- time --------------------------------------------------------------------------------------------
+
+        /// The rate the CPU's cycles keep time at (the machine's own `clock cpu`, unless the mode fixes one).
+        uint32_t cpu_hz() const { return session_->cpu_hz(); }
+        /// CPU cycles since power-on.
+        uint64_t cycles() const { return session_->cycles(); }
+        /// Run `n` CPU cycles (a halt or STP ends it early).
+        RunResult run(uint64_t n);
+        /// Run for `d` at the machine's rate.
+        RunResult run_for(const Duration &d) { return run(d.at(cpu_hz())); }
+        /// Run `step` at a time, at most `limit`, until the serial output not yet taken holds `text`.
+        /// @return whether it does
+        bool wait_for(const std::string &text, const Duration &limit, const Duration &step = frames(1));
+
+        // ---- the serial line ---------------------------------------------------------------------------------
+
+        /// Keys for the serial line (the console), each offered until the machine takes it.
+        void type(const std::string &keys) { session_->send(keys); }
+        /// Everything the machine printed on the serial line since the last take_output().
+        std::string take_output();
+
+        // ---- the USB keyboard --------------------------------------------------------------------------------
+
+        /// Text typed on the USB card's keyboard (a US layout: ASCII, \r or \n for Enter, \b Backspace,
+        /// \t Tab, \x1B Escape), at the keyboard's pace. @return false, with error(): no USB card, or a
+        /// character with no key
+        bool type_usb(const std::string &text);
+        /// One key change, a HID usage, at the keyboard's pace. @return false, with error(): no USB card
+        bool usb_key(uint8_t usage, bool down);
+
+        // ---- the screen ----------------------------------------------------------------------------------------
+
+        /// The video card's text: the first text layer that is on (80 or 40 columns, 30 rows), a line a row
+        /// with its trailing spaces cut, each ending in '\n'; characters outside $20-$7E as '.'. Empty with no
+        /// video card or no text layer showing.
+        std::string screen_text() const;
+
+        // ---- memory --------------------------------------------------------------------------------------------
+
+        /// A CPU address through the windows as they are now, no bus cycle taken.
+        uint8_t peek(uint16_t addr) const { return session_->peek(addr); }
+        /// A physical address (A0-A23), no bus cycle taken.
+        uint8_t peek_physical(uint32_t addr) const { return session_->peek_physical(addr); }
+        std::vector<uint8_t> read_physical(uint32_t addr, size_t n) const;
+        /// Into RAM at a physical address, no bus cycle taken (a test's setup).
+        void poke_physical(uint32_t addr, uint8_t data) { session_->write_physical(addr, data); }
+        void write_physical(uint32_t addr, const std::vector<uint8_t> &bytes);
+
+        // ---- the SD slot -----------------------------------------------------------------------------------------
+
+        /// A card image (whole 512-byte sectors) into the slot, held in memory. @return false, with error()
+        bool insert_sd(std::vector<uint8_t> bytes, const std::string &name = "card");
+        /// Any media into the slot (MemoryMedia, a host file...). @return false, with error()
+        bool insert_sd(std::shared_ptr<ooe::emu::SdMedia> media);
+        void eject_sd() { session_->eject_sd(); }
+        /// The mass storage card (its units, its registers), or nullptr.
+        ooe::emu::SdCard *sd() const { return session_->sd(); }
+
+        // ---- labels and breaks ---------------------------------------------------------------------------------
+
+        /// More labels, from an ld65 -Ln file (a loader's, a program's). @return false, with error()
+        bool add_labels(const std::string &path);
+        /// A label of add_labels()'s files, else of the machine's (load()'s `labels`), or nothing.
+        std::optional<uint16_t> label(const std::string &name) const;
+        /// Run an instruction at a time, at most `limit`, until the CPU is about to run `addr` (and `when`,
+        /// if given, holds there). @return whether it stopped there
+        bool break_at(uint16_t addr, const Duration &limit, const std::function<bool(const Rig &)> &when = {});
+        /// The same at a label. @return false, with error(), for a label that isn't one
+        bool break_at(const std::string &name, const Duration &limit, const std::function<bool(const Rig &)> &when = {});
+
+        // ---- the CPU -------------------------------------------------------------------------------------------
+
+        const ooe::emu::Registers &regs() const { return session_->regs(); }
+        /// STP: only a reset gets out.
+        bool stopped() const { return session_->stopped(); }
+
+        /// The session under the rig: for what it doesn't wrap.
+        Session &session() { return *session_; }
+        const Session &session() const { return *session_; }
+
+    private:
+        bool fail(const std::string &why);
+
+        std::unique_ptr<Session> session_;
+        std::string output_; ///< taken from the session, not yet by take_output()
+        Labels labels_;
+        std::string error_;
+    };
+} // namespace ooe::test_api
