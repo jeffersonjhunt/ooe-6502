@@ -245,6 +245,12 @@ endforeach()
 emu_add_test(test_cpu65816)
 target_compile_definitions(test_cpu65816 PRIVATE
         EMU_W65C816_PROOF="${PROJECT_SOURCE_DIR}/machines/w65c816-proof/w65c816-proof.machine")
+# The OO-2's M1 (oo-2's hw/design.md, "The order of work"): its proof machine booted on the test API's Rig, and
+# the north bridge's boot shadow, ROM pages, FLWE and wait states.
+emu_add_test(test_oo2_proof)
+target_link_libraries(test_oo2_proof PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_proof PRIVATE
+        EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -491,6 +497,7 @@ set(EMU_TEST_LABELS
     test_harte                  "emu cpu"
     test_harte65816             "emu cpu65816"
     test_cpu65816               "emu cpu65816"
+    test_oo2_proof              "emu oo2 cpu65816 machine serial flash"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
