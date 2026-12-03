@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.1.0
- * @date 2026-12-02
+ * @version 0.2.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -29,6 +29,9 @@
  * built with and the library's, and a call that isn't there is a build error, not a refusal at run time.
  *
  * Nothing here changes the core: every call is a Session's, or a card's that Session hands out.
+ *
+ * 0.2.0 added the debugger's two the page does in TypeScript or not at all: ooe_disassemble() and
+ * ooe_symbol_at() (the Mac's debugger window). Additions only: every 0.1 call is as it was.
  */
 
 #include <stdbool.h>
@@ -40,7 +43,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 1
+#define OOE_C_VERSION_MINOR 2
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
@@ -224,6 +227,17 @@ uint32_t ooe_physical(const ooe_machine *m, uint16_t addr);
 uint8_t ooe_peek_io(const ooe_machine *m, uint16_t offset);
 /** @return a label's or hex text's address, or -1 */
 int32_t ooe_resolve(const ooe_machine *m, const char *text);
+
+/**
+ * The instruction at the CPU address `addr` as ca65 source (disasm.h: "lda ($12),y", a branch's target, an operand
+ * at a label's address as the label), read with no bus cycle, into text[size], NUL-terminated and cut to fit.
+ * The machine's 6502 (nmos6502 or w65c02s). Since 0.2.0.
+ * @return the instruction's length in bytes (1-3); 0 for none (not open, a 65816 machine, or no text buffer)
+ */
+unsigned ooe_disassemble(const ooe_machine *m, uint16_t addr, char *text, size_t size);
+/** The label at a CPU address (the symbols ooe_open() was given), or NULL. Good until the machine is opened
+ *  again or freed. Since 0.2.0. */
+const char *ooe_symbol_at(const ooe_machine *m, uint16_t addr);
 
 void ooe_set_trace(ooe_machine *m, bool on, uint32_t depth);
 /** The trace ring's newest rows, oldest first, into out[max]. @return the rows */

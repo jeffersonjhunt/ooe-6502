@@ -159,6 +159,130 @@ public final class Machine {
     /// The commands the card has started: a light (one between two frames is activity).
     public var sdCommands: UInt64 { ooe_sd_commands(m) }
 
+    // MARK: the Console card (the front panel) and the debugger
+
+    public var hasCard: Bool { ooe_has_card(m) }
+    /// The panel's HALT and S BUS CYCLE switches.
+    public func setPanel(halt: Bool, busCycle: Bool) { ooe_set_panel(m, halt, busCycle) }
+    /// The momentary keys: LOAD ADRS, EXAM, DEP and CONT.
+    public func press(_ keys: PanelKeys) { ooe_press(m, UInt32(keys.rawValue)) }
+    /// The card's SPI header (hw/design.md, "Console registers"; ConsoleCard's offsets).
+    public func cardRead(_ offset: UInt8) -> UInt8 { ooe_card_read(m, offset) }
+    public func cardWrite(_ offset: UInt8, _ data: UInt8) { ooe_card_write(m, offset, data) }
+
+    public var registers: Registers {
+        let r = ooe_regs(m)
+        return Registers(pc: r.pc, a: r.a, x: r.x, y: r.y, s: r.s, p: r.p)
+    }
+
+    /// A byte at a CPU address (through the windows), with no bus cycle.
+    public func peek(_ addr: UInt16) -> UInt8 { ooe_peek(m, addr) }
+    /// A byte at a physical address (A0-A23, the CPU card's view), with no bus cycle.
+    public func peekPhysical(_ addr: UInt32) -> UInt8 { ooe_peek_physical(m, addr) }
+    /// Where a CPU address goes on the backplane (A0-A23), through the windows as they are now.
+    public func physical(_ addr: UInt16) -> UInt32 { ooe_physical(m, addr) }
+    /// The cards' registers ($000-$FFF of I/O space), with no bus cycle.
+    public func peekIo(_ offset: UInt16) -> UInt8 { ooe_peek_io(m, offset) }
+    /// A label's or hex text's CPU address, or nil.
+    public func resolve(_ text: String) -> UInt16? {
+        let v = ooe_resolve(m, text)
+        return v < 0 ? nil : UInt16(v)
+    }
+
+    /// The instruction at `addr` as ca65 source (labels for operands at a label), and its length in bytes; nil
+    /// for none (a 65816 machine).
+    public func disassemble(_ addr: UInt16) -> (text: String, length: Int)? {
+        var buffer = [CChar](repeating: 0, count: 96)
+        let n = buffer.withUnsafeMutableBufferPointer { ooe_disassemble(m, addr, $0.baseAddress, $0.count) }
+        guard n > 0 else { return nil }
+        return (String(cString: buffer), Int(n))
+    }
+
+    /// The label at a CPU address, or nil.
+    public func symbol(at addr: UInt16) -> String? { ooe_symbol_at(m, addr).map { String(cString: $0) } }
+
+    /// Record the bus's cycles in a ring of `depth` (off: none, and no cost).
+    public func setTrace(_ on: Bool, depth: UInt32 = 1024) { ooe_set_trace(m, on, depth) }
+
+    /// The ring's newest rows, oldest first.
+    public func trace(max: Int) -> [TraceRow] {
+        var rows = [ooe_trace_row](repeating: ooe_trace_row(), count: max)
+        let n = rows.withUnsafeMutableBufferPointer { ooe_trace(m, $0.baseAddress, $0.count) }
+        return rows.prefix(n).map {
+            TraceRow(cycle: $0.cycle, physical: $0.physical, cpu: $0.cpu, data: $0.data, module: $0.module, flags: $0.flags)
+        }
+    }
+
+    // MARK: the USB mouse and the joysticks
+
+    /// The mouse at a point in the card's own space (MAXX, MAXY: usbMouseLimits).
+    public func usbMouseTo(x: Int32, y: Int32) { ooe_usb_mouse_to(m, x, y) }
+    public func usbMouseMove(dx: Int32, dy: Int32) { ooe_usb_mouse_move(m, dx, dy) }
+    /// Bit 0 left, 1 right, 2 middle.
+    public func usbMouseButtons(_ buttons: UInt8) { ooe_usb_mouse_buttons(m, buttons) }
+    public func usbMouseWheel(_ steps: Int32) { ooe_usb_mouse_wheel(m, steps) }
+    /// The USB card's MCTRL bit 0: a program draws its pointer from the absolute position.
+    public var usbMouseAbsolute: Bool { peekIo(0x590) & 1 == 1 }
+    /// MAXX and MAXY, the absolute position's limits.
+    public var usbMouseLimits: (x: Int, y: Int) {
+        (Int(peekIo(0x597)) | Int(peekIo(0x598)) << 8, Int(peekIo(0x599)) | Int(peekIo(0x59A)) << 8)
+    }
+
+    public var hasJoysticks: Bool { ooe_has_joysticks(m) }
+    /// Stick n (0 or 1): what is pressed (StickBits), held through power cycles until the next call.
+    public func setJoystick(_ n: Int, _ bits: StickBits) { ooe_set_joystick(m, UInt32(n & 1), bits.rawValue & 0x1F) }
+    public func joystick(_ n: Int) -> StickBits { StickBits(rawValue: ooe_joystick(m, UInt32(n & 1))) }
+
+    // MARK: Apple II mode: the cartridge and the Disk II
+
+    /// The owner's IIe ROM (16 KB), its character ROM and the Disk II's two PROMs, as files; nil leaves one out
+    /// (all nil: taken out). A power cycle.
+    public func loadCartridge(rom: URL?, chars: URL?, boot: URL?, sequencer: URL?) throws {
+        guard ooe_load_cartridge(m, rom?.path, chars?.path, boot?.path, sequencer?.path) else {
+            throw MachineError.failed(error)
+        }
+    }
+
+    public var appleMode: Bool { ooe_apple_mode(m) }
+    /// The IIe's soft switches (OOE_APPLE_*), or nil without the bridge.
+    public var appleSwitches: UInt32? {
+        let v = ooe_apple_switches(m)
+        return v < 0 ? nil : UInt32(v)
+    }
+
+    /// A .woz, .dsk, .do or .po file's bytes into drive 0 or 1.
+    public func insertDisk(_ drive: Int, _ bytes: Data, name: String) throws {
+        let ok = bytes.withUnsafeBytes { b in
+            ooe_insert_disk(m, UInt32(drive & 1), b.bindMemory(to: UInt8.self).baseAddress, b.count, name)
+        }
+        guard ok else { throw MachineError.failed(error) }
+    }
+
+    public func ejectDisk(_ drive: Int) { ooe_eject_disk(m, UInt32(drive & 1)) }
+
+    /// nil for an empty drive; else whether it was written to, its notch, and its format.
+    public func diskInfo(_ drive: Int) -> DiskInfo? {
+        let v = ooe_disk_info(m, UInt32(drive & 1))
+        guard v >= 0 else { return nil }
+        return DiskInfo(changed: v & 1 != 0, writeProtected: v & 2 != 0, format: DiskFormat(rawValue: (v >> 4) & 3) ?? .woz)
+    }
+
+    public func diskWrites(_ drive: Int) -> UInt64 { ooe_disk_writes(m, UInt32(drive & 1)) }
+
+    /// The disk as `format` ("woz", "dsk" or "po").
+    public func saveDisk(_ drive: Int, format: String) throws -> Data {
+        var n = 0
+        guard let p = ooe_save_disk(m, UInt32(drive & 1), format, &n) else { throw MachineError.failed(error) }
+        return Data(bytes: p, count: n)
+    }
+
+    public func setDiskWriteProtect(_ drive: Int, _ on: Bool) { ooe_set_write_protect(m, UInt32(drive & 1), on) }
+    /// The card's state: bit 0 the motor on (nil without the card).
+    public var diskStatus: Int32? {
+        let v = ooe_disk_status(m)
+        return v < 0 ? nil : v
+    }
+
     // MARK: the real-time clock
 
     /// Set the DS3231 from this Mac's clock, as the owner would set it.
@@ -170,4 +294,64 @@ public final class Machine {
     public static func wallClock(_ date: Date) -> Double {
         (date.timeIntervalSince1970 + Double(TimeZone.current.secondsFromGMT(for: date))) * 1000
     }
+}
+
+/// The 6502's registers.
+public struct Registers: Equatable, Sendable {
+    public var pc: UInt16
+    public var a, x, y, s, p: UInt8
+}
+
+/// One bus cycle of the trace ring (docs/BUS_TRACE.md's terms).
+public struct TraceRow: Equatable, Sendable {
+    public var cycle: UInt64
+    public var physical: UInt32
+    public var cpu: UInt16
+    public var data: UInt8
+    public var module: UInt8
+    public var flags: UInt8
+    public var write: Bool { flags & 1 != 0 }
+    public var sync: Bool { flags & 2 != 0 }
+    public var vpb: Bool { flags & 4 != 0 }
+    /// A cycle in the I/O hole ($C000-$C7FF), where `module` names the card.
+    public var io: Bool { cpu >= 0xC000 && cpu < 0xC800 }
+}
+
+/// The Console card's momentary keys (OOE_KEY_*).
+public struct PanelKeys: OptionSet, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static let load = PanelKeys(rawValue: 1)
+    public static let exam = PanelKeys(rawValue: 2)
+    public static let dep = PanelKeys(rawValue: 4)
+    public static let cont = PanelKeys(rawValue: 8)
+}
+
+/// A joystick's switches (the page's STICK).
+public struct StickBits: OptionSet, Sendable, Hashable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static let up = StickBits(rawValue: 0x01)
+    public static let down = StickBits(rawValue: 0x02)
+    public static let left = StickBits(rawValue: 0x04)
+    public static let right = StickBits(rawValue: 0x08)
+    public static let fire = StickBits(rawValue: 0x10)
+}
+
+public enum DiskFormat: Int32, Sendable {
+    case woz = 0, dos = 1, prodos = 2
+    /// The extension a disk keeps when saved in its own format.
+    public var saveFormat: String {
+        switch self {
+        case .woz: return "woz"
+        case .dos: return "dsk"
+        case .prodos: return "po"
+        }
+    }
+}
+
+public struct DiskInfo: Equatable, Sendable {
+    public var changed: Bool
+    public var writeProtected: Bool
+    public var format: DiskFormat
 }
