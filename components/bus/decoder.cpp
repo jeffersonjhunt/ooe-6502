@@ -414,6 +414,29 @@ namespace ooe::emu
     {
         if (!m.device || m.first > m.last || !mappable(m.first) || space_of(m.first) != space_of(m.last))
             return false;
+        const uint32_t top = bus_address(Space::Memory, TOP_MEGABYTE);
+        if (m.topram && space_of(m.first) == Space::Memory && m.last >= top)
+        {
+            // The RAM card's part under the top megabyte: memory below it as any RAM, and its top part only to
+            // /TOPRAM, in Space::TopRam at the same offsets, so the device sees the same offsets either way.
+            if (m.first < top)
+            {
+                Mapping below = m;
+                below.last = top - 1;
+                add(below);
+            }
+            Mapping hidden = m;
+            hidden.first = bus_address(Space::TopRam, offset_of(m.first));
+            hidden.last = bus_address(Space::TopRam, offset_of(m.last));
+            add(hidden);
+            return true;
+        }
+        add(m);
+        return true;
+    }
+
+    void Decoder::add(const Mapping &m)
+    {
         mappings_.push_back(m);
         const uint64_t span = uint64_t{m.last} - m.first + 1;
         mirror_.push_back(m.device->size() && span > m.device->size() ? static_cast<uint32_t>(m.device->size()) : 0);
@@ -445,7 +468,6 @@ namespace ooe::emu
             if (m.module < MODULE_IDS && dreq_module_[m.module] < 0)
                 dreq_module_[m.module] = static_cast<int>(index); // the first card wired on a module answers it
         }
-        return true;
     }
 
     uint32_t Decoder::device_offset(const Mapping &m, uint32_t where) const

@@ -3,9 +3,10 @@
 /**
  * @file sd_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The backplane's mass storage card (module ID 7): an SD card behind an RP2350.
- * @version 0.3.0
- * @date 2026-12-01
+ * @brief The backplane's mass storage card (module ID 7): an SD card behind an RP2350; revision 2, the OO-2's,
+ *        with the word port.
+ * @version 0.4.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -88,6 +89,16 @@
  * so a boot menu can mount an image and reset into it. DATA reads $FF, and
  * a write to it is dropped, when STATUS.DATA is clear. Reserved offsets read
  * $FF. In Apple II mode the card's block is hidden.
+ *
+ * Revision 2, the OO-2's (`sd ... rev=2`; oo-2's hw/design.md, "Mass storage registers" and "What changes at
+ * 10.23 MHz"): ID $72, at the OO-2's block ($F87000, module 7), everything above kept, and the word port:
+ *
+ *   $14-$15 DATAW  the same port as DATA at two addresses, so a 16-bit access moves two bytes, the even one at
+ *                  $14 first; it reads $FF and drops a write while STATUS.DATA is clear, as DATA does
+ *
+ * and a WIDE grant (dack_read_word(), dack_write_word()) moves a word through DATA, the even byte on D0-D7.
+ * IDENTIFY's flags gain bit 2 (ID_WORD): DATAW and word grants work. Revision 1 has none of it: $14-$15 read $FF,
+ * a WIDE grant moves a byte with D8-D15 floating, and its ID stays $71.
  */
 
 #include <array>
@@ -107,7 +118,8 @@ namespace ooe::emu
     {
     public:
         static constexpr uint8_t MODULE = 0x7;
-        static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision
+        static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision 1, the OO-1's
+        static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< revision 2's, the OO-2's: the word port
         static constexpr size_t SECTOR = SdMedia::SECTOR;
         static constexpr uint8_t VERSION_MAJOR = 0, VERSION_MINOR = 2; ///< the firmware IDENTIFY reports
         static constexpr unsigned UNITS = 8;                          ///< 0, the card, and 1-7
@@ -126,6 +138,7 @@ namespace ooe::emu
             BUFPTR = 0x0D,
             IEN = 0x10,
             ISR = 0x11,
+            DATAW = 0x14, ///< revision 2: $14-$15
             ID_REG = 0x7F,
         };
         static constexpr uint8_t CTRL_DMA = 0x01, CTRL_RESET = 0x02;
@@ -134,6 +147,7 @@ namespace ooe::emu
         static constexpr uint8_t MOUNT_READ_ONLY = 0x01;
         static constexpr uint8_t UNIT_MOUNTED = 0x01, UNIT_READ_ONLY = 0x02; ///< IDENTIFY's unit flags
         static constexpr uint8_t ID_WP = 0x01, ID_FAT = 0x02;                ///< IDENTIFY's card flags
+        static constexpr uint8_t ID_WORD = 0x04; ///< IDENTIFY's: DATAW and word grants work (revision 2)
         enum Command : uint8_t
         {
             READ = 0x20,
@@ -169,7 +183,10 @@ namespace ooe::emu
             std::vector<FatVolume::Extent> extents;
         };
 
-        SdCard() { reset(); }
+        /// `revision` 1 (the OO-1's) or 2 (the OO-2's, with the word port).
+        explicit SdCard(unsigned revision = 1) : rev2_(revision >= 2) { reset(); }
+        /// 1 or 2.
+        unsigned revision() const { return rev2_ ? 2u : 1u; }
         /// Power-up: the registers cleared and the card (if any) starting up.
         void reset();
         /// The card's time: the master tick it has been brought to.
@@ -200,8 +217,13 @@ namespace ooe::emu
         bool drq() const override { return (ctrl_ & CTRL_DMA) && data_ready(); }
         uint8_t dack_read(bool tc) override;
         void dack_write(uint8_t data, bool tc) override;
+        /// Revision 2's word grant: two bytes through DATA, the even first; revision 1's, a byte (D8-D15 float).
+        uint16_t dack_read_word(bool tc) override;
+        void dack_write_word(uint16_t data, bool tc) override;
 
     private:
+        /// `offset` is DATA's port: DATA, and revision 2's DATAW at $14-$15.
+        bool data_port(uint32_t offset) const { return offset == DATA || (rev2_ && (offset == DATAW || offset == DATAW + 1)); }
         enum class Op : uint8_t
         {
             None,
@@ -239,6 +261,7 @@ namespace ooe::emu
         void identify();
         uint32_t sectors_left() const { return count_ ? count_ : 0x10000; }
 
+        bool rev2_; ///< revision 2: DATAW, word grants, ID $72
         timebase::Tick now_{0};
         std::shared_ptr<SdMedia> media_;
         timebase::Tick ready_at_{0};      ///< the tick the card has started up

@@ -5,7 +5,7 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, EMUCTL, the timebase, the real-time clock and the random source.
- * @version 0.2.0
+ * @version 0.3.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -93,6 +93,21 @@
  *
  * The E pin and VDA/VPA come with every access (the 65816's status, Bus::read_cycle()); an internal cycle never
  * reaches route_long() at all.
+ *
+ * M3 (DMA revision 4, oo-2's hw/design.md "DMA" and "The RAM under the top megabyte: /TOPRAM"): the DMA
+ * controller beside the bridge drives its own cycles, and master_route() says where one goes, with its side's
+ * space byte (ASPACE or DSPACE):
+ *
+ *   SPACE_FLASH         the address a 21-bit offset into the flash (Space::Rom), any page: a read with one wait
+ *                       state (as the CPU's); a write lost (DMA never writes the flash)
+ *   SPACE_RAM           a top-megabyte address goes to the RAM under it by /TOPRAM (Space::TopRam); below
+ *                       $F00000 it changes nothing
+ *   0 (and both set,    the CPU card's view for a master: RAM below $F00000; the aperture (nothing yet, M4's
+ *   reserved, as 0)     model); the I/O and the reserved range nothing (a /MEM-low cycle no card answers); the
+ *                       ROM's slots and fixed page as the CPU reads them, one wait state, and a write lost
+ *
+ * Channel 7's millisecond mirror (MIRCTL, carried from revision 4) reaches the controller through this bridge:
+ * it is the MirrorSource on module D, passing the request and the fly-by's bytes through to the timebase it holds.
  */
 
 #include <array>
@@ -106,7 +121,7 @@
 
 namespace ooe::emu
 {
-    class Oo2Bridge : public Device, public NorthBridge, private Scheduler
+    class Oo2Bridge : public Device, public NorthBridge, public MirrorSource, private Scheduler
     {
     public:
         // The map (backplane.inc's OO-2 part, oo-2 main 9c2c3e4).
@@ -151,6 +166,8 @@ namespace ooe::emu
         // The built-in wait states (hw/design.md, "Wait states and the read budget").
         static constexpr uint8_t IO_WAIT = 1;
         static constexpr uint8_t ROM_READ_WAIT = 1;
+        static constexpr uint8_t FLASH_DMA_WAIT = 1; ///< a flash read by DMA, as the CPU's
+        static constexpr uint32_t FLASH_MASK = FLASH_SIZE - 1; ///< a flash offset: 21 bits
 
         /// `bootsel`: /BOOTSEL held at every reset (the bus spy loaded RAM): the shadow starts off.
         /// `rtc`: the DS3231 on the CPU card; nullptr, a new one at 2000-01-01 00:00:00 (as revision 4's).
@@ -187,6 +204,11 @@ namespace ooe::emu
         void vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write) override;
         void reset() override;
         uint8_t memory_select(Master master) const override { return master == Master::Cpu ? MODULE : 0x8; }
+        Route master_route(uint32_t physical, uint8_t space, bool write) const override;
+
+        // MirrorSource and the mirror's fly-by: the timebase's, held inside (channel 7, CARD $0D).
+        bool mirror_request() const override { return clock_.mirror_request(); }
+        uint8_t dack_read(bool tc) override { return clock_.dack_read(tc); }
         IoSpace io_space() const override { return IoSpace{IO_BASE, IO_SIZE, IO_BLOCK}; }
         bool rom_space() const override { return true; }
 

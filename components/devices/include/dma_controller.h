@@ -3,9 +3,9 @@
 /**
  * @file dma_controller.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The backplane's DMA controller (module ID 8), revision 3.
- * @version 0.6.0
- * @date 2026-11-27
+ * @brief The backplane's DMA controller (module ID 8): revision 3, the OO-1's, and revision 4, the OO-2's.
+ * @version 0.7.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -102,6 +102,27 @@
  * a byte does: one cycle fly-by, two memory to memory. Whether a card's
  * register takes words is the card's (Device::dack_read_word()); WIDE on a
  * byte card's channel floats D8-D15 and loses its odd bytes.
+ *
+ * Revision 4, the OO-2's (`dma ... rev=4`; oo-2's hw/design.md, "DMA", its registers and "Transfers"): the same
+ * controller at the OO-2's block ($F88000, module 8), ID $84, with each side's space:
+ *
+ *   $n3 ASPACE  ADDR's space: bit 0 RAM (a top-megabyte address is the RAM under it, by /TOPRAM), bit 1 FLASH
+ *               (ADDR a 21-bit offset into the CPU card's flash, the page in bits 20-16; reads only); both set is
+ *               reserved and acts as 0; bits 7-2 read 0
+ *   $nB DSPACE  DEST's space, as ASPACE; FLASH there is reserved (DMA never writes the flash) and acts as 0
+ *
+ * Both are 0 at /RESET: the CPU card's view. A fly-by's memory side and a copy's source are ADDR's, in ASPACE; a
+ * copy's destination DEST's, in DSPACE. Every memory cycle asks the north bridge where it goes
+ * (NorthBridge::master_route(), Decoder's routed dma_*()), which gives the built-in wait states too: one on a
+ * flash read (the CPU card's flash, at 55 ns), none on RAM, a card's register or a write; /WAIT adds to them. ADDR
+ * counts within its space: 24 bits, or 21 in the flash, the bits above kept. The rest is revision 3's, unchanged:
+ * the eight channels, the poll, fly-by, WIDE, BURST, AUTO, and channel 7's mirror, whose source on the OO-2 is its
+ * bridge (oo2_bridge.h). Revision 3 has no spaces: $n3 and $nB read $FF, and its cycles reach memory at the
+ * address, as they always have.
+ *
+ * Not modelled yet: the external grant (the Console card's and the bus spy's, oo-2's "Taking the bus"), before
+ * which the controller starts no take until RDY is released; it comes with the Console card's revision 2 (M5),
+ * which first asks for one.
  */
 
 #include <array>
@@ -126,17 +147,20 @@ namespace ooe::emu
     public:
         static constexpr unsigned CHANNELS = 8; ///< a block each, all live (step B3)
         static constexpr uint8_t MODULE = 0x8;
-        static constexpr uint8_t ID = MODULE << 4 | 3; ///< +$7F: type (module ID) and revision
+        static constexpr uint8_t ID = MODULE << 4 | 3; ///< +$7F: type (module ID) and revision 3, the OO-1's
+        static constexpr uint8_t ID_V4 = MODULE << 4 | 4; ///< revision 4's, the OO-2's
         static constexpr unsigned HOLD_OFF = 64; ///< cycles with no poll after a poll that granted nothing
 
         enum Reg : uint8_t
         {
             // a channel's block, at BLOCK_SIZE * n
             ADDR = 0x0,
+            ASPACE = 0x3, ///< revision 4
             COUNT = 0x4,
             MODE = 0x6,
             CTRL = 0x7,
             DEST = 0x8,
+            DSPACE = 0xB, ///< revision 4
             CARD = 0xC,
             // shared, in the blocks' spare bytes
             STATUS = 0x0D,
@@ -159,10 +183,16 @@ namespace ooe::emu
         static constexpr uint8_t CARD_NONE = MODULE; ///< CARD's MODULE for "serves no card"
         /// CARD after /RESET, by channel: mass storage, video, sound, then none.
         static constexpr std::array<uint8_t, CHANNELS> CARD_RESET{0x07, 0x09, 0x0A, 0x08, 0x08, 0x08, 0x08, 0x08};
+        static constexpr uint8_t SPACE_RAM = NorthBridge::SPACE_RAM, SPACE_FLASH = NorthBridge::SPACE_FLASH;
+        static constexpr uint8_t SPACE_BITS = SPACE_RAM | SPACE_FLASH; ///< ASPACE's and DSPACE's: bits 7-2 read 0
+        static constexpr uint32_t FLASH_MASK = 0x1FFFFF; ///< ADDR in the flash: 21 bits
         static constexpr unsigned MIRROR_CHANNEL = 7;  ///< the channel on the bridge's internal line
         static constexpr uint8_t MIRROR_MODULE = 0xD;  ///< CARD's MODULE for it: the north bridge
 
-        DmaController() { reset(); }
+        /// `revision` 3 (the OO-1's) or 4 (the OO-2's, with ASPACE and DSPACE).
+        explicit DmaController(unsigned revision = 3) : rev4_(revision >= 4) { reset(); }
+        /// 3 or 4.
+        unsigned revision() const { return rev4_ ? 4u : 3u; }
 
         /// Kept for the machine's wiring: the controller reaches the bus, and the cards on /DREQ
         /// (Decoder::dreq()), through the decoder take_bus() is given.
@@ -182,9 +212,9 @@ namespace ooe::emu
         void reset() override;
 
         /// Channel `n`'s register `reg` (its block's offsets: ADDR $0-$2, COUNT $4-$5, MODE $6,
-        /// CTRL $7, DEST $8-$A, CARD $C), read with no effect on the controller: for tests and
-        /// tools. $FF for `n` of CHANNELS or more (no such channel) or a reserved register, as the
-        /// block reads.
+        /// CTRL $7, DEST $8-$A, CARD $C; revision 4's ASPACE $3 and DSPACE $B), read with no effect on the
+        /// controller: for tests and tools. $FF for `n` of CHANNELS or more (no such channel) or a reserved
+        /// register, as the block reads.
         uint8_t peek_channel(unsigned n, uint8_t reg) const;
 
         /// A test's fault: the channel's block decoded with A6 stuck low, so channels 4-7's blocks
@@ -200,11 +230,20 @@ namespace ooe::emu
             uint8_t mode{0};
             uint8_t ctrl{0};
             uint8_t card{CARD_NONE};          ///< CARD: MODULE and WIDE
+            uint8_t aspace{0}, dspace{0};     ///< revision 4's ASPACE and DSPACE, as written (bits 1-0)
             bool running{false};              ///< a block or memory-to-memory transfer under way
         };
 
         /// Register `reg` ($0-$F) of channel `c`'s block.
-        static uint8_t window(const Channel &c, unsigned reg);
+        uint8_t window(const Channel &c, unsigned reg) const;
+        /// Revision 4's transfer on channel `n`: every memory cycle routed by its side's space. @return cycles
+        unsigned transfer4(Decoder &bus, unsigned n);
+        /// The space ADDR's cycles go to: RAM or FLASH, the reserved both as 0.
+        static uint8_t source_space(uint8_t aspace) { return aspace == SPACE_BITS ? 0 : aspace; }
+        /// DEST's: RAM, FLASH and both reserved, as 0.
+        static uint8_t dest_space(uint8_t dspace) { return dspace == SPACE_RAM ? SPACE_RAM : 0; }
+        /// `addr` after a transfer of `width` in `space`: step(), within 21 bits in the flash.
+        static uint32_t step_in(uint32_t addr, uint8_t mode, unsigned width, uint8_t space);
         /// Write register `reg` ($0-$F) of channel `c`'s block.
         void write_channel(Channel &c, unsigned reg, uint8_t data);
         /// The channel whose block holds `offset` (A4-A6).
@@ -219,6 +258,7 @@ namespace ooe::emu
         static uint8_t byte_of(uint32_t v, unsigned i) { return static_cast<uint8_t>(v >> (8 * i)); }
         static void set_byte(uint32_t &v, unsigned i, uint8_t b);
 
+        bool rev4_;            ///< revision 4: ASPACE, DSPACE, the routed cycles, ID $84
         bool a6_stuck_{false}; ///< set_fault_a6_stuck()
         std::array<Channel, CHANNELS> ch_{};
         uint8_t tc_{0};      ///< STATUS: terminal count, by channel
