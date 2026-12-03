@@ -10,3 +10,7 @@ src/hexarray.h
 __pycache__/
 # test_bios: a golden frame that failed, written beside the test to look at
 golden-*.ppm
+# the Mac app (apps/mac): Swift Package Manager and XcodeGen output
+.build/
+.swiftpm/
+apps/mac/*.xcodeproj/

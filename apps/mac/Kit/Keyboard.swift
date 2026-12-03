@@ -1,0 +1,121 @@
+// Keyboard.swift — OOEKit: the Mac's keys as USB HID usages for the USB card, mapped as the web page maps
+// them (apps/web/ui/src/crt/usb-keyboard.ts).
+//
+// The page maps KeyboardEvent.code, the physical key whatever the layout; a Mac's key events carry the same
+// thing as a virtual key code (Carbon's kVK_ codes, which name ANSI positions). The card cooks the usages in
+// its own US layout, as a real USB keyboard's go. A Mac key the page has no code for (fn, F13 and up, the
+// keypad's =) sends nothing, as there. The page's rules hold too: Command with another key is the app's
+// (its menus' shortcuts), Shift, Control and Option are kept in step with each event's own flags, auto-repeat
+// is the card's job (repeats are swallowed), and everything held is let go when the window loses focus.
+
+/// Virtual key code to HID usage: the page's table, through the code a browser gives each Mac key.
+public enum KeyMap {
+    static let usages: [UInt16: UInt8] = [
+        // letters (kVK_ANSI_A... are by position, not in order)
+        0x00: 0x04, 0x0B: 0x05, 0x08: 0x06, 0x02: 0x07, 0x0E: 0x08, 0x03: 0x09, 0x05: 0x0A, 0x04: 0x0B,
+        0x22: 0x0C, 0x26: 0x0D, 0x28: 0x0E, 0x25: 0x0F, 0x2E: 0x10, 0x2D: 0x11, 0x1F: 0x12, 0x23: 0x13,
+        0x0C: 0x14, 0x0F: 0x15, 0x01: 0x16, 0x11: 0x17, 0x20: 0x18, 0x09: 0x19, 0x0D: 0x1A, 0x07: 0x1B,
+        0x10: 0x1C, 0x06: 0x1D,
+        // digits 1-9, 0
+        0x12: 0x1E, 0x13: 0x1F, 0x14: 0x20, 0x15: 0x21, 0x17: 0x22, 0x16: 0x23, 0x1A: 0x24, 0x1C: 0x25,
+        0x19: 0x26, 0x1D: 0x27,
+        // Enter, Escape, Backspace (the Mac's Delete), Tab, Space, punctuation
+        0x24: 0x28, 0x35: 0x29, 0x33: 0x2A, 0x30: 0x2B, 0x31: 0x2C, 0x1B: 0x2D, 0x18: 0x2E, 0x21: 0x2F,
+        0x1E: 0x30, 0x2A: 0x31, 0x29: 0x33, 0x27: 0x34, 0x32: 0x35, 0x2B: 0x36, 0x2F: 0x37, 0x2C: 0x38,
+        0x39: 0x39, // Caps Lock
+        // F1-F12
+        0x7A: 0x3A, 0x78: 0x3B, 0x63: 0x3C, 0x76: 0x3D, 0x60: 0x3E, 0x61: 0x3F, 0x62: 0x40, 0x64: 0x41,
+        0x65: 0x42, 0x6D: 0x43, 0x67: 0x44, 0x6F: 0x45,
+        // Help (a browser's Insert), Home, Page Up, forward Delete, End, Page Down, the arrows
+        0x72: 0x49, 0x73: 0x4A, 0x74: 0x4B, 0x75: 0x4C, 0x77: 0x4D, 0x79: 0x4E, 0x7C: 0x4F, 0x7B: 0x50,
+        0x7D: 0x51, 0x7E: 0x52,
+        // the keypad: Clear (a browser's NumLock), / * - + Enter, 1-9, 0, .
+        0x47: 0x53, 0x4B: 0x54, 0x43: 0x55, 0x4E: 0x56, 0x45: 0x57, 0x4C: 0x58,
+        0x53: 0x59, 0x54: 0x5A, 0x55: 0x5B, 0x56: 0x5C, 0x57: 0x5D, 0x58: 0x5E, 0x59: 0x5F, 0x5B: 0x60,
+        0x5C: 0x61, 0x52: 0x62, 0x41: 0x63,
+        0x0A: 0x64, // the ISO key beside Shift (IntlBackslash)
+        // the modifiers: Control, Shift, Option (Alt), Command (Meta); left then right
+        0x3B: 0xE0, 0x38: 0xE1, 0x3A: 0xE2, 0x37: 0xE3, 0x3E: 0xE4, 0x3C: 0xE5, 0x3D: 0xE6, 0x36: 0xE7,
+    ]
+
+    /// The HID usage for a Mac virtual key code, or nil for a key the card has no usage for.
+    public static func usage(forKeyCode code: UInt16) -> UInt8? { usages[code] }
+}
+
+/// The modifier flags an event carries (NSEvent.ModifierFlags, without AppKit here).
+public struct KeyModifiers: OptionSet, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static let shift = KeyModifiers(rawValue: 1)
+    public static let control = KeyModifiers(rawValue: 2)
+    public static let option = KeyModifiers(rawValue: 4)
+    public static let command = KeyModifiers(rawValue: 8)
+}
+
+/// The page's UsbKeyboard: keys down and up as usages, the modifiers kept in step with each event.
+public final class UsbKeyboard {
+    private var held = Set<UInt8>()
+    private let send: (UInt8, Bool) -> Void
+
+    public init(send: @escaping (UInt8, Bool) -> Void) { self.send = send }
+
+    private static let commandKeys: Set<UInt16> = [0x37, 0x36]
+
+    /// Press or release a modifier to match a flag: the left one if neither side is held.
+    private func sync(_ on: Bool, _ left: UInt8, _ right: UInt8) {
+        let isHeld = held.contains(left) || held.contains(right)
+        if on && !isHeld {
+            held.insert(left)
+            send(left, true)
+        } else if !on && isHeld {
+            for u in [left, right] where held.remove(u) != nil { send(u, false) }
+        }
+    }
+
+    /// A key went down. @return true if it went to the machine (the app should not act on it too)
+    @discardableResult
+    public func down(keyCode: UInt16, modifiers: KeyModifiers) -> Bool {
+        if modifiers.contains(.command) && !Self.commandKeys.contains(keyCode) { return false } // the app's shortcut
+        guard let usage = KeyMap.usage(forKeyCode: keyCode) else { return false }
+        if usage < 0xE0 {
+            sync(modifiers.contains(.shift), 0xE1, 0xE5)
+            sync(modifiers.contains(.control), 0xE0, 0xE4)
+            sync(modifiers.contains(.option), 0xE2, 0xE6)
+        }
+        if !held.contains(usage) {
+            held.insert(usage)
+            send(usage, true)
+        }
+        return true // auto-repeat is the card's: repeats from the host are swallowed
+    }
+
+    /// A key came up. @return true if the machine had it
+    @discardableResult
+    public func up(keyCode: UInt16) -> Bool {
+        guard let usage = KeyMap.usage(forKeyCode: keyCode), held.remove(usage) != nil else { return false }
+        send(usage, false)
+        return true
+    }
+
+    /// A modifier changed (the Mac sends flagsChanged, not down and up, for these): down if now held, else up.
+    public func modifier(keyCode: UInt16, isDown: Bool) {
+        guard let usage = KeyMap.usage(forKeyCode: keyCode), usage >= 0xE0 || usage == 0x39 else { return }
+        if usage == 0x39 { // Caps Lock: the Mac reports its state, so each change is a press and a release
+            send(usage, true)
+            send(usage, false)
+            return
+        }
+        if isDown, !held.contains(usage) {
+            held.insert(usage)
+            send(usage, true)
+        } else if !isDown, held.remove(usage) != nil {
+            send(usage, false)
+        }
+    }
+
+    /// Focus went elsewhere: let go of everything.
+    public func releaseAll() {
+        for usage in held { send(usage, false) }
+        held.removeAll()
+    }
+}

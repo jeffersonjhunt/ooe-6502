@@ -407,6 +407,20 @@ add_test(NAME test_test_api
                  "${EMU_OO1_KIT}" "${CMAKE_CXX_COMPILER}" "${CMAKE_BUILD_TYPE}" "${CMAKE_GENERATOR}")
 set_tests_properties(test_test_api PROPERTIES TIMEOUT 300) # two builds of a small project, two boots
 
+# --- the C API (components/capi) and the Mac app's sources -----------------------------
+#
+# ooe_c.h as the Mac app (apps/mac) drives it: the kit's machine file opened by itself, through C calls only.
+# On the testhooks set, as every suite here is; the app links the plain ooe_capi, the same source.
+emu_add_test(test_capi)
+target_link_libraries(test_capi PRIVATE ooe_capi_testhooks)
+target_compile_definitions(test_capi PRIVATE EMU_OO1_KIT="${EMU_OO1_KIT}")
+# tools/check_mac_sources.py: the Mac's Package.swift compiles exactly the sources CMake builds for ooe_capi
+# and the libraries it links, and its copies of the generated files are this build's.
+add_test(NAME test_mac_sources
+         COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/tools/check_mac_sources.py"
+                 --build "${PROJECT_BINARY_DIR}")
+set_tests_properties(test_mac_sources PROPERTIES TIMEOUT 60)
+
 # --- the app itself ----------------------------------------------------------
 #
 # The real `emulator` binary, in a pty. In the `dev` preset it has ASan, so
@@ -463,10 +477,11 @@ endif()
 # device (acia, bridge, console, disk2, dma, es5503, flash, iie, joy, lcd, pia, rtc, sd, serial, sid, sound, usb, via,
 # video), backplane (the suite builds machines/backplane.machine, so runs every card on it), and the
 # software a suite runs: bios (the kit's ROM), oodos (OODOS 1.0's frozen cards), apple (the owner's Apple IIe
-# ROMs and disks), apple1, eater, and tools (the tiers' own scripts). And one that is a kind, not a part: emu, the emulator's own
-# suites, the ones `full` and `changed` run under the sanitizers (never an OODOS, BIOS, Apple-mode or docs
-# suite). The device labels were checked against coverage (tools/test_coverage.py, item 7): rerun it when a
-# device or a suite is added. Every CTest entry must get a label: configuring fails on one that hasn't.
+# ROMs and disks), apple1, eater, tools (the tiers' own scripts), and mac (the Mac app's package, apps/mac).
+# And one that is a kind, not a part: emu, the emulator's own suites, the ones `full` and `changed` run under
+# the sanitizers (never an OODOS, BIOS, Apple-mode or docs suite). The device labels were checked against
+# coverage (tools/test_coverage.py, item 7): rerun it when a device or a suite is added. Every CTest entry must
+# get a label: configuring fails on one that hasn't.
 #
 # A split suite's entries all get its labels, and its _cases check `split` too.
 
@@ -529,6 +544,8 @@ set(EMU_TEST_LABELS
     test_oodos_boot             "oodos bios sd backplane debug"
     test_oodos_e2e              "oodos bios sd backplane debug"
     test_test_api               "bios backplane serial usb video sd debug"
+    test_capi                   "emu bios backplane usb video sound sd"
+    test_mac_sources            "mac"
     test_iie                    "apple iie bios usb video disk2 backplane"
     test_pacing                 "emu app"
     test_app_tty                "emu app apple1 debug pia"
