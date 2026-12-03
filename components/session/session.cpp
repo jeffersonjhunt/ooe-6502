@@ -6,6 +6,8 @@
 
 #include "session.h"
 
+#include "oo2_bridge.h"
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -162,7 +164,10 @@ namespace ooe::emu
                        machine_->find<Disk2Card>(),       machine_->find<SoundCard3>(), machine_->find<SdCard>(),
                        machine_->find<DmaController>(),   machine_->find<JoystickPorts>()};
         row_ = row; // what image 0 and set 0 last had from the row
-        if (BackplaneBridge *b = cards_.bridge)
+        rtc_bridge_ = cards_.bridge;
+        if (Oo2Bridge *oo2 = machine_->find<Oo2Bridge>(); oo2 && !rtc_bridge_)
+            rtc_bridge_ = &oo2->clock(); // the OO-2's DS3231, revision 4's model inside its bridge
+        if (BackplaneBridge *b = rtc_bridge_)
         {
             if (rtc_ == b->rtc())
                 rtc_->power_off(); // it was the old machine's: the power went off around it
@@ -480,13 +485,13 @@ namespace ooe::emu
 
     void Session::set_rtc_time(const Ds3231::Time &t, unsigned ms)
     {
-        if (BackplaneBridge *b = cards_.bridge)
+        if (BackplaneBridge *b = rtc_bridge_)
             b->set_rtc_time(t, ms);
     }
 
     void Session::sync_rtc(int64_t host_ms)
     {
-        BackplaneBridge *b = cards_.bridge;
+        BackplaneBridge *b = rtc_bridge_;
         if (!b)
             return;
         b->catch_up(); // the chip's count as of now, between runs

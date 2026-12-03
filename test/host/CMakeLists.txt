@@ -128,6 +128,8 @@ if(EMSCRIPTEN)
         target_link_options(${name} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB)
     endforeach()
     target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
+    target_compile_definitions(test_debugger PRIVATE
+            EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
     target_compile_definitions(test_machine PRIVATE
             EMU_CLOCK_PROOF="${PROJECT_SOURCE_DIR}/machines/clock-proof/clock-proof.machine")
     target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
@@ -266,6 +268,9 @@ emu_add_test(test_rom_boot)
 emu_add_test(test_eater)
 emu_add_test(test_disasm)
 emu_add_test(test_debugger)
+# The 65816's debugger on the OO-2 proof machine (its file only: the program is poked into RAM).
+target_compile_definitions(test_debugger PRIVATE
+        EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
 emu_add_test(test_backplane)
 emu_add_test(test_flash) # the flash's two chips (step B5): commands, busy times, status
 emu_add_test(test_ds3231)

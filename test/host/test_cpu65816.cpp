@@ -202,6 +202,172 @@ TEST(nmi_and_abort_take_their_vectors_in_each_mode)
     }
 }
 
+namespace
+{
+    /// A bus whose guard refuses the first write into [first, last] and pulls ABORTB in that cycle, as the OO-2's
+    /// north bridge does for EMUCTL's SYSRO and ABORT; then it lets writes by, so the ABORT sequence's pushes and
+    /// a rerun after RTI land.
+    class GuardBus : public LongBus
+    {
+    public:
+        GuardBus(uint32_t first_addr, uint32_t last_addr) : first(first_addr), last(last_addr) {}
+        void write_long(uint32_t addr, uint8_t data) override
+        {
+            const uint32_t a = addr & 0xFFFFFF;
+            if (armed && a >= first && a <= last)
+            {
+                armed = false;
+                pulled = true;
+                dropped = a;
+                return;
+            }
+            LongBus::write_long(addr, data);
+        }
+        bool take_abort() override
+        {
+            const bool a = pulled;
+            pulled = false;
+            return a;
+        }
+        uint32_t first, last;
+        bool armed{true}, pulled{false};
+        uint32_t dropped{0};
+    };
+
+    constexpr uint16_t HANDLER = 0x7000; ///< the ABORT vector's target: an RTI
+    constexpr uint8_t RTI = 0x40;
+
+    /// One instruction at `pc` (bank 0) run on `bus` with `r`, whose guarded write aborts it: the registers put
+    /// back, its own address and P pushed (and PBR in native mode), the vector taken, after `cycles` of its own
+    /// and the ABORT sequence's 7 (emulation) or 8 (native). Then RTI runs it again, unguarded.
+    void check_aborted(GuardBus &bus, const Registers816 &r, unsigned cycles, uint32_t dropped)
+    {
+        bus.vector(r.e ? Cpu65816::EMU_ABORT_VECTOR : Cpu65816::ABORT_VECTOR, HANDLER);
+        bus.at(HANDLER) = RTI;
+        Cpu65816 cpu(bus);
+        cpu.set_regs(r);
+        const Registers816 before = cpu.regs();
+        CHECK_EQ(cpu.step(), cycles + (r.e ? 7u : 8u));
+        CHECK_EQ(bus.dropped, dropped);
+        const Registers816 &now = cpu.regs();
+        CHECK_EQ(now.pc, HANDLER);
+        CHECK_EQ(now.pbr, 0);
+        CHECK(now.e == before.e);
+        CHECK_EQ(now.a, before.a);
+        CHECK_EQ(now.x, before.x);
+        CHECK_EQ(now.y, before.y);
+        CHECK_EQ(now.d, before.d);
+        CHECK_EQ(now.dbr, before.dbr);
+        CHECK(now.p & Cpu65816::FLAG_I);
+        // The pushes: the instruction's own address, and P as it was before it (its flags undone).
+        uint16_t s = before.s;
+        const auto next = [&] {
+            const uint8_t v = bus.at(s);
+            s = before.e ? static_cast<uint16_t>(0x0100 | ((s - 1u) & 0xFF)) : static_cast<uint16_t>(s - 1);
+            return v;
+        };
+        if (!before.e)
+            CHECK_EQ(next(), before.pbr);
+        CHECK_EQ(next(), before.pc >> 8);
+        CHECK_EQ(next(), before.pc & 0xFF);
+        CHECK_EQ(next(), before.e ? static_cast<uint8_t>(before.p & ~0x10) | 0x20 : before.p);
+        CHECK_EQ(now.s, s);
+        // RTI puts it all back, and the instruction runs again, its write landing now.
+        cpu.step();
+        CHECK_EQ(cpu.regs().pc, before.pc);
+        CHECK_EQ(cpu.regs().s, before.s);
+        CHECK_EQ(cpu.regs().p, before.p);
+        cpu.step();
+        CHECK(!bus.pulled);
+        CHECK(cpu.regs().pc != HANDLER);
+    }
+
+    Registers816 at(bool emulation, uint16_t pc)
+    {
+        Registers816 r = native_at(0, pc);
+        r.e = emulation;
+        r.s = emulation ? 0x01F0 : 0x1FF0;
+        r.p = emulation ? 0x34 : 0x30; // I set in emulation mode, clear in native: ABORT doesn't look
+        r.a = 0x1234;
+        r.x = emulation ? 0x56 : 0x0056;
+        r.y = 0x78;
+        r.d = 0;
+        return r;
+    }
+} // namespace
+
+TEST(abort_from_the_pin_a_store)
+{
+    // STA $F900 (4 cycles): its one write refused; nothing else to undo but the PC; in each mode.
+    for (const bool emulation : {false, true})
+    {
+        GuardBus bus(0xF800, 0xFFFF);
+        bus.put(0x2000, {0x8D, 0x00, 0xF9});
+        check_aborted(bus, at(emulation, 0x2000), 4, 0x00F900);
+        CHECK_EQ(bus.at(0xF900), 0x34); // the rerun's
+    }
+}
+
+TEST(abort_from_the_pin_a_read_modify_write)
+{
+    // INC $F900 (6 cycles): it reads, works and writes; the write is refused, and N and Z are put back.
+    for (const bool emulation : {false, true})
+    {
+        GuardBus bus(0xF800, 0xFFFF);
+        bus.put(0x2000, {0xEE, 0x00, 0xF9});
+        bus.at(0xF900) = 0x7F; // INC would set N
+        check_aborted(bus, at(emulation, 0x2000), 6, 0x00F900);
+        CHECK_EQ(bus.at(0xF900), 0x80);
+    }
+}
+
+TEST(abort_from_the_pin_a_16_bit_store_keeps_its_other_byte)
+{
+    // STA $F7FF with a 16-bit A (5 cycles), native: the low byte lands at $F7FF, the high byte at $F800 is
+    // refused, and the instruction is aborted after both (oo-2's hw/design.md, the 65C816 core's item 2).
+    GuardBus bus(0xF800, 0xFFFF);
+    bus.put(0x2000, {0x8D, 0xFF, 0xF7});
+    Registers816 r = at(false, 0x2000);
+    r.p = 0x10; // M clear: 16-bit A
+    check_aborted(bus, r, 5, 0x00F800);
+    CHECK_EQ(bus.at(0xF7FF), 0x34);
+    CHECK_EQ(bus.at(0xF800), 0x12); // the rerun's high byte
+}
+
+TEST(abort_from_the_pin_a_stack_push)
+{
+    // PHA (3 cycles) with S in the guarded range: S is put back, so the ABORT sequence pushes where PHA did.
+    for (const bool emulation : {false, true})
+    {
+        const uint16_t s = emulation ? 0x01F0 : 0x1FF0;
+        GuardBus bus(s, s);
+        bus.put(0x2000, {0x48});
+        check_aborted(bus, at(emulation, 0x2000), 3, s);
+        CHECK_EQ(bus.at(s), 0x34); // the rerun's push
+    }
+}
+
+TEST(abort_from_the_pin_a_long_store_and_a_jsr)
+{
+    for (const bool emulation : {false, true})
+    {
+        // STA $12F900 (STA long, 5 cycles): the bank's address refused.
+        GuardBus bus(0x12F800, 0x12FFFF);
+        bus.put(0x2000, {0x8F, 0x00, 0xF9, 0x12});
+        check_aborted(bus, at(emulation, 0x2000), 5, 0x12F900);
+        CHECK_EQ(bus.at(0x12F900), 0x34);
+
+        // JSR $3000 (6 cycles), its return address's high byte refused: PC and S are put back, though it had
+        // jumped, and the low byte's push still lands.
+        const uint16_t s = emulation ? 0x01F0 : 0x1FF0;
+        GuardBus jsr(s, s);
+        jsr.put(0x2000, {0x20, 0x00, 0x30});
+        Registers816 r = at(emulation, 0x2000);
+        check_aborted(jsr, r, 6, s);
+        CHECK_EQ(jsr.at(static_cast<uint16_t>(s - 1)), 0x02); // the rerun's PCL ($2002)
+    }
+}
+
 TEST(wai_waits_and_a_masked_irq_ends_it)
 {
     LongBus bus;

@@ -270,9 +270,11 @@ namespace ooe::emu
         /**
          * @brief The OO-2's north bridge, revision 5 (oo2_bridge.h): `northbridge oo2 [bootsel] [rng_chip=...]`.
          * It maps its own 128 bytes at I/O $D000 and gives the decoder its geometry, so the `space=io` lines must
-         * come after it. `rng_chip=` is taken for the random source, whose model is M2's: it changes nothing yet.
+         * come after it. Its DS3231 and random source are revision 4's (the session's clock on its battery, or the
+         * host's time), and `rng_chip=` chooses the chip as revision 4's line does.
          */
-        Built oo2_bridge(BuildContext &ctx, DeviceLine &line, bool bootsel, std::string &error)
+        Built oo2_bridge(BuildContext &ctx, DeviceLine &line, bool bootsel, std::shared_ptr<Ds3231> rtc,
+                         const std::string &rng_chip, std::string &error)
         {
             for (const Mapping &map : ctx.bus.mappings())
                 if (space_of(map.first) == Space::Io)
@@ -280,11 +282,15 @@ namespace ooe::emu
                     error = "northbridge oo2: put it above the space=io lines (its I/O region decodes them)";
                     return {};
                 }
-            auto bridge = std::make_unique<Oo2Bridge>(bootsel);
+            auto bridge = std::make_unique<Oo2Bridge>(bootsel, std::move(rtc));
+            bridge->clock().set_rng_chip(rng_chip == "none" ? nullptr
+                                                            : std::make_unique<Atecc608>(rng_chip != "unlocked", true,
+                                                                                         ctx.options.rng_source));
+            bridge->attach(&ctx.bus); // the poll's cards, the timebase's timeline
             ctx.bus.set_bridge(bridge.get());
             ctx.bus.map(Mapping{bus_address(Space::Io, Oo2Bridge::REGISTERS),
                                 bus_address(Space::Io, Oo2Bridge::REGISTERS + 0x7F), bridge.get(), Oo2Bridge::MODULE,
-                                false}); // its interrupts (the timebase's tick) are M2's
+                                true}); // ID $D in the poll: the timebase's tick
             line.name = "northbridge";
             return Built{std::move(bridge), nullptr};
         }
@@ -337,8 +343,6 @@ namespace ooe::emu
                     error = "name 'northbridge' is already used";
                     return {};
                 }
-                if (line.words[0] == "oo2")
-                    return oo2_bridge(ctx, line, bootsel, error);
                 std::shared_ptr<Ds3231> rtc = options.rtc;
                 if (!rtc && options.rtc_time)
                     rtc = std::make_shared<Ds3231>(*options.rtc_time);
@@ -348,6 +352,8 @@ namespace ooe::emu
                     const Ds3231::Time now = host_time(ms);
                     rtc = std::make_shared<Ds3231>(now, false, ms);
                 }
+                if (line.words[0] == "oo2")
+                    return oo2_bridge(ctx, line, bootsel, std::move(rtc), rng_chip, error);
                 auto bridge = std::make_unique<BackplaneBridge>(bootsel, std::move(rtc));
                 bridge->set_rng_chip(rng_chip == "none" ? nullptr
                                                         : std::make_unique<Atecc608>(rng_chip != "unlocked", true,
@@ -366,8 +372,10 @@ namespace ooe::emu
             // The bridge counts the file's `osc`, and TBSUB the `cpu` domain's native cycles (both locked).
             t.bind = [](BuildContext &ctx, DeviceInstance &inst) {
                 auto *bridge = dynamic_cast<BackplaneBridge *>(inst.device);
+                if (auto *oo2 = dynamic_cast<Oo2Bridge *>(inst.device))
+                    bridge = &oo2->clock(); // the OO-2's: revision 4's timebase, inside it
                 if (!bridge)
-                    return; // the OO-2's: its timebase is M2's
+                    return;
                 const timebase::ClockDomain *osc = ctx.machine.clock("osc"), *cpu = ctx.machine.clock("cpu");
                 bridge->set_clocks(osc && osc->kind() == timebase::ClockDomain::Kind::Locked ? osc->ticks_per_cycle().num
                                                                                             : 20,

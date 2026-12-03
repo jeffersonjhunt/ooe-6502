@@ -232,6 +232,30 @@ namespace ooe::emu
                     return prefix + *name;
             return prefix + hex(addr, digits);
         }
+
+        /// A long operand: its 24-bit label, else hex.
+        std::string long_address(unsigned addr, const Symbols *symbols)
+        {
+            if (symbols)
+                if (const std::string *name = symbols->name_at_long(addr))
+                    return *name;
+            return hex(addr, 6);
+        }
+
+        /// A target in the program bank (a branch's, a JMP's or JSR's): its 24-bit label, else address()'s.
+        std::string program_address(uint32_t bank, unsigned addr, const Symbols *symbols, bool force_abs = false)
+        {
+            if (symbols && bank)
+                if (const std::string *name = symbols->name_at_long(bank | addr))
+                    return (force_abs && addr < 0x100 ? "a:" : "") + *name;
+            return address(addr, 4, symbols, force_abs);
+        }
+
+        /// The opcodes whose absolute operand is in the program bank: JMP, JSR and their (a,x) forms.
+        bool program_bank_operand(uint8_t opcode)
+        {
+            return opcode == 0x4C || opcode == 0x20 || opcode == 0x7C || opcode == 0xFC;
+        }
     } // namespace
 
     unsigned instruction_length65816(uint8_t opcode, bool m8, bool x8)
@@ -255,7 +279,7 @@ namespace ooe::emu
         d.length = instruction_length65816(opcode, m8, x8);
         const std::string name = op.name;
         auto rel = [&](int offset, unsigned next) {
-            return address(static_cast<uint16_t>(pc16 + next + static_cast<unsigned>(offset)), 4, symbols);
+            return program_address(bank, static_cast<uint16_t>(pc16 + next + static_cast<unsigned>(offset)), symbols);
         };
         switch (op.mode)
         {
@@ -269,11 +293,15 @@ namespace ooe::emu
         case Mode::Dp: d.text = name + " " + address(b1, 2, symbols); break;
         case Mode::DpX: d.text = name + " " + address(b1, 2, symbols) + ",x"; break;
         case Mode::DpY: d.text = name + " " + address(b1, 2, symbols) + ",y"; break;
-        case Mode::Abs: d.text = name + " " + address(word, 4, symbols, true); break;
+        case Mode::Abs:
+            d.text = name + " " +
+                     (program_bank_operand(opcode) ? program_address(bank, word, symbols, true)
+                                                   : address(word, 4, symbols, true));
+            break;
         case Mode::AbsX: d.text = name + " " + address(word, 4, symbols, true) + ",x"; break;
         case Mode::AbsY: d.text = name + " " + address(word, 4, symbols, true) + ",y"; break;
-        case Mode::Long: d.text = name + " f:" + hex(lng, 6); break;
-        case Mode::LongX: d.text = name + " f:" + hex(lng, 6) + ",x"; break;
+        case Mode::Long: d.text = name + " f:" + long_address(lng, symbols); break;
+        case Mode::LongX: d.text = name + " f:" + long_address(lng, symbols) + ",x"; break;
         case Mode::DpIndX: d.text = name + " (" + address(b1, 2, symbols) + ",x)"; break;
         case Mode::DpInd: d.text = name + " (" + address(b1, 2, symbols) + ")"; break;
         case Mode::DpIndY: d.text = name + " (" + address(b1, 2, symbols) + "),y"; break;
@@ -284,7 +312,7 @@ namespace ooe::emu
         case Mode::Rel: d.text = name + " " + rel(static_cast<int8_t>(b1), 2); break;
         case Mode::RelLong: d.text = name + " " + rel(static_cast<int16_t>(word), 3); break;
         case Mode::AbsInd: d.text = name + " (" + address(word, 4, symbols) + ")"; break;
-        case Mode::AbsIndX: d.text = name + " (" + address(word, 4, symbols) + ",x)"; break;
+        case Mode::AbsIndX: d.text = name + " (" + program_address(bank, word, symbols) + ",x)"; break;
         case Mode::AbsIndLong: d.text = name + " [" + address(word, 4, symbols) + "]"; break;
         case Mode::Pea: d.text = name + " " + hex(word, 4); break;
         case Mode::Block: d.text = name + " #" + hex(b2, 2) + ",#" + hex(b1, 2); break; // source, destination

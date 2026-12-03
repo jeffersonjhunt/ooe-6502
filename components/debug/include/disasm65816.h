@@ -4,8 +4,8 @@
  * @file disasm65816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The W65C816S's instructions to ca65 source, and its registers as the debugger shows them.
- * @version 0.1.0
- * @date 2026-12-02
+ * @version 0.2.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -19,9 +19,10 @@
  * Addresses are A0-A23: `pc` is the program bank's (bits 16-23) and the PC; the bytes after an opcode wrap within
  * the bank, as the CPU fetches them. Bytes are read with Bus::peek_long(), so nothing is disturbed.
  *
- * Not yet: the Debugger (debugger.h) drives a Cpu6502, so its stepping, breakpoints and register edits are a 6502's;
- * a 65816 machine gets the disassembler and the register view here until the OO-2's run loop has a debugger of its
- * own.
+ * With symbols, a long operand (JML, JSL, a long load or store) and a target in the program bank (a branch, a JMP
+ * or JSR, absolute or (a,x)) name their 24-bit labels (Symbols::name_at_long()); another absolute operand is in
+ * the data bank, which the disassembler doesn't know, so it names bank 0's label, as for a 6502. Debugger816
+ * (debugger816.h) shows its step and its listing with it.
  */
 
 #include <cstdint>

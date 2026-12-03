@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.2.0
- * @date 2026-12-02
+ * @version 0.3.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -23,9 +23,9 @@
  *
  * The API's version, version(), is reported, never checked, until the API's own 1.0: read it to say what a run
  * used, not to refuse one. 0.2.0 (the OO-2's M1, additive: oo-2's hw/design.md, "The test API") adds a 65816
- * machine's loading (load() runs a `cpu w65c816s` file), cpu(), regs816() and peek_cpu(); the rest of the OO-2's
- * list (24-bit labels and breaks, /TOPRAM, the flash's pages, the protocol cards, the gamepads) comes with the
- * milestones that need it.
+ * machine's loading (load() runs a `cpu w65c816s` file), cpu(), regs816() and peek_cpu(); 0.3.0 (M2, additive)
+ * 24-bit labels and breaks, label_long() and break_at_long(); the rest of the OO-2's list (/TOPRAM, the flash's
+ * pages, the protocol cards, the gamepads) comes with the milestones that need it.
  */
 
 #include "ooe/test_time.h"
@@ -65,8 +65,10 @@ namespace ooe::test_api
     public:
         /// @return false, with `error` ("path:line: why"), if the file can't be read or a line is wrong
         bool load(const std::string &path, std::string &error) { return symbols_.load(path, error); }
-        /// The label's address, or nothing.
+        /// The label's address, or nothing (a label past $FFFF, a 65816's, too: find_long()'s).
         std::optional<uint16_t> find(const std::string &name) const;
+        /// The label's 24-bit address (A0-A23), or nothing.
+        std::optional<uint32_t> find_long(const std::string &name) const;
         size_t size() const { return symbols_.size(); }
 
     private:
@@ -163,6 +165,15 @@ namespace ooe::test_api
         bool break_at(uint16_t addr, const Duration &limit, const std::function<bool(const Rig &)> &when = {});
         /// The same at a label. @return false, with error(), for a label that isn't one
         bool break_at(const std::string &name, const Duration &limit, const std::function<bool(const Rig &)> &when = {});
+        /// A label's 24-bit address (an ld65 -Ln file's `al FF1234 .NAME`), of add_labels()'s files, else of the
+        /// machine's, or nothing.
+        std::optional<uint32_t> label_long(const std::string &name) const;
+        /// A 65816's break: run an instruction at a time, at most `limit`, until the CPU is about to fetch its
+        /// opcode at `addr` (A0-A23: PBR and PC), and `when`, if given, holds there. @return whether it stopped there
+        bool break_at_long(uint32_t addr, const Duration &limit, const std::function<bool(const Rig &)> &when = {});
+        /// The same at a label. @return false, with error(), for a label that isn't one
+        bool break_at_long(const std::string &name, const Duration &limit,
+                           const std::function<bool(const Rig &)> &when = {});
 
         // ---- the CPU -------------------------------------------------------------------------------------------
 

@@ -177,6 +177,31 @@ TEST(ld65_labels)
     CHECK(!bad.load("no_such.lbl", error));
 }
 
+TEST(ld65_labels_at_24_bit_addresses)
+{
+    Symbols sym;
+    std::string error;
+    CHECK(sym.load(scratch_text("long.lbl", "al FF1234 .RESET\nal 00E000 .START\nal 01E000 .FAR\n"), error));
+    uint32_t a = 0;
+    CHECK(sym.find_long("RESET", a));
+    CHECK_EQ(a, 0xFF1234u);
+    uint16_t a16 = 0;
+    CHECK(!sym.find("RESET", a16)); // past $FFFF: a 65816's only
+    CHECK(sym.find("START", a16));
+    CHECK(sym.name_at_long(0x01E000) && *sym.name_at_long(0x01E000) == "FAR");
+    CHECK(sym.name_at(0xE000) && *sym.name_at(0xE000) == "START"); // bank 0's
+    // resolve_long: a label, hex up to six digits ($ optional, forcing hex), or BB:AAAA.
+    CHECK(resolve_long(sym, "RESET", a) && a == 0xFF1234u);
+    CHECK(resolve_long(sym, "$FF1234", a) && a == 0xFF1234u);
+    CHECK(resolve_long(sym, "12", a) && a == 0x12u);
+    CHECK(resolve_long(sym, "01:E000", a) && a == 0x01E000u);
+    CHECK(!resolve_long(sym, "1234567", a));
+    CHECK(!resolve_long(sym, "01:E0000", a));
+    CHECK(!resolve_long(sym, "NOPE", a));
+    Symbols bad;
+    CHECK(!bad.load(scratch_text("too_long.lbl", "al 1000000 .X\n"), error));
+}
+
 int main()
 {
     return run_all();

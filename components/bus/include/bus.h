@@ -4,8 +4,8 @@
  * @file bus.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief What the CPU sees: a 64 KB address space of reads and writes.
- * @version 0.6.0
- * @date 2026-12-02
+ * @version 0.7.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -79,5 +79,8 @@ namespace ooe::emu
             (void)status;
             write_long(addr, data);
         }
+        /// ABORTB: true if it was pulled low in the cycle just made (read_cycle(), write_cycle() or idle()),
+        /// and taken: the next call says only of the next cycle. Default: never.
+        virtual bool take_abort() { return false; }
     };
 } // namespace ooe::emu
