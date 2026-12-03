@@ -40,6 +40,7 @@ let cxxSources = [
     "components/devices/disk_image.cpp",
     "components/devices/dma_controller.cpp",
     "components/devices/dp_card.cpp",
+    "components/devices/dp_video.cpp",
     "components/devices/ds3231.cpp",
     "components/devices/es5503.cpp",
     "components/devices/fat_volume.cpp",

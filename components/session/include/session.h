@@ -64,6 +64,7 @@
 #include "cpu65816.h"
 #include "disk2_card.h"
 #include "dma_controller.h"
+#include "dp_video.h"
 #include "joystick_ports.h"
 #include "machine.h"
 #include "sd_card.h"
@@ -134,6 +135,8 @@ namespace ooe::emu
         /// blocks 0-5 (the IIe images and sets) are flash and keep what they held,
         /// whoever wrote it (the row, or a program's flash update), until the Session
         /// goes; nothing goes back to a file. The rest of the flash is the files' again.
+        /// The device protocol's cards keep their firmware slots too (their own flash: which image
+        /// is marked to boot, and each one's state), card by card in the file's order.
         /// @return false, with `error`, if the files no longer build; the old machine stays
         bool power_cycle(std::string &error);
         /// Write the owner's Apple IIe ROM into ROM A's image 0 and set 0 (Config::apple_rom
@@ -260,6 +263,15 @@ namespace ooe::emu
         /// A device of the machine by its name= ("rom_a", "rom_b": the flash), or nullptr: a test's, for what
         /// the Session doesn't wrap (the flash's fault hooks).
         Device *device(const std::string &name) const { return machine_->find(name); }
+        /// The device protocol's card in module `module` (0-$F), as the I/O decode maps it, or nullptr.
+        DpCard *dp_card(uint8_t module) const
+        {
+            for (const Mapping &m : machine_->bus().mappings())
+                if (m.module == module)
+                    if (auto *card = dynamic_cast<DpCard *>(m.device))
+                        return card;
+            return nullptr;
+        }
         /// What A0-A23 carry for a CPU address now (the windows as they are; the CPU card's view).
         uint32_t physical(uint16_t addr) const { return machine_->bus().physical(addr); }
         /// "C800", "$C800" or a label (a label wins over hex; `$` forces hex).
@@ -290,6 +302,21 @@ namespace ooe::emu
         const VideoCard *video() const { return cards_.video; }
         /// The same, to write its card memory (a debugger's `vram`).
         VideoCard *video() { return cards_.video; }
+        /// The OO-2's video card, on the device protocol (`dpvideo`), if the machine has one.
+        DpVideo *dp_video() const { return cards_.dp_video; }
+        /// The screen, whichever video card the machine has (the OO-1's first): a video card is fitted.
+        bool has_video() const { return cards_.video || cards_.dp_video; }
+        /// Its last finished frame, 640 x 480 pixels of R, G, B, A bytes, row by row (the card's own buffer: good
+        /// until the next run()); nullptr with no video card.
+        const uint32_t *video_frame() const
+        {
+            return cards_.video ? cards_.video->frame() : cards_.dp_video ? cards_.dp_video->frame() : nullptr;
+        }
+        /// Frames its card has finished since power-on: a new one is ready when this moves.
+        uint64_t video_frames() const
+        {
+            return cards_.video ? cards_.video->frames() : cards_.dp_video ? cards_.dp_video->frames() : 0;
+        }
         /// The USB card, if the machine has one: the keyboard, mouse and game port.
         UsbCard *usb() const { return cards_.usb; }
         /// The serial card's joystick ports, if the machine has them (`joyports`).
@@ -381,6 +408,7 @@ namespace ooe::emu
             SdCard *sd{nullptr};
             DmaController *dma{nullptr};
             JoystickPorts *joysticks{nullptr};
+            DpVideo *dp_video{nullptr};
         } cards_;
         std::unique_ptr<Recorder> recorder_;
         CycleTee observers_;

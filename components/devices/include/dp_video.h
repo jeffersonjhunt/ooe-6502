@@ -1,0 +1,280 @@
+#pragma once
+
+/**
+ * @file dp_video.h
+ * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
+ * @brief The OO-2's video card (module 9, ID $93) on the device protocol's base, and its 512 KB aperture.
+ * @version 0.1.0
+ * @date 2026-12-03
+ *
+ * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
+ *
+ * The spec is the oo-2 repository's hw/design.md (main c4a231a), "Video" (batch 4's dispositions), with its
+ * register map in backplane/bios/backplane.inc's VIDEO_ names, and "Emulator", "The device models" (batch 6's):
+ * the OO-1's drawing (video_raster.h) carried on the protocol's base (dp_card.h), with handles where the OO-1's
+ * card read card addresses. Milestone M4b builds:
+ *
+ * - **The identity:** DP_CLASS 1, DP_DEVICE $0093, DP_HWREV 1, DP_MEMSIZE 128 (8 MB), "OO-2 video";
+ *   DP_FEATURES byte 0 $1F (FWUPDATE, READ, WIDE, APERTURE, SELFTEST) and byte 2 $01 (DRAW). APPLE is clear:
+ *   the Apple II modes and APPLE_CHARS come with Apple IIe mode (APPLE_CHARS answers E_UNKNOWN until then).
+ *   The aperture's run is card memory 0-512 KB (APBASE 0), shown at $F00000.
+ * - **Its own registers** (+$00-$7F, revision 2's offsets where revision 2 had them):
+ *
+ *     $00 CTRL     bit 0 display, 1 layer 0, 2 layer 1, 3 sprites     $01 BORDER  a palette index
+ *     $04 IEN      bit 0 vertical blank, 1 the line LINE, 2 a collision
+ *     $05 ISR      the same, pending; write 1s to clear. ISR AND IEN sets DP_ISR's OWN and pulls /IRQ (ID 9)
+ *     $06-$07 LINE write: the line interrupt's line (0-524); read: the line the beam is on
+ *     $08 STATUS   bit 7 VBLANK, bit 6 SURFBAD, bits 3-0 COLL           $09 SPLASH  bit 0: play the splash
+ *     $0A-$0B PAL  $0C-$0D SPRTAB  handles, latched                    $0E SPRCTL  bit 0 FULL
+ *     $0F VMODE    0 native; a write of 1 (the SNES mode, reserved) or more is ignored: reads 0
+ *     layer n at $10 + n x $10: +0 CONFIG, +1-2 MAP, +3-4 TILE (handles, latched), +5-6 HSCROLL, +7-8 VSCROLL
+ *                  (10 bits, latched), +9 PALOFS
+ *     $40-$41 SPRIMG, $42-$43 SPLASHSRC handles; $44-$45 APBASE (read: 0); $7F ID $93
+ *
+ *   A 16-bit register takes its value when its high byte is written. Every other byte reads 0. /RESET, CTRL's
+ *   RESET and FWRESTART set them all to 0 but ID and APBASE: the display off, every handle register naming none.
+ * - **Latching** at the start of line 480 (vertical blank): PAL, SPRTAB, SPRIMG, each layer's MAP and TILE are
+ *   looked up then, and the scrolls taken. A latched handle that doesn't exist, is too small for what its
+ *   register reads or isn't a surface of the layer type's format shows nothing (a black palette, no layer, no
+ *   sprites), and STATUS's SURFBAD says so until the next vertical blank. Handle 0 names none: nothing shows,
+ *   with no SURFBAD. SURFBAD counts only what is in use then: the palette with the display on, a layer that is
+ *   on (its MAP, and the font or tiles its type reads), the sprites' table and images with the sprites on.
+ *   Memory a latched handle reads is kept after a free or a move (DpCard::class_holds()) until the vertical
+ *   blank after which nothing latched reads it.
+ * - **Surfaces** (SURF_ALLOC): formats I1, I4, I8 and RGB444; the pitch the width times the format's bits,
+ *   rounded up to 16 bits, in bytes; a size of pitch x height. A bitmap or mono layer reads its surface at its
+ *   pitch and wraps its scrolls at the surface's width and height (the first 1,024 of each shown); text and
+ *   tile layers read their handles as bytes, at revision 2's geometry.
+ * - **The class's commands:** SURF_ALLOC $20, SURF_INFO $21, RECT_WRITE $30 and RECT_READ $31 (a transfer of
+ *   the rectangle's rows, a span a row), FILL $40, COPY $41, BLIT $42 (OP, KEY, EXPAND), DRAWLINE $43, DRAWTEXT
+ *   $44 and VSYNC $50, which waits at the ring's head until the next vertical blank begins. The draws clip to
+ *   their surfaces; COPY and BLIT within one surface copy as if through a buffer. E_FORMAT ($40) for a plain
+ *   handle where a surface is needed, or formats that don't suit. SURF_INFO doesn't name its handle (it hands
+ *   nothing back): its "held" bit says whether the host holds it.
+ * - **The splash:** SPLASH's bit 0 plays splashgen.py's image (video_raster.h's Splash) from SPLASHSRC's handle,
+ *   from the next vertical blank, over everything, for its frames, then clears itself; a handle that isn't a
+ *   valid image leaves SPLASH 0 and sets SURFBAD. STOP and every reset stop it.
+ * - **SELFTEST** tests bits 0-2 (card memory, the line buffers and palette, the draw engine).
+ *
+ * Time: the VGA timing as the OO-1's card keeps it (video_card.h): 800 dot clocks a line at 25.175 MHz, 525
+ * lines, each line drawn as its visible pixels end, from card memory and the registers as they are then, the
+ * vertical blank and its latch at the start of line 480, the line interrupt at the start of LINE. The draw
+ * engine's speed isn't modelled: a draw command takes no card time.
+ *
+ * Not built (later milestones): the Apple II modes (APPLE_CHARS, the snoop), the SNES mode (reserved).
+ */
+
+#include <array>
+#include <cstdint>
+#include <vector>
+
+#include "dp_card.h"
+#include "timebase.h"
+#include "video_raster.h"
+
+namespace ooe::emu
+{
+    class DpVideo : public DpCard
+    {
+    public:
+        static constexpr uint8_t ID = 0x93; ///< module 9, revision 3: the OO-2's register model
+        static constexpr uint16_t DEVICE = 0x0093;
+        static constexpr uint32_t APERTURE = 0xF00000, APERTURE_SIZE = 0x80000; ///< VIDEO_APERTURE, 512 KB
+
+        static constexpr unsigned WIDTH = raster::WIDTH, HEIGHT = raster::HEIGHT;
+        static constexpr unsigned LINE_CLOCKS = 800, LINES = 525;
+        static constexpr uint32_t PIXEL_HZ = 25'175'000;
+        /// The dot clock, a crystal of its own.
+        static constexpr timebase::ClockDomain DOT = *timebase::ClockDomain::rational({PIXEL_HZ, 1});
+
+        /// Its own registers (backplane.inc's VIDEO_ offsets).
+        enum Reg : uint8_t
+        {
+            CTRL = 0x00,
+            BORDER = 0x01,
+            IEN = 0x04,
+            ISR = 0x05,
+            LINE = 0x06,
+            STATUS = 0x08,
+            SPLASH = 0x09,
+            PAL = 0x0A,
+            SPRTAB = 0x0C,
+            SPRCTL = 0x0E,
+            VMODE = 0x0F,
+            LAYER0 = 0x10,
+            LAYER1 = 0x20,
+            SPRIMG = 0x40,
+            SPLASHSRC = 0x42,
+            APBASE = 0x44,
+            ID_REG = 0x7F,
+        };
+        /// A layer's registers, from LAYER0 or LAYER1.
+        enum LayerReg : uint8_t
+        {
+            CONFIG = 0x0,
+            MAP = 0x1,
+            TILE = 0x3,
+            HSCROLL = 0x5,
+            VSCROLL = 0x7,
+            PALOFS = 0x9,
+        };
+        static constexpr uint8_t DISPLAY = 0x01, LAYER0_ON = 0x02, LAYER1_ON = 0x04, SPRITES_ON = 0x08; ///< CTRL
+        static constexpr uint8_t IRQ_VBLANK = 0x01, IRQ_LINE = 0x02, IRQ_COLLIDE = 0x04;               ///< IEN, ISR
+        static constexpr uint8_t ST_VBLANK = 0x80, ST_SURFBAD = 0x40;                                  ///< STATUS
+        static constexpr uint8_t SPLASH_ON = 0x01, SPR_FULL = 0x01;
+        static constexpr uint8_t TEXT80 = 0, TEXT40 = 1, TILE_T = 2, BITMAP256 = 3, BITMAP512 = 4, MONO = 5,
+                                 BITMAP640 = 6, DIRECT640 = 7; ///< CONFIG's TYPE
+        /// The surface formats (VIDEO_FMT_).
+        static constexpr uint8_t FMT_I1 = 1, FMT_I4 = 2, FMT_I8 = 3, FMT_RGB444 = 4;
+        /// The class's commands, flags, error and features.
+        static constexpr uint8_t SURF_ALLOC = 0x20, SURF_INFO = 0x21, RECT_WRITE = 0x30, RECT_READ = 0x31,
+                                 FILL = 0x40, COPY = 0x41, BLIT = 0x42, DRAWLINE = 0x43, DRAWTEXT = 0x44,
+                                 VSYNC = 0x50, APPLE_CHARS = 0x70;
+        static constexpr uint8_t BL_AND = 0x01, BL_OR = 0x02, BL_XOR = 0x03, BL_KEY = 0x04, BL_EXPAND = 0x08;
+        static constexpr uint8_t TX_TRANSP = 0x01;
+        static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
+        static constexpr uint8_t E_FORMAT = 0x40;
+        static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04; ///< DP_FEATURES byte 2
+
+        DpVideo();
+
+        /// The pitch of a surface `width` wide in `format` (0 for a format that isn't one).
+        static uint32_t pitch_of(unsigned width, uint8_t format);
+
+        // ---- the screen ------------------------------------------------------------------------------------
+        /// The last finished frame: WIDTH x HEIGHT pixels, row by row, each R, G, B, A bytes in memory. The
+        /// pointer changes at every vertical blank (the buffers swap): ask again each time.
+        const uint32_t *frame() const { return front_.data(); }
+        /// Frames finished since power-on.
+        uint64_t frames() const { return frames_; }
+        /// The line the beam is on, 0-524 (480 on: vertical blank).
+        unsigned beam_line() const { return y_; }
+        /// The splash's frame on the screen now, or -1 when the layers are.
+        int splash_frame() const { return splash_live_ ? static_cast<int>(splash_frame_) : -1; }
+
+        // ---- the aperture's side (DpAperture) -------------------------------------------------------------
+        /// The byte at aperture offset `offset` (0-$7FFFF): card memory in the run, APBASE x 64 KB + offset.
+        uint8_t aperture_peek(uint32_t offset) const;
+        void aperture_write(uint32_t offset, uint8_t data);
+
+    protected:
+        // DpCard's hooks
+        uint8_t own_peek(uint32_t offset) const override;
+        void own_write(uint32_t offset, uint8_t data) override;
+        bool own_irq() const override { return (isr_ & ien_ & 0x07) != 0; }
+        Outcome class_command(const Command &c, Reply &r) override;
+        int class_args(uint8_t op) const override;
+        unsigned class_results(uint8_t op) const override;
+        bool class_opens(uint8_t op) const override { return op == RECT_WRITE || op == RECT_READ; }
+        void class_names(const Command &c, std::vector<uint16_t> &out) const override;
+        void class_reset() override;
+        void class_stop() override;
+        void class_empty() override;
+        uint32_t class_selftest(uint32_t asked) override { return asked & (T_MEMORY | T_LINES | T_DRAW); }
+        bool class_holds(uint32_t addr, uint32_t size) const override;
+        void class_advance(Tick t) override;
+        Tick class_next_event() const override { return event_; }
+
+    private:
+        /// A layer's registers as written.
+        struct Layer
+        {
+            uint8_t config{0};
+            uint16_t map{0}, tile{0};
+            uint16_t hscroll{0}, vscroll{0};
+            uint8_t palofs{0};
+        };
+        /// A handle as the last vertical blank looked it up: what the display reads until the next.
+        struct Latched
+        {
+            uint16_t name{0};
+            bool exists{false};
+            uint32_t addr{0}, size{0};
+            uint16_t width{0}, height{0};
+            uint8_t format{0};
+            uint32_t pitch{0};
+        };
+        /// What the display shows of a latched handle: its card address and bytes, if it is fit for the use.
+        Latched latch(uint16_t name) const;
+
+        // the commands
+        uint8_t surface(uint16_t h, Handle *&out);
+        Outcome surf_alloc(const Command &c, Reply &r);
+        Outcome surf_info(const Command &c, Reply &r);
+        Outcome rect(const Command &c, Reply &r);
+        Outcome fill(const Command &c, Reply &r);
+        Outcome copy(const Command &c, Reply &r);
+        Outcome drawline(const Command &c, Reply &r);
+        Outcome drawtext(const Command &c, Reply &r);
+        Outcome vsync(Reply &r);
+        uint32_t get(const Handle &h, uint32_t x, uint32_t y) const;
+        void put(const Handle &h, uint32_t x, uint32_t y, uint32_t v);
+        void put_clipped(const Handle &h, int32_t x, int32_t y, uint32_t v);
+
+        // the display
+        /// What a layer shows: its handles fit (OK), one of them named none (NONE), or one not fit (BAD).
+        static constexpr uint8_t SHOW_OK = 0, SHOW_NONE = 1, SHOW_BAD = 2;
+        /// Layer `n`'s view for the drawing, and whether what it names is fit to show.
+        uint8_t layer_view(unsigned n, raster::LayerView &v) const;
+        bool palette_ok() const { return pal_.exists && pal_.size >= 512; }
+        bool sprites_ok() const { return sprtab_.exists && sprtab_.size >= 512 && sprimg_.exists; }
+        void latch_all();
+        /// Pixel clocks: draw each line as it ends, start each one.
+        void advance(uint64_t clocks);
+        void start_line(unsigned y);
+        void draw_line(unsigned y);
+        void splash_vblank();
+        void plan();
+        void stop_splash();
+
+        // the registers
+        uint8_t ctrl_{0}, border_{0}, ien_{0}, isr_{0}, splash_{0}, sprctl_{0};
+        uint16_t match_line_{0};
+        uint16_t pal_reg_{0}, sprtab_reg_{0}, sprimg_reg_{0}, splashsrc_reg_{0};
+        std::array<Layer, 2> layers_{};
+        std::array<uint8_t, 0x80> low_{}; ///< a 16-bit register's low byte, until its high byte comes
+        // what the last vertical blank latched
+        Latched pal_, sprtab_, sprimg_;
+        std::array<Latched, 2> map_{}, tile_{};
+        std::array<uint16_t, 2> live_hscroll_{}, live_vscroll_{};
+        bool surfbad_{false};
+        uint8_t coll_{0}, frame_coll_{0};
+        // the splash
+        bool splash_live_{false};
+        unsigned splash_frame_{0};
+        Latched splash_src_;
+        // VSYNC: one waits at the ring's head; the vertical blank lets it go
+        bool vsync_wait_{false}, vsync_go_{false};
+        // the beam
+        Tick from_{0};
+        uint64_t dots_{0};
+        Tick event_{0};
+        unsigned x_{0}, y_{0};
+        uint64_t frames_{0};
+        std::vector<uint32_t> front_, back_;
+    };
+
+    /**
+     * @brief The video card's aperture: 512 KB of physical memory at $F00000-$F7FFFF (VIDEO_APERTURE) that the
+     * card answers, flat, from its run of card memory (DpVideo::aperture_peek()). The machine's `aperture` line
+     * under an OO-2 north bridge, which routes it with one wait state on a read and none on a write; without its
+     * card it reads $FF.
+     */
+    class DpAperture : public Device
+    {
+    public:
+        void attach(DpVideo *card) { card_ = card; }
+        DpVideo *card() const { return card_; }
+        size_t size() const override { return DpVideo::APERTURE_SIZE; }
+        uint8_t read(uint32_t offset) override { return peek(offset); }
+        uint8_t peek(uint32_t offset) const override { return card_ ? card_->aperture_peek(offset) : 0xFF; }
+        void write(uint32_t offset, uint8_t data) override
+        {
+            if (card_)
+                card_->aperture_write(offset, data);
+        }
+
+    private:
+        DpVideo *card_{nullptr};
+    };
+} // namespace ooe::emu

@@ -1,0 +1,896 @@
+/**
+ * @file dp_video.cpp
+ * @brief The OO-2's video card on the device protocol's base (dp_video.h).
+ * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
+ */
+
+#include "dp_video.h"
+
+#include <algorithm>
+#include <cstdlib>
+
+namespace ooe::emu
+{
+    namespace
+    {
+        constexpr uint16_t SCROLL_MASK = 0x3FF;
+        constexpr unsigned SHOWN_MAX = 1024; ///< the display shows a surface up to 1,024 each way
+
+        uint8_t lo(uint32_t v) { return static_cast<uint8_t>(v); }
+        uint8_t hi(uint32_t v) { return static_cast<uint8_t>(v >> 8); }
+
+        DpCard::Identity video_identity()
+        {
+            DpCard::Identity i;
+            i.id = DpVideo::ID;
+            i.cls = dp::CLASS_VIDEO;
+            i.device = DpVideo::DEVICE;
+            i.hwrev = 1;
+            i.memsize = 128; // 8 MB
+            i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_APERTURE | dp::F_SELFTEST; // $1F
+            i.features[2] = DpVideo::F_DRAW; // APPLE with Apple IIe mode; SNES reserved
+            i.name = "OO-2 video";
+            i.run_base = 0;
+            i.run_size = DpVideo::APERTURE_SIZE;
+            i.aperture_at = DpVideo::APERTURE;
+            return i;
+        }
+
+        unsigned bits_of(uint8_t format)
+        {
+            switch (format)
+            {
+            case DpVideo::FMT_I1:
+                return 1;
+            case DpVideo::FMT_I4:
+                return 4;
+            case DpVideo::FMT_I8:
+                return 8;
+            case DpVideo::FMT_RGB444:
+                return 16;
+            default:
+                return 0;
+            }
+        }
+
+        /// A pixel value's bits in a format: its low bits, or RGB444's word with bits 14-12 written 0.
+        uint32_t format_mask(uint8_t format)
+        {
+            switch (format)
+            {
+            case DpVideo::FMT_I1:
+                return 0x1;
+            case DpVideo::FMT_I4:
+                return 0xF;
+            case DpVideo::FMT_I8:
+                return 0xFF;
+            default:
+                return 0x8FFF;
+            }
+        }
+    } // namespace
+
+    DpVideo::DpVideo()
+        : DpCard(video_identity()), front_(size_t{WIDTH} * HEIGHT, raster::BLACK), back_(size_t{WIDTH} * HEIGHT, raster::BLACK)
+    {
+        plan();
+    }
+
+    uint32_t DpVideo::pitch_of(unsigned width, uint8_t format)
+    {
+        const uint32_t bits = uint32_t{width} * bits_of(format);
+        return (bits + 15) / 16 * 2;
+    }
+
+    // ---- the aperture ------------------------------------------------------------------------------------
+
+    uint8_t DpVideo::aperture_peek(uint32_t offset) const
+    {
+        const uint32_t at = identity().run_base + (offset & (APERTURE_SIZE - 1));
+        return at < memory_size() ? memory()[at] : 0xFF;
+    }
+
+    void DpVideo::aperture_write(uint32_t offset, uint8_t data)
+    {
+        const uint32_t at = identity().run_base + (offset & (APERTURE_SIZE - 1));
+        if (at < memory_size())
+            memory()[at] = data;
+    }
+
+    // ---- its own registers -------------------------------------------------------------------------------
+
+    uint8_t DpVideo::own_peek(uint32_t o) const
+    {
+        if (o >= LAYER0 && o < LAYER1 + 0x10)
+        {
+            const Layer &l = layers_[(o - LAYER0) >> 4];
+            switch (o & 0xF)
+            {
+            case CONFIG: return l.config;
+            case MAP: return lo(l.map);
+            case MAP + 1: return hi(l.map);
+            case TILE: return lo(l.tile);
+            case TILE + 1: return hi(l.tile);
+            case HSCROLL: return lo(l.hscroll);
+            case HSCROLL + 1: return hi(l.hscroll);
+            case VSCROLL: return lo(l.vscroll);
+            case VSCROLL + 1: return hi(l.vscroll);
+            case PALOFS: return l.palofs;
+            default: return 0; // reserved
+            }
+        }
+        const uint32_t apbase = identity().run_base >> 16;
+        switch (o)
+        {
+        case CTRL: return ctrl_;
+        case BORDER: return border_;
+        case IEN: return ien_;
+        case ISR: return isr_;
+        case LINE: return lo(y_);
+        case LINE + 1: return hi(y_);
+        case STATUS:
+            return static_cast<uint8_t>((y_ >= HEIGHT ? ST_VBLANK : 0) | (surfbad_ ? ST_SURFBAD : 0) | coll_);
+        case SPLASH: return splash_;
+        case PAL: return lo(pal_reg_);
+        case PAL + 1: return hi(pal_reg_);
+        case SPRTAB: return lo(sprtab_reg_);
+        case SPRTAB + 1: return hi(sprtab_reg_);
+        case SPRCTL: return sprctl_;
+        case VMODE: return 0; // native: the SNES mode is reserved
+        case SPRIMG: return lo(sprimg_reg_);
+        case SPRIMG + 1: return hi(sprimg_reg_);
+        case SPLASHSRC: return lo(splashsrc_reg_);
+        case SPLASHSRC + 1: return hi(splashsrc_reg_);
+        case APBASE: return lo(apbase);
+        case APBASE + 1: return hi(apbase);
+        case ID_REG: return ID;
+        default: return 0; // reserved
+        }
+    }
+
+    void DpVideo::own_write(uint32_t o, uint8_t data)
+    {
+        // A 16-bit register: the low byte waits for the high one, then both take effect.
+        auto high = [&](uint16_t &reg, uint32_t low_at, uint16_t mask) {
+            reg = static_cast<uint16_t>((low_[low_at] | uint32_t{data} << 8) & mask);
+        };
+        if (o >= LAYER0 && o < LAYER1 + 0x10)
+        {
+            Layer &l = layers_[(o - LAYER0) >> 4];
+            switch (o & 0xF)
+            {
+            case CONFIG: l.config = data; break;
+            case MAP + 1: high(l.map, o - 1, 0xFFFF); break;
+            case TILE + 1: high(l.tile, o - 1, 0xFFFF); break;
+            case HSCROLL + 1: high(l.hscroll, o - 1, SCROLL_MASK); break;
+            case VSCROLL + 1: high(l.vscroll, o - 1, SCROLL_MASK); break;
+            case PALOFS: l.palofs = data & 0x0F; break;
+            case MAP:
+            case TILE:
+            case HSCROLL:
+            case VSCROLL: low_[o] = data; break;
+            default: break; // reserved
+            }
+            return;
+        }
+        switch (o)
+        {
+        case CTRL: ctrl_ = data & 0x0F; break;
+        case BORDER: border_ = data; break;
+        case IEN: ien_ = data & 0x07; break;
+        case ISR: isr_ = static_cast<uint8_t>(isr_ & ~data); break;
+        case LINE + 1: high(match_line_, LINE, SCROLL_MASK); break;
+        case SPLASH:
+            if (!(data & SPLASH_ON))
+                splash_ = 0; // it stops at the next vertical blank
+            else
+            {
+                const Latched src = latch(splashsrc_reg_);
+                const raster::Splash image(src.exists ? memory() + src.addr : nullptr, src.size);
+                if (image.valid())
+                    splash_ = SPLASH_ON;
+                else
+                {
+                    splash_ = 0; // not an image: SPLASH reads 0 at once, and SURFBAD says why
+                    surfbad_ = true;
+                }
+            }
+            break;
+        case PAL + 1: high(pal_reg_, PAL, 0xFFFF); break;
+        case SPRTAB + 1: high(sprtab_reg_, SPRTAB, 0xFFFF); break;
+        case SPRCTL: sprctl_ = data & SPR_FULL; break;
+        case SPRIMG + 1: high(sprimg_reg_, SPRIMG, 0xFFFF); break;
+        case SPLASHSRC + 1: high(splashsrc_reg_, SPLASHSRC, 0xFFFF); break;
+        case LINE:
+        case PAL:
+        case SPRTAB:
+        case SPRIMG:
+        case SPLASHSRC: low_[o] = data; break;
+        default: break; // VMODE (only native), STATUS, APBASE and ID read-only; the rest reserved
+        }
+    }
+
+    void DpVideo::class_reset()
+    {
+        ctrl_ = border_ = ien_ = isr_ = splash_ = sprctl_ = 0;
+        match_line_ = 0;
+        pal_reg_ = sprtab_reg_ = sprimg_reg_ = splashsrc_reg_ = 0;
+        layers_ = {};
+        low_ = {};
+        pal_ = sprtab_ = sprimg_ = Latched{};
+        map_ = {};
+        tile_ = {};
+        live_hscroll_ = {};
+        live_vscroll_ = {};
+        surfbad_ = false;
+        coll_ = frame_coll_ = 0;
+        stop_splash();
+        vsync_wait_ = vsync_go_ = false;
+        release_held(); // nothing latched reads card memory now
+    }
+
+    void DpVideo::class_stop()
+    {
+        stop_splash();
+        vsync_wait_ = vsync_go_ = false;
+    }
+
+    void DpVideo::class_empty()
+    {
+        pal_ = sprtab_ = sprimg_ = Latched{};
+        map_ = {};
+        tile_ = {};
+        stop_splash();
+    }
+
+    void DpVideo::stop_splash()
+    {
+        splash_ = 0;
+        splash_live_ = false;
+        splash_frame_ = 0;
+        splash_src_ = Latched{};
+    }
+
+    bool DpVideo::class_holds(uint32_t addr, uint32_t size) const
+    {
+        auto hit = [&](const Latched &l) { return l.exists && addr < l.addr + l.size && l.addr < addr + size; };
+        return hit(pal_) || hit(sprtab_) || hit(sprimg_) || hit(map_[0]) || hit(map_[1]) || hit(tile_[0]) ||
+               hit(tile_[1]) || (splash_live_ && hit(splash_src_));
+    }
+
+    // ---- latching and the display ------------------------------------------------------------------------
+
+    DpVideo::Latched DpVideo::latch(uint16_t name) const
+    {
+        Latched l;
+        l.name = name;
+        const Handle *h = name ? handle(name) : nullptr;
+        if (!h)
+            return l;
+        l.exists = true;
+        l.addr = h->addr;
+        l.size = h->size;
+        l.width = h->width;
+        l.height = h->height;
+        l.format = h->format;
+        l.pitch = h->pitch;
+        return l;
+    }
+
+    namespace
+    {
+        /// The worse of two: a handle not fit (BAD) over one named none (NONE) over fit (OK).
+        uint8_t worst(uint8_t a, uint8_t b) { return std::max(a, b); }
+    } // namespace
+
+    uint8_t DpVideo::layer_view(unsigned n, raster::LayerView &v) const
+    {
+        const Layer &l = layers_[n];
+        const Latched &m = map_[n], &t = tile_[n];
+        v.config = l.config;
+        v.hscroll = live_hscroll_[n];
+        v.vscroll = live_vscroll_[n];
+        v.palofs = l.palofs;
+        auto bytes = [](const Latched &h, uint32_t need) {
+            if (!h.name)
+                return SHOW_NONE;
+            return h.exists && h.size >= need ? SHOW_OK : SHOW_BAD;
+        };
+        auto surface = [](const Latched &h, uint8_t format, unsigned w, unsigned hgt) {
+            if (!h.name)
+                return SHOW_NONE;
+            return h.exists && h.format == format && h.width >= w && h.height >= hgt ? SHOW_OK : SHOW_BAD;
+        };
+        uint8_t s = SHOW_BAD;
+        switch (l.config & 0x07)
+        {
+        case TEXT80:
+        case TEXT40:
+        {
+            const uint32_t cols = (l.config & 0x07) == TEXT80 ? 80 : 40;
+            s = worst(bytes(m, cols * 2 * (HEIGHT / 16)), bytes(t, 256 * 16));
+            v.map = m.addr;
+            v.tile = t.addr;
+            break;
+        }
+        case TILE_T:
+        {
+            const uint32_t mw = l.config & raster::MAP_W64 ? 64 : 32, mh = l.config & raster::MAP_H64 ? 64 : 32;
+            s = worst(bytes(m, mw * mh * 2), bytes(t, 1));
+            v.map = m.addr;
+            v.tile = t.addr;
+            break;
+        }
+        default:
+        {
+            const uint8_t type = l.config & 0x07;
+            if (type == BITMAP256)
+                s = surface(m, FMT_I8, 256, 240);
+            else if (type == BITMAP512)
+                s = surface(m, FMT_I4, 512, HEIGHT);
+            else if (type == MONO)
+                s = surface(m, FMT_I1, WIDTH, HEIGHT);
+            else if (type == BITMAP640)
+                s = surface(m, FMT_I8, WIDTH, HEIGHT);
+            else
+                s = surface(m, FMT_RGB444, WIDTH, HEIGHT);
+            v.map = m.addr;
+            v.stride = m.pitch;
+            v.wrap_w = std::max(1u, std::min<unsigned>(m.width, SHOWN_MAX));
+            v.wrap_h = std::max(1u, std::min<unsigned>(m.height, SHOWN_MAX));
+            break;
+        }
+        }
+        return s;
+    }
+
+    void DpVideo::latch_all()
+    {
+        pal_ = latch(pal_reg_);
+        sprtab_ = latch(sprtab_reg_);
+        sprimg_ = latch(sprimg_reg_);
+        for (unsigned n = 0; n < 2; ++n)
+        {
+            map_[n] = latch(layers_[n].map);
+            tile_[n] = latch(layers_[n].tile);
+            live_hscroll_[n] = layers_[n].hscroll;
+            live_vscroll_[n] = layers_[n].vscroll;
+        }
+        // SURFBAD: a handle in use that is named and shows nothing. A register naming none (0) isn't one.
+        bool bad = false;
+        if (ctrl_ & DISPLAY)
+        {
+            if (pal_.name && !palette_ok())
+                bad = true;
+            for (unsigned n = 0; n < 2; ++n)
+            {
+                raster::LayerView v;
+                if ((ctrl_ & (n ? LAYER1_ON : LAYER0_ON)) && layer_view(n, v) == SHOW_BAD)
+                    bad = true;
+            }
+            if ((ctrl_ & SPRITES_ON) && sprtab_.name && sprimg_.name && !sprites_ok())
+                bad = true;
+        }
+        surfbad_ = bad;
+    }
+
+    void DpVideo::splash_vblank()
+    {
+        if (!(splash_ & SPLASH_ON))
+        {
+            splash_live_ = false; // stopped: the layers from this frame
+            splash_src_ = Latched{};
+            return;
+        }
+        if (!splash_live_)
+        {
+            splash_src_ = latch(splashsrc_reg_); // latched with SPLASH
+            const raster::Splash image(splash_src_.exists ? memory() + splash_src_.addr : nullptr, splash_src_.size);
+            if (!image.valid())
+            {
+                stop_splash();
+                surfbad_ = true;
+                return;
+            }
+            splash_live_ = true; // started: frame 0 is the frame about to be drawn
+            splash_frame_ = 0;
+        }
+        else
+        {
+            const raster::Splash image(memory() + splash_src_.addr, splash_src_.size);
+            if (++splash_frame_ >= image.frames())
+                stop_splash(); // over: the layers again, and SPLASH reads 0
+        }
+    }
+
+    void DpVideo::draw_line(unsigned y)
+    {
+        uint32_t *out = &back_[static_cast<size_t>(y) * WIDTH];
+        if (splash_live_)
+        {
+            const raster::Splash image(memory() + splash_src_.addr, splash_src_.size);
+            image.draw_line(splash_frame_, y, out); // the whole screen, whatever CTRL says
+            return;
+        }
+        if (!(ctrl_ & DISPLAY))
+        {
+            std::fill_n(out, WIDTH, raster::BLACK);
+            return;
+        }
+        const raster::Memory mem{memory(), memory_size()};
+        std::array<uint32_t, 256> pal;
+        if (palette_ok())
+            raster::read_palette(mem, pal_.addr, pal); // as it is now: a write shows from the next line
+        else
+            pal.fill(raster::BLACK); // no palette: as if every entry were transparent
+        raster::LayerView v0, v1;
+        raster::Scene scene;
+        scene.palette = &pal;
+        scene.ctrl = ctrl_;
+        scene.border = border_;
+        scene.full = sprctl_ & SPR_FULL;
+        scene.layer0 = layer_view(0, v0) == SHOW_OK ? &v0 : nullptr;
+        scene.layer1 = layer_view(1, v1) == SHOW_OK ? &v1 : nullptr;
+        scene.sprites = sprites_ok();
+        scene.sprtab = sprtab_.addr;
+        scene.sprimg = sprimg_.addr;
+        raster::compose_line(mem, scene, y, frames_, frame_coll_, out);
+    }
+
+    // ---- time --------------------------------------------------------------------------------------------
+
+    void DpVideo::plan()
+    {
+        const unsigned to = (x_ < WIDTH ? WIDTH : LINE_CLOCKS) - x_; // the dot clocks to the next event
+        event_ = from_ + DOT.time_of(dots_ + to);
+    }
+
+    void DpVideo::class_advance(Tick t)
+    {
+        if (t < event_)
+            return; // the beam is between its events: nothing it does shows until the next
+        const uint64_t dots = DOT.cycles_at(t - from_);
+        advance(dots - dots_);
+        dots_ = dots;
+        plan();
+    }
+
+    void DpVideo::advance(uint64_t clocks)
+    {
+        while (clocks)
+        {
+            const unsigned to = (x_ < WIDTH ? WIDTH : LINE_CLOCKS) - x_;
+            if (clocks < to)
+            {
+                x_ += static_cast<unsigned>(clocks);
+                return;
+            }
+            clocks -= to;
+            if (x_ < WIDTH)
+            {
+                x_ = WIDTH;
+                if (y_ < HEIGHT)
+                    draw_line(y_);
+            }
+            else
+            {
+                x_ = 0;
+                y_ = y_ + 1 == LINES ? 0 : y_ + 1;
+                start_line(y_);
+            }
+        }
+    }
+
+    void DpVideo::start_line(unsigned y)
+    {
+        if (y == match_line_)
+            isr_ |= IRQ_LINE;
+        if (y != HEIGHT)
+            return;
+        // The vertical blank: the handles and scrolls latched, the splash on or off, held memory let go.
+        latch_all();
+        splash_vblank();
+        release_held();
+        front_.swap(back_);
+        ++frames_;
+        isr_ |= IRQ_VBLANK;
+        if (frame_coll_) // the frame just drawn had a collision
+        {
+            coll_ = frame_coll_;
+            frame_coll_ = 0;
+            isr_ |= IRQ_COLLIDE;
+        }
+        if (vsync_wait_) // a VSYNC at the ring's head: it goes now, and the commands behind it
+        {
+            vsync_go_ = true;
+            vsync_wait_ = false;
+            pump();
+        }
+    }
+
+    // ---- the class's commands ----------------------------------------------------------------------------
+
+    int DpVideo::class_args(uint8_t op) const
+    {
+        switch (op)
+        {
+        case SURF_ALLOC:
+            return 8;
+        case SURF_INFO:
+            return 2;
+        case RECT_WRITE:
+        case RECT_READ:
+            return 10;
+        case FILL:
+        case DRAWLINE:
+            return 12;
+        case COPY:
+            return 16;
+        case BLIT:
+            return 24;
+        case DRAWTEXT:
+            return static_cast<int>(dp::ARGS_MAX); // 15 and up to 237 codes
+        case VSYNC:
+            return 0;
+        default:
+            return -1; // APPLE_CHARS among them: with Apple IIe mode
+        }
+    }
+
+    unsigned DpVideo::class_results(uint8_t op) const
+    {
+        return op == SURF_ALLOC ? 6 : op == SURF_INFO ? 15 : 0;
+    }
+
+    void DpVideo::class_names(const Command &c, std::vector<uint16_t> &out) const
+    {
+        switch (c.op)
+        {
+        case SURF_INFO: // asks, and hands nothing back
+        case VSYNC:
+            break;
+        case COPY:
+        case BLIT:
+        case DRAWTEXT: // the destination or font at +6
+            out.push_back(c.u16(0));
+            out.push_back(c.u16(6));
+            break;
+        default:
+            out.push_back(c.u16(0));
+            break;
+        }
+    }
+
+    DpCard::Outcome DpVideo::class_command(const Command &c, Reply &r)
+    {
+        switch (c.op)
+        {
+        case SURF_ALLOC:
+            return surf_alloc(c, r);
+        case SURF_INFO:
+            return surf_info(c, r);
+        case RECT_WRITE:
+        case RECT_READ:
+            return rect(c, r);
+        case FILL:
+            return fill(c, r);
+        case COPY:
+        case BLIT:
+            return copy(c, r);
+        case DRAWLINE:
+            return drawline(c, r);
+        case DRAWTEXT:
+            return drawtext(c, r);
+        case VSYNC:
+            return vsync(r);
+        default:
+            r.status = dp::E_UNKNOWN;
+            return Outcome::Done;
+        }
+    }
+
+    uint8_t DpVideo::surface(uint16_t h, Handle *&out)
+    {
+        Handle *p = find_handle(h);
+        if (!p)
+            return dp::E_HANDLE;
+        if (!p->format)
+            return E_FORMAT; // a plain handle: no rows
+        out = p;
+        return 0;
+    }
+
+    uint32_t DpVideo::get(const Handle &h, uint32_t x, uint32_t y) const
+    {
+        const uint8_t *m = memory();
+        const uint32_t row = h.addr + y * h.pitch;
+        switch (h.format)
+        {
+        case FMT_I1:
+            return (m[row + x / 8] >> (7 - x % 8)) & 1u;
+        case FMT_I4:
+        {
+            const uint8_t b = m[row + x / 2];
+            return x & 1 ? b & 0x0Fu : uint32_t{b} >> 4;
+        }
+        case FMT_I8:
+            return m[row + x];
+        default:
+            return (m[row + 2 * x] | uint32_t{m[row + 2 * x + 1]} << 8) & 0x8FFFu; // bits 14-12 ignored
+        }
+    }
+
+    void DpVideo::put(const Handle &h, uint32_t x, uint32_t y, uint32_t v)
+    {
+        uint8_t *m = memory();
+        const uint32_t row = h.addr + y * h.pitch;
+        v &= format_mask(h.format);
+        switch (h.format)
+        {
+        case FMT_I1:
+        {
+            uint8_t &b = m[row + x / 8];
+            const uint8_t bit = static_cast<uint8_t>(0x80u >> (x % 8));
+            b = static_cast<uint8_t>(v ? b | bit : b & ~bit);
+            break;
+        }
+        case FMT_I4:
+        {
+            uint8_t &b = m[row + x / 2];
+            b = static_cast<uint8_t>(x & 1 ? (b & 0xF0u) | v : (b & 0x0Fu) | v << 4);
+            break;
+        }
+        case FMT_I8:
+            m[row + x] = static_cast<uint8_t>(v);
+            break;
+        default:
+            m[row + 2 * x] = static_cast<uint8_t>(v);
+            m[row + 2 * x + 1] = static_cast<uint8_t>(v >> 8);
+            break;
+        }
+    }
+
+    void DpVideo::put_clipped(const Handle &h, int32_t x, int32_t y, uint32_t v)
+    {
+        if (x >= 0 && y >= 0 && x < int32_t{h.width} && y < int32_t{h.height})
+            put(h, static_cast<uint32_t>(x), static_cast<uint32_t>(y), v);
+    }
+
+    DpCard::Outcome DpVideo::surf_alloc(const Command &c, Reply &r)
+    {
+        const unsigned w = c.u16(2), h = c.u16(4);
+        const uint8_t format = c.args[6];
+        if (w < 1 || w > 4096 || h < 1 || h > 4096 || !bits_of(format))
+        {
+            r.status = dp::E_PARAM;
+            return Outcome::Done;
+        }
+        const uint32_t pitch = pitch_of(w, format), size = pitch * h;
+        if (size > memory_size())
+        {
+            r.status = dp::E_MEMORY;
+            return Outcome::Done;
+        }
+        Handle *n = nullptr;
+        r.status = allocate(c.u16(0), size, c.args[7], n);
+        if (r.status)
+            return Outcome::Done;
+        n->width = static_cast<uint16_t>(w);
+        n->height = static_cast<uint16_t>(h);
+        n->format = format;
+        n->pitch = pitch;
+        r.u16(pitch);
+        r.u32(size);
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::surf_info(const Command &c, Reply &r)
+    {
+        const Handle *h = handle(c.u16(0));
+        if (!h)
+        {
+            r.status = dp::E_HANDLE;
+            return Outcome::Done;
+        }
+        if (h->format)
+        {
+            r.u16(h->width);
+            r.u16(h->height);
+            r.u8(h->format);
+        }
+        else // a plain handle: its size as the width (up to $FFFF), and 1
+        {
+            r.u16(std::min<uint32_t>(h->size, 0xFFFF));
+            r.u16(1);
+            r.u8(0);
+        }
+        r.u8(static_cast<uint8_t>((h->mappable ? 0x01 : 0) | (h->held ? 0x02 : 0)));
+        r.u16(h->format ? h->pitch : 0);
+        r.u32(h->format ? h->pitch * h->height : h->size);
+        const uint32_t a = h->held ? identity().aperture_at + aperture_offset(h->addr) : 0;
+        r.u8(static_cast<uint8_t>(a));
+        r.u8(static_cast<uint8_t>(a >> 8));
+        r.u8(static_cast<uint8_t>(a >> 16));
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::rect(const Command &c, Reply &r)
+    {
+        Handle *s = nullptr;
+        if ((r.status = surface(c.u16(0), s)))
+            return Outcome::Done;
+        const uint32_t x = c.u16(2), y = c.u16(4), w = c.u16(6), h = c.u16(8);
+        const uint32_t bits = bits_of(s->format);
+        if (!w || !h || (bits == 1 && (x % 8 || w % 8)) || (bits == 4 && (x % 2 || w % 2)))
+        {
+            r.status = dp::E_PARAM; // nothing to move, or not whole bytes
+            return Outcome::Done;
+        }
+        if (x + w > s->width || y + h > s->height)
+        {
+            r.status = dp::E_RANGE;
+            return Outcome::Done;
+        }
+        std::vector<Span> spans;
+        spans.reserve(h);
+        for (uint32_t row = 0; row < h; ++row) // a span a row: the rectangle's rows, top first
+            spans.push_back(Span{s->addr + (y + row) * s->pitch + x * bits / 8, w * bits / 8});
+        open_transfer(c, c.op == RECT_WRITE ? dp::X_IN : dp::X_OUT, std::move(spans), c.u16(0));
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::fill(const Command &c, Reply &r)
+    {
+        Handle *s = nullptr;
+        if ((r.status = surface(c.u16(0), s)))
+            return Outcome::Done;
+        const uint32_t x = c.u16(2), y = c.u16(4);
+        const uint32_t x1 = std::min<uint32_t>(x + c.u16(6), s->width), y1 = std::min<uint32_t>(y + c.u16(8), s->height);
+        const uint32_t v = c.u16(10);
+        for (uint32_t yy = y; yy < y1; ++yy)
+        {
+            if (s->format == FMT_I8 && x < x1)
+                std::fill_n(memory() + s->addr + yy * s->pitch + x, x1 - x, static_cast<uint8_t>(v));
+            else
+                for (uint32_t xx = x; xx < x1; ++xx)
+                    put(*s, xx, yy, v);
+        }
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::copy(const Command &c, Reply &r)
+    {
+        Handle *s = nullptr, *d = nullptr;
+        if ((r.status = surface(c.u16(0), s)) || (r.status = surface(c.u16(6), d)))
+            return Outcome::Done;
+        const uint8_t flags = c.op == BLIT ? c.args[16] : 0;
+        const unsigned op = flags & 0x03;
+        const bool key = flags & BL_KEY, expand = flags & BL_EXPAND;
+        if (expand ? s->format != FMT_I1 : s->format != d->format)
+        {
+            r.status = E_FORMAT;
+            return Outcome::Done;
+        }
+        const uint32_t sx = c.u16(2), sy = c.u16(4), dx = c.u16(8), dy = c.u16(10);
+        const uint32_t key_v = c.u16(18) & format_mask(s->format), fg = c.u16(20), bg = c.u16(22);
+        // Clipped to both surfaces: what falls outside either isn't copied.
+        auto room = [](uint32_t at, uint32_t size) { return at < size ? size - at : 0u; };
+        const uint32_t w = std::min({uint32_t{c.u16(12)}, room(sx, s->width), room(dx, d->width)});
+        const uint32_t h = std::min({uint32_t{c.u16(14)}, room(sy, s->height), room(dy, d->height)});
+        // Within one surface, in the order that reads each pixel before it is written: as if through a buffer.
+        const bool same = s == d;
+        const bool up = same && dy > sy, left = same && dy == sy && dx > sx;
+        for (uint32_t j = 0; j < h; ++j)
+        {
+            const uint32_t row = up ? h - 1 - j : j;
+            for (uint32_t i = 0; i < w; ++i)
+            {
+                const uint32_t col = left ? w - 1 - i : i;
+                uint32_t v = get(*s, sx + col, sy + row);
+                if (expand)
+                {
+                    if (key && !v)
+                        continue; // KEY with EXPAND: the 0s not drawn
+                    v = v ? fg : bg;
+                }
+                else if (key && v == key_v)
+                    continue;
+                if (op)
+                {
+                    const uint32_t under = get(*d, dx + col, dy + row);
+                    v = op == 1 ? v & under : op == 2 ? v | under : v ^ under;
+                }
+                put(*d, dx + col, dy + row, v);
+            }
+        }
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::drawline(const Command &c, Reply &r)
+    {
+        Handle *s = nullptr;
+        if ((r.status = surface(c.u16(0), s)))
+            return Outcome::Done;
+        int32_t x0 = c.s16(2), y0 = c.s16(4);
+        const int32_t x1 = c.s16(6), y1 = c.s16(8);
+        const uint32_t v = c.u16(10);
+        const int32_t ddx = std::abs(x1 - x0), ddy = -std::abs(y1 - y0);
+        const int32_t stepx = x0 < x1 ? 1 : -1, stepy = y0 < y1 ? 1 : -1;
+        int32_t err = ddx + ddy;
+        for (;;) // Bresenham's, each pixel clipped
+        {
+            put_clipped(*s, x0, y0, v);
+            if (x0 == x1 && y0 == y1)
+                break;
+            const int32_t e2 = 2 * err;
+            if (e2 >= ddy)
+            {
+                err += ddy;
+                x0 += stepx;
+            }
+            if (e2 <= ddx)
+            {
+                err += ddx;
+                y0 += stepy;
+            }
+        }
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::drawtext(const Command &c, Reply &r)
+    {
+        Handle *s = nullptr;
+        if ((r.status = surface(c.u16(0), s)))
+            return Outcome::Done;
+        const Handle *font = handle(c.u16(6));
+        if (!font)
+        {
+            r.status = dp::E_HANDLE;
+            return Outcome::Done;
+        }
+        const unsigned rows = c.args[8] ? c.args[8] : 16, n = c.args[14];
+        if (rows > 16)
+        {
+            r.status = dp::E_PARAM;
+            return Outcome::Done;
+        }
+        if (15u + n > c.len)
+        {
+            r.status = dp::E_LENGTH; // fewer codes than the count
+            return Outcome::Done;
+        }
+        const int32_t x = c.s16(2), y = c.s16(4);
+        const bool transparent = c.args[9] & TX_TRANSP;
+        const uint32_t fg = c.u16(10), bg = c.u16(12);
+        const uint8_t *m = memory();
+        for (unsigned k = 0; k < n; ++k)
+        {
+            const uint32_t glyph = uint32_t{c.args[15 + k]} * 16; // laid out as the text layer's font
+            const int32_t gx = x + static_cast<int32_t>(8 * k);
+            for (unsigned row = 0; row < rows; ++row)
+            {
+                const uint32_t at = glyph + row;
+                const uint8_t bits = at < font->size ? m[font->addr + at] : 0;
+                for (unsigned col = 0; col < 8; ++col)
+                {
+                    const bool on = (bits >> (7 - col)) & 1;
+                    if (on || !transparent)
+                        put_clipped(*s, gx + static_cast<int32_t>(col), y + static_cast<int32_t>(row), on ? fg : bg);
+                }
+            }
+        }
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::vsync(Reply &r)
+    {
+        (void)r;
+        if (vsync_go_) // the vertical blank came: replied, and the commands behind it run
+        {
+            vsync_go_ = false;
+            return Outcome::Done;
+        }
+        vsync_wait_ = true;
+        return Outcome::Wait;
+    }
+} // namespace ooe::emu

@@ -1,6 +1,6 @@
 /**
  * @file test_oo2_proof.cpp
- * @brief The OO-2's milestone M1: its proof machine booting to its banner, and the north bridge's M1 parts.
+ * @brief The OO-2's milestones M1-M4: its proof machine booting to its banner, and the north bridge's parts.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * machines/oo2-proof is ooe-6502's copy of oo-2.machine with its own test ROM (test/host/roms/oo2proof.s); M1
@@ -14,12 +14,17 @@
  * M3 (DMA and storage): the ROM's lines for the RAM under the top megabyte, the flash by DMA, a fly-by from the
  * flash and the SD card's word port, on a card built here; and, on the bus by hand, DMA revision 4's registers,
  * /TOPRAM, the flash's space and its wait state, the mirror on channel 7, and the SD card's revision 2.
+ *
+ * M4 (the video card on the device protocol): the ROM's lines for the card found, drawn on and shown, its banner
+ * on the screen (the test API's screen_text()) and a frame's pixels; the aperture's wait states on the bus, where
+ * M3's cases had nothing answering. The card itself is test_dpvideo's.
  */
 
 #include "harness.h"
 #include "test_support.h"
 
 #include "dma_controller.h"
+#include "dp_video.h"
 #include "flash.h"
 #include "machine.h"
 #include "oo2_bridge.h"
@@ -179,15 +184,15 @@ namespace
 
 TEST(the_proof_rom_prints_its_banner)
 {
-    // M1's done-check, on the test API's Rig: the ROM's own checks of what it did, then its slot's pages; M2's and
-    // M3's lines after (M3's SD card built here, in the slot before the ROM runs).
+    // M1's done-check, on the test API's Rig: the ROM's own checks of what it did, then its slot's pages; M2's, M3's
+    // and M4's lines after (M3's SD card built here, in the slot before the ROM runs).
     Rig rig;
     REQUIRE(rig.load(MACHINE));
     REQUIRE(rig.insert_sd(proof_card(), "proof"));
     CHECK(rig.cpu() == "w65c816s");
     CHECK(rig.regs816().e); // out of reset in emulation mode
     CHECK(rig.wait_for("ready\r\n", ms(500)));
-    CHECK_EQ(rig.take_output(), std::string("\r\nOO-2 proof ROM (ooe-6502, M3)\r\n"
+    CHECK_EQ(rig.take_output(), std::string("\r\nOO-2 proof ROM (ooe-6502, M4)\r\n"
                                             "bridge D5: shadow off, vectors in RAM, bank 0 written under the shadow\r\n"
                                             "slot 0: page 1\r\n"
                                             "slot 0: page 2\r\n"
@@ -197,11 +202,15 @@ TEST(the_proof_rom_prints_its_banner)
                                             "rtc: BUSY clear, SEC in BCD; rng: RNGST E0, RNGCNT 20\r\n"
                                             "guard: ABORT from F805, the store run again\r\n"
                                             "dma 84: 256 bytes to the RAM under F00000 and back; the CPU reads "
-                                            "FF there\r\n"
+                                            "the aperture there\r\n"
                                             "flash: page 3 by DMA, as slot 1 shows it\r\n"
                                             "page 3 to COM1 by a fly-by\r\n"
                                             "sd 72: IDENTIFY's word port; DATAW: " + SECTOR1 + "\r\n"
                                             "sd by DMA, WIDE: " + SECTOR2 + "\r\n"
+                                            "video 93 in module 09: DP class 01, device 0093\r\n"
+                                            "video: palette, font by DMA, text and a 640x480 I8 surface at F01500\r\n"
+                                            "video: FILL, DRAWTEXT, RECT_WRITE by DMA; the aperture reads 02 03 01\r\n"
+                                            "the video card's vertical blank IRQ took entry 09\r\n"
                                             "ready\r\n"));
     const auto &r = rig.regs816();
     CHECK(!r.e);              // native
@@ -218,8 +227,26 @@ TEST(the_proof_rom_prints_its_banner)
     for (unsigned i = 0; i < 256; ++i)
         pattern = pattern && hidden[i] == static_cast<uint8_t>(i ^ 0x5A);
     CHECK(pattern);
-    CHECK_EQ(rig.peek_physical(0xF00000), 0xFF); // without it: the aperture's address, nothing answering yet
-    CHECK_EQ(rig.peek_cpu(0xF00000), 0xFF);
+    // Without it, M4: the video card's aperture, where the ROM's palette is (entry 1, white: $0FFF).
+    CHECK_EQ(rig.peek_physical(0xF00002), 0xFF);
+    CHECK_EQ(rig.peek_physical(0xF00003), 0x0F);
+    CHECK_EQ(rig.peek_cpu(0xF00002), 0xFF);
+    CHECK_EQ(rig.peek_cpu(0xF00003), 0x0F);
+    // M4's screen (test API 0.5.0): the text layer's top row is the banner, over the surface the ROM drew.
+    const std::string text = rig.screen_text();
+    CHECK_EQ(text.substr(0, text.find('\n')), std::string("OO-2 proof ROM (ooe-6502, M4)"));
+    CHECK_EQ(std::count(text.begin(), text.end(), '\n'), 30);
+    rig.run_for(ms(20)); // a whole frame drawn since the registers were set
+    const auto *video = rig.session().dp_video();
+    REQUIRE(video != nullptr);
+    CHECK_EQ(video->peek(DpVideo::STATUS) & DpVideo::ST_SURFBAD, 0); // every handle it shows is fit
+    const uint32_t *frame = rig.session().video_frame();
+    REQUIRE(frame != nullptr);
+    auto pixel = [&](unsigned x, unsigned y) { return frame[y * DpVideo::WIDTH + x]; };
+    CHECK_EQ(pixel(0, 0), raster::rgba(0x000));   // the palette's black, under the text
+    CHECK_EQ(pixel(0, 32), raster::rgba(0x00A));  // the band, colour 2
+    CHECK_EQ(pixel(608, 40), raster::rgba(0xF00)); // the image's corner, colour 3
+    CHECK_EQ(pixel(10, 41), raster::rgba(0xFFF));  // DRAWTEXT's 'O', white
 }
 
 TEST(the_session_runs_the_proof_machine_at_its_clock)
@@ -378,8 +405,13 @@ TEST(the_bridge_adds_one_wait_state_on_io_and_rom_reads)
     CHECK_EQ(b.read_cycles(0xFC0000), 2u);
     CHECK_EQ(b.read_cycles(0xF90000, &v), 1u);           // the reserved range: nothing, no wait
     CHECK_EQ(v, 0xFF);
-    CHECK_EQ(b.read_cycles(0xF00000, &v), 1u);           // the aperture: nothing answers until M4's model
-    CHECK_EQ(v, 0xFF);
+    DpVideo *video = b.m->find<DpVideo>();
+    REQUIRE(video != nullptr);
+    video->memory()[0x10] = 0x6B;                        // M4: the aperture, the video card's run of card memory
+    CHECK_EQ(b.read_cycles(0xF00010, &v), 2u);           // a read: its one wait state
+    CHECK_EQ(v, 0x6B);
+    CHECK_EQ(b.write_cycles(0xF00011, 0x3C), 1u);        // a write: none
+    CHECK_EQ(video->memory()[0x11], 0x3C);
     const uint64_t t0 = b.bus().now();
     b.bus().idle(); // an internal cycle (VDA and VPA 0): no wait state, wherever its address points
     CHECK_EQ(b.bus().now() - t0, 1u);
@@ -736,18 +768,22 @@ TEST(topram_reaches_the_ram_under_the_top_megabyte_by_dma_only)
     CHECK_EQ(b.copy(0x020000, 0, 0xF00000, DmaController::SPACE_RAM, 16), 1u + 1u + 32u);
     for (unsigned i = 0; i < pattern.size(); ++i)
         CHECK_EQ(b.bus().peek_physical(0xF00000 + i, true), pattern[i]);
-    // The CPU never sees it: its read there is the aperture's (nothing yet), and so is a plain physical peek.
+    // The CPU never sees it: its read there is the aperture's (M4: the video card's memory), and so is a plain
+    // physical peek.
+    DpVideo *video = b.m->find<DpVideo>();
+    REQUIRE(video != nullptr);
+    video->memory()[0] = 0x6B;
     uint8_t v = 0;
     b.read_cycles(0xF00000, &v);
-    CHECK_EQ(v, 0xFF);
-    CHECK_EQ(b.bus().peek_long(0xF00000), 0xFF);
-    CHECK_EQ(b.bus().peek_physical(0xF00000), 0xFF);
+    CHECK_EQ(v, 0x6B);
+    CHECK_EQ(b.bus().peek_long(0xF00000), 0x6B);
+    CHECK_EQ(b.bus().peek_physical(0xF00000), 0x6B);
     // Back with ASPACE's RAM bit, WIDE: 2 cycles a word.
     CHECK_EQ(b.copy(0xF00000, DmaController::SPACE_RAM, 0x030000, 0, 16, true), 1u + 1u + 16u);
     for (unsigned i = 0; i < pattern.size(); ++i)
         CHECK_EQ(b.bus().peek_physical(0x030000 + i), pattern[i]);
-    // Without the bit the top megabyte is the CPU card's view for a master: under the aperture, the I/O and the
-    // ROM nothing is written, and the RAM there keeps its bytes.
+    // Without the bit the top megabyte is the CPU card's view for a master: under the aperture the video card takes
+    // the write (M4), under the I/O and the ROM nothing does, and the RAM there keeps its bytes.
     for (const uint32_t at : {0xF00000u, 0xF8D00Au, 0xFF8000u})
     {
         b.bus().write_physical(at, 0x11, true);
@@ -904,7 +940,8 @@ TEST(the_proof_rom_with_no_sd_card)
     REQUIRE(rig.load(MACHINE));
     CHECK(rig.wait_for("ready\r\n", ms(500)));
     const std::string out = rig.take_output();
-    CHECK(out.find("sd 72: no card\r\nready\r\n") != std::string::npos);
+    CHECK(out.find("sd 72: no card\r\nvideo 93 in module 09") != std::string::npos); // M4's lines after it
+    CHECK(out.find("vertical blank IRQ took entry 09\r\nready\r\n") != std::string::npos);
     CHECK(out.find("dma 84: 256 bytes to the RAM under F00000 and back") != std::string::npos);
 }
 

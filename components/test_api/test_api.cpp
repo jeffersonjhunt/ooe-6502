@@ -179,10 +179,62 @@ namespace ooe::test_api
         return true;
     }
 
+    namespace
+    {
+        /// A text layer's rows: `cell(offset)` its map's byte, the scrolls in pixels.
+        template <typename Cell>
+        std::string text_rows(unsigned cols, unsigned rows, unsigned vscroll, unsigned hscroll, Cell cell)
+        {
+            const unsigned first = (vscroll & 0x3FF) / 16, left = (hscroll & 0x3FF) / 8;
+            std::string out;
+            for (unsigned r = 0; r < rows; ++r)
+            {
+                std::string line;
+                for (unsigned c = 0; c < cols; ++c)
+                {
+                    const uint8_t ch = cell(((first + r) % rows) * cols * 2 + ((left + c) % cols) * 2);
+                    line += ch >= 0x20 && ch < 0x7F ? static_cast<char>(ch) : '.';
+                }
+                line.erase(line.find_last_not_of(' ') + 1);
+                out += line + '\n';
+            }
+            return out;
+        }
+
+        /// The OO-2's video card's text: its first text layer that is on, read through its MAP handle.
+        std::string dp_screen_text(const ooe::emu::DpVideo &v)
+        {
+            using ooe::emu::DpVideo;
+            if (!(v.peek(DpVideo::CTRL) & DpVideo::DISPLAY))
+                return {};
+            for (unsigned n = 0; n < 2; ++n)
+            {
+                const uint8_t layer = n ? DpVideo::LAYER1 : DpVideo::LAYER0;
+                const uint8_t type = v.peek(layer + DpVideo::CONFIG) & 0x07;
+                if (!(v.peek(DpVideo::CTRL) & (n ? DpVideo::LAYER1_ON : DpVideo::LAYER0_ON)) ||
+                    (type != DpVideo::TEXT80 && type != DpVideo::TEXT40))
+                    continue;
+                auto reg16 = [&](uint8_t at) {
+                    return static_cast<unsigned>(v.peek(uint32_t{layer} + at) | v.peek(uint32_t{layer} + at + 1u) << 8);
+                };
+                const unsigned cols = type == DpVideo::TEXT80 ? 80 : 40;
+                const std::vector<uint8_t> map =
+                    v.handle_read(static_cast<uint16_t>(reg16(DpVideo::MAP)), 0, size_t{cols} * 2 * (DpVideo::HEIGHT / 16));
+                if (map.empty())
+                    return {}; // no such handle, or too small: nothing shows
+                return text_rows(cols, DpVideo::HEIGHT / 16, reg16(DpVideo::VSCROLL), reg16(DpVideo::HSCROLL),
+                                 [&](unsigned at) { return map[at]; });
+            }
+            return {};
+        }
+    } // namespace
+
     std::string Rig::screen_text() const
     {
         using ooe::emu::VideoCard;
         const VideoCard *v = session_->video();
+        if (!v && session_->dp_video())
+            return dp_screen_text(*session_->dp_video());
         if (!v || !(v->peek(VideoCard::CTRL) & VideoCard::DISPLAY))
             return {};
         for (unsigned n = 0; n < 2; ++n)
@@ -215,6 +267,42 @@ namespace ooe::test_api
             return out;
         }
         return {};
+    }
+
+    bool Rig::dp_send(uint8_t module, const std::vector<uint8_t> &record)
+    {
+        ooe::emu::DpCard *card = session_->dp_card(module);
+        if (!card)
+            return fail("no protocol card in module " + std::to_string(module));
+        return card->host_send(record) || fail("the card's ring has no room, or the record is malformed");
+    }
+
+    bool Rig::dp_command(uint8_t module, uint8_t op, uint8_t tag, const std::vector<uint8_t> &args, uint8_t flags)
+    {
+        ooe::emu::DpCard *card = session_->dp_card(module);
+        if (!card)
+            return fail("no protocol card in module " + std::to_string(module));
+        return card->host_command(op, tag, args, flags) || fail("the card's ring has no room, or the record is malformed");
+    }
+
+    std::vector<ooe::emu::DpCard::Event> Rig::dp_events(uint8_t module)
+    {
+        ooe::emu::DpCard *card = session_->dp_card(module);
+        return card ? card->host_events() : std::vector<ooe::emu::DpCard::Event>{};
+    }
+
+    std::vector<uint8_t> Rig::dp_read(uint8_t module, uint16_t h, uint32_t offset, size_t n) const
+    {
+        const ooe::emu::DpCard *card = session_->dp_card(module);
+        return card ? card->handle_read(h, offset, n) : std::vector<uint8_t>{};
+    }
+
+    bool Rig::dp_write(uint8_t module, uint16_t h, uint32_t offset, const std::vector<uint8_t> &bytes)
+    {
+        ooe::emu::DpCard *card = session_->dp_card(module);
+        if (!card)
+            return fail("no protocol card in module " + std::to_string(module));
+        return card->handle_write(h, offset, bytes) || fail("no such handle, or the bytes run past it");
     }
 
     std::vector<uint8_t> Rig::read_physical(uint32_t addr, size_t n) const

@@ -21,6 +21,7 @@
 #include "device_registry.h"
 #include "disk2_card.h"
 #include "dma_controller.h"
+#include "dp_video.h"
 #include "flash.h"
 #include "hd44780.h"
 #include "joystick_ports.h"
@@ -480,12 +481,59 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The video card's aperture (video_card.h's VideoAperture): the card answers it, as if mapped last; with no
-        // card the line is inert. The north bridge sends bank 8 there while AP8 is set (hw/design.md).
+        // The OO-2's video card on the device protocol (dp_video.h): a module's whole 4 KB block, ID $93.
+        {
+            DeviceType t;
+            t.keyword = "dpvideo";
+            t.unique = true;
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                if (!ctx.machine.find<Oo2Bridge>() || line.space != Space::Io || size_of(line) != dp::BLOCK ||
+                    line.map.first % dp::BLOCK)
+                {
+                    error = "dpvideo: want a module's 4 KB block under northbridge oo2 (space=io n000-nFFF)";
+                    return {};
+                }
+                return device(std::make_unique<DpVideo>());
+            };
+            registry.add(std::move(t));
+        }
+
+        // The video card's aperture. The OO-1's (video_card.h's VideoAperture): 64 KB at $E00000, the card's four
+        // slots; the north bridge sends bank 8 there while AP8 is set (hw/design.md). The OO-2's, under an Oo2Bridge
+        // (dp_video.h's DpAperture): 512 KB at $F00000, flat, `video=` naming its dpvideo line (else the first).
+        // Either answers as if mapped last; with no card the line is inert.
         {
             DeviceType t;
             t.keyword = "aperture";
-            t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
+            t.options = {{"video", ""}}; // another line's video= is still a plain unknown option
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                if (ctx.machine.find<Oo2Bridge>())
+                {
+                    if (line.space != Space::Memory || size_of(line) != DpVideo::APERTURE_SIZE ||
+                        line.map.first != DpVideo::APERTURE)
+                    {
+                        error = "aperture: want 512 KB at F00000-F7FFFF";
+                        return {};
+                    }
+                    auto aperture = std::make_unique<DpAperture>();
+                    for (const auto &[key, value] : line.options) // video, the only one
+                    {
+                        auto *video = dynamic_cast<DpVideo *>(ctx.machine.find(value));
+                        if (!video)
+                        {
+                            error = "aperture: video=NAME must name a dpvideo described above";
+                            return {};
+                        }
+                        aperture->attach(video);
+                    }
+                    line.map_now = false;
+                    return device(std::move(aperture));
+                }
+                if (!line.options.empty()) // the OO-1's aperture takes no options, as before
+                {
+                    error = "unknown option '" + line.options.front().first + "'";
+                    return {};
+                }
                 // Its place on the backplane; the north bridge sends bank 8 there while AP8 is set.
                 if (line.space != Space::Memory || size_of(line) != VideoCard::APERTURE_SIZE ||
                     line.map.first != BackplaneBridge::APERTURE)
@@ -497,6 +545,14 @@ namespace ooe::emu
                 return device(std::make_unique<VideoAperture>());
             };
             t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
+                if (auto *oo2 = dynamic_cast<DpAperture *>(inst.device))
+                {
+                    if (!oo2->card())
+                        oo2->attach(ctx.machine.find<DpVideo>());
+                    if (oo2->card())
+                        ctx.bus.map(inst.map);
+                    return {};
+                }
                 if (VideoCard *video = ctx.machine.find<VideoCard>())
                 {
                     static_cast<VideoAperture *>(inst.device)->attach(video);

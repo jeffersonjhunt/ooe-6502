@@ -58,8 +58,8 @@ namespace ooe::emu
         }
         if (a < TOPMB)
             return Route{bus_address(Space::Memory, a), true, 0};
-        if (a < IO_BASE) // the aperture: M4's model; until then nothing answers
-            return Route{NOWHERE, false, 0};
+        if (a < IO_BASE) // the video card's aperture: one built-in wait state on a read, none on a write
+            return Route{bus_address(Space::Memory, a), true, write ? uint8_t{0} : APERTURE_READ_WAIT};
         if (a < IO_BASE + IO_SIZE)
             return Route{bus_address(Space::Io, a - IO_BASE), true, IO_WAIT};
         if (a < ROM_BASE) // TOPMB_FREE: an idle cycle
@@ -80,7 +80,9 @@ namespace ooe::emu
             return Route{bus_address(Space::Memory, a), true, 0}; // the RAM bit changes nothing here
         if (space == SPACE_RAM) // /TOPRAM: the RAM card's part, whatever is over it
             return Route{bus_address(Space::TopRam, a), true, 0};
-        if (a < ROM_BASE) // the aperture (M4's model), the I/O and the reserved range: nothing answers
+        if (a < IO_BASE) // the aperture, as the CPU reaches it: a read one wait state, a write none
+            return Route{bus_address(Space::Memory, a), true, write ? uint8_t{0} : APERTURE_READ_WAIT};
+        if (a < ROM_BASE) // the I/O and the reserved range: nothing answers a /MEM-low cycle there
             return Route{NOWHERE, false, 0};
         if (write) // DMA never writes the flash
             return Route{NOWHERE, false, 0};

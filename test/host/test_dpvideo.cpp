@@ -1,0 +1,732 @@
+/**
+ * @file test_dpvideo.cpp
+ * @brief The OO-2's video card on the device protocol (dp_video.h): its identity and registers, surfaces and their
+ * formats, each class command, the latch at vertical blank and SURFBAD, the splash, the interrupt, the aperture on
+ * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware.
+ * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
+ *
+ * The card alone is driven as test_dp_base drives the base: host_command() and host_events() for the records,
+ * its registers by write() and peek(), time by advance_to(). The machine's cases use the proof machine
+ * (machines/oo2-proof), the bus driven by hand with no CPU, or the test API's Rig.
+ */
+
+#include "harness.h"
+
+#include "dma_controller.h"
+#include "dp_video.h"
+#include "machine.h"
+#include "oo2_bridge.h"
+#include "ooe/test_api.h"
+
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace ooe::test;
+using namespace ooe::emu;
+
+namespace
+{
+    const std::string MACHINE = EMU_OO2_PROOF;
+    using V = DpVideo;
+
+    void run_ms(DpCard &c, uint32_t ms) { c.advance_to(c.now() + DpCard::MS.time_of(ms)); }
+    void up(DpCard &c) { run_ms(c, DpCard::STARTUP_MS + 1); }
+    /// On to the start of the next vertical blank (line 480): the latch, and the frame done.
+    void vblank(V &c)
+    {
+        const uint64_t f = c.frames();
+        while (c.frames() == f)
+            c.advance_to(c.now() + V::DOT.time_of(800));
+    }
+
+    std::vector<uint8_t> le16(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8)}; }
+    std::vector<uint8_t> le32(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)}; }
+    std::vector<uint8_t> cat(std::initializer_list<std::vector<uint8_t>> parts)
+    {
+        std::vector<uint8_t> out;
+        for (const auto &p : parts)
+            out.insert(out.end(), p.begin(), p.end());
+        return out;
+    }
+    std::vector<uint8_t> words(std::initializer_list<uint32_t> ws)
+    {
+        std::vector<uint8_t> out;
+        for (uint32_t w : ws)
+        {
+            out.push_back(uint8_t(w));
+            out.push_back(uint8_t(w >> 8));
+        }
+        return out;
+    }
+    uint32_t u16(const std::vector<uint8_t> &d, size_t at) { return uint32_t(d[at] | d[at + 1] << 8); }
+    uint32_t u32(const std::vector<uint8_t> &d, size_t at) { return u16(d, at) | u16(d, at + 2) << 16; }
+
+    /// One command and its REPLY.
+    DpCard::Event call(DpCard &c, uint8_t op, const std::vector<uint8_t> &args = {}, uint8_t tag = 7)
+    {
+        CHECK(c.host_command(op, tag, args));
+        auto ev = c.host_events();
+        CHECK_EQ(ev.size(), 1u);
+        if (ev.empty())
+            return {};
+        CHECK_EQ(ev[0].kind, dp::EV_REPLY);
+        CHECK_EQ(ev[0].tag, tag);
+        return ev[0];
+    }
+    uint8_t surf(V &c, uint16_t h, unsigned w, unsigned hgt, uint8_t fmt, uint8_t flags = dp::MA_CLEAR)
+    {
+        return call(c, V::SURF_ALLOC, cat({words({h, w, hgt}), {fmt, flags}})).status;
+    }
+    void reg16(V &c, uint32_t at, uint16_t v)
+    {
+        c.write(at, uint8_t(v));
+        c.write(at + 1, uint8_t(v >> 8));
+    }
+    /// A card up, with surface 1 an I8 `w` x `h`.
+    struct Card
+    {
+        V c;
+        Card() { up(c); }
+        uint8_t px(uint16_t h, unsigned x, unsigned y) const
+        {
+            const auto *s = c.handle(h);
+            return c.memory()[s->addr + y * s->pitch + x];
+        }
+    };
+} // namespace
+
+// --- the card ------------------------------------------------------------------------------------------------
+
+TEST(the_identity_and_features)
+{
+    V c;
+    CHECK_EQ(c.peek(V::ID_REG), 0x93);
+    CHECK_EQ(c.peek(dp::MAGIC), 0x44);
+    CHECK_EQ(c.peek(dp::MAGIC + 1), 0x50);
+    CHECK_EQ(c.peek(dp::CLASS), dp::CLASS_VIDEO);
+    CHECK_EQ(c.peek(dp::DEVICE) | c.peek(dp::DEVICE + 1) << 8, 0x0093);
+    CHECK_EQ(c.peek(dp::HWREV), 1);
+    CHECK_EQ(c.peek(dp::MEMSIZE), 128);
+    CHECK_EQ(c.peek(dp::FEATURES), 0x1F);
+    CHECK_EQ(c.peek(dp::FEATURES + 1), 0);
+    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW); // APPLE with Apple IIe mode
+    CHECK_EQ(c.peek(V::APBASE) | c.peek(V::APBASE + 1), 0);
+    up(c);
+    const auto id = call(c, dp::IDENTIFY);
+    CHECK_EQ(id.status, 0);
+    REQUIRE(id.data.size() == dp::IDENT_LEN);
+    CHECK_EQ(std::string(reinterpret_cast<const char *>(&id.data[32])), std::string("OO-2 video"));
+    CHECK_EQ(call(c, V::APPLE_CHARS, le32(2048)).status, dp::E_UNKNOWN);
+    CHECK_EQ(call(c, 0x22).status, dp::E_UNKNOWN); // a kept number
+    const auto st = call(c, dp::SELFTEST, le32(0xFF));
+    CHECK_EQ(st.status, 0);
+}
+
+TEST(the_registers_take_16_bits_at_the_high_byte_and_reset_to_0)
+{
+    V c;
+    c.write(V::PAL, 0x34);
+    CHECK_EQ(c.peek(V::PAL), 0);   // not yet
+    c.write(V::PAL + 1, 0x12);
+    CHECK_EQ(c.peek(V::PAL), 0x34);
+    CHECK_EQ(c.peek(V::PAL + 1), 0x12);
+    reg16(c, V::LAYER1 + V::HSCROLL, 0xFFFF);
+    CHECK_EQ(c.peek(V::LAYER1 + V::HSCROLL) | c.peek(V::LAYER1 + V::HSCROLL + 1) << 8, 0x3FF); // 10 bits
+    c.write(V::VMODE, 1); // the SNES mode, reserved: ignored
+    CHECK_EQ(c.peek(V::VMODE), 0);
+    c.write(V::CTRL, 0xFF);
+    CHECK_EQ(c.peek(V::CTRL), 0x0F);
+    c.write(V::LAYER0 + V::PALOFS, 0xFF);
+    CHECK_EQ(c.peek(V::LAYER0 + V::PALOFS), 0x0F);
+    c.write(V::ID_REG, 0); // read-only
+    CHECK_EQ(c.peek(V::ID_REG), 0x93);
+    c.write(dp::CTRL, dp::CTRL_RESET);
+    CHECK_EQ(c.peek(V::CTRL), 0);
+    CHECK_EQ(c.peek(V::PAL) | c.peek(V::PAL + 1), 0);
+    CHECK_EQ(c.peek(V::LAYER1 + V::HSCROLL), 0);
+    CHECK_EQ(c.peek(V::ID_REG), 0x93);
+    // LINE reads the beam: line 0 at power-on, and on through the frame.
+    up(c);
+    const unsigned line = c.peek(V::LINE) | c.peek(V::LINE + 1) << 8;
+    CHECK_EQ(line, c.beam_line());
+    CHECK(line < V::LINES);
+}
+
+TEST(surf_alloc_pitches_and_formats)
+{
+    Card k;
+    auto alloc = [&](uint16_t h, unsigned w, unsigned hgt, uint8_t fmt) {
+        return call(k.c, V::SURF_ALLOC, cat({words({h, w, hgt}), {fmt, 0}}));
+    };
+    struct
+    {
+        unsigned w;
+        uint8_t fmt;
+        uint32_t pitch;
+    } cases[] = {{9, V::FMT_I1, 2}, {17, V::FMT_I1, 4}, {5, V::FMT_I4, 4}, {640, V::FMT_I8, 640},
+                 {3, V::FMT_I8, 4}, {3, V::FMT_RGB444, 6}};
+    uint16_t h = 1;
+    for (const auto &t : cases)
+    {
+        const auto r = alloc(h, t.w, 3, t.fmt);
+        CHECK_EQ(r.status, 0);
+        CHECK_EQ(u16(r.data, 0), t.pitch);
+        CHECK_EQ(u32(r.data, 2), t.pitch * 3);
+        CHECK_EQ(V::pitch_of(t.w, t.fmt), t.pitch);
+        ++h;
+    }
+    CHECK_EQ(alloc(20, 8, 8, 0).status, dp::E_PARAM);
+    CHECK_EQ(alloc(20, 8, 8, 5).status, dp::E_PARAM);
+    CHECK_EQ(alloc(20, 0, 8, V::FMT_I8).status, dp::E_PARAM);
+    CHECK_EQ(alloc(20, 4097, 1, V::FMT_I8).status, dp::E_PARAM);
+    CHECK_EQ(alloc(20, 4096, 4096, V::FMT_RGB444).status, dp::E_MEMORY); // 32 MB: past the card
+    CHECK_EQ(alloc(1, 8, 8, V::FMT_I8).status, dp::E_HANDLE);           // in use
+}
+
+TEST(surf_info_and_the_held_bit)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 100, 20, V::FMT_RGB444, dp::MA_MAPPABLE), 0);
+    auto info = call(k.c, V::SURF_INFO, le16(1));
+    REQUIRE(info.data.size() == 15u);
+    CHECK_EQ(u16(info.data, 0), 100u);
+    CHECK_EQ(u16(info.data, 2), 20u);
+    CHECK_EQ(info.data[4], V::FMT_RGB444);
+    CHECK_EQ(info.data[5], 0x01); // mappable, not held
+    CHECK_EQ(u16(info.data, 6), 200u);
+    CHECK_EQ(u32(info.data, 8), 4000u);
+    CHECK_EQ(info.data[12] | info.data[13] << 8 | info.data[14] << 16, 0);
+    const auto host = call(k.c, dp::MEM_HOST, le16(1));
+    CHECK_EQ(host.status, 0);
+    REQUIRE(host.data.size() == 7u);
+    const uint32_t at = host.data[0] | host.data[1] << 8 | host.data[2] << 16;
+    CHECK(at >= V::APERTURE && at < V::APERTURE + V::APERTURE_SIZE);
+    info = call(k.c, V::SURF_INFO, le16(1));
+    CHECK_EQ(info.data[5], 0x03); // held: SURF_INFO doesn't take it back
+    CHECK_EQ(uint32_t(info.data[12] | info.data[13] << 8 | info.data[14] << 16), at);
+    CHECK_EQ(call(k.c, V::FILL, words({1, 0, 0, 1, 1, 0})).status, 0); // a draw names it: the host's no longer
+    CHECK_EQ(call(k.c, V::SURF_INFO, le16(1)).data[5], 0x01);
+    CHECK_EQ(call(k.c, dp::MEM_ALLOC, cat({le16(2), le32(300), {0, 0}})).status, 0); // a plain handle
+    info = call(k.c, V::SURF_INFO, le16(2));
+    CHECK_EQ(u16(info.data, 0), 512u); // its size, as the width (256-byte units)
+    CHECK_EQ(u16(info.data, 2), 1u);
+    CHECK_EQ(info.data[4], 0);
+    CHECK_EQ(u16(info.data, 6), 0u);
+    CHECK_EQ(call(k.c, V::SURF_INFO, le16(3)).status, dp::E_HANDLE);
+}
+
+TEST(rect_write_and_rect_read_move_rows_through_data)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 10, 6, V::FMT_I8), 0);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({1, 2, 3, 3, 2}), 5).status, 0);
+    CHECK_EQ(k.c.read(dp::XDIR), dp::X_IN);
+    CHECK_EQ(k.c.read(dp::XLEFT), 6);
+    for (int b = 1; b <= 6; ++b)
+        k.c.write(dp::DATA, uint8_t(b));
+    CHECK_EQ(k.c.read(dp::XDIR), dp::X_NONE);
+    CHECK_EQ(k.c.host_events().size(), 1u); // XFERDONE
+    CHECK_EQ(k.px(1, 2, 3), 1);
+    CHECK_EQ(k.px(1, 4, 3), 3);
+    CHECK_EQ(k.px(1, 2, 4), 4); // the next row, at the pitch
+    CHECK_EQ(k.px(1, 4, 4), 6);
+    CHECK_EQ(k.px(1, 5, 3), 0);
+    CHECK_EQ(call(k.c, V::RECT_READ, words({1, 2, 3, 2, 2}), 6).status, 0);
+    CHECK_EQ(k.c.read(dp::XDIR), dp::X_OUT);
+    std::vector<uint8_t> got;
+    for (int i = 0; i < 4; ++i)
+        got.push_back(k.c.read(dp::DATA));
+    CHECK(got == std::vector<uint8_t>({1, 2, 4, 5}));
+    k.c.host_events();
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({1, 8, 0, 3, 1})).status, dp::E_RANGE);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({1, 0, 5, 1, 2})).status, dp::E_RANGE);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({1, 0, 0, 0, 1})).status, dp::E_PARAM);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({9, 0, 0, 1, 1})).status, dp::E_HANDLE);
+    // I1 and I4: whole bytes only.
+    CHECK_EQ(surf(k.c, 2, 32, 4, V::FMT_I1), 0);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({2, 4, 0, 8, 1})).status, dp::E_PARAM);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({2, 8, 0, 12, 1})).status, dp::E_PARAM);
+    CHECK_EQ(surf(k.c, 3, 32, 4, V::FMT_I4), 0);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({3, 1, 0, 2, 1})).status, dp::E_PARAM);
+    CHECK_EQ(call(k.c, V::RECT_WRITE, words({3, 2, 1, 4, 1}), 8).status, 0); // 2 bytes
+    k.c.write(dp::DATA, 0xAB);
+    k.c.write(dp::DATA, 0xCD);
+    k.c.host_events();
+    const auto *s3 = k.c.handle(3);
+    CHECK_EQ(k.c.memory()[s3->addr + s3->pitch + 1], 0xAB);
+    CHECK_EQ(k.c.memory()[s3->addr + s3->pitch + 2], 0xCD);
+    // A plain handle has no rows.
+    CHECK_EQ(call(k.c, dp::MEM_ALLOC, cat({le16(4), le32(256), {0, 0}})).status, 0);
+    CHECK_EQ(call(k.c, V::RECT_READ, words({4, 0, 0, 1, 1})).status, V::E_FORMAT);
+}
+
+TEST(fill_clips_and_writes_each_format)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 10, 10, V::FMT_I8), 0);
+    CHECK_EQ(call(k.c, V::FILL, words({1, 8, 8, 5, 5, 0x1E7})).status, 0); // past the edges: clipped
+    CHECK_EQ(k.px(1, 9, 9), 0xE7);
+    CHECK_EQ(k.px(1, 7, 9), 0);
+    CHECK_EQ(k.px(1, 9, 7), 0);
+    CHECK_EQ(call(k.c, V::FILL, words({1, 20, 20, 5, 5, 1})).status, 0); // nothing drawn: still 0
+    CHECK_EQ(surf(k.c, 2, 9, 1, V::FMT_I1), 0);
+    CHECK_EQ(call(k.c, V::FILL, words({2, 1, 0, 8, 1, 1})).status, 0);
+    const auto *s2 = k.c.handle(2);
+    CHECK_EQ(k.c.memory()[s2->addr], 0x7F);
+    CHECK_EQ(k.c.memory()[s2->addr + 1], 0x80);
+    CHECK_EQ(surf(k.c, 3, 4, 1, V::FMT_I4), 0);
+    CHECK_EQ(call(k.c, V::FILL, words({3, 1, 0, 2, 1, 0xA})).status, 0);
+    const auto *s3 = k.c.handle(3);
+    CHECK_EQ(k.c.memory()[s3->addr], 0x0A);
+    CHECK_EQ(k.c.memory()[s3->addr + 1], 0xA0);
+    CHECK_EQ(surf(k.c, 4, 2, 1, V::FMT_RGB444), 0);
+    CHECK_EQ(call(k.c, V::FILL, words({4, 1, 0, 1, 1, 0xFABC})).status, 0);
+    const auto *s4 = k.c.handle(4);
+    CHECK_EQ(k.c.memory()[s4->addr + 2], 0xBC);
+    CHECK_EQ(k.c.memory()[s4->addr + 3], 0x8A); // bits 14-12 written 0, bit 15 kept
+    CHECK_EQ(call(k.c, dp::MEM_ALLOC, cat({le16(5), le32(256), {0, 0}})).status, 0);
+    CHECK_EQ(call(k.c, V::FILL, words({5, 0, 0, 1, 1, 0})).status, V::E_FORMAT);
+}
+
+TEST(copy_overlaps_as_if_through_a_buffer_and_needs_one_format)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 8, 1, V::FMT_I8), 0);
+    const auto *s = k.c.handle(1);
+    for (unsigned i = 0; i < 8; ++i)
+        k.c.memory()[s->addr + i] = uint8_t(i + 1);
+    CHECK_EQ(call(k.c, V::COPY, words({1, 0, 0, 1, 2, 0, 5, 1})).status, 0); // right by 2, overlapping
+    std::vector<uint8_t> row(k.c.memory() + s->addr, k.c.memory() + s->addr + 8);
+    CHECK(row == std::vector<uint8_t>({1, 2, 1, 2, 3, 4, 5, 8}));
+    CHECK_EQ(call(k.c, V::COPY, words({1, 2, 0, 1, 0, 0, 6, 1})).status, 0); // left by 2
+    row.assign(k.c.memory() + s->addr, k.c.memory() + s->addr + 8);
+    CHECK(row == std::vector<uint8_t>({1, 2, 3, 4, 5, 8, 5, 8}));
+    CHECK_EQ(surf(k.c, 2, 8, 8, V::FMT_I8), 0);
+    CHECK_EQ(call(k.c, V::COPY, words({1, 4, 0, 2, 6, 7, 8, 8})).status, 0); // clipped to both
+    CHECK_EQ(k.px(2, 6, 7), 5);
+    CHECK_EQ(k.px(2, 7, 7), 8);
+    CHECK_EQ(surf(k.c, 3, 8, 8, V::FMT_I4), 0);
+    CHECK_EQ(call(k.c, V::COPY, words({1, 0, 0, 3, 0, 0, 1, 1})).status, V::E_FORMAT);
+}
+
+TEST(blit_ops_key_and_expand)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 4, 1, V::FMT_I8), 0);
+    CHECK_EQ(surf(k.c, 2, 4, 1, V::FMT_I8), 0);
+    const auto *s = k.c.handle(1), *d = k.c.handle(2);
+    for (unsigned i = 0; i < 4; ++i)
+    {
+        k.c.memory()[s->addr + i] = uint8_t(0x0F * i); // 00 0F 1E 2D
+        k.c.memory()[d->addr + i] = 0x33;
+    }
+    auto blit = [&](uint16_t src, uint16_t dst, uint8_t flags, uint16_t key, uint16_t fg = 0, uint16_t bg = 0) {
+        return call(k.c, V::BLIT, cat({words({src, 0, 0, dst, 0, 0, 4, 1}), {flags, 0}, words({key, fg, bg})})).status;
+    };
+    CHECK_EQ(blit(1, 2, V::BL_XOR, 0), 0);
+    CHECK_EQ(k.px(2, 1, 0), 0x33 ^ 0x0F);
+    CHECK_EQ(blit(1, 2, V::BL_KEY, 0x1E), 0); // copy, but where the source is the key
+    CHECK_EQ(k.px(2, 0, 0), 0x00);
+    CHECK_EQ(k.px(2, 2, 0), 0x33 ^ 0x1E); // left alone
+    CHECK_EQ(k.px(2, 3, 0), 0x2D);
+    // EXPAND: an I1 source into I8, 1s the foreground, 0s the background (or nothing with KEY).
+    CHECK_EQ(surf(k.c, 3, 8, 1, V::FMT_I1), 0);
+    k.c.memory()[k.c.handle(3)->addr] = 0xA0; // 1 0 1 0
+    CHECK_EQ(blit(3, 2, V::BL_EXPAND, 0, 7, 9), 0);
+    CHECK_EQ(k.px(2, 0, 0), 7);
+    CHECK_EQ(k.px(2, 1, 0), 9);
+    CHECK_EQ(k.px(2, 2, 0), 7);
+    for (unsigned i = 0; i < 4; ++i)
+        k.c.memory()[d->addr + i] = 0x44;
+    CHECK_EQ(blit(3, 2, V::BL_EXPAND | V::BL_KEY, 0, 7, 9), 0);
+    CHECK_EQ(k.px(2, 0, 0), 7);
+    CHECK_EQ(k.px(2, 1, 0), 0x44);
+    CHECK_EQ(blit(1, 3, 0, 0), V::E_FORMAT); // without EXPAND: one format
+    CHECK_EQ(blit(1, 2, V::BL_EXPAND, 0), V::E_FORMAT); // EXPAND needs I1
+}
+
+TEST(drawline_draws_and_clips)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 8, 8, V::FMT_I8), 0);
+    CHECK_EQ(call(k.c, V::DRAWLINE, words({1, 0xFFFE, 0xFFFE, 9, 9, 5})).status, 0); // (-2,-2) to (9,9)
+    for (unsigned i = 0; i < 8; ++i)
+        CHECK_EQ(k.px(1, i, i), 5);
+    CHECK_EQ(k.px(1, 1, 0), 0);
+    CHECK_EQ(call(k.c, V::DRAWLINE, words({1, 7, 0, 0, 0, 6})).status, 0); // right to left
+    for (unsigned i = 0; i < 8; ++i)
+        CHECK_EQ(k.px(1, i, 0), 6);
+}
+
+TEST(drawtext_draws_glyphs_from_a_font)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 20, 20, V::FMT_I8), 0);
+    CHECK_EQ(call(k.c, dp::MEM_ALLOC, cat({le16(2), le32(4096), {dp::MA_CLEAR, 0}})).status, 0);
+    std::vector<uint8_t> glyph(16, 0);
+    glyph[0] = 0x81;
+    glyph[1] = 0xFF;
+    CHECK(k.c.handle_write(2, 'A' * 16, glyph));
+    for (unsigned x = 0; x < 20; ++x)
+        k.c.memory()[k.c.handle(1)->addr + x] = 0x55;
+    auto text = [&](int16_t x, int16_t y, uint8_t height, uint8_t flags, const std::string &s) {
+        std::vector<uint8_t> a = cat({words({1, uint16_t(x), uint16_t(y), 2}), {height, flags}, words({3, 4}),
+                                      {uint8_t(s.size())}});
+        a.insert(a.end(), s.begin(), s.end());
+        return call(k.c, V::DRAWTEXT, a).status;
+    };
+    CHECK_EQ(text(0, 0, 2, V::TX_TRANSP, "AA"), 0);
+    CHECK_EQ(k.px(1, 0, 0), 3);
+    CHECK_EQ(k.px(1, 1, 0), 0x55); // transparent: left alone
+    CHECK_EQ(k.px(1, 7, 0), 3);
+    CHECK_EQ(k.px(1, 8, 0), 3);    // the second glyph, 8 to the right
+    CHECK_EQ(k.px(1, 3, 1), 3);
+    CHECK_EQ(k.px(1, 3, 2), 0);    // 2 rows high
+    CHECK_EQ(text(-4, 10, 0, 0, "A"), 0); // clipped at the left; the background drawn
+    CHECK_EQ(k.px(1, 0, 10), 4);
+    CHECK_EQ(k.px(1, 3, 10), 3);
+    CHECK_EQ(k.px(1, 2, 12), 4);   // 16 rows: rows 2-15 the background
+    CHECK_EQ(k.px(1, 4, 10), 0);   // past the glyph: nothing
+    CHECK_EQ(text(0, 0, 17, 0, "A"), dp::E_PARAM);
+    // A count past the codes sent.
+    std::vector<uint8_t> a = cat({words({1, 0, 0, 2}), {0, 0}, words({1, 0}), {5, 'A'}});
+    CHECK_EQ(call(k.c, V::DRAWTEXT, a).status, dp::E_LENGTH);
+    CHECK_EQ(call(k.c, V::DRAWTEXT, cat({words({1, 0, 0, 9}), {0, 0}, words({1, 0}), {1, 'A'}})).status,
+             dp::E_HANDLE);
+}
+
+TEST(vsync_replies_at_the_next_vertical_blank_and_holds_what_follows)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 4, 4, V::FMT_I8), 0);
+    vblank(k.c);
+    k.c.advance_to(k.c.now() + V::DOT.time_of(800 * 10)); // into the frame
+    CHECK(k.c.host_command(V::VSYNC, 1, {}));
+    CHECK(k.c.host_command(V::FILL, 2, words({1, 0, 0, 1, 1, 9})));
+    CHECK(k.c.host_events().empty());
+    CHECK_EQ(k.px(1, 0, 0), 0); // behind VSYNC: not yet
+    const uint64_t f = k.c.frames();
+    vblank(k.c);
+    CHECK_EQ(k.c.frames(), f + 1);
+    const auto ev = k.c.host_events();
+    REQUIRE(ev.size() == 2u);
+    CHECK_EQ(ev[0].tag, 1);
+    CHECK_EQ(ev[0].status, 0);
+    CHECK_EQ(ev[1].tag, 2);
+    CHECK_EQ(k.px(1, 0, 0), 9);
+    // A reset empties the ring: a VSYNC waiting there never replies.
+    CHECK(k.c.host_command(V::VSYNC, 3, {}));
+    k.c.write(dp::CTRL, dp::CTRL_RESET);
+    vblank(k.c);
+    CHECK(k.c.host_events().empty());
+}
+
+// --- the display ---------------------------------------------------------------------------------------------
+
+namespace
+{
+    /// A card showing surface 4 (I8 640 x 480) on layer 0 in bitmap 640, palette 1.
+    struct Shown : Card
+    {
+        Shown()
+        {
+            CHECK_EQ(surf(c, 1, 256, 1, V::FMT_RGB444), 0);
+            CHECK(c.handle_write(1, 2, {0xFF, 0x0F})); // entry 1 white
+            CHECK(c.handle_write(1, 4, {0x00, 0x0F})); // entry 2 red
+            CHECK_EQ(surf(c, 4, 640, 480, V::FMT_I8), 0);
+            reg16(c, V::PAL, 1);
+            c.write(V::LAYER0 + V::CONFIG, V::BITMAP640);
+            reg16(c, V::LAYER0 + V::MAP, 4);
+            c.write(V::CTRL, V::DISPLAY | V::LAYER0_ON);
+        }
+        uint32_t pixel(unsigned x, unsigned y) const { return c.frame()[y * V::WIDTH + x]; }
+    };
+} // namespace
+
+TEST(a_surface_shows_from_the_vertical_blank_after_its_registers)
+{
+    Shown s;
+    CHECK_EQ(call(s.c, V::FILL, words({4, 10, 20, 1, 1, 1})).status, 0);
+    vblank(s.c); // the handles latched
+    vblank(s.c); // a frame drawn with them
+    CHECK_EQ(s.pixel(10, 20), raster::rgba(0xFFF));
+    CHECK_EQ(s.pixel(11, 20), raster::rgba(0x000));
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
+    // A scroll wraps at the surface's width: HSCROLL 1,014 is 374 into a 640-wide surface, so its column 10
+    // shows at x 640 - 374 + 10.
+    reg16(s.c, V::LAYER0 + V::HSCROLL, 1014);
+    vblank(s.c);
+    vblank(s.c);
+    CHECK_EQ(s.pixel(10 + 640 - 374, 20), raster::rgba(0xFFF));
+}
+
+TEST(the_latch_surfbad_and_handle_0)
+{
+    Shown s;
+    vblank(s.c);
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
+    reg16(s.c, V::LAYER0 + V::MAP, 9); // no such handle
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0); // not until the latch
+    vblank(s.c);
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, V::ST_SURFBAD);
+    reg16(s.c, V::LAYER0 + V::MAP, 1); // the palette: not an I8 640 x 480 surface
+    vblank(s.c);
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, V::ST_SURFBAD);
+    reg16(s.c, V::LAYER0 + V::MAP, 0); // none: nothing shows, nothing wrong
+    vblank(s.c);
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
+    vblank(s.c);
+    CHECK_EQ(s.pixel(0, 0), raster::rgba(0x000));
+    reg16(s.c, V::LAYER0 + V::MAP, 9);
+    s.c.write(V::CTRL, V::DISPLAY); // the layer off: its handle isn't in use
+    vblank(s.c);
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
+    reg16(s.c, V::PAL, 7); // a palette that isn't
+    vblank(s.c);
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, V::ST_SURFBAD);
+}
+
+TEST(a_shown_surface_freed_keeps_its_memory_until_the_next_vertical_blank)
+{
+    Shown s;
+    CHECK_EQ(call(s.c, V::FILL, words({4, 0, 0, 640, 480, 2})).status, 0);
+    vblank(s.c);
+    const uint32_t addr = s.c.handle(4)->addr;
+    CHECK_EQ(call(s.c, dp::MEM_FREE, le16(4)).status, 0);
+    // Its memory isn't another's yet: a new allocation of the same size goes elsewhere.
+    CHECK_EQ(surf(s.c, 5, 640, 480, V::FMT_I8), 0);
+    CHECK(s.c.handle(5)->addr != addr);
+    vblank(s.c); // the latch: handle 4 is gone, and SURFBAD
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, V::ST_SURFBAD);
+    CHECK_EQ(call(s.c, dp::MEM_FREE, le16(5)).status, 0);
+    CHECK_EQ(surf(s.c, 6, 640, 480, V::FMT_I8), 0);
+    CHECK_EQ(s.c.handle(6)->addr, addr); // let go: the room again
+}
+
+TEST(the_vertical_blank_interrupt_through_dp_isr_own)
+{
+    Card k;
+    k.c.write(V::ISR, 0xFF);
+    k.c.write(V::IEN, V::IRQ_VBLANK);
+    vblank(k.c);
+    CHECK(k.c.irq());
+    CHECK_EQ(k.c.peek(V::ISR) & V::IRQ_VBLANK, V::IRQ_VBLANK);
+    CHECK_EQ(k.c.peek(dp::ISR) & dp::IRQ_OWN, dp::IRQ_OWN);
+    CHECK_EQ(k.c.peek(dp::IEN), 0); // OWN pulls /IRQ whatever DP_IEN says
+    k.c.write(V::ISR, V::IRQ_VBLANK);
+    CHECK(!k.c.irq());
+    // The line interrupt at LINE.
+    k.c.write(V::IEN, V::IRQ_LINE);
+    reg16(k.c, V::LINE, 100);
+    k.c.write(V::ISR, 0xFF);
+    while (k.c.beam_line() != 100)
+        k.c.advance_to(k.c.now() + V::DOT.time_of(800));
+    CHECK(k.c.irq());
+    k.c.write(V::IEN, 0);
+    CHECK(!k.c.irq());
+}
+
+TEST(the_splash_plays_from_a_handle_and_a_bad_one_sets_surfbad)
+{
+    Card k;
+    CHECK_EQ(call(k.c, dp::MEM_ALLOC, cat({le16(1), le32(0x100), {dp::MA_CLEAR, 0}})).status, 0);
+    reg16(k.c, V::SPLASHSRC, 1);
+    k.c.write(V::SPLASH, V::SPLASH_ON); // zeros: not an image
+    CHECK_EQ(k.c.peek(V::SPLASH), 0);
+    CHECK_EQ(k.c.peek(V::STATUS) & V::ST_SURFBAD, V::ST_SURFBAD);
+    std::vector<uint8_t> image(0xF0, 0);
+    image[0] = 'O';
+    image[1] = 'O';
+    image[2] = 'E';
+    image[3] = 'S';
+    image[8] = 3; // three frames, no parts, no curves
+    CHECK(k.c.handle_write(1, 0, image));
+    k.c.write(V::SPLASH, V::SPLASH_ON);
+    CHECK_EQ(k.c.peek(V::SPLASH), V::SPLASH_ON);
+    vblank(k.c);
+    CHECK_EQ(k.c.splash_frame(), 0);
+    vblank(k.c);
+    CHECK_EQ(k.c.splash_frame(), 1);
+    vblank(k.c);
+    vblank(k.c);
+    CHECK_EQ(k.c.splash_frame(), -1); // over
+    CHECK_EQ(k.c.peek(V::SPLASH), 0);
+    k.c.write(V::SPLASH, V::SPLASH_ON);
+    vblank(k.c);
+    CHECK_EQ(k.c.splash_frame(), 0);
+    CHECK_EQ(call(k.c, dp::STOP).status, 0); // STOP ends it
+    CHECK_EQ(k.c.splash_frame(), -1);
+    CHECK_EQ(k.c.peek(V::SPLASH), 0);
+}
+
+// --- on the machine ------------------------------------------------------------------------------------------
+
+namespace
+{
+    struct Board
+    {
+        std::unique_ptr<Machine> m;
+        V *video{nullptr};
+        Board()
+        {
+            std::string error;
+            m = Machine::load(MACHINE, {}, error);
+            if (!m)
+                std::printf("  %s\n", error.c_str());
+            else
+            {
+                video = m->find<V>();
+                m->bus().reset();
+                m->bus().write_cycle(0xF8D000 + Oo2Bridge::BOOTCTL, 0, BusCycle::STATUS_VDA);
+            }
+        }
+        Decoder &bus() { return m->bus(); }
+        uint64_t read_cycles(uint32_t addr, uint8_t *value = nullptr)
+        {
+            const uint64_t t0 = bus().now();
+            const uint8_t v = bus().read_cycle(addr, BusCycle::STATUS_VDA);
+            if (value)
+                *value = v;
+            return bus().now() - t0;
+        }
+        uint64_t write_cycles(uint32_t addr, uint8_t data)
+        {
+            const uint64_t t0 = bus().now();
+            bus().write_cycle(addr, data, BusCycle::STATUS_VDA);
+            return bus().now() - t0;
+        }
+        void reg(uint32_t at, uint32_t v, unsigned bytes)
+        {
+            for (unsigned i = 0; i < bytes; ++i)
+                write_cycles(0xF88000 + at + i, uint8_t(v >> (8 * i)));
+        }
+        /// Channel 3 memory to memory, the CPU's read of bank 1 after it: its cycles.
+        uint64_t copy(uint32_t from, uint8_t aspace, uint32_t to, uint8_t dspace, uint16_t count)
+        {
+            const uint32_t c = 3 * DmaController::BLOCK_SIZE;
+            reg(c + DmaController::ADDR, from, 3);
+            reg(c + DmaController::ASPACE, aspace, 1);
+            reg(c + DmaController::DEST, to, 3);
+            reg(c + DmaController::DSPACE, dspace, 1);
+            reg(c + DmaController::COUNT, count, 2);
+            reg(c + DmaController::MODE, DmaController::MEM_TO_MEM | DmaController::BLOCK, 1);
+            reg(c + DmaController::CARD, DmaController::CARD_NONE, 1);
+            reg(DmaController::CONTROL, 0x71, 1);
+            reg(c + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ, 1);
+            return read_cycles(0x010100);
+        }
+    };
+} // namespace
+
+TEST(the_aperture_on_the_bus_a_read_one_wait_state_a_write_none)
+{
+    Board b;
+    REQUIRE(b.video != nullptr);
+    for (unsigned i = 0; i < 16; ++i)
+        b.video->memory()[0x7FFF0 + i] = uint8_t(0xC0 + i);
+    uint8_t v = 0;
+    CHECK_EQ(b.read_cycles(0xF7FFF0, &v), 2u); // the run's last bytes, at the aperture's top
+    CHECK_EQ(v, 0xC0);
+    CHECK_EQ(b.write_cycles(0xF00005, 0x77), 1u);
+    CHECK_EQ(b.video->memory()[5], 0x77);
+    CHECK_EQ(b.bus().peek_physical(0xF00005), 0x77);
+    // DMA: from the aperture, a wait state a read (2 + 1 cycles a byte); to it, none (2).
+    CHECK_EQ(b.copy(0xF7FFF0, 0, 0x020000, 0, 16), 1u + 1u + 48u);
+    for (unsigned i = 0; i < 16; ++i)
+        CHECK_EQ(b.bus().peek_physical(0x020000 + i), 0xC0 + i);
+    CHECK_EQ(b.copy(0x020000, 0, 0xF00100, 0, 16), 1u + 1u + 32u);
+    CHECK_EQ(b.video->memory()[0x10F], 0xCF);
+    // A MEM_HOST address is where the host reads the handle.
+    up(*b.video);
+    CHECK_EQ(call(*b.video, V::SURF_ALLOC, cat({words({1, 16, 2}), {V::FMT_I8, dp::MA_MAPPABLE}})).status, 0);
+    const auto host = call(*b.video, dp::MEM_HOST, le16(1));
+    REQUIRE(host.data.size() == 7u);
+    const uint32_t at = host.data[0] | host.data[1] << 8 | host.data[2] << 16;
+    CHECK(b.video->handle_write(1, 17, {0x99}));
+    CHECK_EQ(b.bus().peek_long(at + 17), 0x99);
+}
+
+TEST(the_machine_lines)
+{
+    std::string error;
+    const std::string oo2 = "cpu w65c816s\nnorthbridge oo2\nram 000000-1FFFFF\n";
+    // An aperture with no card is inert: no card answers, a read $FF.
+    auto bare = Machine::build(oo2 + "aperture F00000-F7FFFF\n", "v.machine", {}, error);
+    REQUIRE(bare != nullptr);
+    CHECK_EQ(bare->bus().peek_physical(0xF00000), 0xFF);
+    CHECK(Machine::build(oo2 + "aperture F00000-F0FFFF\n", "v.machine", {}, error) == nullptr);
+    CHECK_EQ(error, std::string("v.machine:4: aperture: want 512 KB at F00000-F7FFFF"));
+    CHECK(Machine::build(oo2 + "aperture F00000-F7FFFF video=nope\n", "v.machine", {}, error) == nullptr);
+    CHECK(error.find("video=NAME must name a dpvideo") != std::string::npos);
+    auto named = Machine::build(oo2 + "dpvideo 9000-9FFF space=io name=v irq drq\naperture F00000-F7FFFF video=v\n",
+                                "v.machine", {}, error);
+    REQUIRE(named != nullptr);
+    named->find<V>()->memory()[3] = 0x42;
+    CHECK_EQ(named->bus().peek_physical(0xF00003), 0x42);
+    CHECK(Machine::build(oo2 + "dpvideo 9000-907F space=io\n", "v.machine", {}, error) == nullptr);
+    CHECK(error.find("dpvideo: want a module's 4 KB block") != std::string::npos);
+    CHECK(Machine::build(oo2 + "dpvideo 9000-9FFF space=io\ndpvideo A000-AFFF space=io\n", "v.machine", {}, error) ==
+          nullptr);
+    // The OO-1's lines as they were: its message word for word, and video= no option of its.
+    const std::string oo1 = "cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF module=0\n";
+    CHECK(Machine::build(oo1 + "video 480-4FF space=io\naperture E00000-E07FFF\n", "v.machine", {}, error) == nullptr);
+    CHECK(error.find("aperture: want 64 KB at E00000-E0FFFF") != std::string::npos);
+    CHECK(Machine::build(oo1 + "video 480-4FF space=io\naperture E00000-E0FFFF video=video\n", "v.machine", {},
+                         error) == nullptr);
+    CHECK(error.find("unknown option 'video'") != std::string::npos);
+    CHECK(Machine::build(oo1 + "ram 100000-10FFFF video=x\n", "v.machine", {}, error) == nullptr);
+    CHECK(error.find("unknown option 'video'") != std::string::npos);
+    CHECK(Machine::build(oo1 + "dpvideo 9000-9FFF space=io\n", "v.machine", {}, error) == nullptr);
+}
+
+TEST(the_session_serves_its_frames_and_keeps_its_firmware_through_a_power_cycle)
+{
+    ooe::test_api::Rig rig;
+    REQUIRE(rig.load(MACHINE));
+    auto &session = rig.session();
+    REQUIRE(session.dp_video() != nullptr);
+    CHECK(session.video() == nullptr);
+    CHECK(session.has_video());
+    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK(session.video_frames() > 0);
+    CHECK(session.video_frame() == session.dp_video()->frame());
+    CHECK(rig.dp_card(9) == session.dp_video());
+    CHECK(rig.dp_card(8) == nullptr); // the DMA controller isn't a protocol card
+    // The protocol through the test API: a surface, its bytes, and the events.
+    CHECK(rig.dp_command(9, V::SURF_ALLOC, 5, cat({words({40, 2, 2}), {V::FMT_I8, 0}})));
+    auto ev = rig.dp_events(9);
+    REQUIRE(ev.size() == 1u);
+    CHECK_EQ(ev[0].tag, 5);
+    CHECK_EQ(ev[0].status, 0);
+    CHECK(rig.dp_write(9, 40, 1, {0xAA, 0xBB}));
+    CHECK(rig.dp_read(9, 40, 1, 2) == std::vector<uint8_t>({0xAA, 0xBB}));
+    CHECK(rig.dp_send(9, {V::FILL, 12, 6, 0, 40, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0x5C, 0}));
+    CHECK_EQ(rig.dp_events(9).size(), 1u);
+    CHECK(rig.dp_read(9, 40, 0, 1) == std::vector<uint8_t>({0x5C}));
+    CHECK(!rig.dp_write(9, 41, 0, {1}));
+    CHECK(!rig.dp_send(3, {0, 0, 1, 0}));
+    CHECK(rig.dp_read(9, 40, 255, 2).empty()); // past it (its 256 bytes)
+    // The firmware's slots are the card's flash: a power cycle keeps them.
+    DpCard::Firmware fw = session.dp_video()->firmware();
+    fw.slots[1].state = DpCard::SLOT_GOOD;
+    fw.slots[1].major = 2;
+    fw.slots[1].build = 9;
+    fw.boot = 1;
+    session.dp_video()->set_firmware(fw);
+    std::string error;
+    rig.take_output();
+    REQUIRE(session.power_cycle(error));
+    REQUIRE(session.dp_video() != nullptr);
+    const DpCard::Firmware after = session.dp_video()->firmware();
+    CHECK_EQ(after.boot, 1);
+    CHECK_EQ(after.slots[1].state, DpCard::SLOT_GOOD);
+    CHECK_EQ(after.slots[1].major, 2);
+    CHECK_EQ(after.slots[1].build, 9);
+    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK_EQ(session.dp_video()->running_slot(), 1); // the slot marked to boot came up
+    CHECK_EQ(session.dp_video()->peek(dp::FWVER), 2);
+}
+
+int main() { return run_all(); }
