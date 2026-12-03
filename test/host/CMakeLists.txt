@@ -14,12 +14,23 @@
 
 set(EMU_FIXTURE_DIR "${CMAKE_CURRENT_LIST_DIR}/fixtures")
 
+# The suites link the testhooks variant (cmake/variants.cmake), which has the test-only fault hooks; the
+# WebAssembly build has only the plain one, and its suites don't use them.
+set(EMU_TEST_VARIANT plain)
+if(NOT EMSCRIPTEN)
+    set(EMU_TEST_VARIANT testhooks)
+endif()
+emu_variant_target(EMU_TEST_SESSION emu_session ${EMU_TEST_VARIANT})
+emu_variant_target(EMU_TEST_MACHINE emu_machine ${EMU_TEST_VARIANT})
+emu_variant_target(EMU_TEST_DEVICES emu_devices ${EMU_TEST_VARIANT})
+
 function(emu_add_test_exe name)
     add_executable(${name} "${name}.cpp")
     emu_house_flags(${name})
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
     target_compile_definitions(${name} PRIVATE EMU_FIXTURE_DIR="${EMU_FIXTURE_DIR}")
-    target_link_libraries(${name} PRIVATE emu_session emu_debug emu_cpu6502 emu_machine emu_devices emu_bus emu_log)
+    target_link_libraries(${name} PRIVATE ${EMU_TEST_SESSION} emu_debug emu_cpu6502 ${EMU_TEST_MACHINE}
+            ${EMU_TEST_DEVICES} emu_bus emu_log)
 endfunction()
 
 # A suite's CTest entries: EMU_RUNS_<suite>, those that run its cases (the suite's own name, or its parts

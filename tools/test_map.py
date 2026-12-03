@@ -533,6 +533,10 @@ def web_inputs(paths):
     for p in paths:
         if re.fullmatch(r"components/[^/]+/CMakeLists.txt", p):
             text = _cmake(p)
+            # A library built once a variant (cmake/variants.cmake) is named by emu_variant_target(VAR emu_x ${v}):
+            # read as its plain name, the one oo1 links.
+            names = dict(re.findall(r"emu_variant_target\((\w+)\s+(emu_\w+)\s+\$\{v\}\)", text))
+            text = re.sub(r"\$\{(\w+)\}", lambda m: names.get(m.group(1), m.group(0)), text)
             for name in re.findall(r"add_library\((emu_\w+)", text):
                 libs[name] = (os.path.dirname(p) + "/", set())
             for name, args in re.findall(r"target_link_libraries\((emu_\w+)([^)]*)\)", text):

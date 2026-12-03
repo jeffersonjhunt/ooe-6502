@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "bus_cycle.h"
 #include "device.h"
 #include "es5503.h"
@@ -150,7 +151,7 @@ namespace ooe::emu
         /// Test-only (fault_devices.h; the diagnostics' stage 10): the card's interrupt line dead, irq() false
         /// whatever ISR and IEN say; and the `n`th byte DMA brings to DATA from now (1-based; 0 none) lost on
         /// its way in, as a landing buffer that drops one would. Compiled only into the native test build
-        /// (devices/CMakeLists.txt: EMU_FAULT_HOOKS), never the WebUI's.
+        /// (EMU_FAULT_HOOKS: the testhooks variant, cmake/variants.cmake), never the WebUI's.
         void set_irq_dead(bool dead) { irq_dead_ = dead; }
         void set_dma_drop(uint64_t n) { dma_drop_ = n; }
         /// Test-only: the `n`th byte DMA brings to DATA from now arrives with every bit flipped.

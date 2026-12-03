@@ -119,6 +119,7 @@
 #include <deque>
 #include <vector>
 
+#include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "bus.h"
 #include "cpu6502.h"
 #include "device.h"
@@ -246,7 +247,7 @@ namespace ooe::emu
         /// Test-only (hw/diag.md, answer 8; D2): a fault in the card's RAM. The byte at `addr` reads as
         /// (byte AND `and_mask`) OR `or_mask`, for every reader alike: the host's RAMDATA and the 6510's own;
         /// writes store as ever. clear_ram_fault() takes it off. Compiled only into the native test build
-        /// (devices/CMakeLists.txt: EMU_FAULT_HOOKS), never the WebUI's.
+        /// (EMU_FAULT_HOOKS: the testhooks variant, cmake/variants.cmake), never the WebUI's.
         void set_ram_fault(uint16_t addr, uint8_t and_mask, uint8_t or_mask)
         {
             fault_on_ = true;

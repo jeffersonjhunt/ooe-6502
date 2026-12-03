@@ -44,6 +44,7 @@ function(emu_house_flags target)
 endfunction()
 
 include(cmake/roms.cmake)
+include(cmake/variants.cmake) # the plain and testhooks libraries (B-5)
 if(EMU_BUILD_TESTS)
     enable_testing() # before the apps: apps/web registers a test of its own
 endif()
