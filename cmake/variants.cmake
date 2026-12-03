@@ -1,12 +1,13 @@
 # The libraries' two variants (phase B, B-5): the classes the test-only fault hooks change (EMU_FAULT_HOOKS:
-# Flash, SoundCard, SoundCard3, SoundFw) are built twice from the same sources.
+# Flash, SoundCard, SoundCard3, SoundFw; the OO-2's DpCard, and for its diagnostics Oo2Bridge, DmaController and
+# SdCard) are built twice from the same sources.
 #
 #   plain      emu_devices, emu_machine, emu_session: the apps, the web core, a build without tests
 #   testhooks  emu_devices_testhooks, emu_machine_testhooks, emu_session_testhooks (and emu_test_api on them):
 #              ooe-6502's own suites and the test API's consumers; only with EMU_BUILD_TESTS, never for the web
 #
 # The define is no consumer's to pass. Each variant's include path carries a generated emu_build_config.h that
-# says which it is, and the four headers whose classes the hooks change include it: the testhooks one defines
+# says which it is, and the headers whose classes the hooks change include it: the testhooks one defines
 # EMU_FAULT_HOOKS, the plain one refuses it (#error). And it names a symbol only its own variant's emu_devices
 # defines (ooe_emu_layout_plain_v1 / ooe_emu_layout_testhooks_v1), kept by every object that includes it, so a
 # program whose objects and libraries disagree on the layout fails to link instead of reading garbage.
@@ -36,7 +37,7 @@ foreach(v plain testhooks)
     set(dir "${PROJECT_BINARY_DIR}/variants/${v}")
     set(symbol "ooe_emu_layout_${v}_v1")
     if(v STREQUAL "testhooks")
-        set(hooks "#ifndef EMU_FAULT_HOOKS\n#define EMU_FAULT_HOOKS 1 // the test-only fault hooks (flash.h, sound_card.h, sound_card3.h, sound_fw.h)\n#endif")
+        set(hooks "#ifndef EMU_FAULT_HOOKS\n#define EMU_FAULT_HOOKS 1 // the test-only fault hooks (flash.h, sound_card*.h, sound_fw.h, dp_card.h, oo2_bridge.h, dma_controller.h, sd_card.h)\n#endif")
     else()
         set(hooks "#ifdef EMU_FAULT_HOOKS\n#error \"EMU_FAULT_HOOKS with the plain libraries: link the *_testhooks set (find_package(ooe-6502 COMPONENTS test_api), or ooe-test-api.pc)\"\n#endif")
     endif()

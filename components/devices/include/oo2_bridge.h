@@ -5,7 +5,7 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, EMUCTL, the timebase, the real-time clock and the random source.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -110,12 +110,18 @@
  *
  * Channel 7's millisecond mirror (MIRCTL, carried from revision 4) reaches the controller through this bridge:
  * it is the MirrorSource on module D, passing the request and the fly-by's bytes through to the timebase it holds.
+ *
+ * The diagnostics' faults (0.5.0; oo-2's hw/design.md, "Fault injection for the diagnostics", stages 1, 2, 3 and
+ * 7): test-only hooks, compiled into the testhooks variant alone (EMU_FAULT_HOOKS, cmake/variants.cmake), each one
+ * a real bridge's: set_faults() with a Faults record, all off by default. They outlast a reset (a stuck bit stays
+ * stuck) and go with the machine.
  */
 
 #include <array>
 #include <cstdint>
 #include <memory>
 
+#include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "backplane_bridge.h"
 #include "decoder.h"
 #include "device.h"
@@ -246,6 +252,44 @@ namespace ooe::emu
         BackplaneBridge &clock() { return clock_; }
         const BackplaneBridge &clock() const { return clock_; }
 
+#ifdef EMU_FAULT_HOOKS
+        /// The timebase's faults, carried from the OO-1's (its BridgeFault, test/host's fault_devices.h).
+        enum class TimebaseFault : uint8_t
+        {
+            None,
+            MsfNeverSet,      ///< TBCTL reads MSF clear, whatever the timebase does
+            MsfNotClearedBy1, ///< a 1 written to TBCTL's MSF leaves it set
+            MssNotRestarted,  ///< MSS the free-running count modulo 1,000, latched by SEC, never the DS3231's second
+        };
+        /// Test-only: a bridge with faults (the diagnostics' stages 1, 2, 3 and 7). Each field's default is none.
+        struct Faults
+        {
+            /// Stage 1: ROMPG0-ROMPG2's bits stuck, by slot: the page a slot shows, and reads back, is
+            /// (written AND rompg_and) OR rompg_or, in bits 4-0.
+            std::array<uint8_t, SLOTS> rompg_and{0xFF, 0xFF, 0xFF}, rompg_or{0, 0, 0};
+            /// Stage 2: BOOTCTL's SHADOW stuck at 1: a 0 written is ignored, so bank 0's reads stay the flash's.
+            bool shadow_stuck{false};
+            /// Stage 3: the bank-byte latch's bits stuck: a CPU cycle's A16-A23 are (bank AND bank_and) OR
+            /// bank_or. The CPU's cycles only (route_long(), and so peek_long()); a bus master drives its own.
+            uint8_t bank_and{0xFF}, bank_or{0};
+            /// Stage 7: the poll's lines stuck low, a bit an ID: IRQL, IRQH, IRQWHO and the vector see those IDs
+            /// interrupting whatever their cards do (/IRQ itself is the cards').
+            uint16_t poll_low{0};
+            /// Stage 7: IRQWHO reads (its value AND irqwho_and) OR irqwho_or; the vector stays the poll's.
+            uint8_t irqwho_and{0xFF}, irqwho_or{0};
+            /// Stage 7: EMUCTL's SYSRO drops nothing (the system area takes the write), and so pulls no ABORT.
+            bool sysro_dead{false};
+            /// Stage 7: EMUCTL's ABORT never pulls ABORTB (SYSRO still drops the write).
+            bool abort_dead{false};
+            /// Stage 7: RTCCTL's BUSY stuck at 1.
+            bool rtc_busy{false};
+            /// Stage 7: the timebase's.
+            TimebaseFault timebase{TimebaseFault::None};
+        };
+        void set_faults(const Faults &f) { faults_ = f; }
+        const Faults &faults() const { return faults_; }
+#endif
+
     private:
         /// The carried model's registers: RTCCTL, SEC-YEAR, RTCREG, RTCDATA, the random source's, MSS, TBCTL,
         /// MS0-MS3, TBSUB, MIRCTL, TBDIV.
@@ -268,5 +312,19 @@ namespace ooe::emu
         uint16_t vector_{IVBASE_RESET + IV_SPURIOUS * IV_ENTRY}; ///< the IRQ vector the last poll gave
         Decoder *decoder_{nullptr};
         BackplaneBridge clock_; ///< revision 4's timebase, RTC and random source
+#ifdef EMU_FAULT_HOOKS
+        /// The page slot `slot` (0-2) shows, its stuck bits applied.
+        uint8_t slot_page(uint32_t slot) const
+        {
+            return static_cast<uint8_t>(((rompg_[slot] & faults_.rompg_and[slot]) | faults_.rompg_or[slot]) &
+                                        (FLASH_PAGES - 1));
+        }
+        /// A clock register's byte as the faults leave it (`v` the model's).
+        uint8_t clock_fault(uint32_t offset, uint8_t v) const;
+        Faults faults_;
+        uint16_t mss_{0}; ///< MssNotRestarted's MSS, latched by SEC
+#else
+        uint8_t slot_page(uint32_t slot) const { return rompg_[slot]; }
+#endif
     };
 } // namespace ooe::emu

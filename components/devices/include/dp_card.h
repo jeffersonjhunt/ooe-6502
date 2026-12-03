@@ -4,7 +4,7 @@
  * @file dp_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's device protocol, once: the base every protocol card's model is built on.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -267,6 +267,31 @@ namespace ooe::emu
         void set_irq_dead(bool dead) { irq_dead_ = dead; }
         void set_faults(uint32_t bits) { faults_ = bits; }
         void set_never_ready(bool never) { never_ready_ = never; }
+        /// Test-only (0.2.0, the diagnostics' P1 and P3): the protocol's register at `offset` ($080-$0BF, DP_MAGIC
+        /// or DP_CLASS say) reads (its value AND `and_mask`) OR `or_mask`; an offset outside them, none.
+        void set_register_fault(uint32_t offset, uint8_t and_mask, uint8_t or_mask)
+        {
+            reg_fault_ = offset;
+            reg_and_ = and_mask;
+            reg_or_ = or_mask;
+        }
+        /// Test-only (0.2.0, P3): IDENTIFY's reply byte `index` (0-63) XORed with `x`, so it disagrees with the
+        /// registers; `x` 0 none.
+        void set_identify_fault(unsigned index, uint8_t x)
+        {
+            ident_index_ = index;
+            ident_xor_ = x;
+        }
+        /// Test-only (0.2.0, P4): a bad cell of card memory at `addr`: it holds (what it is given AND `and_mask`)
+        /// OR `or_mask`, from now (what it holds is made so at once) and whenever DP_DATA, a DMA grant,
+        /// handle_write() or a command writes it, so CHECKSUM and MEM_READ see it. `addr` past card memory: none.
+        void set_memory_fault(uint32_t addr, uint8_t and_mask, uint8_t or_mask)
+        {
+            mem_fault_ = addr;
+            mem_and_ = and_mask;
+            mem_or_ = or_mask;
+            stick_cell();
+        }
 #endif
 
     protected:
@@ -507,6 +532,20 @@ namespace ooe::emu
 #ifdef EMU_FAULT_HOOKS
         bool irq_dead_{false}, never_ready_{false};
         uint32_t faults_{0};
+        uint32_t reg_fault_{0}; ///< set_register_fault()'s offset; 0 (the class's own) is none
+        uint8_t reg_and_{0xFF}, reg_or_{0};
+        unsigned ident_index_{0};
+        uint8_t ident_xor_{0};
+        uint32_t mem_fault_{UINT32_MAX};
+        uint8_t mem_and_{0xFF}, mem_or_{0};
+        /// The bad cell made to hold its stuck bits.
+        void stick_cell()
+        {
+            if (mem_fault_ < mem_.size())
+                mem_[mem_fault_] = static_cast<uint8_t>((mem_[mem_fault_] & mem_and_) | mem_or_);
+        }
+#else
+        void stick_cell() {}
 #endif
     };
 } // namespace ooe::emu

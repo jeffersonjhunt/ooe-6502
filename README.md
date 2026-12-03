@@ -56,7 +56,7 @@ their sums (held by `tools/check_kit.py`), so they need neither cc65 nor a 6502 
 ## The test API
 
 A test outside this tree (OODOS's, OO-Amp's) drives a machine through `ooe::test_api` ([its
-header](components/test_api/include/ooe/test_api.h), version 0.7.0: reported, never checked): a `Rig` loads a machine
+header](components/test_api/include/ooe/test_api.h), version 0.8.0: reported, never checked): a `Rig` loads a machine
 file or a kit (`load_kit("oo1/1.0")`, its machine file the one its MANIFEST names or the folder's one `.machine`), runs for durations on the machine's own clock (`run_for(ms(500))`,
 [ooe/test_time.h](components/test_api/include/ooe/test_time.h)), types on the serial line (`type`) or the USB keyboard
 (`type_usb`), reads the serial output (`take_output`, `wait_for`) and the video card's text (`screen_text`), reads
@@ -64,8 +64,10 @@ and writes physical memory, puts a card image in the SD slot (`insert_sd`), and 
 (`add_labels`, `break_at`; a 65816's 24-bit labels and breaks, `label_long` and `break_at_long`), and the OO-2's RAM under
 the top megabyte with a /TOPRAM flag (`peek_physical(addr, true)`, `write_physical(addr, bytes, true)`), the OO-2's protocol cards
 (`dp_card`, `dp_command`, `dp_events`), its gamepads (`pad`) and its Console card's EXAM and DEP by the external grant
-(`exam`, `dep`). It is built on the libraries' testhooks variant, so a test can use the devices' fault
-hooks too; take it as a package, never by listing libraries or passing `-DEMU_FAULT_HOOKS`:
+(`exam`, `dep`), and applies and clears the faults the OO-2's ROM diagnostics are tested against (`fault_bits`,
+`fault_address`, `fault_word_lane`, `fault_floating`, the north bridge's, DMA's, the protocol cards' and the SD card's,
+`clear_fault`: [ooe/fault_devices.h](components/test_api/include/ooe/fault_devices.h) holds the overlays). It is built
+on the libraries' testhooks variant, so a test can use the devices' fault hooks too; take it as a package, never by listing libraries or passing `-DEMU_FAULT_HOOKS`:
 
 ```
 find_package(ooe-6502 REQUIRED COMPONENTS test_api)    # -Dooe-6502_DIR=<this build tree>

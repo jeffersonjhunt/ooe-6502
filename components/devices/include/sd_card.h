@@ -5,7 +5,7 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's mass storage card (module ID 7): an SD card behind an RP2350; revision 2, the OO-2's,
  *        with the word port.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -99,6 +99,9 @@
  * and a WIDE grant (dack_read_word(), dack_write_word()) moves a word through DATA, the even byte on D0-D7.
  * IDENTIFY's flags gain bit 2 (ID_WORD): DATAW and word grants work. Revision 1 has none of it: $14-$15 read $FF,
  * a WIDE grant moves a byte with D8-D15 floating, and its ID stays $71.
+ *
+ * The diagnostics' faults (0.5.0; oo-2's hw/design.md, "Fault injection for the diagnostics", stage 12): test-only
+ * hooks in the testhooks variant alone (EMU_FAULT_HOOKS): a read error, and DATAW's bytes swapped.
  */
 
 #include <array>
@@ -107,6 +110,7 @@
 #include <string>
 #include <vector>
 
+#include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "device.h"
 #include "fat_volume.h"
 #include "timebase.h"
@@ -221,6 +225,20 @@ namespace ooe::emu
         uint16_t dack_read_word(bool tc) override;
         void dack_write_word(uint16_t data, bool tc) override;
 
+#ifdef EMU_FAULT_HOOKS
+        /// Test-only: the card's READ of sector `lba` of unit 0 (ANY_LBA: every sector it reads) fails, ERR_CRC,
+        /// when the card fetches it; NO_LBA none.
+        static constexpr uint64_t NO_LBA = UINT64_MAX, ANY_LBA = UINT64_MAX - 1;
+        void set_read_fault(uint64_t lba) { read_fault_ = lba; }
+        /// Test-only (revision 2): DATAW's two bytes swapped, the odd at $14 and the even at $15, and a word
+        /// grant's two lanes swapped; DATA itself and a byte grant as they were. Reads only.
+        void set_dataw_swapped(bool on)
+        {
+            swapped_ = on;
+            swap_pending_ = false;
+        }
+#endif
+
     private:
         /// `offset` is DATA's port: DATA, and revision 2's DATAW at $14-$15.
         bool data_port(uint32_t offset) const { return offset == DATA || (rev2_ && (offset == DATAW || offset == DATAW + 1)); }
@@ -290,5 +308,11 @@ namespace ooe::emu
         unsigned head_{0};      ///< the buffer DATA reads or (writing) the card programs next
         unsigned full_{0};      ///< buffers holding a sector: fetched, or written and not yet programmed
         uint16_t pos_{0};       ///< BUFPTR, in the sector at DATA
+#ifdef EMU_FAULT_HOOKS
+        uint64_t read_fault_{NO_LBA};
+        bool swapped_{false};
+        bool swap_pending_{false}; ///< DATAW's $14 read took two bytes: $15 gives the even one
+        uint8_t swap_even_{0};
+#endif
     };
 } // namespace ooe::emu

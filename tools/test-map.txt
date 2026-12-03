@@ -35,7 +35,9 @@ components/timebase/                            timebase all
 # The test API (B-5): ooe/test_time.h is every suite's durations; the Rig and the package are the out-of-tree
 # consumer's (test_test_api) and test_oodos_boot's, whose rigs are the API's.
 components/test_api/include/ooe/test_time.h     all
-components/test_api/                            test_test_api test_oodos_boot
+# The faults (0.8.0): the overlays' header is test_bios_diag's too (test/host/fault_devices.h forwards to it).
+components/test_api/include/ooe/fault_devices.h test_test_api test_oodos_boot test_oo2_faults test_bios_diag
+components/test_api/                            test_test_api test_oodos_boot test_oo2_faults
 components/devices/memory_devices.cpp           all
 components/devices/include/memory_devices.h     all
 components/devices/include/peripheral.h         all

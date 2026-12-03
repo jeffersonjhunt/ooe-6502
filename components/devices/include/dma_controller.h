@@ -4,7 +4,7 @@
  * @file dma_controller.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's DMA controller (module ID 8): revision 3, the OO-1's, and revision 4, the OO-2's.
- * @version 0.7.0
+ * @version 0.8.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -124,11 +124,17 @@
  * (decoder.h, ExternalMaster): at a cycle boundary it grants the external master before it offers the bus to this
  * controller, so a grant never falls inside a take, and the master's cycles are all made, RDY released, before the
  * controller polls again. The bus spy, the other external master, isn't modelled.
+ *
+ * The diagnostics' faults (0.8.0; oo-2's hw/design.md, "Fault injection for the diagnostics", stage 8): test-only
+ * hooks in the testhooks variant alone (EMU_FAULT_HOOKS), set_faults() with a Faults record, all off by default:
+ * a channel's register bit stuck, ASPACE's and DSPACE's RAM bit ignored (/TOPRAM never pulled), and a channel whose
+ * transfer never reaches its count. They outlast a reset and go with the machine.
  */
 
 #include <array>
 #include <cstdint>
 
+#include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "decoder.h"
 #include "device.h"
 
@@ -222,6 +228,31 @@ namespace ooe::emu
         /// answer as 0-3's (the shared registers, CONTROL and the ID decoded apart, as a CPLD's would be).
         void set_fault_a6_stuck(bool on) { a6_stuck_ = on; }
 
+#ifdef EMU_FAULT_HOOKS
+        /// Test-only: the controller's faults (the diagnostics' stage 8). Each field's default is none.
+        struct Faults
+        {
+            /// A channel's register bit stuck: register `reg` ($0-$C of channel `channel`'s block) holds (what was
+            /// written AND reg_and) OR reg_or, as written and at /RESET, so it reads back so and the channel uses it
+            /// (a counting register is stuck as written, not as it counts).
+            unsigned channel{0};
+            uint8_t reg{0};
+            uint8_t reg_and{0xFF}, reg_or{0};
+            /// ASPACE's and DSPACE's RAM bit ignored: /TOPRAM is never pulled (revision 4).
+            bool topram_ignored{false};
+            /// Channels (a bit each) whose transfer never reaches its count: with `stall_left` bytes or fewer left
+            /// the channel stops moving, ENABLE still set, and no TC comes.
+            uint8_t stall{0};
+            uint32_t stall_left{1};
+        };
+        void set_faults(const Faults &f)
+        {
+            faults_ = f;
+            stick();
+        }
+        const Faults &faults() const { return faults_; }
+#endif
+
     private:
         struct Channel
         {
@@ -274,5 +305,16 @@ namespace ooe::emu
         bool mirror_looked_{false};
         MirrorSource *mirror_{nullptr};
         Device *mirror_device_{nullptr};
+#ifdef EMU_FAULT_HOOKS
+        /// The stuck register's bits put in its channel (set_faults(), each write to it, /RESET).
+        void stick();
+        /// Channel `n` stalls short of its count now.
+        bool stalled(unsigned n) const
+        {
+            const uint32_t left = ch_[n].count;
+            return (faults_.stall >> n & 1) && left && left <= faults_.stall_left;
+        }
+        Faults faults_;
+#endif
     };
 } // namespace ooe::emu

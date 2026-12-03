@@ -34,7 +34,23 @@ namespace ooe::emu
         holdoff_ = false;
         holdoff_end_ = 0;
         dreq_went_high_ = false;
+#ifdef EMU_FAULT_HOOKS
+        stick();
+#endif
     }
+
+#ifdef EMU_FAULT_HOOKS
+    void DmaController::stick()
+    {
+        if (faults_.channel >= CHANNELS || faults_.reg > CARD)
+            return;
+        Channel &c = ch_[faults_.channel];
+        const uint8_t was = window(c, faults_.reg);
+        const uint8_t v = static_cast<uint8_t>((was & faults_.reg_and) | faults_.reg_or);
+        if (v != was)
+            write_channel(c, faults_.reg, v); // as if written so (a register written again is stuck again)
+    }
+#endif
 
     void DmaController::set_byte(uint32_t &v, unsigned i, uint8_t b)
     {
@@ -78,6 +94,10 @@ namespace ooe::emu
             const Channel &c = ch_[n];
             if (!(c.ctrl & ENABLE))
                 continue;
+#ifdef EMU_FAULT_HOOKS
+            if (stalled(n))
+                continue; // short of its count: it asks for the bus no more
+#endif
             const uint8_t dir = c.mode & DIR;
             if (dir == MEM_TO_MEM)
             {
@@ -178,11 +198,21 @@ namespace ooe::emu
         const Mapping *card = mem_to_mem || module == CARD_NONE || bridge ? nullptr : bus.dreq_card(module);
         const bool wide = (c.card & WIDE) && !(c.mode & (DEC | HOLD)) && (!mem_to_mem || !((c.addr ^ c.dest) & 1)) &&
                           !bridge;
+#ifdef EMU_FAULT_HOOKS
+        const uint8_t ram_mask = faults_.topram_ignored ? static_cast<uint8_t>(~SPACE_RAM) : uint8_t{0xFF};
+        const uint8_t aspace = static_cast<uint8_t>(source_space(c.aspace) & ram_mask),
+                      dspace = static_cast<uint8_t>(dest_space(c.dspace) & ram_mask);
+#else
         const uint8_t aspace = source_space(c.aspace), dspace = dest_space(c.dspace);
+#endif
 
         unsigned cycles = 0;
         for (uint32_t moved = 0; moved < limit; ++moved)
         {
+#ifdef EMU_FAULT_HOOKS
+            if (stalled(n))
+                break; // short of its count: no more transfers, ENABLE still set, no TC
+#endif
             if (!c.count)
                 c.count = FULL_COUNT;
             const bool word = wide && !(c.addr & 1) && c.count >= 2;
@@ -484,6 +514,9 @@ namespace ooe::emu
         if (reg <= CARD)
         {
             write_channel(ch_[channel_of(offset)], reg, data);
+#ifdef EMU_FAULT_HOOKS
+            stick();
+#endif
             return;
         }
         switch (offset)

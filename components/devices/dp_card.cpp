@@ -174,7 +174,13 @@ namespace ooe::emu
         if (offset < dp::OWN_SIZE)
             return own_peek(offset);
         if (offset < dp::REGS_END)
+        {
+#ifdef EMU_FAULT_HOOKS
+            if (offset == reg_fault_)
+                return static_cast<uint8_t>((proto_peek(offset) & reg_and_) | reg_or_);
+#endif
             return proto_peek(offset);
+        }
         if (offset < dp::CMDRING)
             return 0;
         if (offset < dp::EVTRING)
@@ -761,6 +767,7 @@ namespace ooe::emu
             if (Handle *p = find_handle(h))
                 p->held = false;
         o = c.op < 0x20 ? protocol_command(c, r) : class_command(c, r);
+        stick_cell(); // a command that wrote card memory (a fill, a copy) wrote the bad cell too
         return true;
     }
 
@@ -801,6 +808,10 @@ namespace ooe::emu
             for (size_t i = 0; i < id_.name.size() && i < 24; ++i)
                 b[32 + i] = static_cast<uint8_t>(id_.name[i]);
             // +56-63 the serial: the emulator's card has none (0)
+#ifdef EMU_FAULT_HOOKS
+            if (ident_index_ < b.size())
+                b[ident_index_] = static_cast<uint8_t>(b[ident_index_] ^ ident_xor_);
+#endif
             r.data.assign(b.begin(), b.end());
             break;
         }
@@ -1111,6 +1122,7 @@ namespace ooe::emu
             const uint32_t a = x.spans[x.span].addr + x.at;
             if (a < mem_.size())
                 mem_[a] = b;
+            stick_cell();
         }
         transfer_byte_done();
     }
@@ -1344,6 +1356,7 @@ namespace ooe::emu
         if (!p || !in_range(*p, offset, static_cast<uint32_t>(bytes.size())))
             return false;
         std::copy(bytes.begin(), bytes.end(), mem_.data() + p->addr + offset);
+        stick_cell();
         return true;
     }
 
