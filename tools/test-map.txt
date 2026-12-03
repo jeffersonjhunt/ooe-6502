@@ -181,6 +181,7 @@ machines/w65c816-proof/                         test_cpu65816
 machines/oo2-proof/                             test_oo2_proof
 docs/                                           none
 README.md                                       none
+LOGO-NOTICE.md                                  none
 .clangd                                         none
 
 # --- the test tiers themselves -------------------------------------------------------------------------
