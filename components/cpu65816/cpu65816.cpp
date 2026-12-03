@@ -8,9 +8,11 @@
  * four nibbles in 16-bit mode: V comes from the sum before the top nibble's adjustment, N and Z from the result,
  * and there is no extra cycle (the 65C02 takes one).
  *
- * The places where the 65816 in emulation mode is not a W65C02S on the bus are mostly its internal cycles: an
- * indexed page cross puts the un-carried address on the pins (the NMOS 6502's address, where the 65C02 re-reads
- * the operand), and a read-modify-write's middle cycle writes the old value back (the NMOS way) in emulation mode.
+ * Where the 65816 in emulation mode is not a W65C02S on the bus, it is mostly in its internal cycles, which select
+ * nothing (no VDA, no VPA): an indexed page cross puts the un-carried address on the pins (the NMOS 6502's address,
+ * where the 65C02 re-reads the operand), and a read-modify-write's middle cycle drives the old value as a write in
+ * emulation mode (the NMOS way, but with VDA low) where native mode idles. MX's pins show a width change at the
+ * instruction's end (PLP, RTI: P is pulled first and takes effect last).
  */
 
 #include "cpu65816.h"
@@ -638,8 +640,8 @@ namespace ooe::emu
         uint16_t v = read_data(e.addr);
         if (wide)
             v = static_cast<uint16_t>(v | read_data(next(e)) << 8);
-        // The modify cycle: emulation mode writes the old value back, as an NMOS 6502 does; native mode idles at
-        // the operand's last byte.
+        // The modify cycle: emulation mode drives the old value back as a write with neither VDA nor VPA (no chip
+        // is selected, so nothing is written); native mode idles at the operand's last byte.
         if (regs_.e)
             write(e.addr, lo8(v), 0);
         else
