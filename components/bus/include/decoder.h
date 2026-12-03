@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.18.0
+ * @version 0.19.0
  * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -35,11 +35,32 @@
  * write (a window's RO bit), so a write through a read-only window is
  * dropped while poke() still loads it.
  *
- * A W65C816S drives A16-A23 itself (Bus::read_long()). Bank 0 is the
- * 6502's 64 KB, routed by the bridge as above (VPB and the vector fetch are
- * bank 0's); another bank asks NorthBridge::route_long(), by default memory
- * at the 24-bit address, A0-A23 straight through. The backplane's bridge,
- * an OO-1's, has no say there: no 65816 sits behind it.
+ * A W65C816S drives A16-A23 itself (Bus::read_long(), read_cycle()), and
+ * every bank, bank 0 included, asks NorthBridge::route_long() with the
+ * CPU's pins (VDA, VPA and E, BusCycle::STATUS_*). By default bank 0 is
+ * the 6502's 64 KB, routed by route() as above (VPB and the vector fetch
+ * are bank 0's), and another bank memory at the 24-bit address, A0-A23
+ * straight through; the backplane's bridge, an OO-1's, keeps that default:
+ * no 65816 sits behind it. The OO-2's bridge (oo2_bridge.h) routes all 16
+ * MB itself: the boot shadow in bank 0, the top megabyte's I/O and ROM.
+ *
+ * The OO-2 (hw/design.md in oo-2, "Emulator") adds what its bridge needs,
+ * all on the 65816's path (access_long()), so a 6502's cycles are decoded
+ * as before:
+ *
+ * - The I/O space's geometry comes from the bridge (NorthBridge::io_space()):
+ *   the OO-1's 2 KB hole of 128-byte blocks at $C000, or the OO-2's 64 KB
+ *   of 4 KB blocks at $F80000. The machine file's `space=io` lines are
+ *   checked against it, and A0-A23 and PS0-PS3 follow it.
+ * - Space::Rom, the CPU card's flash behind the bridge's pages: a space of
+ *   its own, 21-bit offsets, which only the bridge's routes reach.
+ * - Built-in wait states (Route::wait): the bridge's own, given with the
+ *   route (one on an I/O cycle and on a ROM read), added to the card's
+ *   /WAIT. Only a cycle with VDA or VPA is an access, so an internal cycle
+ *   (an idle()) never takes one. DMA's built-in wait (a flash read) is M3's.
+ * - NOWHERE: a route to it answers nothing (a read $FF, a write lost), for
+ *   the top megabyte's reserved range and, until the video card's model,
+ *   the aperture.
  *
  * Mappings in one space may overlap; the later one wins, which is how a
  * 4-byte PIA sits inside a 32 KB ROM image on the Apple-1 without splitting
@@ -187,8 +208,20 @@ namespace ooe::emu
         Memory = 0, ///< the 16 MB physical address space
         Io = 1,     ///< the I/O hole, CPU $C000-$C7FF
         Flash = 2,  ///< not a space of its own: memory F00000-FFFFFF, ROM A then ROM B
+        Rom = 3,    ///< the OO-2's: the CPU card's flash, 21-bit offsets, reached only through the bridge's pages
     };
-    constexpr uint32_t SPACE_COUNT = 2; ///< the spaces a bus address can be in: Memory and Io
+    constexpr uint32_t SPACE_COUNT = 2; ///< the spaces an OO-1's bus address can be in: Memory and Io
+    /// A bus address no mapping can have (space 2 is Flash's name, never a bus address's): a route there answers
+    /// nothing, a read $FF and a write lost.
+    constexpr uint32_t NOWHERE = 2u << 24;
+    constexpr uint32_t ROM_SPACE = 0x200000;    ///< Space::Rom's size: the OO-2's 2 MB flash, 32 pages of 64 KB
+    constexpr uint32_t TOP_MEGABYTE = 0xF00000; ///< the OO-2's top megabyte: ROM, I/O and the aperture
+    /// The bus addresses a mapping may have: Memory, Io and Rom.
+    constexpr bool mappable(uint32_t bus_addr)
+    {
+        const uint32_t space = bus_addr >> 24;
+        return space == 0 || space == 1 || space == 3;
+    }
     constexpr uint32_t IO_HOLE = 0xC000; ///< CPU address of the I/O hole
     constexpr uint32_t IO_SIZE = 0x800;
     /// Apple II mode's $C000-$CFFF, in Io space past the native hole (backplane_bridge.h);
@@ -210,6 +243,18 @@ namespace ooe::emu
     {
         uint32_t where{0};    ///< bus address
         bool writable{true};  ///< false: a write is dropped (a read-only window)
+        /// The bridge's built-in wait states on this cycle (the OO-2's I/O and ROM reads), before any card's
+        /// /WAIT. Only a 65816's cycles (route_long()) take them.
+        uint8_t wait{0};
+    };
+
+    /// The I/O space as the north bridge decodes it: where its offset 0 is on A0-A23, its size, and each
+    /// module ID's block (module = offset / block).
+    struct IoSpace
+    {
+        uint32_t base{0};
+        uint32_t size{0};
+        uint32_t block{0};
     };
 
     class NorthBridge
@@ -262,14 +307,20 @@ namespace ooe::emu
         /// the DMA controller's cycles alike, asked on every cycle, so a bridge may follow its own
         /// registers live (the backplane's AP8). Default: where it was asked.
         virtual uint32_t redirect(uint32_t physical) const { return physical; }
-        /// Route a 65816's access to A0-A23 (`cpu_addr`'s bits 16-23 the bank). Default: bank 0 as route(),
-        /// any other bank memory at the 24-bit address.
-        virtual Route route_long(uint32_t cpu_addr, bool vector_pull, bool write) const
+        /// Route a 65816's access to A0-A23 (`cpu_addr`'s bits 16-23 the bank), with its pins (`status`:
+        /// BusCycle::STATUS_VDA, STATUS_VPA, STATUS_E). Default: bank 0 as route(), any other bank memory at
+        /// the 24-bit address.
+        virtual Route route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const
         {
+            (void)status;
             if ((cpu_addr & 0xFF0000) == 0)
                 return route(static_cast<uint16_t>(cpu_addr), vector_pull, write);
             return Route{bus_address(Space::Memory, cpu_addr), true};
         }
+        /// The I/O space's geometry. Default: the OO-1's hole, 2 KB of 128-byte blocks at CPU $C000.
+        virtual IoSpace io_space() const { return IoSpace{0xC000, 0x800, 0x80}; }
+        /// Whether the bridge reaches a `space=rom` flash (Space::Rom). Default: no.
+        virtual bool rom_space() const { return false; }
     };
 
     struct Mapping
@@ -281,6 +332,9 @@ namespace ooe::emu
         bool irq_wired{false};      ///< device's IRQ output reaches the CPU
         uint8_t wait{0};            ///< cycles the card holds /WAIT for on every access, the CPU's and DMA's
         Dreq drq{Dreq::None};       ///< the device's DMA request reaches /DREQ (by `module`)
+        /// The RAM card's part under the OO-2's top megabyte (`topram`): it answers a bus master's cycle with
+        /// /TOPRAM low. Recorded for DMA's revision 4 (the OO-2's M3); the CPU never reaches it there.
+        bool topram{false};
     };
 
     class Decoder;
@@ -335,10 +389,26 @@ namespace ooe::emu
         void write(uint16_t addr, uint8_t data) override;
         void poke(uint16_t addr, uint8_t data) override;
         uint8_t peek(uint16_t addr) const override;
-        /// A 65816's accesses: bank 0 as read(), write() and peek(); another bank by NorthBridge::route_long().
+        /// A 65816's accesses, every bank by NorthBridge::route_long(), with the pins of the last read_cycle()
+        /// or write_cycle() (at first VDA and E). peek_long() is the CPU's view with no cycle: the boot shadow's
+        /// too.
         uint8_t read_long(uint32_t addr) override;
         void write_long(uint32_t addr, uint8_t data) override;
         uint8_t peek_long(uint32_t addr) const override;
+        uint8_t read_cycle(uint32_t addr, uint8_t status) override
+        {
+            status_ = status;
+            return read_long(addr);
+        }
+        void write_cycle(uint32_t addr, uint8_t data, uint8_t status) override
+        {
+            status_ = status;
+            write_long(addr, data);
+        }
+        /// The I/O space's geometry, the bridge's (NorthBridge::io_space()).
+        const IoSpace &io_space() const { return io_; }
+        /// The bridge reaches a `space=rom` flash (NorthBridge::rom_space()).
+        bool rom_space() const { return bridge_->rom_space(); }
         void idle() override;
         void vector_pull(bool active) override { vector_pull_ = active; }
         unsigned wait_states() const override { return last_wait_; }
@@ -518,7 +588,8 @@ namespace ooe::emu
         /// Route a CPU access, count its cycles (wait states and any bus
         /// master's cycles too) and record it in last_.
         const Mapping *access(uint16_t addr, Route &r, bool write);
-        /// access() for a 65816's cycle outside bank 0: routed by NorthBridge::route_long(), no vector fetch.
+        /// access() for a 65816's cycle: routed by NorthBridge::route_long(), the bridge's built-in wait states
+        /// added; bank 0's vector fetch told to the bridge as access() tells it.
         const Mapping *access_long(uint32_t addr, Route &r, bool write);
         /// Count one bus master cycle to memory at `where` (a bus address, redirected), stretched by
         /// the memory's /WAIT or `card_wait`, whichever is longer; @return the mapping (or nullptr)
@@ -554,6 +625,8 @@ namespace ooe::emu
         const Mapping *io_mapping_of(const Device &card) const;
 
         NorthBridge *bridge_;
+        IoSpace io_;              ///< bridge_->io_space(), kept
+        uint8_t status_{0x05};    ///< the 65816's pins with its last access (BusCycle::STATUS_*): VDA and E at first
         BusMaster *master_{nullptr};
         CycleObserver *dma_observer_{nullptr};
         unsigned last_stolen_{0};

@@ -30,9 +30,17 @@ namespace ooe::emu
 
     NorthBridge Decoder::default_bridge_{};
 
-    Decoder::Decoder(NorthBridge *bridge) : bridge_(bridge ? bridge : &default_bridge_) { dreq_module_.fill(-1); }
+    Decoder::Decoder(NorthBridge *bridge)
+        : bridge_(bridge ? bridge : &default_bridge_), io_(bridge_->io_space())
+    {
+        dreq_module_.fill(-1);
+    }
 
-    void Decoder::set_bridge(NorthBridge *bridge) { bridge_ = bridge ? bridge : &default_bridge_; }
+    void Decoder::set_bridge(NorthBridge *bridge)
+    {
+        bridge_ = bridge ? bridge : &default_bridge_;
+        io_ = bridge_->io_space();
+    }
 
     void Decoder::reset()
     {
@@ -404,8 +412,7 @@ namespace ooe::emu
 
     bool Decoder::map(const Mapping &m)
     {
-        if (!m.device || m.first > m.last || m.last >= SPACE_COUNT * PHYSICAL_SPACE ||
-            space_of(m.first) != space_of(m.last))
+        if (!m.device || m.first > m.last || !mappable(m.first) || space_of(m.first) != space_of(m.last))
             return false;
         mappings_.push_back(m);
         const uint64_t span = uint64_t{m.last} - m.first + 1;
