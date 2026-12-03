@@ -1,0 +1,121 @@
+// OO1UITests.swift — the app driven as a person drives it (XCUITest, macOS): it starts to a lit screen, the power
+// goes off and on, the serial terminal shows the BIOS's greeting and takes typing, and an SD card's file gets the
+// machine's writes when the card is ejected.
+//
+// The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
+// unknown launch argument would be a file to open); and -ApplePersistenceIgnoreState YES, so a run that ended
+// with no window doesn't start the next with none. Menus, not toolbar buttons, drive the app: a menu item's
+// title is stable where a toolbar may fold into its overflow. No pixels are compared: the screen says "off",
+// "dark" or "lit" as its accessibility value.
+
+import AppKit
+import XCTest
+
+@MainActor
+final class OO1UITests: XCTestCase {
+    private func launch(environment: [String: String] = [:]) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        app.launchEnvironment = environment
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        return app
+    }
+
+    /// Poll `condition` until it holds or `timeout` seconds pass.
+    private func eventually(_ timeout: Double = 20, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return condition()
+    }
+
+    private func menu(_ app: XCUIApplication, _ item: String) {
+        let machine = app.menuBars.menuBarItems["Machine"]
+        machine.click()
+        machine.menuItems[item].click() // the Machine menu's: the Window menu names the terminal's window too
+    }
+
+    private func screenValue(_ app: XCUIApplication) -> String {
+        app.images["screen"].value as? String ?? ""
+    }
+
+    private func terminalText(_ app: XCUIApplication) -> String {
+        app.textViews["terminal"].value as? String ?? ""
+    }
+
+    private func openTerminal(_ app: XCUIApplication) -> XCUIElement {
+        menu(app, "Serial Terminal")
+        let terminal = app.textViews["terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10))
+        return terminal
+    }
+
+    func testTheAppStartsToALitScreen() {
+        let app = launch()
+        XCTAssertTrue(app.images["screen"].waitForExistence(timeout: 10))
+        XCTAssertTrue(eventually { self.screenValue(app) == "lit" }, "the screen: \(screenValue(app))")
+    }
+
+    func testThePowerGoesOffAndOnAgain() {
+        let app = launch()
+        XCTAssertTrue(eventually { self.screenValue(app) == "lit" })
+        menu(app, "Power Off")
+        XCTAssertTrue(eventually(5) { self.screenValue(app) == "off" })
+        menu(app, "Power On")
+        XCTAssertTrue(eventually { self.screenValue(app) == "lit" }, "the screen: \(screenValue(app))")
+    }
+
+    func testTheSerialTerminalShowsTheGreetingAndTakesTyping() {
+        let app = launch()
+        let terminal = openTerminal(app)
+        XCTAssertTrue(eventually { self.terminalText(app).contains("BACKPLANE BIOS") }, terminalText(app))
+        terminal.click()
+        terminal.typeText("c680.c684") // Caps is on: the monitor gets capitals
+        terminal.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(eventually { self.terminalText(app).contains("C680: 00 01 02") }, terminalText(app))
+    }
+
+    func testAnSdCardsFileGetsTheMachinesWritesWhenEjected() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oo1-ui-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let card = dir.appendingPathComponent("blank.img")
+        try Data(count: 64 * 512).write(to: card)
+
+        // No writing back while it runs (OO1_SD_AUTOSAVE 0): the file changes when the card comes out.
+        let app = launch(environment: ["OO1_SD_IMAGE": card.path, "OO1_SD_AUTOSAVE": "0"])
+        let terminal = openTerminal(app)
+        // The greeting, what the BIOS says of the card (a blank one has nothing to boot), and the monitor's prompt.
+        XCTAssertTrue(eventually {
+            let text = self.terminalText(app)
+            return text.range(of: "BACKPLANE BIOS").map { text[$0.upperBound...].contains("\\") } ?? false
+        }, terminalText(app))
+        // At $0800: WRITE sector 0 of the card, 512 bytes of "O"; pasted, as a person would paste it.
+        let program = """
+            0800: AD 81 C3 29 C0 C9 40 D0 F7 A9 00 8D 84 C3 8D 86
+            0810: C3 8D 87 C3 8D 88 C3 8D 89 C3 8D 8B C3 A9 01 8D
+            0820: 8A C3 A9 30 8D 83 C3 AD 81 C3 29 09 F0 F9 A2 00
+            0830: A9 4F 8D 8C C3 8D 8C C3 CA D0 F7 AD 81 C3 30 FB
+            0840: 60
+            800R
+
+            """
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(program, forType: .string)
+        terminal.click()
+        terminal.typeKey("v", modifierFlags: .command)
+        XCTAssertTrue(eventually { self.terminalText(app).contains("800R") }, terminalText(app))
+        RunLoop.current.run(until: Date().addingTimeInterval(3)) // the program runs, and the card is quiet
+        XCTAssertTrue(try Data(contentsOf: card).prefix(512).allSatisfy { $0 == 0 }, "written before the eject")
+
+        menu(app, "Eject SD Card")
+        XCTAssertTrue(eventually(10) {
+            (try? Data(contentsOf: card))?.prefix(512).allSatisfy { $0 == 0x4F } ?? false
+        }, "sector 0 of the card's file isn't the machine's")
+        XCTAssertEqual(try Data(contentsOf: card).count, 64 * 512)
+    }
+}

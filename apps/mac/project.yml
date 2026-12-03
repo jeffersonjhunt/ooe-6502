@@ -4,7 +4,8 @@
 #
 # The emulator's core is the Swift package at the top of the repository (Package.swift): OOEKit, Swift over
 # the C API (components/capi), which compiles the core's C++. The app carries the OO-1 1.0 kit (oo1/1.0) in
-# its bundle, as the folder 1.0, and opens backplane.machine from it, the BIOS beside it.
+# its bundle, as the folder 1.0, and opens backplane.machine from it, the BIOS beside it. OO1UITests drives the
+# built app (XCUITest, Tests/OO1UITests).
 name: OO1
 options:
   bundleIdPrefix: com.oneoffendeavors
@@ -39,6 +40,18 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: OO-1
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         ENABLE_PREVIEWS: NO
+  OO1UITests:
+    type: bundle.ui-testing
+    supportedDestinations: [macOS]
+    sources:
+      - path: Tests/OO1UITests
+    dependencies:
+      - target: OO1
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.oo1.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: OO1
 schemes:
   OO1:
     build:
@@ -47,3 +60,4 @@ schemes:
     test:
       targets:
         - package: OOE/OOEKitTests
+        - OO1UITests
