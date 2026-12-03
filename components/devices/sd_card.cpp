@@ -261,6 +261,13 @@ namespace ooe::emu
                     fail(ERR_TIMEOUT);
                     return;
                 }
+#ifdef EMU_FAULT_HOOKS
+                if (!firmware_ && op_unit_ == 0 && (read_fault_ == ANY_LBA || read_fault_ == media_lba_))
+                {
+                    fail(ERR_CRC); // the card's transfer failed its check
+                    return;
+                }
+#endif
                 ++full_;
                 ++worked_;
                 ++media_lba_;
@@ -484,6 +491,19 @@ namespace ooe::emu
 
     uint8_t SdCard::read(uint32_t offset)
     {
+#ifdef EMU_FAULT_HOOKS
+        if (swapped_ && rev2_ && offset == DATAW)
+        {
+            swap_even_ = take_byte(); // the pair's even byte, which $15 gives
+            swap_pending_ = true;
+            return take_byte();
+        }
+        if (swapped_ && rev2_ && offset == DATAW + 1 && swap_pending_)
+        {
+            swap_pending_ = false;
+            return swap_even_;
+        }
+#endif
         if (data_port(offset))
             return take_byte();
         return peek(offset);
@@ -594,6 +614,10 @@ namespace ooe::emu
         if (!rev2_)
             return Device::dack_read_word(tc); // a byte card: D8-D15 float
         const uint8_t even = take_byte();
+#ifdef EMU_FAULT_HOOKS
+        if (swapped_)
+            return static_cast<uint16_t>(even << 8 | take_byte());
+#endif
         return static_cast<uint16_t>(take_byte() << 8 | even);
     }
 

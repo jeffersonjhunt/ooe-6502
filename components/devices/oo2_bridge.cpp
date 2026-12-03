@@ -23,6 +23,11 @@ namespace ooe::emu
 
     Route Oo2Bridge::route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const
     {
+#ifdef EMU_FAULT_HOOKS
+        // The bank-byte latch's stuck bits: A16-A23 as the latch gives them to the bridge.
+        const uint32_t bank = ((cpu_addr >> 16) & faults_.bank_and) | faults_.bank_or;
+        cpu_addr = (cpu_addr & 0xFFFFu) | (bank & 0xFFu) << 16;
+#endif
         const uint32_t a = cpu_addr & (PHYSICAL_SPACE - 1);
         if (a < BANK)
         {
@@ -45,12 +50,21 @@ namespace ooe::emu
                     const uint32_t n = (a - OO1_IO) / OO1_IO_BLOCK;
                     return Route{bus_address(Space::Io, n * IO_BLOCK + (a & (OO1_IO_BLOCK - 1))), true, IO_WAIT};
                 }
+#ifdef EMU_FAULT_HOOKS
+                if (write && (emuctl_ & EMU_SYSRO) && a >= BANK0_SYS && !faults_.sysro_dead)
+                {
+                    Route r{bus_address(Space::Memory, a), false, 0};
+                    r.flags = (emuctl_ & EMU_ABORT) && !faults_.abort_dead ? Route::ABORT : uint8_t{0};
+                    return r;
+                }
+#else
                 if (write && (emuctl_ & EMU_SYSRO) && a >= BANK0_SYS)
                 {
                     Route r{bus_address(Space::Memory, a), false, 0};
                     r.flags = (emuctl_ & EMU_ABORT) ? Route::ABORT : uint8_t{0};
                     return r;
                 }
+#endif
             }
             if (shadow_ && !write) // the boot shadow: bank 0's reads from the fixed page
                 return Route{bus_address(Space::Rom, a), true, ROM_READ_WAIT};
@@ -65,7 +79,7 @@ namespace ooe::emu
         if (a < ROM_BASE) // TOPMB_FREE: an idle cycle
             return Route{NOWHERE, false, 0};
         const uint32_t slot = (a - ROM_BASE) / FLASH_PAGE_SIZE; // 0-2 the slots, 3 the fixed page
-        const uint32_t page = slot < SLOTS ? rompg_[slot] : 0;
+        const uint32_t page = slot < SLOTS ? slot_page(slot) : 0;
         return Route{bus_address(Space::Rom, page * FLASH_PAGE_SIZE + (a & (FLASH_PAGE_SIZE - 1))), flash_writable(),
                      write ? uint8_t{0} : ROM_READ_WAIT};
     }
@@ -87,7 +101,7 @@ namespace ooe::emu
         if (write) // DMA never writes the flash
             return Route{NOWHERE, false, 0};
         const uint32_t slot = (a - ROM_BASE) / FLASH_PAGE_SIZE; // the CPU's view: the slots, then the fixed page
-        const uint32_t page = slot < SLOTS ? rompg_[slot] : 0;
+        const uint32_t page = slot < SLOTS ? slot_page(slot) : 0;
         return Route{bus_address(Space::Rom, page * FLASH_PAGE_SIZE + (a & (FLASH_PAGE_SIZE - 1))), false,
                      FLASH_DMA_WAIT};
     }
@@ -129,6 +143,9 @@ namespace ooe::emu
         for (const Mapping &m : decoder_->mappings())
             if (m.irq_wired && m.module < MODULE_IDS && m.device->irq())
                 v = static_cast<uint16_t>(v & ~(1u << m.module)); // D(ID) pulled low
+#ifdef EMU_FAULT_HOOKS
+        v = static_cast<uint16_t>(v & ~faults_.poll_low); // a line stuck low
+#endif
         return v;
     }
 
@@ -141,6 +158,19 @@ namespace ooe::emu
         return IV_SPURIOUS;
     }
 
+#ifdef EMU_FAULT_HOOKS
+    uint8_t Oo2Bridge::clock_fault(uint32_t offset, uint8_t v) const
+    {
+        if (offset == RTCCTL && faults_.rtc_busy)
+            return static_cast<uint8_t>(v | BackplaneBridge::RTC_BUSY);
+        if (offset == TBCTL && faults_.timebase == TimebaseFault::MsfNeverSet)
+            return static_cast<uint8_t>(v & ~BackplaneBridge::TB_MSF);
+        if (faults_.timebase == TimebaseFault::MssNotRestarted && (offset == MSSL || offset == MSSH))
+            return static_cast<uint8_t>(offset == MSSL ? mss_ : mss_ >> 8);
+        return v;
+    }
+#endif
+
     uint8_t Oo2Bridge::read(uint32_t offset)
     {
         if (offset == IRQWHO || offset == IRQL || offset == IRQH)
@@ -150,14 +180,29 @@ namespace ooe::emu
             return peek(offset);
         }
         if (clock_register(offset))
+        {
+#ifdef EMU_FAULT_HOOKS
+            const uint8_t v = clock_.read(offset); // SEC and MS0 latch, RNGDATA gives up its byte
+            if (offset == SEC && faults_.timebase == TimebaseFault::MssNotRestarted)
+                mss_ = static_cast<uint16_t>((clock_.ms() + 437) % 1000); // latched by SEC, never restarted
+            return clock_fault(offset, v);
+#else
             return clock_.read(offset); // SEC and MS0 latch, RNGDATA gives up its byte
+#endif
+        }
         return peek(offset);
     }
 
     uint8_t Oo2Bridge::peek(uint32_t offset) const
     {
         if (clock_register(offset))
+        {
+#ifdef EMU_FAULT_HOOKS
+            return clock_fault(offset, clock_.peek(offset));
+#else
             return clock_.peek(offset);
+#endif
+        }
         switch (offset)
         {
         case IVBASEL:
@@ -167,7 +212,12 @@ namespace ooe::emu
         case IRQWHO:
         {
             const uint8_t id = poll_id();
-            return id == IV_SPURIOUS ? static_cast<uint8_t>(IRQWHO_NONE | IV_SPURIOUS) : id;
+            const uint8_t v = id == IV_SPURIOUS ? static_cast<uint8_t>(IRQWHO_NONE | IV_SPURIOUS) : id;
+#ifdef EMU_FAULT_HOOKS
+            return static_cast<uint8_t>((v & faults_.irqwho_and) | faults_.irqwho_or);
+#else
+            return v;
+#endif
         }
         case EMUCTL:
             return emuctl_;
@@ -185,7 +235,7 @@ namespace ooe::emu
         case ROMPG0:
         case ROMPG0 + 1:
         case ROMPG0 + 2:
-            return rompg_[offset - ROMPG0];
+            return slot_page(offset - ROMPG0);
         case ROMCTL:
             return romctl_;
         case ID:
@@ -199,6 +249,10 @@ namespace ooe::emu
     {
         if (clock_register(offset))
         {
+#ifdef EMU_FAULT_HOOKS
+            if (offset == TBCTL && faults_.timebase == TimebaseFault::MsfNotClearedBy1)
+                data = static_cast<uint8_t>(data & ~BackplaneBridge::TB_MSF);
+#endif
             clock_.write(offset, data);
             return;
         }
@@ -214,6 +268,10 @@ namespace ooe::emu
             emuctl_ = static_cast<uint8_t>(data & (EMU_IOVIEW | EMU_SYSRO | EMU_ABORT));
             break;
         case BOOTCTL:
+#ifdef EMU_FAULT_HOOKS
+            if (faults_.shadow_stuck)
+                break; // SHADOW stuck at 1
+#endif
             if (!(data & BOOT_SHADOW))
                 shadow_ = false; // a 1 is ignored: only a reset turns it on
             break;
