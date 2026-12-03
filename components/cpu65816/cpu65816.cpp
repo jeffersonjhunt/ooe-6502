@@ -102,7 +102,7 @@ namespace ooe::emu
     uint16_t Cpu65816::fetch16()
     {
         const unsigned lo = fetch();
-        return static_cast<uint16_t>(lo | fetch() << 8);
+        return static_cast<uint16_t>(lo | static_cast<unsigned>(fetch()) << 8);
     }
 
     // --- the stack -------------------------------------------------------------
@@ -425,7 +425,7 @@ namespace ooe::emu
         const unsigned lo = read_data(e.addr);
         if (!wide)
             return static_cast<uint16_t>(lo);
-        return static_cast<uint16_t>(lo | read_data(next(e)) << 8);
+        return static_cast<uint16_t>(lo | static_cast<unsigned>(read_data(next(e))) << 8);
     }
 
     void Cpu65816::write_m(Ea e, uint16_t v, bool wide)
