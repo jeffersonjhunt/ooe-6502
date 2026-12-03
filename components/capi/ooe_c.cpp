@@ -279,19 +279,17 @@ uint32_t ooe_fixed_hz(const ooe_machine *m) { return open(m) ? open(m)->fixed_hz
 
 /* --- the video card ------------------------------------------------------------------------------------ */
 
-bool ooe_has_video(const ooe_machine *m) { return open(m) && open(m)->video() != nullptr; }
+// The screen is either card's: the OO-1's video card or the OO-2's (Session::video_frame()).
+bool ooe_has_video(const ooe_machine *m) { return open(m) && open(m)->has_video(); }
 
-uint64_t ooe_video_frames(const ooe_machine *m)
-{
-    const VideoCard *v = open(m) ? open(m)->video() : nullptr;
-    return v ? v->frames() : 0;
-}
+uint64_t ooe_video_frames(const ooe_machine *m) { return open(m) ? open(m)->video_frames() : 0; }
 
 const uint8_t *ooe_video_frame(const ooe_machine *m)
 {
     static_assert(VideoCard::WIDTH == OOE_VIDEO_WIDTH && VideoCard::HEIGHT == OOE_VIDEO_HEIGHT, "ooe_c.h's frame");
-    const VideoCard *v = open(m) ? open(m)->video() : nullptr;
-    return v ? reinterpret_cast<const uint8_t *>(v->frame()) : nullptr;
+    static_assert(DpVideo::WIDTH == OOE_VIDEO_WIDTH && DpVideo::HEIGHT == OOE_VIDEO_HEIGHT, "ooe_c.h's frame");
+    const uint32_t *f = open(m) ? open(m)->video_frame() : nullptr;
+    return f ? reinterpret_cast<const uint8_t *>(f) : nullptr;
 }
 
 uint32_t ooe_vram_size(const ooe_machine *m) { return ooe_has_video(m) ? VideoCard::MEMORY_SIZE : 0; }

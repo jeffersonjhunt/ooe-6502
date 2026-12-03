@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -25,8 +25,10 @@
  * used, not to refuse one. 0.2.0 (the OO-2's M1, additive: oo-2's hw/design.md, "The test API") adds a 65816
  * machine's loading (load() runs a `cpu w65c816s` file), cpu(), regs816() and peek_cpu(); 0.3.0 (M2, additive)
  * 24-bit labels and breaks, label_long() and break_at_long(); 0.4.0 (M3, additive) the RAM under the top
- * megabyte, peek_physical(), read_physical(), poke_physical() and write_physical() with a /TOPRAM flag; the rest
- * of the OO-2's list (the flash's pages, the protocol cards, the gamepads) comes with the milestones that need it.
+ * megabyte, peek_physical(), read_physical(), poke_physical() and write_physical() with a /TOPRAM flag; 0.5.0 (M4b,
+ * additive) the OO-2's video card's text in screen_text(), and the protocol cards: dp_card(), dp_send(),
+ * dp_command(), dp_events(), dp_read() and dp_write(); the rest of the OO-2's list (the flash's pages, the
+ * gamepads) comes with the milestones that need it.
  */
 
 #include "ooe/test_time.h"
@@ -128,8 +130,27 @@ namespace ooe::test_api
 
         /// The video card's text: the first text layer that is on (80 or 40 columns, 30 rows), a line a row
         /// with its trailing spaces cut, each ending in '\n'; characters outside $20-$7E as '.'. Empty with no
-        /// video card or no text layer showing.
+        /// video card or no text layer showing. The OO-1's card, or (0.5.0) the OO-2's (`dpvideo`): its layer's
+        /// MAP handle as its registers name it now, read from the card's memory.
         std::string screen_text() const;
+
+        // ---- the device protocol's cards (0.5.0) ----------------------------------------------------------------
+
+        /// The protocol card in module `module` (0-$F), or nullptr: its registers, identity, handles and memory.
+        ooe::emu::DpCard *dp_card(uint8_t module) const { return session_->dp_card(module); }
+        /// A command record (its 4-byte header and arguments) into the card's ring, as the host's driver writes
+        /// it, and the doorbell rung; no bus cycle. @return false, with error(), if there's no card or no room
+        bool dp_send(uint8_t module, const std::vector<uint8_t> &record);
+        /// The same from its parts: the operation, its tag, its arguments and its flags.
+        bool dp_command(uint8_t module, uint8_t op, uint8_t tag, const std::vector<uint8_t> &args, uint8_t flags = 0);
+        /// The card's events since the last call (its event ring read to its head, and the tail moved); empty
+        /// with no card.
+        std::vector<ooe::emu::DpCard::Event> dp_events(uint8_t module);
+        /// Bytes of handle `h` from `offset`, no bus cycle: empty if there's no card, no such handle, or they run
+        /// past it.
+        std::vector<uint8_t> dp_read(uint8_t module, uint16_t h, uint32_t offset, size_t n) const;
+        /// Bytes into handle `h` at `offset`, no bus cycle. @return false, with error(), as dp_read() fails
+        bool dp_write(uint8_t module, uint16_t h, uint32_t offset, const std::vector<uint8_t> &bytes);
 
         // ---- memory --------------------------------------------------------------------------------------------
 

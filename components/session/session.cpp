@@ -150,6 +150,15 @@ namespace ooe::emu
             cpu = std::make_unique<Cpu6502>(machine->bus(), machine->cpu() == "w65c02s" ? Cpu6502::Model::W65C02S
                                                                                        : Cpu6502::Model::Nmos6502);
 
+        // The protocol cards' flash comes through the power-off as the CPU card's does: each card's slots, by its
+        // place among the file's protocol cards, before the new one comes up (it boots the image marked then).
+        if (machine_)
+        {
+            const std::vector<DpCard *> before = machine_->all<DpCard>(), after = machine->all<DpCard>();
+            for (size_t i = 0; i < before.size() && i < after.size(); ++i)
+                after[i]->set_firmware(before[i]->firmware());
+        }
+
         // Everything built: replace the old machine, its users first (they hold its chips).
         if (cpu_)
             cpu_->set_observer(nullptr);
@@ -162,7 +171,8 @@ namespace ooe::emu
         card_ = machine_->find<ConsoleCard>();
         cards_ = Cards{machine_->find<BackplaneBridge>(), machine_->find<VideoCard>(), machine_->find<UsbCard>(),
                        machine_->find<Disk2Card>(),       machine_->find<SoundCard3>(), machine_->find<SdCard>(),
-                       machine_->find<DmaController>(),   machine_->find<JoystickPorts>()};
+                       machine_->find<DmaController>(),   machine_->find<JoystickPorts>(),
+                       machine_->find<DpVideo>()};
         row_ = row; // what image 0 and set 0 last had from the row
         rtc_bridge_ = cards_.bridge;
         if (Oo2Bridge *oo2 = machine_->find<Oo2Bridge>(); oo2 && !rtc_bridge_)

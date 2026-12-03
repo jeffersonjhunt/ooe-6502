@@ -240,6 +240,8 @@ uint32_t ooe_fixed_hz(const ooe_machine *m);
 
 /* --- the video card ---------------------------------------------------------------------------------- */
 
+/** A video card is fitted: the OO-1's, or the OO-2's (dpvideo), whose frames these serve alike. The card memory
+ *  calls (ooe_vram_*) are the OO-1's card's. */
 bool ooe_has_video(const ooe_machine *m);
 /** Frames the card has finished: a new one is ready when this moves. */
 uint64_t ooe_video_frames(const ooe_machine *m);

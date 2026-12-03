@@ -77,6 +77,7 @@ components/devices/*backplane_bridge*           bridge backplane web
 components/devices/*oo2_bridge*                 oo2 web
 # The device protocol's base (M4): every protocol card's model is built on it; its CRC-32 is sound revision 3's too.
 components/devices/*dp_card*                    dp web
+components/devices/*dp_video*                   dp oo2 web
 components/devices/include/crc32.h              dp sound backplane web
 components/devices/*atecc608*                   rng bridge backplane web
 components/devices/*console_card*               console backplane web

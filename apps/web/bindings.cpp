@@ -283,17 +283,14 @@ namespace
             return val(emscripten::typed_memory_view(lights_.size(), lights_.data()));
         }
         void set_lights(bool on) { session_->set_lights(on); }
-        bool has_video() const { return session_->video() != nullptr; }
-        double video_frames() const
-        {
-            const VideoCard *v = session_->video();
-            return v ? static_cast<double>(v->frames()) : 0;
-        }
+        // The screen is either card's: the OO-1's video card or the OO-2's (Session::video_frame()).
+        bool has_video() const { return session_->has_video(); }
+        double video_frames() const { return static_cast<double>(session_->video_frames()); }
         val video_frame() const
         {
-            const VideoCard *v = session_->video();
-            const size_t bytes = v ? size_t{VideoCard::WIDTH} * VideoCard::HEIGHT * 4 : 0;
-            return val(emscripten::typed_memory_view(bytes, v ? reinterpret_cast<const uint8_t *>(v->frame()) : nullptr));
+            const uint32_t *f = session_->video_frame();
+            const size_t bytes = f ? size_t{VideoCard::WIDTH} * VideoCard::HEIGHT * 4 : 0;
+            return val(emscripten::typed_memory_view(bytes, f ? reinterpret_cast<const uint8_t *>(f) : nullptr));
         }
         double vram_size() const
         {
