@@ -159,6 +159,46 @@ namespace ooe::test_api
         return true;
     }
 
+    bool Rig::pad(unsigned n, uint16_t buttons)
+    {
+        if (!session_->has_pads())
+            return fail("no USB card with gamepads (usb ... rev=2)");
+        if (n >= ooe::emu::UsbCard::PADS_MAX)
+            return fail("gamepad " + std::to_string(n) + ": the card has 0-3");
+        session_->set_pad(n, buttons);
+        return true;
+    }
+
+    bool Rig::unplug_pad(unsigned n)
+    {
+        if (!session_->has_pads())
+            return fail("no USB card with gamepads (usb ... rev=2)");
+        session_->unplug_pad(n);
+        return true;
+    }
+
+    std::optional<uint8_t> Rig::exam(uint32_t addr, bool topram)
+    {
+        if (!session_->has_card() || session_->card_read(ooe::emu::ConsoleCard::ID_REG) != ooe::emu::ConsoleCard::ID_V2)
+        {
+            fail("no Console card revision 2 (console ... rev=2)");
+            return std::nullopt;
+        }
+        const std::optional<uint8_t> v = session_->exam(addr, topram);
+        if (!v)
+            fail("EXAM never granted: the CPU is stopped");
+        return v;
+    }
+
+    bool Rig::dep(uint32_t addr, uint8_t data, bool topram)
+    {
+        if (!session_->has_card() || session_->card_read(ooe::emu::ConsoleCard::ID_REG) != ooe::emu::ConsoleCard::ID_V2)
+            return fail("no Console card revision 2 (console ... rev=2)");
+        if (!session_->deposit(addr, data, topram))
+            return fail("DEP never granted: the CPU is stopped");
+        return true;
+    }
+
     bool Rig::type_usb(const std::string &text)
     {
         if (!session_->usb())

@@ -245,6 +245,24 @@ TEST(the_debugger_disassembles_with_the_kits_labels)
     CHECK_EQ(ooe_disassemble(m.get(), static_cast<uint16_t>(echo), nullptr, 0), 0u);
 }
 
+TEST(the_oo2s_gamepads_reach_the_usb_card)
+{
+    // 0.3.0: the USB card's revision 2's pads, on the OO-2 proof machine; the OO-1's card has none.
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    if (!ooe_open(m.get(), EMU_OO2_PROOF, nullptr, nullptr))
+        std::printf("  %s\n", ooe_error(m.get()));
+    CHECK(ooe_has_pads(m.get()));
+    ooe_set_pad(m.get(), 1, 0x0811);
+    CHECK_EQ(ooe_pad(m.get(), 1), 0x0811);
+    ooe_unplug_pad(m.get(), 1);
+    CHECK_EQ(ooe_pad(m.get(), 1), 0);
+    Machine one = opened();
+    CHECK(!ooe_has_pads(one.get()));
+    ooe_set_pad(one.get(), 0, 0x0001);
+    CHECK_EQ(ooe_pad(one.get(), 0), 0);
+}
+
 int main()
 {
     if (!std::ifstream(MACHINE))

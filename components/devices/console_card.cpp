@@ -10,13 +10,12 @@ namespace ooe::emu
 {
     namespace
     {
-        constexpr uint32_t ADDR_MASK = ADDRESS_20; // its registers are 20 bits: A20-A23 are 0 (hw/design.md)
-
         uint8_t byte_of(uint32_t v, unsigned i) { return static_cast<uint8_t>(v >> (8 * i)); }
 
-        void set_byte(uint32_t &v, unsigned i, uint8_t b)
+        /// A byte of a register `mask` wide: 20 bits on revision 1 (A20-A23 are 0, hw/design.md), 24 on revision 2.
+        void set_byte(uint32_t &v, unsigned i, uint8_t b, uint32_t mask)
         {
-            v = ((v & ~(0xFFu << (8 * i))) | static_cast<uint32_t>(b) << (8 * i)) & ADDR_MASK;
+            v = ((v & ~(0xFFu << (8 * i))) | static_cast<uint32_t>(b) << (8 * i)) & mask;
         }
     } // namespace
 
@@ -31,6 +30,8 @@ namespace ooe::emu
         skip_fetch_ = false;
         if (halted())
         {
+            if (!ops_.empty() && decoder_)
+                decoder_->grant_external(false); // pressed while it ran: made now, with time standing still
             if (step_)
             {
                 step_ = false;
@@ -52,14 +53,52 @@ namespace ooe::emu
         return true;
     }
 
+    bool ConsoleCard::may_run_long(uint32_t addr)
+    {
+        const bool skip = skip_fetch_;
+        skip_fetch_ = false;
+        if (halted())
+        {
+            if (!ops_.empty() && decoder_)
+                decoder_->grant_external(false); // pressed while it ran: made now, with time standing still
+            if (step_)
+            {
+                step_ = false;
+                frozen_ = false;
+                return true;
+            }
+            latch(last_);
+            return false;
+        }
+        frozen_ = false;
+        // A fetch never has /TOPRAM low, so a breakpoint that asks for it never stops one.
+        if (!skip && (bpctrl_ & (BP_ENABLE | BP_FETCH | BP_NMI | BP_TOPRAM)) == (BP_ENABLE | BP_FETCH) && decoder_ &&
+            decoder_->physical_long(addr) == bpaddr_)
+        {
+            hit(Cycle{bpaddr_, decoder_->peek_long(addr), static_cast<uint8_t>(L_SYNC | L_RWB)});
+            bp_halt_ = true;
+            return false;
+        }
+        return true;
+    }
+
     void ConsoleCard::on_cycle(const BusCycle &c)
     {
-        // A0-A23 on the bus. The breakpoint matches only with A20-A23 0 (BPADDR is 20 bits, so
-        // a cycle to the flash or the aperture never matches); LADDR and the lights show A0-A19.
-        const uint32_t phys = decoder_ ? decoder_->last_access().physical : c.addr;
-        last_ = Cycle{phys & ADDR_MASK, c.data,
+        // A0-A23 on the bus. Revision 1's breakpoint matches only with A20-A23 0 (BPADDR is 20 bits, so
+        // a cycle to the flash or the aperture never matches); LADDR and the lights show A0-A19. Revision 2's
+        // are 24 bits, and it sees /TOPRAM.
+        uint32_t phys = c.addr;
+        bool topram = false;
+        if (decoder_)
+        {
+            const Access &a = decoder_->last_access();
+            phys = a.physical;
+            topram = a.topram;
+        }
+        last_ = Cycle{phys & addr_mask_, c.data,
                       static_cast<uint8_t>((c.sync ? L_SYNC : 0) | (c.write ? 0 : L_RWB) |
-                                           (c.vector_pull ? L_VPB : 0) | (c.dma ? L_BE : 0))};
+                                           (c.vector_pull ? L_VPB : 0) | (c.dma ? L_BE : 0) |
+                                           (topram ? L_TOPRAM : 0))};
 
         if (lights_on_)
         {
@@ -75,6 +114,9 @@ namespace ooe::emu
                 addr_high_[i] += (phys >> i & 1) * w;
             for (unsigned i = 0; i < DATA_LIGHTS; ++i)
                 data_high_[i] += (c.data >> i & 1) * w;
+            if (rev2_)
+                for (unsigned i = 0; i < addr_top_high_.size(); ++i)
+                    addr_top_high_[i] += (phys >> (ADDRESS_LIGHTS + i) & 1) * w;
             sync_high_ += c.sync * w;
             rwb_high_ += !c.write * w;
             vpb_high_ += c.vector_pull * w;
@@ -82,7 +124,7 @@ namespace ooe::emu
             lit_cycles_ += w;
         }
 
-        if (!(bpctrl_ & BP_ENABLE) || phys != bpaddr_)
+        if (!(bpctrl_ & BP_ENABLE) || phys != bpaddr_ || ((bpctrl_ & BP_TOPRAM) != 0) != topram)
             return;
         const bool fetch = c.sync && (bpctrl_ & BP_FETCH);
         const bool data = !c.sync && (c.write ? (bpctrl_ & BP_WRITE) : (bpctrl_ & BP_READ));
@@ -164,6 +206,7 @@ namespace ooe::emu
         step_ = false;
         nmi_ = false;
         last_key_ = 0;
+        ops_.clear(); // an EXAM or DEP still waiting for the bus: /RESET drops RDY's request
     }
 
     void ConsoleCard::apply(uint8_t keys)
@@ -182,21 +225,49 @@ namespace ooe::emu
         }
         for (const uint8_t key : {EXAM, DEP})
         {
-            if (!(keys & key) || !halted() || !decoder_)
+            if (!(keys & key) || !decoder_)
+                continue;
+            if (rev2_)
+            {
+                // Revision 2: a cycle on the bus by the external grant, halted or not (use_bus()).
+                if (last_key_ == key)
+                    paddr_ = (paddr_ + 1) & addr_mask_; // repeated presses step through memory
+                ops_.push_back(Op{paddr_, static_cast<uint8_t>(swr_), key == DEP, (ctrl_ & CTRL_TOPRAM) != 0});
+                last_key_ = key;
+                continue;
+            }
+            if (!halted())
                 continue; // only while halted, as on the PDP-11
             if (last_key_ == key)
-                paddr_ = (paddr_ + 1) & ADDR_MASK; // repeated presses step through memory
+                paddr_ = (paddr_ + 1) & addr_mask_; // repeated presses step through memory
             if (key == DEP)
                 decoder_->write_bus(paddr_, static_cast<uint8_t>(swr_)); // the bus as the card drives it:
             const uint8_t v = decoder_->peek_bus(paddr_);                // bank 8 is the RAM's, always
             shown_ = Cycle{paddr_, v, static_cast<uint8_t>(key == DEP ? 0 : L_RWB)};
             last_key_ = key;
         }
+        if (!ops_.empty() && halted() && decoder_)
+            decoder_->grant_external(false); // time stands still: the grant and its cycles in the trace only
         if ((keys & CONT) && halted())
         {
             const bool switch_halt = (panel_ & HALT_SWITCH) && !locked();
             resume();
             step_ = switch_halt; // S INST: one instruction (S BUS CYCLE too: see the header)
+        }
+    }
+
+    void ConsoleCard::use_bus(Decoder &bus)
+    {
+        std::vector<Op> ops;
+        ops.swap(ops_); // a DEP to the card's own KEYS may press again: that one waits for the next grant
+        for (const Op &op : ops)
+        {
+            const uint8_t v = bus.external_cycle(op.addr, op.topram, op.write, op.data);
+            const bool top = op.topram && op.addr >= TOP_MEGABYTE;
+            shown_ = Cycle{op.addr, v,
+                           static_cast<uint8_t>((op.write ? 0 : L_RWB) | L_BE | (top ? L_TOPRAM : 0))};
+            exam_data_ = v;
+            ++made_;
         }
     }
 
@@ -209,6 +280,9 @@ namespace ooe::emu
                 l.addr[i] = static_cast<float>(shown_.addr >> i & 1);
             for (unsigned i = 0; i < DATA_LIGHTS; ++i)
                 l.data[i] = static_cast<float>(shown_.data >> i & 1);
+            if (rev2_)
+                for (unsigned i = 0; i < l.addr_top.size(); ++i)
+                    l.addr_top[i] = static_cast<float>(shown_.addr >> (ADDRESS_LIGHTS + i) & 1);
             l.sync = (shown_.stat & L_SYNC) ? 1.0f : 0.0f;
             l.rwb = (shown_.stat & L_RWB) ? 1.0f : 0.0f;
             l.vpb = (shown_.stat & L_VPB) ? 1.0f : 0.0f;
@@ -221,6 +295,8 @@ namespace ooe::emu
                 l.addr[i] = static_cast<float>(addr_high_[i]) / n;
             for (unsigned i = 0; i < DATA_LIGHTS; ++i)
                 l.data[i] = static_cast<float>(data_high_[i]) / n;
+            for (unsigned i = 0; i < l.addr_top.size(); ++i)
+                l.addr_top[i] = static_cast<float>(addr_top_high_[i]) / n;
             l.sync = static_cast<float>(sync_high_) / n;
             l.rwb = static_cast<float>(rwb_high_) / n;
             l.vpb = static_cast<float>(vpb_high_) / n;
@@ -232,6 +308,7 @@ namespace ooe::emu
                 l.data[i] = static_cast<float>(display_ >> i & 1);
 
         addr_high_ = {};
+        addr_top_high_ = {};
         data_high_ = {};
         sync_high_ = rwb_high_ = vpb_high_ = rdy_held_ = lit_cycles_ = 0;
         return l;
@@ -284,7 +361,7 @@ namespace ooe::emu
         case ISR:
             return isr_;
         case ID_REG:
-            return ID;
+            return rev2_ ? ID_V2 : ID;
         default:
             return 0xFF; // DISPLAY is write-only; the rest is unused
         }
@@ -301,15 +378,15 @@ namespace ooe::emu
             display_ = data;
             break;
         case CTRL:
-            ctrl_ = static_cast<uint8_t>(data & (CTRL_HALT | LOCK | SHOW_DISPLAY));
+            ctrl_ = static_cast<uint8_t>(data & (CTRL_HALT | LOCK | SHOW_DISPLAY | (rev2_ ? CTRL_TOPRAM : 0)));
             break;
         case BPADDR:
         case BPADDR + 1:
         case BPADDR + 2:
-            set_byte(bpaddr_, offset - BPADDR, data);
+            set_byte(bpaddr_, offset - BPADDR, data, addr_mask_);
             break;
         case BPCTRL:
-            bpctrl_ = static_cast<uint8_t>(data & 0x1F);
+            bpctrl_ = static_cast<uint8_t>(data & (rev2_ ? 0x3F : 0x1F));
             break;
         case STATUS:
             if (data & HIT)
@@ -318,7 +395,7 @@ namespace ooe::emu
         case PADDR:
         case PADDR + 1:
         case PADDR + 2:
-            set_byte(paddr_, offset - PADDR, data);
+            set_byte(paddr_, offset - PADDR, data, addr_mask_);
             last_key_ = 0;
             break;
         case IEN:

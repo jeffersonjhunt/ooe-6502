@@ -258,8 +258,8 @@ namespace ooe::emu
         }
 
         /// What a line that takes no `rev=` is told.
-        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, or an sd line, 1 or 2, chooses a "
-                                    "revision)";
+        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, or an sd, usb or console line, 1 "
+                                    "or 2, chooses a revision)";
 
         /// A line's `rev=`: one of `allowed`, the first the default. @return false, with `error`
         bool revision(const DeviceLine &line, std::initializer_list<unsigned> allowed, unsigned &rev,
@@ -443,15 +443,22 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The Console card (console_card.h): the run loop wires it to the CPU (Session, the app).
+        // The Console card (console_card.h): the run loop wires it to the CPU (Session, the app). `rev=2` the OO-2's
+        // (24 bits, TOPRAM, EXAM and DEP by the CPU card's external grant), else revision 1, the OO-1's.
         {
             DeviceType t;
             t.keyword = "console";
             t.unique = true;
-            t.make = [](BuildContext &ctx, DeviceLine &, std::string &) {
-                auto card = std::make_unique<ConsoleCard>();
+            t.options = {{"rev", REV_WHY}};
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                unsigned rev = 1;
+                if (!revision(line, {1, 2}, rev, error))
+                    return {};
+                auto card = std::make_unique<ConsoleCard>(rev);
                 card->attach(&ctx.bus);
                 ctx.bus.set_dma_observer(card.get()); // the CPLD sees DMA cycles too
+                if (rev == 2)
+                    ctx.bus.set_external(card.get()); // it asks the CPU card's arbiter for the bus
                 return device(std::move(card));
             };
             registry.add(std::move(t));
@@ -563,10 +570,19 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port.
+        // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port. `rev=2` the OO-2's
+        // (four gamepads), else revision 1, the OO-1's.
         {
-            DeviceType t = plain<UsbCard>("usb");
+            DeviceType t;
+            t.keyword = "usb";
             t.unique = true;
+            t.options = {{"rev", REV_WHY}};
+            t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
+                unsigned rev = 1;
+                if (!revision(line, {1, 2}, rev, error))
+                    return {};
+                return device(std::make_unique<UsbCard>(rev));
+            };
             t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
                 if (auto *bp = ctx.machine.find<BackplaneBridge>())
                     bp->apple_io().attach(static_cast<UsbCard *>(inst.device));
@@ -778,6 +794,10 @@ namespace ooe::emu
         registry.add_finisher([](BuildContext &ctx) -> std::string {
             if (ctx.machine.find<Oo2Bridge>() && ctx.machine.cpu() != "w65c816s")
                 return ctx.origin + ": northbridge oo2: wants 'cpu w65c816s' (the OO-2's CPU)";
+            // The Console card's revision 2 takes the bus by the OO-2's CPU card's arbiter, which a 65816's cycles run.
+            if (const ConsoleCard *c = ctx.machine.find<ConsoleCard>(); c && c->revision() == 2 &&
+                                                                        ctx.machine.cpu() != "w65c816s")
+                return ctx.origin + ": console rev=2: wants 'cpu w65c816s' (its grant is the OO-2's CPU card's)";
             return {};
         });
         // Disk II PROMs need the card.

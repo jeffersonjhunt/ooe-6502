@@ -50,7 +50,11 @@
  * The serial card's joysticks (joystick_ports.h): hasJoysticks() if the
  * machine has the ports; setJoystick(n, bits) says what stick n (0 or 1)
  * has pressed, bit 0 up, 1 down, 2 left, 3 right, 4 fire, held through
- * power cycles; joystick(n) reads it back.
+ * power cycles; joystick(n) reads it back. The OO-2's gamepads (the USB card's
+ * revision 2): hasPads(); setPad(n, bits) says what pad n (0-3) has pressed,
+ * plugging it in by that number (bit 0 up, 1 down, 2 left, 3 right, 4 A, 5 B,
+ * 6 X, 7 Y, 8 L, 9 R, 10 Select, 11 Start), held through power cycles;
+ * unplugPad(n); pad(n) reads it back.
  *
  * Apple II mode: loadCartridge(rom, chars, boot, sequencer) writes the
  * owner's IIe ROM (16 KB, $C000-$FFFF) and character ROM (4 or 8 KB, or ""
@@ -600,6 +604,10 @@ namespace
             const JoystickPorts *j = session_->joysticks();
             return j ? j->pressed(n) : 0;
         }
+        bool has_pads() const { return session_->has_pads(); }
+        void set_pad(unsigned n, unsigned bits) { session_->set_pad(n, static_cast<uint16_t>(bits & 0xFFFFu)); }
+        void unplug_pad(unsigned n) { session_->unplug_pad(n); }
+        unsigned pad(unsigned n) const { return session_->pad(n); }
         bool has_usb() const { return session_->usb() != nullptr; }
         void usb_key(unsigned usage, bool down)
         {
@@ -802,6 +810,10 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("hasJoysticks", &WebMachine::has_joysticks)
         .function("setJoystick", &WebMachine::set_joystick)
         .function("joystick", &WebMachine::joystick)
+        .function("hasPads", &WebMachine::has_pads)
+        .function("setPad", &WebMachine::set_pad)
+        .function("unplugPad", &WebMachine::unplug_pad)
+        .function("pad", &WebMachine::pad)
         .function("hasUsb", &WebMachine::has_usb)
         .function("usbKey", &WebMachine::usb_key)
         .function("usbQueued", &WebMachine::usb_queued)

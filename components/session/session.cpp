@@ -12,6 +12,7 @@
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <type_traits>
 
 namespace ooe::emu
 {
@@ -66,14 +67,13 @@ namespace ooe::emu
             if (!on_)
                 return;
             const Access &a = decoder_->last_access();
-            rows_[next_] = TraceRow{c.cycle,
-                                    a.physical,
-                                    c.addr,
-                                    c.data,
-                                    a.module,
-                                    static_cast<uint8_t>((c.write ? TRACE_WRITE : 0) | (c.sync ? TRACE_SYNC : 0) |
-                                                         (c.vector_pull ? TRACE_VPB : 0)),
-                                    c.bank};
+            uint8_t flags = static_cast<uint8_t>((c.write ? TRACE_WRITE : 0) | (c.sync ? TRACE_SYNC : 0) |
+                                                 (c.vector_pull ? TRACE_VPB : 0));
+            if (c.master) // the OO-2's external grant (Decoder::grant_external())
+                flags = static_cast<uint8_t>(
+                    flags | (c.master == BusCycle::MASTER_GRANT ? TRACE_GRANT : TRACE_MASTER) |
+                    (c.master == BusCycle::MASTER_TAKE || c.master == BusCycle::MASTER_IDLE ? TRACE_IDLE : 0));
+            rows_[next_] = TraceRow{c.cycle, a.physical, c.addr, c.data, a.module, flags, c.bank};
             next_ = (next_ + 1) % rows_.size();
             count_ = std::min(count_ + 1, rows_.size());
         }
@@ -201,8 +201,16 @@ namespace ooe::emu
         if (JoystickPorts *j = cards_.joysticks) // and the joysticks as the host holds them
             for (unsigned i = 0; i < JoystickPorts::STICKS; ++i)
                 j->set(i, sticks_[i]);
+        if (UsbCard *u = cards_.usb) // and the gamepads, by the numbers they had
+            for (unsigned i = 0; i < UsbCard::PADS_MAX; ++i)
+                if (pads_in_ & (1u << i))
+                {
+                    u->connect_pad(i);
+                    u->set_pad(i, pads_[i]);
+                }
 
         recorder_->attach(&machine_->bus());
+        machine_->bus().set_grant_observer(recorder_.get()); // the OO-2's external grant's cycles
         recorder_->clear(); // the old machine's cycles are not this one's
         observers_ = CycleTee{};
         observers_.add(recorder_.get());
@@ -359,6 +367,27 @@ namespace ooe::emu
         sticks_[n] = static_cast<uint8_t>(pressed & JoystickPorts::ALL);
         if (JoystickPorts *j = cards_.joysticks)
             j->set(n, sticks_[n]);
+    }
+
+    void Session::set_pad(unsigned n, uint16_t pressed)
+    {
+        n %= UsbCard::PADS_MAX;
+        pads_in_ = static_cast<uint8_t>(pads_in_ | 1u << n);
+        pads_[n] = static_cast<uint16_t>(pressed & UsbCard::PAD_ALL);
+        if (UsbCard *u = cards_.usb)
+        {
+            u->connect_pad(n);
+            u->set_pad(n, pads_[n]);
+        }
+    }
+
+    void Session::unplug_pad(unsigned n)
+    {
+        n %= UsbCard::PADS_MAX;
+        pads_in_ = static_cast<uint8_t>(pads_in_ & ~(1u << n));
+        pads_[n] = 0;
+        if (UsbCard *u = cards_.usb)
+            u->unplug_pad(n);
     }
 
     void Session::set_audio_rate(uint32_t rate)
@@ -541,7 +570,12 @@ namespace ooe::emu
                 r.why = Stop::Stopped;
                 break;
             }
-            if (card_ && !card_->may_run(cpu.regs().pc))
+            bool may_run = true;
+            if constexpr (std::is_same_v<Cpu, Cpu65816>)
+                may_run = !card_ || card_->may_run_long(static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc);
+            else
+                may_run = !card_ || card_->may_run(cpu.regs().pc);
+            if (!may_run)
             {
                 r.why = Stop::Halted;
                 break;
@@ -599,7 +633,7 @@ namespace ooe::emu
 
     void Session::set_switches(uint32_t swr)
     {
-        switches_ = swr & ADDRESS_20;
+        switches_ = swr & (PHYSICAL_SPACE - 1); // 24 switches on the OO-2's card; the OO-1's takes 20 of them
         if (card_)
             card_->set_switches(switches_);
     }
@@ -642,6 +676,47 @@ namespace ooe::emu
     {
         if (card_)
             card_->write(offset, data);
+    }
+
+    std::optional<uint8_t> Session::exam(uint32_t addr, bool topram)
+    {
+        if (!card_ || card_->revision() != 2)
+            return std::nullopt;
+        const uint64_t made = card_->bus_cycles_made();
+        for (unsigned i = 0; i < 3; ++i) // PADDR, low byte first, as the remote writes it
+            card_->write(ConsoleCard::PADDR + i, static_cast<uint8_t>(addr >> (8 * i)));
+        const uint8_t ctrl = card_->peek(ConsoleCard::CTRL);
+        card_->write(ConsoleCard::CTRL, static_cast<uint8_t>(topram ? ctrl | ConsoleCard::CTRL_TOPRAM
+                                                                    : ctrl & ~ConsoleCard::CTRL_TOPRAM));
+        card_->write(ConsoleCard::KEYS, ConsoleCard::EXAM); // the remote panel's press: LOCK doesn't stop it
+        if (card_->bus_cycles_made() == made)
+            run(1); // running: the next cycle boundary grants it
+        if (card_->bus_cycles_made() == made)
+        {
+            card_->cancel_bus_request(); // never granted (STP): RDY let go
+            return std::nullopt;
+        }
+        return card_->exam();
+    }
+
+    bool Session::deposit(uint32_t addr, uint8_t data, bool topram)
+    {
+        if (!card_ || card_->revision() != 2)
+            return false;
+        set_switches((switches_ & ~0xFFu) | data); // DEP's data: the switches' low byte
+        const uint64_t made = card_->bus_cycles_made();
+        for (unsigned i = 0; i < 3; ++i)
+            card_->write(ConsoleCard::PADDR + i, static_cast<uint8_t>(addr >> (8 * i)));
+        const uint8_t ctrl = card_->peek(ConsoleCard::CTRL);
+        card_->write(ConsoleCard::CTRL, static_cast<uint8_t>(topram ? ctrl | ConsoleCard::CTRL_TOPRAM
+                                                                    : ctrl & ~ConsoleCard::CTRL_TOPRAM));
+        card_->write(ConsoleCard::KEYS, ConsoleCard::DEP);
+        if (card_->bus_cycles_made() == made)
+            run(1);
+        if (card_->bus_cycles_made() != made)
+            return true;
+        card_->cancel_bus_request();
+        return false;
     }
 
     bool Session::resolve(const std::string &text, uint16_t &addr) const

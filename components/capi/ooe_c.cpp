@@ -413,6 +413,22 @@ uint8_t ooe_joystick(const ooe_machine *m, unsigned n)
     return j ? j->pressed(n) : 0;
 }
 
+bool ooe_has_pads(const ooe_machine *m) { return open(m) && open(m)->has_pads(); }
+
+void ooe_set_pad(ooe_machine *m, unsigned n, uint16_t bits)
+{
+    if (Session *s = open(m))
+        s->set_pad(n, bits);
+}
+
+void ooe_unplug_pad(ooe_machine *m, unsigned n)
+{
+    if (Session *s = open(m))
+        s->unplug_pad(n);
+}
+
+uint16_t ooe_pad(const ooe_machine *m, unsigned n) { return open(m) ? open(m)->pad(n) : uint16_t{0}; }
+
 /* --- the SD card --------------------------------------------------------------------------------------- */
 
 bool ooe_has_sd(const ooe_machine *m) { return open(m) && open(m)->sd() != nullptr; }

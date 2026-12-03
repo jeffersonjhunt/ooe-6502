@@ -4,8 +4,8 @@
  * @file console_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's Console card (module ID E): the PDP-11 style front panel.
- * @version 0.1.0
- * @date 2026-10-23
+ * @version 0.2.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -62,10 +62,29 @@
  * the card (bus_reset()).
  *
  * Not modelled yet: Apple mode (AMODE, hiding the registers), and a BE lamp.
+ *
+ * Revision 2, the OO-2's (`console ... rev=2`; oo-2's hw/design.md, "Front Panel", "Taking the bus: the CPU card's
+ * grant" and "Console registers"), at the OO-2's block ($F8E000), ID $E2:
+ *
+ * - SWR, BPADDR, LADDR and PADDR are 24 bits, and the comparator and the latch take A0-A23 as the bus carries them
+ *   (Decoder::last_access(), physical_long() for a fetch breakpoint: may_run_long()).
+ * - CTRL's bit 4 TOPRAM: EXAM and DEP drive /TOPRAM, so $F00000-$FFFFFF is the RAM under the top megabyte.
+ *   BPCTRL's bit 5 TOPRAM: the breakpoint matches only cycles with /TOPRAM low (0: only those with it high), and
+ *   LSTAT's bit 5 says the latched cycle had it low.
+ * - EXAM and DEP take the bus through the CPU card's arbiter (an ExternalMaster): the card asks by RDY, and each
+ *   is one cycle at a 24-bit physical address, routed as the backplane carries it (Oo2Bridge::external_route(): the
+ *   RAM, the aperture, an I/O cycle at $F8xxxx with a register's read side effects, $FF from the CPU card's own),
+ *   between the grant and the card's idle cycle (Decoder::grant_external()). While halted, time stands still: the
+ *   grant is untimed, its cycles in the trace only (batch 6's point 10). While the CPU runs, an EXAM or DEP
+ *   (pressed, or KEYS written, by the remote or a program) waits for the arbiter's grant at the next cycle boundary
+ *   outside a DMA take and the CPU's lock, and takes its cycles from the CPU, as a DMA take does; the OO-1's card
+ *   ignores them then, as the PDP-11 does (an open point for oo-2: its text says "only while halted"). exam() and
+ *   deposit() give the last one's byte. The lamps keep A0-A19 (Lights::addr), with A20-A23 in Lights::addr_top.
  */
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "bus_cycle.h"
 #include "decoder.h"
@@ -73,11 +92,19 @@
 
 namespace ooe::emu
 {
-    class ConsoleCard : public Device, public CycleObserver
+    class ConsoleCard : public Device, public CycleObserver, public ExternalMaster
     {
     public:
         static constexpr uint8_t MODULE = 0xE;
-        static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision
+        static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision; the OO-1's
+        static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< the OO-2's: 24 bits, TOPRAM, the grant
+
+        /// `revision` 1 (the OO-1's) or 2 (the OO-2's).
+        explicit ConsoleCard(unsigned revision = 1)
+            : rev2_(revision == 2), addr_mask_(revision == 2 ? PHYSICAL_SPACE - 1 : ADDRESS_20)
+        {
+        }
+        unsigned revision() const { return rev2_ ? 2 : 1; }
 
         enum Reg : uint8_t
         {
@@ -103,13 +130,16 @@ namespace ooe::emu
         static constexpr uint8_t LOAD_ADRS = 0x01, EXAM = 0x02, DEP = 0x04, CONT = 0x08;
         // CTRL
         static constexpr uint8_t CTRL_HALT = 0x01, LOCK = 0x04, SHOW_DISPLAY = 0x08;
+        static constexpr uint8_t CTRL_TOPRAM = 0x10; ///< revision 2: EXAM and DEP drive /TOPRAM
         // BPCTRL
         static constexpr uint8_t BP_ENABLE = 0x01, BP_FETCH = 0x02, BP_READ = 0x04, BP_WRITE = 0x08,
                                  BP_NMI = 0x10;
+        static constexpr uint8_t BP_TOPRAM = 0x20; ///< revision 2: match only cycles with /TOPRAM low
         // STATUS
         static constexpr uint8_t HALTED = 0x01, HIT = 0x02, KEY_PRESSED = 0x04;
         // LSTAT
         static constexpr uint8_t L_SYNC = 0x01, L_RWB = 0x02, L_VPB = 0x04, L_BE = 0x08, L_AMODE = 0x10;
+        static constexpr uint8_t L_TOPRAM = 0x20; ///< revision 2: the cycle had /TOPRAM low
 
         static constexpr unsigned ADDRESS_LIGHTS = 20;
         static constexpr unsigned DATA_LIGHTS = 8;
@@ -122,6 +152,7 @@ namespace ooe::emu
             std::array<float, DATA_LIGHTS> data{};
             float sync{0}, rwb{0}, vpb{0}, rdy{0};
             uint64_t cycles{0}; ///< the bus cycles they average over (0 while halted)
+            std::array<float, 4> addr_top{}; ///< A20-A23: revision 2's (0 on revision 1)
         };
 
         /// The decoder it watches (physical addresses, wait states) and
@@ -140,7 +171,7 @@ namespace ooe::emu
         void on_cycle(const BusCycle &c) override;
 
         // The panel
-        void set_switches(uint32_t swr) { swr_ = swr & ADDRESS_20; }
+        void set_switches(uint32_t swr) { swr_ = swr & addr_mask_; }
         void set_halt_switch(bool halt) { panel_ = static_cast<uint8_t>(halt ? panel_ | HALT_SWITCH : panel_ & ~HALT_SWITCH); }
         void set_bus_cycle_switch(bool bus_cycle)
         {
@@ -160,6 +191,9 @@ namespace ooe::emu
         /// (halted, or a fetch breakpoint just hit). While halted, CONT
         /// lets exactly one instruction through.
         bool may_run(uint16_t pc);
+        /// The same for a 65816, `addr` its PBR and PC: the fetch breakpoint at the physical address the bridge
+        /// routes it to (Decoder::physical_long()). Revision 1 compares A0-A19 of it, as may_run() does.
+        bool may_run_long(uint32_t addr);
         /// A breakpoint asked for /NMI; true once per request.
         bool take_nmi();
         /// START was pressed; true once per press. The run loop resets the
@@ -168,6 +202,18 @@ namespace ooe::emu
         /// Run on, as CONT with the HALT switch at ENABLE: for a debugger
         /// that stopped because of the card and is now resuming.
         void resume();
+
+        // Revision 2's EXAM and DEP on the bus (the external grant)
+        /// ExternalMaster: an EXAM or DEP waits for its grant (RDY held low).
+        bool bus_request() const override { return !ops_.empty(); }
+        /// ExternalMaster: granted; each waiting EXAM and DEP makes its cycle.
+        void use_bus(Decoder &bus) override;
+        /// The byte the last EXAM read or DEP wrote, once made (for a test or a remote panel's display).
+        uint8_t exam() const { return exam_data_; }
+        /// EXAMs and DEPs made since power-on (revision 2), each on the bus.
+        uint64_t bus_cycles_made() const { return made_; }
+        /// Let RDY go with the EXAMs and DEPs still waiting for the bus (a remote that gave up on them).
+        void cancel_bus_request() { ops_.clear(); }
 
         /// Start or stop accumulating lamp duty (it costs per cycle).
         void set_lights(bool on) { lights_on_ = on; }
@@ -182,7 +228,18 @@ namespace ooe::emu
             uint8_t stat{0}; ///< LSTAT bits
         };
 
+        /// A revision 2 EXAM or DEP waiting for the bus.
+        struct Op
+        {
+            uint32_t addr{0};
+            uint8_t data{0};
+            bool write{false};
+            bool topram{false};
+        };
+
         bool locked() const { return lock_switch_ || (ctrl_ & LOCK); }
+        /// Revision 2: what may_run() and may_run_long() share, the fetch at physical `phys`.
+        bool may_run_at(uint32_t phys, uint32_t cpu_addr, bool is_long);
         void apply(uint8_t keys);
         /// Freeze LADDR/LDATA/LSTAT (and the lights) at `c`, unless already frozen.
         void latch(const Cycle &c);
@@ -190,6 +247,11 @@ namespace ooe::emu
         void reset_card();
 
         Decoder *decoder_{nullptr};
+        bool rev2_{false};
+        uint32_t addr_mask_{ADDRESS_20}; ///< A0-A19 (revision 1) or A0-A23 (revision 2)
+        std::vector<Op> ops_;            ///< revision 2's EXAMs and DEPs waiting for the bus
+        uint64_t made_{0};
+        uint8_t exam_data_{0xFF};
         uint32_t swr_{0};
         uint8_t panel_{0};
         bool lock_switch_{false};
@@ -216,6 +278,7 @@ namespace ooe::emu
 
         bool lights_on_{false};
         std::array<uint64_t, ADDRESS_LIGHTS> addr_high_{};
+        std::array<uint64_t, 4> addr_top_high_{}; ///< A20-A23, revision 2
         std::array<uint64_t, DATA_LIGHTS> data_high_{};
         uint64_t sync_high_{0}, rwb_high_{0}, vpb_high_{0}, rdy_held_{0}, lit_cycles_{0};
     };

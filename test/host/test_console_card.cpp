@@ -7,7 +7,9 @@
  * code at CPU $C800 is at physical $FC800, and a breakpoint has to compare
  * all 20 address lines to tell it from $0C800. A small run loop does what
  * the app's does: ask the card before each instruction, then IRQ, NMI and
- * START after it.
+ * START after it. Revision 2 (the OO-2's, M5) on an OO-2 with no CPU, its bus driven by hand: 24-bit registers,
+ * TOPRAM, and EXAM and DEP by the CPU card's external grant, untimed while halted and outside the CPU's lock and a
+ * DMA take while running.
  */
 
 #include "harness.h"
@@ -16,6 +18,7 @@
 #include "cpu6502.h"
 #include "dma_controller.h"
 #include "machine.h"
+#include "usb_card.h"
 
 #include <memory>
 #include <string>
@@ -566,6 +569,308 @@ TEST(a_breakpoint_matches_only_with_a20_to_a23_0)
     p.card->set_halt_switch(true);
     CHECK_EQ(p.run(1), 0u);                           // halted: the lights latch the last cycle
     CHECK_EQ(p.reg20(ConsoleCard::LADDR), 0x04123u);
+}
+
+// ---- revision 2, the OO-2's (M5): 24 bits, TOPRAM, and EXAM and DEP by the CPU card's external grant ---------
+
+namespace
+{
+    constexpr uint32_t CONSOLE2 = 0xF8E000;
+    constexpr uint32_t DMA2 = 0xF88000;
+    constexpr uint32_t USB2 = 0xF8B000;
+
+    /// What the grant observer and the DMA observer saw, in order: an external grant's cycles by kind
+    /// (BusCycle::MASTER_*), a DMA cycle as 'D'.
+    struct Seen : CycleObserver
+    {
+        struct Row
+        {
+            char kind;
+            uint64_t cycle;
+            uint32_t physical;
+            uint8_t module;
+            uint8_t data;
+            bool write;
+            bool topram;
+        };
+        const Decoder *bus{nullptr};
+        std::vector<Row> rows;
+        void on_cycle(const BusCycle &c) override
+        {
+            const Access &a = bus->last_access();
+            rows.push_back(Row{c.master ? static_cast<char>('0' + c.master) : 'D', c.cycle, a.physical, a.module,
+                               c.data, c.write, a.topram});
+        }
+        std::string kinds() const
+        {
+            std::string k;
+            for (const Row &r : rows)
+                k += r.kind;
+            return k;
+        }
+    };
+
+    /// An OO-2 with the Console card's revision 2 and no CPU: its bus driven by hand, as a 65816's cycles.
+    struct Panel2
+    {
+        Panel2()
+        {
+            std::string error;
+            machine = Machine::build("cpu w65c816s\nnorthbridge oo2\nclock master hz=6300000000/22\n"
+                                     "clock osc ticks=20\nclock cpu ticks=28\nclock apple ticks=280 long=320/65\n"
+                                     "ram 000000-1FFFFF name=ram0\nram E00000-FFFFFF name=ram7 topram\n"
+                                     "dma 8000-807F space=io name=dma irq rev=4\n"
+                                     "usb B000-B07F space=io name=usb irq rev=2\n"
+                                     "console E000-E07F space=io name=console irq rev=2\n",
+                                     "panel2.machine", {}, error);
+            if (!machine)
+            {
+                std::printf("  %s\n", error.c_str());
+                return;
+            }
+            card = machine->find<ConsoleCard>();
+            bus().reset();
+            seen.bus = &bus();
+            bus().set_grant_observer(&seen);
+        }
+        bool ok() const { return card != nullptr; }
+        Decoder &bus() { return machine->bus(); }
+        /// Through the card's SPI header (the remote panel).
+        void set(uint8_t r, uint8_t v) { card->write(r, v); }
+        void set24(uint8_t r, uint32_t v)
+        {
+            for (uint8_t i = 0; i < 3; ++i)
+                set(static_cast<uint8_t>(r + i), static_cast<uint8_t>(v >> (8 * i)));
+        }
+        uint32_t reg24(uint8_t r) const
+        {
+            return card->peek(r) | static_cast<uint32_t>(card->peek(static_cast<uint8_t>(r + 1))) << 8 |
+                   static_cast<uint32_t>(card->peek(static_cast<uint8_t>(r + 2))) << 16;
+        }
+        /// An EXAM (or DEP) at `addr`, as the remote presses it.
+        void press_at(uint32_t addr, uint8_t key)
+        {
+            set24(ConsoleCard::PADDR, addr);
+            set(ConsoleCard::KEYS, key);
+        }
+        /// Bus cycles one 65816 cycle took, with `status` its pins.
+        uint64_t read_cycles(uint32_t addr, uint8_t status = BusCycle::STATUS_VDA)
+        {
+            const uint64_t t0 = bus().now();
+            bus().read_cycle(addr, status);
+            return bus().now() - t0;
+        }
+        uint64_t write_cycles(uint32_t addr, uint8_t data, uint8_t status = BusCycle::STATUS_VDA)
+        {
+            const uint64_t t0 = bus().now();
+            bus().write_cycle(addr, data, status);
+            return bus().now() - t0;
+        }
+
+        std::unique_ptr<Machine> machine;
+        ConsoleCard *card{nullptr};
+        Seen seen;
+    };
+} // namespace
+
+TEST(revision_2s_registers_are_24_bits)
+{
+    Panel2 p;
+    REQUIRE(p.ok());
+    CHECK_EQ(p.card->peek(ConsoleCard::ID_REG), 0xE2);
+    p.card->set_switches(0xABCDEF);
+    CHECK_EQ(p.reg24(ConsoleCard::SWR), 0xABCDEFu);
+    p.set24(ConsoleCard::PADDR, 0xF01234);
+    CHECK_EQ(p.reg24(ConsoleCard::PADDR), 0xF01234u);
+    p.set24(ConsoleCard::BPADDR, 0xFF8000);
+    CHECK_EQ(p.reg24(ConsoleCard::BPADDR), 0xFF8000u);
+    p.set(ConsoleCard::CTRL, 0xFF);
+    CHECK_EQ(p.card->peek(ConsoleCard::CTRL), ConsoleCard::CTRL_HALT | ConsoleCard::LOCK |
+                                                  ConsoleCard::SHOW_DISPLAY | ConsoleCard::CTRL_TOPRAM);
+    p.set(ConsoleCard::BPCTRL, 0xFF);
+    CHECK_EQ(p.card->peek(ConsoleCard::BPCTRL), 0x3F);
+    p.card->bus_reset(); // CTRL goes to 0, its TOPRAM too; BPADDR, BPCTRL and PADDR stay
+    CHECK_EQ(p.card->peek(ConsoleCard::CTRL), 0x00);
+    CHECK_EQ(p.card->peek(ConsoleCard::BPCTRL), 0x3F);
+    CHECK_EQ(p.reg24(ConsoleCard::PADDR), 0xF01234u);
+    // The OO-1's card keeps its 20 bits and has no TOPRAM bits.
+    Panel one;
+    REQUIRE(one.ok());
+    CHECK_EQ(one.reg(ConsoleCard::ID_REG), 0xE1);
+    one.set(ConsoleCard::CTRL, 0xFF);
+    CHECK_EQ(one.reg(ConsoleCard::CTRL), ConsoleCard::CTRL_HALT | ConsoleCard::LOCK | ConsoleCard::SHOW_DISPLAY);
+    one.set(ConsoleCard::BPCTRL, 0xFF);
+    CHECK_EQ(one.reg(ConsoleCard::BPCTRL), 0x1F);
+    one.set20(ConsoleCard::PADDR, 0xF01234);
+    CHECK_EQ(one.reg20(ConsoleCard::PADDR), 0x01234u);
+}
+
+TEST(revision_2s_exam_and_dep_while_halted_take_no_time)
+{
+    // Halted, time stands still (oo-2's plan, batch 6's point 10): the grant, the take, the cycle and the idle
+    // cycle go to the trace at one cycle number, and the bus's time doesn't move.
+    Panel2 p;
+    REQUIRE(p.ok());
+    p.set(ConsoleCard::CTRL, ConsoleCard::CTRL_HALT);
+    REQUIRE(p.card->halted());
+    const uint64_t t0 = p.bus().now();
+    p.card->set_switches(0x5A);
+    p.press_at(0x123456, ConsoleCard::DEP); // 24 bits: past the OO-1's 20
+    CHECK_EQ(p.bus().now(), t0);
+    CHECK_EQ(p.bus().peek_physical(0x123456), 0x5A);
+    CHECK_EQ(p.bus().external_grants(), 1u);
+    CHECK(!p.bus().external_held());
+    REQUIRE(p.seen.kinds() == std::string("1234"));
+    for (const Seen::Row &r : p.seen.rows)
+        CHECK_EQ(r.cycle, t0);
+    CHECK_EQ(p.seen.rows[0].module, 0xE); // the grant: PS0-PS3 $E
+    CHECK_EQ(p.seen.rows[1].module, 0xE); // the take: its own ID
+    CHECK_EQ(p.seen.rows[2].physical, 0x123456u);
+    CHECK_EQ(p.seen.rows[2].module, 0xE); // a memory cycle: the master's ID
+    CHECK(p.seen.rows[2].write);
+    CHECK_EQ(p.seen.rows[3].module, 0xF); // the idle cycle: nothing selected
+    p.set(ConsoleCard::KEYS, ConsoleCard::EXAM);
+    CHECK_EQ(p.card->exam(), 0x5A);
+    p.set(ConsoleCard::KEYS, ConsoleCard::EXAM); // again: the next address
+    CHECK_EQ(p.reg24(ConsoleCard::PADDR), 0x123457u);
+
+    // An I/O cycle at $F8xxxx: a card's register, with its read side effect (the USB card's pad latch).
+    UsbCard *usb = p.machine->find<UsbCard>();
+    REQUIRE(usb != nullptr);
+    usb->connect_pad(0);
+    usb->set_pad(0, UsbCard::PAD_START | UsbCard::PAD_UP);
+    CHECK_EQ(usb->peek(UsbCard::PAD0 + 1), 0x00); // not yet latched
+    p.seen.rows.clear();
+    p.press_at(USB2 + UsbCard::PAD0, ConsoleCard::EXAM);
+    CHECK_EQ(p.card->exam(), 0x01);
+    CHECK_EQ(usb->peek(UsbCard::PAD0 + 1), 0x08); // the EXAM latched it
+    REQUIRE(p.seen.rows.size() == 4u);
+    CHECK_EQ(p.seen.rows[2].module, 0xB); // PS0-PS3 from A12-A15
+    p.press_at(USB2 + UsbCard::ID_REG, ConsoleCard::EXAM);
+    CHECK_EQ(p.card->exam(), 0xB2);
+    // The CPU card's own registers and its flash answer no backplane cycle.
+    for (const uint32_t at : {0xF8D07Fu, DMA2 + 0x7F, 0xFF0000u, 0xF90000u})
+    {
+        p.press_at(at, ConsoleCard::EXAM);
+        CHECK_EQ(p.card->exam(), 0xFF);
+    }
+    CHECK_EQ(p.bus().now(), t0);
+
+    // CTRL's TOPRAM: the RAM under the top megabyte, which nothing else answers there.
+    p.set(ConsoleCard::CTRL, ConsoleCard::CTRL_HALT | ConsoleCard::CTRL_TOPRAM);
+    p.card->set_switches(0xC3);
+    p.press_at(0xF00010, ConsoleCard::DEP);
+    CHECK_EQ(p.bus().peek_physical(0xF00010, true), 0xC3);
+    CHECK_EQ(p.bus().peek_physical(0xF00010), 0xFF); // the aperture: no video card here
+    p.seen.rows.clear();
+    p.press_at(0xF00010, ConsoleCard::EXAM);
+    CHECK_EQ(p.card->exam(), 0xC3);
+    REQUIRE(p.seen.rows.size() == 4u);
+    CHECK(p.seen.rows[2].topram);
+    p.set(ConsoleCard::CTRL, ConsoleCard::CTRL_HALT); // without it: the aperture
+    p.press_at(0xF00010, ConsoleCard::EXAM);
+    CHECK_EQ(p.card->exam(), 0xFF);
+}
+
+TEST(revision_2s_grant_waits_out_the_cpus_lock)
+{
+    // Running, an EXAM waits for the arbiter: the next cycle boundary outside the CPU's lock (MLB).
+    Panel2 p;
+    REQUIRE(p.ok());
+    p.bus().write_physical(0x010000, 0x77);
+    p.press_at(0x010000, ConsoleCard::EXAM);
+    CHECK(p.card->bus_request());
+    CHECK_EQ(p.bus().external_grants(), 0u); // not halted: no grant until a cycle boundary
+    // A read-modify-write's cycles hold MLB: no grant in them.
+    CHECK_EQ(p.read_cycles(0x010100, BusCycle::STATUS_VDA | BusCycle::STATUS_MLB), 1u);
+    CHECK_EQ(p.write_cycles(0x010100, 0, BusCycle::STATUS_VDA | BusCycle::STATUS_MLB), 1u);
+    p.bus().idle(); // the modify cycle: the lock still held from the cycle before
+    CHECK_EQ(p.bus().external_grants(), 0u);
+    // The next cycle without it: the grant, the take, the EXAM's read and the idle cycle come first, held as
+    // wait states, then the CPU's read.
+    const uint64_t t0 = p.bus().now();
+    CHECK_EQ(p.read_cycles(0x010100), 5u);
+    CHECK_EQ(p.bus().wait_states(), 4u);
+    CHECK_EQ(p.bus().external_grants(), 1u);
+    CHECK_EQ(p.card->exam(), 0x77);
+    CHECK(!p.card->bus_request());
+    REQUIRE(p.seen.kinds() == std::string("1234"));
+    for (size_t i = 0; i < p.seen.rows.size(); ++i)
+        CHECK_EQ(p.seen.rows[i].cycle, t0 + 1 + i); // each a cycle of its own, in time
+    CHECK_EQ(p.read_cycles(0x010100), 1u);          // and no more
+}
+
+TEST(revision_2s_grant_comes_outside_a_dma_take_and_holds_dma_off)
+{
+    // A DMA copy and an EXAM both waiting at one boundary: the arbiter grants outside the take, and the
+    // controller starts none from the grant until the card lets RDY go, so no DMA cycle falls inside the grant.
+    Panel2 p;
+    REQUIRE(p.ok());
+    p.bus().set_dma_observer(&p.seen);
+    auto dma = [&](uint32_t offset, uint32_t value, unsigned bytes) {
+        for (unsigned i = 0; i < bytes; ++i)
+            p.write_cycles(DMA2 + offset + i, static_cast<uint8_t>(value >> (8 * i)));
+    };
+    const uint32_t c3 = 3 * DmaController::BLOCK_SIZE;
+    dma(c3 + DmaController::ADDR, 0x010000, 3);
+    dma(c3 + DmaController::DEST, 0x011000, 3);
+    dma(c3 + DmaController::COUNT, 16, 2);
+    dma(c3 + DmaController::MODE, DmaController::MEM_TO_MEM | DmaController::BLOCK, 1);
+    dma(c3 + DmaController::CARD, DmaController::CARD_NONE, 1);
+    dma(DmaController::CONTROL, 0x71, 1);
+    dma(c3 + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ, 1);
+    p.press_at(0x010000, ConsoleCard::EXAM);
+    p.seen.rows.clear();
+    p.read_cycles(0x012000); // the boundary: the grant first, then the copy
+    const std::string k = p.seen.kinds();
+    CHECK_EQ(k.substr(0, 4), std::string("1234"));
+    CHECK_EQ(k.size(), 4u + 32u); // the copy's 16 reads and 16 writes after the idle cycle, none inside
+    CHECK_EQ(k.find('D'), 4u);
+    CHECK_EQ(p.bus().external_grants(), 1u);
+}
+
+TEST(revision_2s_breakpoint_sees_topram)
+{
+    // BPCTRL's TOPRAM: the breakpoint matches a cycle with /TOPRAM low (DMA's DSPACE RAM bit), and only that;
+    // LSTAT says so, and LADDR has all 24 bits.
+    for (const bool want : {true, false})
+    {
+        Panel2 p;
+        REQUIRE(p.ok());
+        p.set24(ConsoleCard::BPADDR, 0xF00004);
+        p.set(ConsoleCard::BPCTRL, static_cast<uint8_t>(ConsoleCard::BP_ENABLE | ConsoleCard::BP_WRITE |
+                                                        (want ? ConsoleCard::BP_TOPRAM : 0)));
+        auto dma = [&](uint32_t offset, uint32_t value, unsigned bytes) {
+            for (unsigned i = 0; i < bytes; ++i)
+                p.write_cycles(DMA2 + offset + i, static_cast<uint8_t>(value >> (8 * i)));
+        };
+        const uint32_t c3 = 3 * DmaController::BLOCK_SIZE;
+        dma(c3 + DmaController::ADDR, 0x010000, 3);
+        dma(c3 + DmaController::DEST, 0xF00000, 3);
+        dma(c3 + DmaController::DSPACE, 0x01, 1); // the RAM bit: /TOPRAM
+        dma(c3 + DmaController::COUNT, 8, 2);
+        dma(c3 + DmaController::MODE, DmaController::MEM_TO_MEM | DmaController::BLOCK, 1);
+        dma(c3 + DmaController::CARD, DmaController::CARD_NONE, 1);
+        dma(DmaController::CONTROL, 0x71, 1);
+        dma(c3 + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ, 1);
+        p.read_cycles(0x012000);
+        CHECK_EQ((p.card->peek(ConsoleCard::STATUS) & ConsoleCard::HIT) != 0, want);
+        if (want)
+        {
+            CHECK_EQ(p.reg24(ConsoleCard::LADDR), 0xF00004u);
+            CHECK_EQ(p.card->peek(ConsoleCard::LSTAT) & (ConsoleCard::L_TOPRAM | ConsoleCard::L_BE),
+                     ConsoleCard::L_TOPRAM | ConsoleCard::L_BE);
+        }
+    }
+}
+
+TEST(revision_2s_machine_line)
+{
+    std::string error;
+    CHECK(Machine::build("cpu w65c02s\nconsole 700-77F space=io rev=2\n", "c.machine", {}, error) == nullptr);
+    CHECK(error.find("console rev=2: wants 'cpu w65c816s'") != std::string::npos);
+    CHECK(Machine::build("cpu w65c816s\nconsole 700-77F space=io rev=3\n", "c.machine", {}, error) == nullptr);
+    CHECK(error.find("rev= wants 1 or 2") != std::string::npos);
 }
 
 int main()
