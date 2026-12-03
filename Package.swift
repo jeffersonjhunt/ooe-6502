@@ -26,6 +26,7 @@ let cxxSources = [
     "components/bus/decoder_long.cpp",
     "components/capi/ooe_c.cpp",
     "components/cpu6502/cpu6502.cpp",
+    "components/cpu65816/cpu65816.cpp",
     "components/debug/bus_trace.cpp",
     "components/debug/debugger.cpp",
     "components/debug/disasm.cpp",
@@ -46,6 +47,7 @@ let cxxSources = [
     "components/devices/joystick_ports.cpp",
     "components/devices/memory_devices.cpp",
     "components/devices/minimp3.cpp",
+    "components/devices/oo2_bridge.cpp",
     "components/devices/pia6821.cpp",
     "components/devices/ps2_keyboard.cpp",
     "components/devices/sd_card.cpp",
@@ -83,7 +85,7 @@ let minimp3 = "devices/minimp3.cpp"
 
 /// The core's headers, from components/ (CMake's include folders), and the generated ones.
 let coreHeaders: [CXXSetting] = [
-    "bus/include", "capi/include", "cpu6502/include", "debug/include", "devices/include", "emu_log/include",
+    "bus/include", "capi/include", "cpu6502/include", "cpu65816/include", "debug/include", "devices/include", "emu_log/include",
     "machine/include", "session/include", "timebase/include", "../third_party/minimp3",
 ].map { .headerSearchPath($0) }
 
