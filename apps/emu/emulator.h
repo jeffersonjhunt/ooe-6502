@@ -4,8 +4,8 @@
  * @file emulator.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The run loop: keyboard, a slice of cycles, devices, IRQ, screen.
- * @version 0.6.0
- * @date 2026-10-23
+ * @version 0.7.0
+ * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -30,14 +30,24 @@
  * program setting CTRL's HALT lands at the debugger as "panel", and
  * resuming the debugger releases the card. Its /NMI requests are taken
  * after the instruction that made them, and START resets the machine.
+ *
+ * The loop is written once over either core (BasicEmulator<Cpu>): a
+ * Cpu6502 (Emulator, with the debugger) or the OO-2's Cpu65816
+ * (Emulator816). The 65816 has no debugger yet (the OO-2's M2 brings its
+ * stepping, its register view and 24-bit breakpoints): Ctrl-] says so,
+ * and the loop runs, paces, takes IRQ, /NMI and START and reports STP as
+ * the 6502's does.
  */
 
 #include <csignal>
 #include <cstdint>
 #include <functional>
+#include <string>
+#include <type_traits>
 
 #include "console_card.h"
 #include "cpu6502.h"
+#include "cpu65816.h"
 #include "debugger.h"
 #include "decoder.h"
 #include "terminal.h"
@@ -53,17 +63,26 @@ namespace ooe::emu
         volatile std::sig_atomic_t interrupt = 0;  ///< Ctrl-C while in_command
     };
 
-    class Emulator
+    template <typename Cpu>
+    class BasicEmulator
     {
     public:
         /// Cycles between keyboard/screen polls: 64 us at 1 MHz.
         static constexpr unsigned SLICE_CYCLES = 64;
+        /// The core has the debugger (the 6502's; the 65816's is the OO-2's M2).
+        static constexpr bool DEBUGGER = std::is_same_v<Cpu, Cpu6502>;
 
         /// Borrows everything; main() owns it and outlives run().
         /// `clock_hz` of 0 runs flat out. `card` may be nullptr (no console line).
-        Emulator(Cpu6502 &cpu, Decoder &bus, Terminal &terminal, Debugger &debugger, uint32_t clock_hz,
-                 ConsoleCard *card = nullptr)
-            : cpu_(cpu), bus_(bus), terminal_(terminal), debugger_(debugger), base_hz_(clock_hz), clock_hz_(clock_hz),
+        BasicEmulator(Cpu &cpu, Decoder &bus, Terminal &terminal, Debugger &debugger, uint32_t clock_hz,
+                      ConsoleCard *card = nullptr)
+            : cpu_(cpu), bus_(bus), terminal_(terminal), debugger_(&debugger), base_hz_(clock_hz),
+              clock_hz_(clock_hz), card_(card)
+        {
+        }
+        /// A core with no debugger (the 65816's, until M2).
+        BasicEmulator(Cpu &cpu, Decoder &bus, Terminal &terminal, uint32_t clock_hz, ConsoleCard *card = nullptr)
+            : cpu_(cpu), bus_(bus), terminal_(terminal), debugger_(nullptr), base_hz_(clock_hz), clock_hz_(clock_hz),
               card_(card)
         {
         }
@@ -84,15 +103,38 @@ namespace ooe::emu
         void after_step();
         /// The mode's clock if it fixes one, else --clock. @return true if it changed
         bool update_clock();
+        /// The debugger's state and its command, or none without one.
+        bool halted() const
+        {
+            if constexpr (DEBUGGER)
+                return debugger_->halted();
+            return false;
+        }
+        bool quit_asked() const
+        {
+            if constexpr (DEBUGGER)
+                return debugger_->quit();
+            return false;
+        }
+        std::string command(const std::string &line)
+        {
+            if constexpr (DEBUGGER)
+                return debugger_->command(line);
+            (void)line;
+            return {};
+        }
 
-        Cpu6502 &cpu_;
+        Cpu &cpu_;
         Decoder &bus_;
         Terminal &terminal_;
-        Debugger &debugger_;
+        Debugger *debugger_; ///< always set for a 6502 (DEBUGGER); nullptr for the 65816
         uint32_t base_hz_;  ///< --clock
         uint32_t clock_hz_; ///< what the loop paces by now
         std::function<void(uint32_t)> clock_changed_;
         ConsoleCard *card_;
         bool stop_reported_{false};
     };
+
+    using Emulator = BasicEmulator<Cpu6502>;
+    using Emulator816 = BasicEmulator<Cpu65816>;
 } // namespace ooe::emu

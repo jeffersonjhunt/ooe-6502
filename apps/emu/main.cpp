@@ -187,6 +187,57 @@ namespace
         bool start_halted{false};
     };
 
+    /**
+     * @brief A 65816 machine (the OO-2's), on the same run loop (Emulator816): the trace and the Console card
+     * watch it, but there is no debugger yet (the OO-2's M2), so --break and --halt are refused.
+     */
+    int run816(ooe::emu::Machine &machine, ooe::emu::Console &console, const Settings &settings)
+    {
+        using namespace ooe::emu;
+        if (!settings.breaks.empty() || settings.start_halted)
+        {
+            std::fprintf(stderr, "emulator: cpu w65c816s: --break and --halt need the 65816's debugger, which isn't "
+                                 "built yet (the OO-2's M2)\n");
+            return 1;
+        }
+        Cpu65816 cpu(machine.bus());
+        CycleTee observers;
+        std::FILE *trace_file = nullptr;
+        std::unique_ptr<BusTrace> trace;
+        if (settings.trace_path)
+        {
+            trace_file = std::fopen(settings.trace_path, "w");
+            if (!trace_file)
+            {
+                std::fprintf(stderr, "emulator: cannot write trace %s\n", settings.trace_path);
+                return 1;
+            }
+            std::setvbuf(trace_file, nullptr, _IOFBF, 1 << 20);
+            trace = std::make_unique<BusTrace>(trace_file, machine.bus(), "cpu " + machine.cpu());
+            observers.add(trace.get());
+        }
+        if (ConsoleCard *card = machine.find<ConsoleCard>())
+            observers.add(card);
+        if (!observers.empty())
+            cpu.set_observer(&observers);
+
+        machine.bus().set_cpu_rate(settings.clock_hz);
+        Terminal terminal(console);
+        Emulator816 emulator(cpu, machine.bus(), terminal, settings.clock_hz, machine.find<ConsoleCard>());
+        emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
+        for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE})
+            on_signal(sig);
+        machine.bus().reset();
+        cpu.reset();
+        EMU_LOGI(TAG, "%s from $%04X at %u Hz", machine.cpu().c_str(), cpu.regs().pc, settings.clock_hz);
+        emulator.run(run_signals);
+        EMU_LOGI(TAG, "exiting");
+        cpu.set_observer(nullptr);
+        if (trace_file)
+            std::fclose(trace_file);
+        return 0;
+    }
+
     /// Everything after the machine is built. Errors are reported before
     /// the terminal goes raw, so they are readable and nothing needs restoring.
     int run(ooe::emu::Machine &machine, ooe::emu::Console &console, const Settings &settings)
@@ -211,11 +262,8 @@ namespace
             }
         }
 
-        if (machine.cpu() == "w65c816s") // the run loop is a Cpu6502's
-        {
-            std::fprintf(stderr, "emulator: cpu w65c816s: this emulator runs only nmos6502 and w65c02s machines\n");
-            return 1;
-        }
+        if (machine.cpu() == "w65c816s") // the OO-2's: the same loop, no debugger until M2
+            return run816(machine, console, settings);
         const auto model = machine.cpu() == "w65c02s" ? Cpu6502::Model::W65C02S : Cpu6502::Model::Nmos6502;
         Cpu6502 cpu(machine.bus(), model);
 

@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -22,7 +22,10 @@
  *   c++ ... $(pkg-config --cflags --libs ooe-test-api)     (the build tree's pkgconfig/ooe-test-api.pc)
  *
  * The API's version, version(), is reported, never checked, until the API's own 1.0: read it to say what a run
- * used, not to refuse one.
+ * used, not to refuse one. 0.2.0 (the OO-2's M1, additive: oo-2's hw/design.md, "The test API") adds a 65816
+ * machine's loading (load() runs a `cpu w65c816s` file), cpu(), regs816() and peek_cpu(); the rest of the OO-2's
+ * list (24-bit labels and breaks, /TOPRAM, the flash's pages, the protocol cards, the gamepads) comes with the
+ * milestones that need it.
  */
 
 #include "ooe/test_time.h"
@@ -129,6 +132,9 @@ namespace ooe::test_api
 
         /// A CPU address through the windows as they are now, no bus cycle taken.
         uint8_t peek(uint16_t addr) const { return session_->peek(addr); }
+        /// A 65816's 24-bit address as the CPU would read it now, through the north bridge's map (the OO-2's boot
+        /// shadow and ROM pages included), no bus cycle taken.
+        uint8_t peek_cpu(uint32_t addr) const { return session_->peek_long(addr); }
         /// A physical address (A0-A23), no bus cycle taken.
         uint8_t peek_physical(uint32_t addr) const { return session_->peek_physical(addr); }
         std::vector<uint8_t> read_physical(uint32_t addr, size_t n) const;
@@ -160,7 +166,12 @@ namespace ooe::test_api
 
         // ---- the CPU -------------------------------------------------------------------------------------------
 
+        /// The machine's CPU: "nmos6502", "w65c02s" or "w65c816s".
+        const std::string &cpu() const { return session_->cpu(); }
+        /// A 6502 machine's registers (a set at its defaults on a 65816 machine).
         const ooe::emu::Registers &regs() const { return session_->regs(); }
+        /// A 65816 machine's registers: C, X, Y, S, D, DBR, PBR, PC, P and E (a set at its defaults on a 6502 one).
+        const ooe::emu::Registers816 &regs816() const { return session_->regs816(); }
         /// STP: only a reset gets out.
         bool stopped() const { return session_->stopped(); }
 

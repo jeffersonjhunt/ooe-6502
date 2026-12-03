@@ -7,7 +7,7 @@
  * Harte's cases (test_harte65816) check every opcode's cycles one instruction at a time; they don't take an
  * interrupt from a pin, wait, or run a program. These do: what IRQ, NMI and ABORT push and where they go in each
  * mode, a WAI ended by a masked IRQ, a move interrupted between bytes and resumed by RTI, the Decoder's bank
- * routing, and machines/w65c816-proof booted from its file.
+ * routing, and machines/w65c816-proof booted from its file, on the core and on the Session.
  */
 
 #include "harness.h"
@@ -333,12 +333,19 @@ TEST(the_proof_machine_says_ok)
     CHECK((m->bus().peek(0x00) | m->bus().peek(0x01) << 8) != 0);
 }
 
-TEST(the_session_refuses_a_65816_machine)
+TEST(the_session_runs_a_65816_machine)
 {
-    // The Session's run loop is a Cpu6502's: it says so rather than run the 65816's ROM on the wrong core.
+    // The Session's run loop runs either core (the OO-2's M1; until then it refused this machine): the proof
+    // machine's ROM says OK on its ACIA through the Session's console, and counts in native mode.
     std::string error;
-    CHECK(Session::create({EMU_W65C816_PROOF, "", ""}, error) == nullptr);
-    CHECK(error.find("w65c816s") != std::string::npos);
+    auto s = Session::create({EMU_W65C816_PROOF, "", ""}, error);
+    REQUIRE(s != nullptr);
+    CHECK(s->cpu() == "w65c816s");
+    CHECK(s->regs816().e);
+    s->run(20000);
+    CHECK(s->take_output() == "OK\r\n");
+    CHECK(!s->regs816().e);
+    CHECK_EQ(s->peek_long(0x010000), 'O');
 }
 
 int main()

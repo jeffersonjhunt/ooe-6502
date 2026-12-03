@@ -70,7 +70,8 @@ namespace ooe::emu
                                     c.data,
                                     a.module,
                                     static_cast<uint8_t>((c.write ? TRACE_WRITE : 0) | (c.sync ? TRACE_SYNC : 0) |
-                                                         (c.vector_pull ? TRACE_VPB : 0))};
+                                                         (c.vector_pull ? TRACE_VPB : 0)),
+                                    c.bank};
             next_ = (next_ + 1) % rows_.size();
             count_ = std::min(count_ + 1, rows_.size());
         }
@@ -96,6 +97,8 @@ namespace ooe::emu
     {
         if (cpu_)
             cpu_->set_observer(nullptr);
+        if (cpu816_)
+            cpu816_->set_observer(nullptr);
     }
 
     std::unique_ptr<Session> Session::create(const Config &config, std::string &error)
@@ -134,21 +137,24 @@ namespace ooe::emu
         std::unique_ptr<Machine> machine = Machine::load(config_.machine, options, error);
         if (!machine)
             return false;
-        if (machine->cpu() == "w65c816s") // a Cpu65816's machine: the Session runs a Cpu6502
-        {
-            error = config_.machine + ": cpu w65c816s: the session runs only nmos6502 and w65c02s machines";
-            return false;
-        }
         std::unique_ptr<Console> console = make_console(*machine, error);
         if (!console)
             return false;
-        const auto model = machine->cpu() == "w65c02s" ? Cpu6502::Model::W65C02S : Cpu6502::Model::Nmos6502;
-        auto cpu = std::make_unique<Cpu6502>(machine->bus(), model);
+        std::unique_ptr<Cpu6502> cpu;
+        std::unique_ptr<Cpu65816> cpu816;
+        if (machine->cpu() == "w65c816s") // the OO-2's
+            cpu816 = std::make_unique<Cpu65816>(machine->bus());
+        else
+            cpu = std::make_unique<Cpu6502>(machine->bus(), machine->cpu() == "w65c02s" ? Cpu6502::Model::W65C02S
+                                                                                       : Cpu6502::Model::Nmos6502);
 
         // Everything built: replace the old machine, its users first (they hold its chips).
         if (cpu_)
             cpu_->set_observer(nullptr);
+        if (cpu816_)
+            cpu816_->set_observer(nullptr);
         cpu_ = std::move(cpu);
+        cpu816_ = std::move(cpu816);
         console_ = std::move(console);
         machine_ = std::move(machine);
         card_ = machine_->find<ConsoleCard>();
@@ -186,7 +192,10 @@ namespace ooe::emu
         observers_ = CycleTee{};
         observers_.add(recorder_.get());
         observers_.add(card_);
-        cpu_->set_observer(&observers_);
+        if (cpu_)
+            cpu_->set_observer(&observers_);
+        else
+            cpu816_->set_observer(&observers_);
 
         if (card_) // the panel's switches stay where they were
         {
@@ -205,9 +214,12 @@ namespace ooe::emu
     void Session::reset()
     {
         machine_->bus().reset();
-        cpu_->reset();
+        if (cpu_)
+            cpu_->reset();
+        else
+            cpu816_->reset();
         clock_cpu(); // a hard reset leaves Apple II mode, and its clock
-        next_service_ = cpu_->cycles() + SERVICE_CYCLES;
+        next_service_ = cycles() + SERVICE_CYCLES;
     }
 
     bool Session::keep_flash(std::vector<uint8_t> &out) const
@@ -495,47 +507,53 @@ namespace ooe::emu
 
     Session::RunResult Session::run(uint64_t budget)
     {
+        return cpu_ ? run_core(*cpu_, budget) : run_core(*cpu816_, budget);
+    }
+
+    template <typename Cpu>
+    Session::RunResult Session::run_core(Cpu &cpu, uint64_t budget)
+    {
         RunResult r;
-        const uint64_t begin = cpu_->cycles();
+        const uint64_t begin = cpu.cycles();
         const uint64_t end = begin + budget;
         Decoder &bus = machine_->bus();
-        while (cpu_->cycles() < end)
+        while (cpu.cycles() < end)
         {
             if (card_ && card_->take_start())
                 reset(); // START: through the north bridge, as the reset button
-            if (stopped())
+            if (cpu.state() == Cpu::State::Stopped)
             {
                 r.why = Stop::Stopped;
                 break;
             }
-            if (card_ && !card_->may_run(cpu_->regs().pc))
+            if (card_ && !card_->may_run(cpu.regs().pc))
             {
                 r.why = Stop::Halted;
                 break;
             }
-            cpu_->step();
+            cpu.step();
             // Level-sensitive, sampled after every instruction, as the app does.
             if (bus.irq())
-                cpu_->irq();
+                cpu.irq();
             UsbCard *usb = cards_.usb;
             if (machine_->bus().take_reset() || (usb && usb->take_reset())) // entering Apple II mode, Ctrl-Reset
             {
                 machine_->bus().pulse_reset();
-                cpu_->reset();
+                cpu.reset();
                 clock_cpu(); // and its clock
             }
             if (card_ && card_->take_nmi())
-                cpu_->nmi();
+                cpu.nmi();
             if (usb && usb->take_nmi()) // Pause/Break
-                cpu_->nmi();
-            if (cpu_->cycles() >= next_service_)
+                cpu.nmi();
+            if (cpu.cycles() >= next_service_)
             {
                 service();
-                next_service_ = cpu_->cycles() + SERVICE_CYCLES;
+                next_service_ = cpu.cycles() + SERVICE_CYCLES;
             }
         }
         service(); // what the last stretch printed
-        r.cycles = cpu_->cycles() - begin;
+        r.cycles = cpu.cycles() - begin;
         return r;
     }
 
