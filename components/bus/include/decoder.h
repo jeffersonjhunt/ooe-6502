@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.21.0
+ * @version 0.22.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -200,6 +200,21 @@
  * The poll cycle is treated the same: its address lines carry nothing
  * defined, it is not reported to the observer or the bus trace (whose DMA
  * gap it joins), and granted() counts it, so it is lit as the CPU's too.
+ *
+ * The external grant (the OO-2's, M5: oo-2's hw/design.md, "Taking the bus: the CPU card's grant"). The Console
+ * card revision 2 (an ExternalMaster, set_external()) asks for the bus by RDY; the CPU card's arbiter answers at a
+ * cycle boundary of a 65816's (access_long(), idle()), before the DMA controller is offered the bus there, so
+ * never inside one of its takes, and never while the CPU holds MLB (the cycle about to run has it: a
+ * read-modify-write's, which the core gives with its pins). grant_external() makes the cycles: the grant (/MEM
+ * high, /DMA and /IACK low, PS0-PS3 $E), the master's take (BE low, PS0-PS3 $E, /MEM and /OE high), its accesses
+ * (external_cycle(), each routed by NorthBridge::external_route()), and its idle cycle; then it lets BE and RDY go.
+ * They are the CPU's held cycles, as a DMA take's are (wait_states()). The take is made whole at one boundary, so
+ * the DMA controller can start none from the grant until RDY is released: it is next offered the bus after it.
+ * While the CPU is halted, time stands still (batch 6's point 10): the Console card asks for an untimed grant,
+ * whose cycles take no time and go to the trace only. Each of them goes to the grant observer
+ * (set_grant_observer(), the Session's trace), with BusCycle::master saying which, last_access() describing it;
+ * the DMA observer (the Console card's CPLD) isn't told of them. The 6502's path never grants: an OO-1's CPU card
+ * has no arbiter, and its Console card takes no grant.
  */
 
 #include <array>
@@ -324,8 +339,9 @@ namespace ooe::emu
         /// Who drives a memory cycle, for memory_select().
         enum class Master : uint8_t
         {
-            Cpu, ///< through a window
-            Dma, ///< the DMA controller's memory to memory cycle
+            Cpu,      ///< through a window
+            Dma,      ///< the DMA controller's memory to memory cycle
+            External, ///< an external master's (the OO-2's Console card's, after its grant)
         };
         /// The CPU's vector fetch (VPB low): `addr` the vector byte about to be read, `last_write` the data of
         /// the CPU's last write (the P an interrupt or BRK pushed, just before). Called after a bus master's take
@@ -382,6 +398,14 @@ namespace ooe::emu
             (void)write;
             return Route{bus_address(Space::Memory, redirect(physical)), true};
         }
+        /// Where an external master's cycle at `physical` (A0-A23) goes, as the backplane carries it: `topram`
+        /// pulls /TOPRAM. Default (an OO-1's): memory at the address, no redirection, as peek_bus() reaches it.
+        virtual Route external_route(uint32_t physical, bool topram, bool write) const
+        {
+            (void)topram;
+            (void)write;
+            return Route{bus_address(Space::Memory, physical), true};
+        }
     };
 
     struct Mapping
@@ -413,12 +437,24 @@ namespace ooe::emu
         virtual void reset() {}
     };
 
+    /// Something that takes the bus through the CPU card's arbiter (the OO-2's external grant): it asks by RDY.
+    class ExternalMaster
+    {
+    public:
+        virtual ~ExternalMaster() = default;
+        /// RDY held low: it wants the bus.
+        virtual bool bus_request() const = 0;
+        /// Granted: its cycles through Decoder::external_cycle(); when it returns, it lets BE go, then RDY.
+        virtual void use_bus(Decoder &bus) = 0;
+    };
+
     /// What the backplane carried on the most recent CPU access, for the bus trace.
     struct Access
     {
         uint32_t physical{0};       ///< A0-A23
         uint8_t module{NO_MODULE};  ///< PS0-PS3, or NO_MODULE
         bool word{false};           ///< a bus master's word cycle (D0-D15, `physical` even)
+        bool topram{false};         ///< /TOPRAM low: a bus master's cycle to the RAM under the top megabyte
     };
 
     class Decoder : public Bus, public Scheduler
@@ -441,6 +477,10 @@ namespace ooe::emu
         void set_master(BusMaster *master) { master_ = master; }
         /// What watches the bus master's cycles (BusCycle::dma), nullptr = nothing. Not owned.
         void set_dma_observer(CycleObserver *observer) { dma_observer_ = observer; }
+        /// The master the CPU card's arbiter grants the bus to (the OO-2's Console card), nullptr = none. Not owned.
+        void set_external(ExternalMaster *master) { external_ = master; }
+        /// What watches an external grant's cycles (BusCycle::master): the Session's trace. Not owned.
+        void set_grant_observer(CycleObserver *observer) { grant_observer_ = observer; }
 
         /// Add a mapping; later mappings win where ranges overlap.
         /// @return false if the range is empty, crosses or lies outside a space, or has no device
@@ -494,6 +534,18 @@ namespace ooe::emu
         bool take_reset() { return bridge_->take_reset(); }
         /// The clock the bridge's mode fixes, or 0 (NorthBridge::clock_hz()).
         uint32_t clock_hz() const { return bridge_->clock_hz(); }
+
+        /// The external grant: the grant cycle, the master's take, its cycles (ExternalMaster::use_bus()) and its
+        /// idle cycle. `timed` false: the CPU is halted and time stands still, so they take no time (the trace still
+        /// gets them). @return the cycles used (0 untimed)
+        unsigned grant_external(bool timed);
+        /// The external master's access, inside its grant: a byte at A0-A23 (NorthBridge::external_route(), /TOPRAM
+        /// as `topram`), read (the device's read, side effects and all) or written. @return the byte on the bus
+        uint8_t external_cycle(uint32_t physical, bool topram, bool write, uint8_t data);
+        /// From an external grant until its master lets RDY go.
+        bool external_held() const { return external_held_; }
+        /// External grants made so far.
+        uint64_t external_grants() const { return external_grants_; }
 
         /// A bus master's cycle with nothing transferred (taking the bus).
         unsigned dma_idle();
@@ -718,6 +770,10 @@ namespace ooe::emu
         uint8_t select(NorthBridge::Master master, const Mapping *m) const;
         /// Bring the slot of `device` up to the cycle before now.
         void catch_up_device(const Device &device);
+        /// One of an external grant's cycles (BusCycle::master `kind`) to the grant observer, at A0-A23 `physical`
+        /// with PS0-PS3 `module`; `cycles` of time when timed.
+        void external_seen(uint8_t kind, uint32_t physical, uint8_t module, unsigned cycles, uint8_t data, bool write,
+                           bool topram = false);
         /// Tell the DMA observer about a bus master's cycle of `cycles` at bus address `where`, to mapping `m`
         /// (or nothing), with `is_fly_by` true on a fly-by, whose grant puts `module` on PS0-PS3; PS0-PS3 are
         /// worked out only if it watches.
@@ -743,6 +799,11 @@ namespace ooe::emu
         uint8_t status_{0x05};    ///< the 65816's pins with its last access (BusCycle::STATUS_*): VDA and E at first
         BusMaster *master_{nullptr};
         CycleObserver *dma_observer_{nullptr};
+        ExternalMaster *external_{nullptr};
+        CycleObserver *grant_observer_{nullptr};
+        bool external_held_{false};
+        bool external_timed_{true}; ///< the grant under way takes time
+        uint64_t external_grants_{0};
         unsigned last_stolen_{0};
         unsigned last_granted_{0};
         unsigned granting_{0}; ///< dma_idle() cycles of the take_bus() under way

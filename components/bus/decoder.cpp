@@ -150,7 +150,10 @@ namespace ooe::emu
     void Decoder::idle()
     {
         granting_ = 0;
-        last_wait_ = master_ ? master_->take_bus(*this) : 0;
+        // The OO-2's arbiter (grant_external(), decoder_long.cpp): an external master first, outside the CPU's lock.
+        const unsigned external =
+            external_ && !(status_ & BusCycle::STATUS_MLB) && external_->bus_request() ? grant_external(true) : 0;
+        last_wait_ = external + (master_ ? master_->take_bus(*this) : 0);
         last_stolen_ = last_wait_;
         last_granted_ = granting_;
         ++now_;
@@ -208,7 +211,7 @@ namespace ooe::emu
         // module, as before.
         if (!is_fly_by || bridge_->memory_select(NorthBridge::Master::Dma) == NO_MODULE)
             module = ps;
-        last_ = Access{lines(where), module, word};
+        last_ = Access{lines(where), module, word, space_of(where) == Space::TopRam};
         last_wait_ = cycles - 1; // the CPU's access, after these, sets both again
         BusCycle c;
         c.cycle = now_;

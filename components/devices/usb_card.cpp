@@ -42,6 +42,10 @@ namespace ooe::emu
         game_buttons_ = 0;
         triggered_ = false;
         ien_ = isr_ = 0;
+        irq_mask_ = rev2_ ? 0x1F : 0x0F;
+        pads_ = {};
+        pad_latch_ = {};
+        pads_in_ = 0;
     }
 
     void UsbCard::bus_reset()
@@ -271,6 +275,49 @@ namespace ooe::emu
         game_buttons_ = buttons;
     }
 
+    int UsbCard::plug_pad()
+    {
+        if (!rev2_)
+            return -1;
+        for (unsigned n = 0; n < PADS_MAX; ++n)
+            if (!(pads_in_ & (1u << n)))
+            {
+                connect_pad(n);
+                return static_cast<int>(n);
+            }
+        return -1;
+    }
+
+    void UsbCard::connect_pad(unsigned n)
+    {
+        if (!rev2_ || n >= PADS_MAX || (pads_in_ & (1u << n)))
+            return;
+        pads_in_ = static_cast<uint8_t>(pads_in_ | 1u << n);
+        pads_[n] = 0;
+        isr_ |= IRQ_DEVICE;
+    }
+
+    void UsbCard::unplug_pad(unsigned n)
+    {
+        if (!rev2_ || n >= PADS_MAX || !(pads_in_ & (1u << n)))
+            return;
+        pads_in_ = static_cast<uint8_t>(pads_in_ & ~(1u << n));
+        if (pads_[n])
+            isr_ |= IRQ_PAD; // its buttons let go
+        pads_[n] = 0;
+        isr_ |= IRQ_DEVICE;
+    }
+
+    void UsbCard::set_pad(unsigned n, uint16_t pressed)
+    {
+        if (!rev2_ || n >= PADS_MAX || !(pads_in_ & (1u << n)))
+            return;
+        pressed &= PAD_ALL;
+        if (pressed != pads_[n])
+            isr_ |= IRQ_PAD;
+        pads_[n] = pressed;
+    }
+
     void UsbCard::advance_to(timebase::Tick t)
     {
         if (t > now_)
@@ -409,6 +456,13 @@ namespace ooe::emu
         case SPKR:
             toggle_speaker();
             return peek(offset);
+        case PAD0:
+        case PAD0 + 2:
+        case PAD0 + 4:
+        case PAD0 + 6:
+            if (rev2_) // the low byte latches the high, so a pad's 16 bits are read at one moment
+                pad_latch_[(offset - PAD0) / 2] = static_cast<uint8_t>(pads_[(offset - PAD0) / 2] >> 8);
+            return peek(offset);
         default:
             return peek(offset);
         }
@@ -479,13 +533,21 @@ namespace ooe::emu
             return ien_;
         case ISR:
             return isr_;
-        case DEVICES:
-            return 0x03; // keyboard and mouse
+        case DEVICES: // a keyboard and a mouse; revision 2's gamepads
+            return static_cast<uint8_t>(DEV_KEYBOARD | DEV_MOUSE | (pads_in_ ? DEV_PAD : 0));
         case ID_REG:
-            return ID;
+            return rev2_ ? ID_V2 : ID;
         default:
-            return 0xFF;
+            break;
         }
+        if (rev2_ && offset >= PAD0 && offset < PADS)
+        {
+            const unsigned n = (offset - PAD0) / 2;
+            return (offset & 1) ? pad_latch_[n] : static_cast<uint8_t>(pads_[n]);
+        }
+        if (rev2_ && offset == PADS)
+            return pads_in_;
+        return 0xFF;
     }
 
     void UsbCard::write(uint32_t offset, uint8_t data)
@@ -529,7 +591,7 @@ namespace ooe::emu
             toggle_speaker();
             break;
         case IEN:
-            ien_ = data & 0x0F;
+            ien_ = data & irq_mask_;
             break;
         case ISR:
             isr_ = static_cast<uint8_t>(isr_ & ~data);

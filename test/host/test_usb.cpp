@@ -5,19 +5,23 @@
  *
  * The card alone, its "CPU clock" at 1 MHz so a millisecond is 1,000 ticks,
  * then on a backplane machine: its interrupt in IRQH, Pause/Break's /NMI
- * through the Session, and its event FIFO drained by DMA.
+ * through the Session, and its event FIFO drained by DMA. Revision 2 (the OO-2's, M5): the four gamepads, their
+ * registers, numbers and interrupt, and the Session's host side of them.
  */
 
 #include "harness.h"
+#include "scratch.h"
 #include "test_support.h"
 
 #include "cpu6502.h"
 #include "dma_controller.h"
 #include "machine.h"
+#include "session.h"
 #include "usb_card.h"
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -710,6 +714,108 @@ TEST(dma_drains_the_event_fifo_on_its_drq)
     CHECK_EQ(bus.peek_physical(0x01002), 0x04);
     CHECK_EQ(bus.peek_physical(0x01003), 0x80);
     CHECK(!usb->drq());
+}
+
+TEST(revision_2_has_four_gamepads)
+{
+    // The OO-2's card (oo-2's hw/design.md, "The USB card"): ID $B2, PAD0-PAD3 and PADS, IEN's bit 4.
+    UsbCard c(2);
+    CHECK_EQ(c.peek(UsbCard::ID_REG), 0xB2);
+    CHECK_EQ(c.peek(UsbCard::PADS), 0x00);
+    CHECK_EQ(c.peek(UsbCard::DEVICES), 0x03);       // no gamepad yet
+    CHECK_EQ(c.plug_pad(), 0);                       // the lowest free number
+    CHECK_EQ(c.plug_pad(), 1);
+    CHECK_EQ(c.peek(UsbCard::PADS), 0x03);
+    CHECK_EQ(c.peek(UsbCard::DEVICES), 0x07);       // bit 2: a gamepad
+    CHECK_EQ(c.read(UsbCard::ISR), UsbCard::IRQ_DEVICE); // plugged in: a device change
+    c.unplug_pad(0);
+    CHECK_EQ(c.plug_pad(), 0); // its number was free again: the next pad takes it; pad 1 kept its own
+    CHECK_EQ(c.peek(UsbCard::PADS), 0x03);
+    CHECK_EQ(c.plug_pad(), 2);
+    CHECK_EQ(c.plug_pad(), 3);
+    CHECK_EQ(c.plug_pad(), -1); // four is all
+    c.write(UsbCard::ISR, 0xFF);
+
+    // Pad 1's 16 bits, low byte first; reading the low byte latches the high, so they're one moment's.
+    c.set_pad(1, UsbCard::PAD_UP | UsbCard::PAD_A | UsbCard::PAD_START);
+    CHECK_EQ(c.peek(UsbCard::ISR), UsbCard::IRQ_PAD);
+    CHECK_EQ(c.read(UsbCard::PAD0 + 2), 0x11);
+    c.set_pad(1, UsbCard::PAD_L); // after the latch: the high byte read still says Start
+    CHECK_EQ(c.read(UsbCard::PAD0 + 3), 0x08);
+    CHECK_EQ(c.read(UsbCard::PAD0 + 2), 0x00);
+    CHECK_EQ(c.read(UsbCard::PAD0 + 3), 0x01);       // L, latched now
+    c.set_pad(2, 0xFFFF);                            // bits 12-15 are 0
+    CHECK_EQ(c.read(UsbCard::PAD0 + 4), 0xFF);
+    CHECK_EQ(c.read(UsbCard::PAD0 + 5), 0x0F);
+
+    // Bit 4 interrupts only with IEN's bit 4; the same state again is no change.
+    c.write(UsbCard::ISR, 0xFF);
+    c.set_pad(2, 0x0FFF);
+    CHECK_EQ(c.peek(UsbCard::ISR), 0x00);
+    c.set_pad(3, UsbCard::PAD_B);
+    CHECK(!c.irq());
+    c.write(UsbCard::IEN, 0xFF);
+    CHECK_EQ(c.peek(UsbCard::IEN), 0x1F);
+    CHECK(c.irq());
+
+    // The pads are the host's: /RESET clears IEN and ISR, not them.
+    c.bus_reset();
+    CHECK_EQ(c.peek(UsbCard::PADS), 0x0F);
+    CHECK_EQ(c.pad(3), UsbCard::PAD_B);
+    CHECK_EQ(c.peek(UsbCard::ISR), 0x00);
+    // An unplugged pad's buttons let go, and a pad not plugged in takes no state.
+    c.unplug_pad(3);
+    CHECK_EQ(c.pad(3), 0);
+    CHECK_EQ(c.peek(UsbCard::ISR), UsbCard::IRQ_DEVICE | UsbCard::IRQ_PAD);
+    c.set_pad(3, UsbCard::PAD_X);
+    CHECK_EQ(c.pad(3), 0);
+}
+
+TEST(revision_1_has_no_gamepads)
+{
+    UsbCard c; // the OO-1's: $40-$48 unused, the host's pads ignored
+    CHECK_EQ(c.plug_pad(), -1);
+    c.connect_pad(0);
+    c.set_pad(0, UsbCard::PAD_A);
+    CHECK_EQ(c.peek(UsbCard::PAD0), 0xFF);
+    CHECK_EQ(c.peek(UsbCard::PADS), 0xFF);
+    CHECK_EQ(c.peek(UsbCard::DEVICES), 0x03);
+    c.write(UsbCard::IEN, 0xFF);
+    CHECK_EQ(c.peek(UsbCard::IEN), 0x0F);
+}
+
+TEST(the_machine_line_and_the_sessions_pads)
+{
+    // `usb ... rev=2`, and the Session's host side: a pad plugged in by its number, kept through a power cycle.
+    ScratchDir dir("test_usb");
+    const std::string head = "cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF module=0\n"
+                             "serial 300-37F space=io name=serial irq\n";
+    const std::string two = dir.file("usb2.machine"), one = dir.file("usb1.machine");
+    std::ofstream(two) << head << "usb 580-5FF space=io name=usb irq rev=2\n";
+    std::ofstream(one) << head << "usb 580-5FF space=io name=usb irq\n";
+    std::string error;
+    auto s = Session::create({two, "", ""}, error);
+    if (!s)
+        std::printf("  %s\n", error.c_str());
+    REQUIRE(s != nullptr);
+    CHECK(s->has_pads());
+    CHECK_EQ(s->usb()->peek(UsbCard::ID_REG), 0xB2);
+    s->set_pad(2, UsbCard::PAD_RIGHT | UsbCard::PAD_SELECT);
+    CHECK_EQ(s->usb()->peek(UsbCard::PADS), 0x04);
+    CHECK_EQ(s->pad(2), UsbCard::PAD_RIGHT | UsbCard::PAD_SELECT);
+    REQUIRE(s->power_cycle(error));
+    CHECK_EQ(s->usb()->peek(UsbCard::PADS), 0x04);
+    CHECK_EQ(s->pad(2), UsbCard::PAD_RIGHT | UsbCard::PAD_SELECT);
+    s->unplug_pad(2);
+    CHECK_EQ(s->usb()->peek(UsbCard::PADS), 0x00);
+    CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=3\n", "u.machine", {}, error) == nullptr);
+    CHECK(error.find("rev= wants 1 or 2") != std::string::npos);
+    auto s1 = Session::create({one, "", ""}, error); // the OO-1's line: revision 1, no pads
+    REQUIRE(s1 != nullptr);
+    CHECK_EQ(s1->usb()->peek(UsbCard::ID_REG), 0xB1);
+    CHECK(!s1->has_pads());
+    s1->set_pad(0, UsbCard::PAD_A);
+    CHECK_EQ(s1->pad(0), 0);
 }
 
 int main()

@@ -1,4 +1,4 @@
-; oo2proof.s: the OO-2 proof machine's test ROM (machines/oo2-proof), milestones M1's to M4's done-checks.
+; oo2proof.s: the OO-2 proof machine's test ROM (machines/oo2-proof), milestones M1's to M5's done-checks.
 ;
 ; Our own program, for the emulator's suites (test_oo2_proof), until the OO-2's own ROM exists (oo-2's
 ; hw/design.md, "The kit": ooe-6502 keeps a proof copy of oo-2.machine with a small test ROM of its own). It does
@@ -50,7 +50,16 @@
 ;  21. shows them: PAL, layer 0 the surface (bitmap 640), layer 1 the text over it, the display on,
 ;  22. reads three of the surface's pixels back through the aperture (the band, the image and the banner's ink),
 ;  23. takes the vertical blank's interrupt through entry 9,
-;  24. and prints a line for each, then "ready".
+;  24. and prints a line for each;
+;
+; then M5's ("The order of work": input and the panel), on the USB card's revision 2 and the Console card's
+; revision 2, each line on COM1 and in the text layer's rows 2 and 3 too (putc's mirror):
+;
+;  25. finds the USB card by its ID ($B2), probing the modules, and reads DEVICES, PADS, pad 0's 16 bits (its low
+;      byte latching the high) and ISR (the pads' plugging and change, which it clears),
+;  26. finds the Console card by its ID ($E2) and reads its 24 switches (SWR),
+;  27. prints "ready", then idles, watching a byte of RAM (POKE): a byte the Console card deposits there while it
+;      runs (test_oo2_proof's DEP by the external grant) is printed, and the byte cleared.
 ;
 ; Commands go into the card's ring one at a time, each one's REPLY waited for (dp_call); the ROM sends far less
 ; than the ring holds, but dp_send wraps as the protocol says all the same.
@@ -59,7 +68,8 @@
 ; M3's line for the flash's DMA and its fly-by, and M4's font and image.
 ;
 ; The equates are a port of oo-2's backplane/bios/backplane.inc (main 22ef0ca; M3's from main ee9ad0d, M4's from
-; main c4a231a), the OO-2's part, copied rather than included: ooe-6502 builds nothing from oo-2's files.
+; main c4a231a, M5's from main 44efe0c), the OO-2's part, copied rather than included: ooe-6502 builds nothing from
+; oo-2's files.
 
         .p816
         .smart  off
@@ -213,6 +223,16 @@ VIDEO_RECT_WRITE = $30
 VIDEO_FILL      = $40
 VIDEO_DRAWTEXT  = $44
 VIDEO_TX_TRANSP = $01
+; M5 (main 44efe0c): the USB card and the Console card
+USB             = IO_BASE + $B000      ; $F8B000
+USB_ISR         = USB + $31
+USB_DEVICES     = USB + $32
+USB_PAD0        = USB + $40
+USB_PADS        = USB + $48
+USB_ID_V2       = $B2
+CONSOLE         = IO_BASE + $E000      ; $F8E000
+CONSOLE_SWR     = CONSOLE + $00
+CONSOLE_ID_V2   = $E2
 
 ; COM1 as the ROM leaves it (backplane.inc's SERSET): 19,200 8-N-1, the FIFOs on, DTR, RTS and OUT2, no
 ; interrupts. Long stores, an 8-bit A: no RAM and no stack needed.
@@ -257,7 +277,7 @@ EVBUF           = $000400              ; M4: the last event read from the video 
 VIDEO_MODULE    = 9                    ; M4: where the machine puts the video card (the probe checks)
 FONT_FLASH      = FLASH_PAGE3 + $1000  ; M4: the font, 256 glyphs of 16 bytes, as DMA's FLASH space addresses it
 IMAGE_FLASH     = FLASH_PAGE3 + $2000  ; M4: a 16 x 16 I8 image
-.define TITLE   "OO-2 proof ROM (ooe-6502, M4)"
+.define TITLE   "OO-2 proof ROM (ooe-6502, M5)"
 
 ; M4: handles, the ROM's choice
 H_PAL           = 1                    ; the palette: RGB444, 256 x 1, mappable
@@ -269,6 +289,8 @@ TEXT_X          = 8                    ; DRAWTEXT's banner, at (8, 40)
 TEXT_Y          = 40
 IMAGE_X         = 608                  ; RECT_WRITE's image, at (608, 40)
 IMAGE_Y         = 40
+TEXT_ROW        = 80 * 2               ; M5: a row of the text layer's cells, a character and its attribute each
+POKE            = $002000              ; M5: the byte the idle loop watches for the Console card's DEP
 
 ; M4: a command record for the video card's ring: op, LEN (the arguments' bytes), tag, flags, then the arguments.
 .macro CMD op, tag, len
@@ -312,6 +334,21 @@ IMAGE_Y         = 40
                 jsr     copy
 .endmacro
 
+; M5: putc's mirror at the start of the text layer's row `row` (tptr + row x TEXT_ROW).
+.macro TROW row
+                rep     #$20
+                .a16
+                lda     tptr
+                clc
+                adc     #(row) * TEXT_ROW
+                sta     tcur
+                sep     #$20
+                .a8
+                lda     tptr + 2
+                adc     #0
+                sta     tcur + 2
+.endmacro
+
 ; Print the 0-ended string at the 24-bit address `addr`.
 .macro PUTS addr
                 lda     #<(addr)
@@ -342,6 +379,9 @@ rec:    .res    2                      ; M4: a record's length, rounded up to 4
 vbad:   .res    1                      ; M4: commands refused
 module: .res    1                      ; M4: where the probe found the video card
 sptr:   .res    3                      ; M4: the surface's aperture address, MEM_HOST's
+tptr:   .res    3                      ; M5: the text layer's cells' aperture address (bank 0: no video card)
+tcur:   .res    3                      ; M5: where putc's mirror puts its next character
+mirror: .res    1                      ; M5: bit 7, putc mirrors printable characters into the text layer
 
         .code
         .a8
@@ -379,6 +419,8 @@ native: cld
         .i8
 
         SERSET
+        stz     mirror                 ; M5: COM1 only, until M5's lines
+        stz     tptr + 2               ; M5: no text layer yet
         PUTS    banner
 
         ; 5. What the bridge shows.
@@ -539,8 +581,20 @@ native: cld
 @gbad:  PUTS    s_gbad
 @done:  jsr     m3
         jsr     m4
+        jsr     m5
+        lda     #0
+        sta     f:POKE
         PUTS    s_ready
-@idle:  bra     @idle
+        ; 27. Idle, watching POKE for a byte the Console card deposits while the CPU runs.
+@idle:  lda     f:POKE
+        beq     @idle
+        PUTS    s_poked
+        lda     f:POKE
+        jsr     puthex
+        PUTS    s_eol
+        lda     #0
+        sta     f:POKE
+        bra     @idle
 
 ; M3: DMA revision 4 (the RAM under the top megabyte, the flash) and the SD card's word port.
 m3:     lda     #DMA_ON                ; the master enable, no burst limit
@@ -776,6 +830,11 @@ m4:     stz     vbad
         CALL    c_text
         CALL    c_texthost
         jsr     host_ptr
+        ldx     #2                     ; M5: kept for its rows
+@tkeep: lda     dptr,x
+        sta     tptr,x
+        dex
+        bpl     @tkeep
         rep     #$10
         .i16
         ldy     #0
@@ -890,6 +949,99 @@ m4:     stz     vbad
         jsr     puthex
         PUTS    s_eol
         rts
+
+; M5: the USB card and the Console card, found by their ID bytes; their lines on COM1 and in the text layer.
+m5:     lda     tptr + 2               ; the text layer's rows too, if M4 made one
+        beq     :+
+        lda     #$80
+        sta     mirror
+        ; 25. The USB card: what is plugged in, pad 0's 16 bits, and the interrupts the pads raised.
+:       TROW    2
+        lda     #USB_ID_V2
+        jsr     find_id
+        cpx     #$FF
+        bne     @usb
+        PUTS    s_nousb
+        brl     @con
+@usb:   stx     module
+        PUTS    s_usb
+        lda     [dptr]
+        jsr     puthex
+        PUTS    s_module
+        lda     module
+        jsr     puthex
+        PUTS    s_devices
+        lda     f:USB_DEVICES
+        jsr     puthex
+        PUTS    s_pads
+        lda     f:USB_PADS
+        jsr     puthex
+        PUTS    s_pad0
+        lda     f:USB_PAD0             ; the low byte latches the high
+        tax
+        lda     f:USB_PAD0 + 1
+        jsr     puthex
+        txa
+        jsr     puthex
+        PUTS    s_usbisr
+        lda     f:USB_ISR
+        jsr     puthex
+        lda     f:USB_ISR
+        sta     f:USB_ISR              ; 1s written back: cleared
+        PUTS    s_eol
+        ; 26. The Console card: its 24 switches.
+@con:   TROW    3
+        lda     #CONSOLE_ID_V2
+        jsr     find_id
+        cpx     #$FF
+        bne     @card
+        PUTS    s_nocon
+        bra     @done
+@card:  stx     module
+        PUTS    s_console
+        lda     [dptr]
+        jsr     puthex
+        PUTS    s_module
+        lda     module
+        jsr     puthex
+        PUTS    s_swr
+        lda     f:CONSOLE_SWR + 2
+        jsr     puthex
+        lda     f:CONSOLE_SWR + 1
+        jsr     puthex
+        lda     f:CONSOLE_SWR
+        jsr     puthex
+        PUTS    s_eol
+@done:  stz     mirror
+        rts
+
+; M5: the module whose ID byte (+$7F) is A, probing modules 0-$E but DMA's and the bridge's: X the module ($FF:
+; none), dptr at its ID byte.
+find_id:
+        sta     tmp
+        ldx     #0
+@probe: cpx     #8
+        beq     @next
+        cpx     #$0D
+        beq     @next
+        txa
+        asl     a
+        asl     a
+        asl     a
+        asl     a
+        sta     dptr + 1               ; $F8n07F: module n's ID
+        lda     #$7F
+        sta     dptr
+        lda     #^IO_BASE
+        sta     dptr + 2
+        lda     [dptr]
+        cmp     tmp
+        beq     @done
+@next:  inx
+        cpx     #$0F
+        bne     @probe
+        ldx     #$FF
+@done:  rts
 
 ; M4: dptr from the last REPLY's aperture address (MEM_HOST's +0-2).
 host_ptr:
@@ -1234,14 +1386,31 @@ puthex: pha
         adc     #'A' - 10 - 1          ; carry set: A-F
         bra     putc
 :       adc     #'0'
-; A on COM1, once its transmitter is empty.
+; A on COM1, once its transmitter is empty; with mirror's bit 7 (M5), a printable one in the text layer at tcur too,
+; white on nothing. X and Y are kept.
 putc:   pha
 @wait:  lda     f:COM1 + UART_LSR
         and     #UART_LSR_THRE
         beq     @wait
         pla
         sta     f:COM1 + UART_THR
-        rts
+        bit     mirror
+        bpl     @done
+        cmp     #' '
+        bcc     @done                  ; CR and LF: COM1's only
+        pha
+        sta     [tcur]
+        jsr     tnext
+        lda     #$01
+        sta     [tcur]
+        jsr     tnext
+        pla
+@done:  rts
+; M5: tcur to the next byte.
+tnext:  inc     tcur
+        bne     :+
+        inc     tcur + 1
+:       rts
 
         .rodata
 banner:    .byte   $0D, $0A, TITLE, $0D, $0A, 0
@@ -1295,6 +1464,16 @@ s_surf:    .byte   "video: palette, font by DMA, text and a 640x480 I8 surface a
 s_drawn:   .byte   "video: FILL, DRAWTEXT, RECT_WRITE by DMA; the aperture reads ", 0
 s_refused: .byte   ", COMMANDS REFUSED", 0
 s_vblank:  .byte   "the video card's vertical blank IRQ took entry ", 0
+s_usb:     .byte   "usb ", 0
+s_nousb:   .byte   "usb: NO CARD", $0D, $0A, 0
+s_devices: .byte   ": DEVICES ", 0
+s_pads:    .byte   ", PADS ", 0
+s_pad0:    .byte   ", pad 0 ", 0
+s_usbisr:  .byte   ", ISR ", 0
+s_console: .byte   "console ", 0
+s_nocon:   .byte   "console: NO CARD", $0D, $0A, 0
+s_swr:     .byte   ": SWR ", 0
+s_poked:   .byte   "deposited ", 0
 
 ; M4: the palette's first entries, RGB444 words: black, white, blue, red, green, a brighter blue, yellow.
 palette:   .word   $0000, $0FFF, $000A, $0F00, $00F0, $000F, $0FF0

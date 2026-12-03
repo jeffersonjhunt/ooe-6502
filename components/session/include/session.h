@@ -4,7 +4,7 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -45,6 +45,11 @@
  * lamps, and a ring of the
  * latest bus cycles in the bus trace's terms (docs/BUS_TRACE.md), recorded
  * only while turned on.
+ *
+ * M5 (the OO-2's input and panel): the USB card's revision 2's gamepads, the host's as the joysticks are (set_pad(),
+ * kept through power cycles); and the Console card's revision 2, whose EXAM and DEP take the bus by the CPU card's
+ * external grant (exam(), deposit(): while halted with time standing still, while running at the next cycle
+ * boundary). The trace shows the grant's cycles (TRACE_GRANT, then TRACE_MASTER's: the take, the access, the idle).
  */
 
 #include <array>
@@ -119,6 +124,9 @@ namespace ooe::emu
             uint8_t bank{0};      ///< A16-A23 of the CPU's address: a 65816's bank byte; 0 on a 6502
         };
         static constexpr uint8_t TRACE_WRITE = 0x01, TRACE_SYNC = 0x02, TRACE_VPB = 0x04;
+        /// The OO-2's external grant (M5): the arbiter's grant cycle; an external master's cycle (BE low), and of
+        /// those, the take and the idle cycle, which select nothing (TRACE_IDLE).
+        static constexpr uint8_t TRACE_GRANT = 0x08, TRACE_MASTER = 0x10, TRACE_IDLE = 0x20;
 
         /// Build the machine and reset it. @return nullptr with `error` on failure
         static std::unique_ptr<Session> create(const Config &config, std::string &error);
@@ -218,6 +226,14 @@ namespace ooe::emu
         // The card's SPI header
         uint8_t card_read(uint8_t offset) const;
         void card_write(uint8_t offset, uint8_t data);
+        /// The Console card's revision 2: an EXAM at the 24-bit physical `addr` (/TOPRAM by `topram`), as the remote
+        /// panel makes one: PADDR and CTRL's TOPRAM set, EXAM pressed. Halted, it is made at once and takes no time;
+        /// running, the machine runs on until the arbiter grants it (the next cycle boundary). @return the byte, or
+        /// nothing: no revision 2 card, or the CPU stopped (STP) before the grant
+        std::optional<uint8_t> exam(uint32_t addr, bool topram = false);
+        /// The same for a DEP of `data`, which the switches' low byte carries (the switches keep it, as the panel
+        /// does). @return whether it was made
+        bool deposit(uint32_t addr, uint8_t data, bool topram = false);
 
         // The serial terminal
         /// Queue keys for the machine; each is offered until taken.
@@ -324,6 +340,15 @@ namespace ooe::emu
         /// What joystick `n` (0 or 1) has pressed (JoystickPorts::UP and the rest): the
         /// host's stick, held through power cycles as it is on the desk. Nothing without the ports.
         void set_joystick(unsigned n, uint8_t pressed);
+        /// The USB card has gamepads (its revision 2).
+        bool has_pads() const { return cards_.usb && cards_.usb->revision() == 2; }
+        /// What gamepad `n` (0-3) has pressed (UsbCard::PAD_UP and the rest): the host's pad, plugged in by that
+        /// number if it isn't, and held through power cycles as the joysticks are. Nothing without the pads.
+        void set_pad(unsigned n, uint16_t pressed);
+        /// Gamepad `n` unplugged.
+        void unplug_pad(unsigned n);
+        /// Pad `n`'s state as the card has it (0: none, or not plugged in).
+        uint16_t pad(unsigned n) const { return cards_.usb ? cards_.usb->pad(n) : uint16_t{0}; }
         /// The speed the caller runs the CPU at, Hz (0: the machine's own): the CPU's
         /// clock domain on the bus (Decoder::set_cpu_rate()); every card keeps real
         /// time on the master tick whatever it is. Kept across power cycles.
@@ -416,6 +441,8 @@ namespace ooe::emu
         // The panel's physical state, kept across power cycles
         uint32_t switches_{0};
         std::array<uint8_t, JoystickPorts::STICKS> sticks_{};
+        std::array<uint16_t, UsbCard::PADS_MAX> pads_{};
+        uint8_t pads_in_{0}; ///< the host's pads plugged in, by number
         uint32_t cpu_hz_{0};
         uint32_t audio_rate_{0};
         std::vector<float> sid_audio_, speaker_audio_; ///< made, not yet mixed: the sources end a frame or so apart

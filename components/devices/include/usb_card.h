@@ -4,8 +4,8 @@
  * @file usb_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's USB card (module ID B): keyboard, mouse, game port and speaker.
- * @version 0.1.0
- * @date 2026-10-24
+ * @version 0.2.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -77,6 +77,19 @@
  * bridge (apple_io.h): KEY, KEYCLR, SPKR, the game port, and Open and Closed
  * Apple (apple_keys()) on buttons 0 and 1. Ctrl-Delete is the IIe's
  * Ctrl-Reset: the card pulses /RESET (take_reset()), in either mode.
+ *
+ * Revision 2, the OO-2's (`usb ... rev=2`; oo-2's hw/design.md, "The USB card"), at the OO-2's block ($F8B000),
+ * ID $B2, adds four gamepads, the rest carried:
+ *
+ *   $40-$47 PAD0-PAD3  16 bits each, low byte first, 1 pressed: bit 0 up, 1 down, 2 left, 3 right, 4 A, 5 B,
+ *                      6 X, 7 Y, 8 L, 9 R, 10 Select, 11 Start; 12-15 0. Reading the low byte latches the high
+ *   $48     PADS       bit n: pad n is connected
+ *
+ * IEN and ISR's bit 4 is a gamepad's change, DEVICES's bit 2 a gamepad connected, and a pad plugged in or out sets
+ * ISR's bit 3, as any device does. The host side: plug_pad() takes the lowest free number, as a pad plugged in
+ * does, and keeps it until unplug_pad(); connect_pad() a number of the host's choosing (a power cycle putting back
+ * what was plugged in); set_pad() its state. The pads are the host's: /RESET leaves them. Revision 1 has none:
+ * $40-$48 read $FF, the host's pads are ignored, DEVICES's bit 2 stays 0.
  */
 
 #include <array>
@@ -94,7 +107,8 @@ namespace ooe::emu
     {
     public:
         static constexpr uint8_t MODULE = 0xB;
-        static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision
+        static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision; the OO-1's
+        static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< the OO-2's: four gamepads
 
         enum Reg : uint8_t
         {
@@ -120,10 +134,19 @@ namespace ooe::emu
             IEN = 0x30,
             ISR = 0x31,
             DEVICES = 0x32,
+            PAD0 = 0x40, ///< revision 2: PAD0-PAD3, two bytes each
+            PADS = 0x48, ///< revision 2
             ID_REG = 0x7F,
         };
         static constexpr uint8_t STROBE = 0x80;
         static constexpr uint8_t IRQ_KEY = 0x01, IRQ_MOUSE = 0x02, IRQ_GAME = 0x04, IRQ_DEVICE = 0x08;
+        static constexpr uint8_t IRQ_PAD = 0x10; ///< revision 2: a gamepad changed
+        static constexpr uint8_t DEV_KEYBOARD = 0x01, DEV_MOUSE = 0x02, DEV_PAD = 0x04;
+        // A pad's bits (PADn), in our own order: the d-pad, then a SNES-style pad's buttons.
+        static constexpr uint16_t PAD_UP = 0x0001, PAD_DOWN = 0x0002, PAD_LEFT = 0x0004, PAD_RIGHT = 0x0008,
+                                  PAD_A = 0x0010, PAD_B = 0x0020, PAD_X = 0x0040, PAD_Y = 0x0080, PAD_L = 0x0100,
+                                  PAD_R = 0x0200, PAD_SELECT = 0x0400, PAD_START = 0x0800, PAD_ALL = 0x0FFF;
+        static constexpr unsigned PADS_MAX = 4;
         static constexpr uint8_t RELEASE = 0x80; ///< EVENT flags
         static constexpr uint8_t NMI_ON_PAUSE = 0x80, ABSOLUTE = 0x01;
         static constexpr size_t FIFO_BYTES = 128;
@@ -131,7 +154,9 @@ namespace ooe::emu
         /// HID usages the card treats specially.
         static constexpr uint8_t CAPS_LOCK = 0x39, PAUSE = 0x48, DELETE = 0x4C, LEFT_CTRL = 0xE0;
 
-        UsbCard() { reset(); }
+        /// `revision` 1 (the OO-1's) or 2 (the OO-2's, with the gamepads).
+        explicit UsbCard(unsigned revision = 1) : rev2_(revision == 2) { reset(); }
+        unsigned revision() const { return rev2_ ? 2 : 1; }
         /// Power-on: everything, the host side too.
         void reset();
         /// /RESET (START, Ctrl-Reset, entering Apple II mode): what the CPU programs back to
@@ -167,6 +192,17 @@ namespace ooe::emu
         void mouse_wheel(int steps);
         void set_paddle(unsigned n, uint8_t value);
         void set_game_buttons(uint8_t buttons); ///< bits 0-2
+        /// Revision 2: a gamepad plugged in, given the lowest free number. @return it, or -1: four are in already
+        int plug_pad();
+        /// Revision 2: pad `n` plugged in by that number (the host's choice: what a power cycle puts back).
+        void connect_pad(unsigned n);
+        /// Revision 2: pad `n` unplugged: its number is free again.
+        void unplug_pad(unsigned n);
+        /// Revision 2: what pad `n` has pressed (PAD_*), if it is connected.
+        void set_pad(unsigned n, uint16_t pressed);
+        /// Pad `n`'s state, and the connected ones (PADS's bits); 0 on revision 1.
+        uint16_t pad(unsigned n) const { return n < PADS_MAX ? pads_[n] : uint16_t{0}; }
+        uint8_t pads_connected() const { return pads_in_; }
         /// Pause/Break with KBCFG bit 7: /NMI, taken once.
         bool take_nmi();
         /// Ctrl-Delete: the card pulses the bus's /RESET (Ctrl-Reset, which Apple II
@@ -190,7 +226,7 @@ namespace ooe::emu
         uint8_t read(uint32_t offset) override;
         uint8_t peek(uint32_t offset) const override;
         void write(uint32_t offset, uint8_t data) override;
-        bool irq() const override { return (isr_ & ien_ & 0x0F) != 0; }
+        bool irq() const override { return (isr_ & ien_ & irq_mask_) != 0; }
         bool timed() const override { return true; }
         void advance_to(timebase::Tick t) override;
         bool drq() const override { return fifo_count_ != 0; }
@@ -250,5 +286,12 @@ namespace ooe::emu
         std::vector<float> audio_;
 
         uint8_t ien_{0}, isr_{0};
+
+        // revision 2's gamepads: the host's, kept through /RESET
+        bool rev2_{false};
+        uint8_t irq_mask_{0x0F};   ///< IEN's and ISR's bits: 0-3, or 0-4 on revision 2
+        std::array<uint16_t, PADS_MAX> pads_{};
+        std::array<uint8_t, PADS_MAX> pad_latch_{}; ///< each pad's high byte, latched by reading its low byte
+        uint8_t pads_in_{0};       ///< PADS
     };
 } // namespace ooe::emu

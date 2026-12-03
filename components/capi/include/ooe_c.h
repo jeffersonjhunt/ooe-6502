@@ -4,7 +4,7 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.2.0
+ * @version 0.3.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -31,7 +31,9 @@
  * Nothing here changes the core: every call is a Session's, or a card's that Session hands out.
  *
  * 0.2.0 added the debugger's two the page does in TypeScript or not at all: ooe_disassemble() and
- * ooe_symbol_at() (the Mac's debugger window). Additions only: every 0.1 call is as it was.
+ * ooe_symbol_at() (the Mac's debugger window). Additions only: every 0.1 call is as it was. 0.3.0 added the OO-2's
+ * gamepads (the USB card's revision 2), at the end of the joysticks' group: ooe_has_pads(), ooe_set_pad(),
+ * ooe_unplug_pad() and ooe_pad().
  */
 
 #include <stdbool.h>
@@ -43,7 +45,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 2
+#define OOE_C_VERSION_MINOR 3
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
@@ -287,6 +289,15 @@ bool ooe_has_joysticks(const ooe_machine *m);
 /** Stick n (0 or 1): bit 0 up, 1 down, 2 left, 3 right, 4 fire; held through power cycles. */
 void ooe_set_joystick(ooe_machine *m, unsigned n, uint8_t bits);
 uint8_t ooe_joystick(const ooe_machine *m, unsigned n);
+/** 0.3.0: the USB card has gamepads (its revision 2, the OO-2's). */
+bool ooe_has_pads(const ooe_machine *m);
+/** Gamepad n (0-3), plugged in by that number if it isn't: bit 0 up, 1 down, 2 left, 3 right, 4 A, 5 B, 6 X,
+ *  7 Y, 8 L, 9 R, 10 Select, 11 Start; held through power cycles. */
+void ooe_set_pad(ooe_machine *m, unsigned n, uint16_t bits);
+/** Gamepad n unplugged. */
+void ooe_unplug_pad(ooe_machine *m, unsigned n);
+/** Gamepad n's buttons as the card has them (0: none, or not plugged in). */
+uint16_t ooe_pad(const ooe_machine *m, unsigned n);
 
 /* --- the SD card's slot ------------------------------------------------------------------------------ */
 

@@ -1,6 +1,6 @@
 /**
  * @file test_oo2_proof.cpp
- * @brief The OO-2's milestones M1-M4: its proof machine booting to its banner, and the north bridge's parts.
+ * @brief The OO-2's milestones M1-M5: its proof machine booting to its banner, and the north bridge's parts.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * machines/oo2-proof is ooe-6502's copy of oo-2.machine with its own test ROM (test/host/roms/oo2proof.s); M1
@@ -18,6 +18,12 @@
  * M4 (the video card on the device protocol): the ROM's lines for the card found, drawn on and shown, its banner
  * on the screen (the test API's screen_text()) and a frame's pixels; the aperture's wait states on the bus, where
  * M3's cases had nothing answering. The card itself is test_dpvideo's.
+ *
+ * M5 (input and the panel): the ROM's lines for the USB card and the Console card found by their IDs, a gamepad's
+ * state and the switches (set by the test before it boots: test API 0.6.0's pad()), on COM1 and the screen; then
+ * the Console card's EXAM and DEP while the ROM runs (exam(), dep()), the external grant's cycles in the session's
+ * trace, in time while it runs and at one cycle number while halted. The cards themselves are test_usb's and
+ * test_console_card's.
  */
 
 #include "harness.h"
@@ -32,6 +38,8 @@
 #include "sd_media.h"
 #include "serial_card.h"
 #include "tl16c552a.h"
+#include "usb_card.h"
+#include "console_card.h"
 #include "ooe/test_api.h"
 
 #include <algorithm>
@@ -184,15 +192,18 @@ namespace
 
 TEST(the_proof_rom_prints_its_banner)
 {
-    // M1's done-check, on the test API's Rig: the ROM's own checks of what it did, then its slot's pages; M2's, M3's
-    // and M4's lines after (M3's SD card built here, in the slot before the ROM runs).
+    // M1's done-check, on the test API's Rig: the ROM's own checks of what it did, then its slot's pages; M2's, M3's,
+    // M4's and M5's lines after (M3's SD card built here, in the slot before the ROM runs; M5's gamepad and switches
+    // set here too).
     Rig rig;
     REQUIRE(rig.load(MACHINE));
     REQUIRE(rig.insert_sd(proof_card(), "proof"));
+    REQUIRE(rig.pad(0, UsbCard::PAD_UP | UsbCard::PAD_A | UsbCard::PAD_START));
+    rig.session().set_switches(0x5A0F12);
     CHECK(rig.cpu() == "w65c816s");
     CHECK(rig.regs816().e); // out of reset in emulation mode
     CHECK(rig.wait_for("ready\r\n", ms(500)));
-    CHECK_EQ(rig.take_output(), std::string("\r\nOO-2 proof ROM (ooe-6502, M4)\r\n"
+    CHECK_EQ(rig.take_output(), std::string("\r\nOO-2 proof ROM (ooe-6502, M5)\r\n"
                                             "bridge D5: shadow off, vectors in RAM, bank 0 written under the shadow\r\n"
                                             "slot 0: page 1\r\n"
                                             "slot 0: page 2\r\n"
@@ -211,6 +222,8 @@ TEST(the_proof_rom_prints_its_banner)
                                             "video: palette, font by DMA, text and a 640x480 I8 surface at F01500\r\n"
                                             "video: FILL, DRAWTEXT, RECT_WRITE by DMA; the aperture reads 02 03 01\r\n"
                                             "the video card's vertical blank IRQ took entry 09\r\n"
+                                            "usb B2 in module 0B: DEVICES 07, PADS 01, pad 0 0811, ISR 18\r\n"
+                                            "console E2 in module 0E: SWR 5A0F12\r\n"
                                             "ready\r\n"));
     const auto &r = rig.regs816();
     CHECK(!r.e);              // native
@@ -232,10 +245,13 @@ TEST(the_proof_rom_prints_its_banner)
     CHECK_EQ(rig.peek_physical(0xF00003), 0x0F);
     CHECK_EQ(rig.peek_cpu(0xF00002), 0xFF);
     CHECK_EQ(rig.peek_cpu(0xF00003), 0x0F);
-    // M4's screen (test API 0.5.0): the text layer's top row is the banner, over the surface the ROM drew.
+    // M4's screen (test API 0.5.0): the text layer's top row is the banner, over the surface the ROM drew; M5's
+    // lines in rows 2 and 3.
     const std::string text = rig.screen_text();
-    CHECK_EQ(text.substr(0, text.find('\n')), std::string("OO-2 proof ROM (ooe-6502, M4)"));
+    CHECK_EQ(text.substr(0, text.find('\n')), std::string("OO-2 proof ROM (ooe-6502, M5)"));
     CHECK_EQ(std::count(text.begin(), text.end(), '\n'), 30);
+    CHECK(text.find("\n\nusb B2 in module 0B: DEVICES 07, PADS 01, pad 0 0811, ISR 18\n"
+                    "console E2 in module 0E: SWR 5A0F12\n") != std::string::npos);
     rig.run_for(ms(20)); // a whole frame drawn since the registers were set
     const auto *video = rig.session().dp_video();
     REQUIRE(video != nullptr);
@@ -941,7 +957,9 @@ TEST(the_proof_rom_with_no_sd_card)
     CHECK(rig.wait_for("ready\r\n", ms(500)));
     const std::string out = rig.take_output();
     CHECK(out.find("sd 72: no card\r\nvideo 93 in module 09") != std::string::npos); // M4's lines after it
-    CHECK(out.find("vertical blank IRQ took entry 09\r\nready\r\n") != std::string::npos);
+    CHECK(out.find("vertical blank IRQ took entry 09\r\nusb B2") != std::string::npos); // M5's lines after it
+    CHECK(out.find("usb B2 in module 0B: DEVICES 03, PADS 00, pad 0 0000, ISR 00\r\n"
+                   "console E2 in module 0E: SWR 000000\r\nready\r\n") != std::string::npos); // no pad, no switch
     CHECK(out.find("dma 84: 256 bytes to the RAM under F00000 and back") != std::string::npos);
 }
 
@@ -964,6 +982,67 @@ TEST(the_machine_files_rev_words)
     REQUIRE(m != nullptr);
     CHECK_EQ(m->find<DmaController>()->peek(DmaController::ID_REG), 0x83);
     CHECK_EQ(m->find<SdCard>()->peek(SdCard::ID_REG), 0x71);
+}
+
+TEST(the_console_examines_and_deposits_while_the_rom_runs)
+{
+    // M5's external grant on the running machine: the test API's dep() and exam() (0.6.0), as the Console card's
+    // remote panel makes them. Running, each waits for the arbiter's grant and takes its cycles from the CPU; the
+    // trace shows the grant, the take, the access and the idle cycle. The ROM's idle loop sees the deposited byte.
+    Rig rig;
+    REQUIRE(rig.load(MACHINE));
+    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    rig.take_output();
+    rig.session().set_trace(true, 64);
+    const uint64_t c0 = rig.cycles();
+    REQUIRE(rig.dep(0x002000, 0xA7)); // POKE, which the idle loop watches
+    std::vector<Session::TraceRow> rows(64);
+    rows.resize(rig.session().trace(rows.data(), rows.size()));
+    size_t g = rows.size();
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (rows[i].flags & Session::TRACE_GRANT)
+            g = i;
+    REQUIRE(g + 4 < rows.size());
+    CHECK_EQ(rows[g].module, 0xE);                       // /DMA and /IACK low, PS0-PS3 $E
+    CHECK_EQ(rows[g + 1].flags, Session::TRACE_MASTER | Session::TRACE_IDLE); // the take
+    CHECK_EQ(rows[g + 1].cycle, rows[g].cycle + 1);
+    CHECK_EQ(rows[g + 2].flags, Session::TRACE_MASTER | Session::TRACE_WRITE); // the DEP's cycle
+    CHECK_EQ(rows[g + 2].physical, 0x002000u);
+    CHECK_EQ(rows[g + 2].data, 0xA7);
+    CHECK_EQ(rows[g + 3].flags, Session::TRACE_MASTER | Session::TRACE_IDLE); // the idle cycle, then the CPU's again
+    CHECK_EQ(rows[g + 3].cycle, rows[g].cycle + 3);
+    CHECK(rows[g + 4].cycle > rows[g + 3].cycle); // the held cycle: in time, after the grant's
+    CHECK(rows[g + 4].flags & Session::TRACE_SYNC);
+    CHECK(rig.cycles() > c0);
+    CHECK(rig.wait_for("deposited A7\r\n", ms(10)));
+    CHECK_EQ(rig.exam(0x002000).value_or(0xEE), 0x00); // the ROM cleared it
+
+    // EXAM's reach: M3's pattern in the RAM under the top megabyte (/TOPRAM), the aperture without it (M4's palette),
+    // the USB card's ID by an I/O cycle, and $FF from the bridge's registers and the flash, the CPU card's own.
+    CHECK_EQ(rig.exam(0xF00001, true).value_or(0), 0x01 ^ 0x5A);
+    CHECK_EQ(rig.exam(0xF00003).value_or(0), 0x0F);
+    CHECK_EQ(rig.exam(0xF8B07F).value_or(0), 0xB2);
+    CHECK_EQ(rig.exam(0xF8D07F).value_or(0), 0xFF);
+    CHECK_EQ(rig.exam(0xFF0000).value_or(0), 0xFF);
+
+    // Halted (the panel's HALT switch), time stands still: the grant's cycles in the trace at one cycle number.
+    rig.session().set_panel(true, false);
+    CHECK(rig.run(100).why == Session::Stop::Halted);
+    const uint64_t c1 = rig.cycles();
+    rig.session().set_trace(true, 64);
+    REQUIRE(rig.dep(0x002001, 0x3C));
+    CHECK_EQ(rig.exam(0x002001).value_or(0), 0x3C);
+    CHECK_EQ(rig.cycles(), c1);
+    rows.assign(64, {});
+    rows.resize(rig.session().trace(rows.data(), rows.size()));
+    REQUIRE(rows.size() == 8u); // two grants of four cycles, and nothing of the CPU's
+    for (const Session::TraceRow &r : rows)
+        CHECK_EQ(r.cycle, rows[0].cycle);
+    CHECK(rows[0].flags & Session::TRACE_GRANT);
+    CHECK(rows[4].flags & Session::TRACE_GRANT);
+    rig.session().set_panel(false, false);
+    rig.session().press(ConsoleCard::CONT);
+    CHECK(rig.run(1000).why == Session::Stop::Budget);
 }
 
 int main()
