@@ -160,6 +160,7 @@
 
 #include "device.h"
 #include "timebase.h"
+#include "video_raster.h"
 
 namespace ooe::emu
 {
@@ -290,13 +291,6 @@ namespace ooe::emu
         static uint32_t rgba(uint16_t rgb12);
 
     private:
-        static constexpr unsigned SPRITES = 64, SPRITES_PER_LINE = 32, SPRITE_WIDTH = WIDTH / 2;
-        struct SpritePixel
-        {
-            uint8_t colour{0};
-            uint8_t depth{0}; ///< 0: no sprite here
-        };
-
         struct Layer
         {
             uint8_t config{0};
@@ -320,24 +314,11 @@ namespace ooe::emu
         void advance(uint64_t clocks);
         void start_line(unsigned y);
         void draw_line(unsigned y);
-        /// Layer pixels into `line`: palette indices; -1 where nothing covers (border), 0 transparent,
-        /// $1000 | 12 bits a direct 640 colour (no palette).
-        void draw_layer(const Layer &l, unsigned y, int16_t *line) const;
-        void draw_text(const Layer &l, unsigned y, int16_t *line, bool wide) const;
-        void draw_mono(const Layer &l, unsigned y, int16_t *line) const;
-        void draw_bitmap(const Layer &l, unsigned y, int16_t *line, bool bpp8) const;
-        void draw_tiles(const Layer &l, unsigned y, int16_t *line) const;
-        /// Types 6 and 7: the whole width, a byte through the palette or a direct word.
-        void draw_bitmap640(const Layer &l, unsigned y, int16_t *line) const;
-        void draw_direct640(const Layer &l, unsigned y, int16_t *line) const;
+        /// Layer `l` as the shared drawing takes it (video_raster.h): its live registers, revision 2's rows.
+        raster::LayerView view(const Layer &l) const;
         /// Apple II mode: line y of the IIe's display, 560x384 centred.
         void draw_apple(unsigned y, uint32_t *out) const;
         uint8_t apple(uint32_t bank, uint16_t addr) const { return apple_ram_ ? apple_ram_[bank << 16 | addr] : 0; }
-        /// Line `ly` of the 320x240 sprite space, every sprite doubled (SPRCTL 0); sprite
-        /// collisions are noted for the frame.
-        void draw_sprites320(unsigned ly, SpritePixel *line);
-        /// Screen line `y`, 640 wide (SPRCTL 1): doubled and full-resolution sprites; collisions per screen pixel.
-        void draw_sprites640(unsigned y, SpritePixel *line);
         /// The boot splash's line y, from the card's ROM.
         void draw_splash(unsigned y, uint32_t *out) const;
         /// Vertical blank: start, advance or end the splash.

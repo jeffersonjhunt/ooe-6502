@@ -44,32 +44,13 @@
 #include <vector>
 
 #include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
+#include "crc32.h"
 #include "sid_plan.h"
 #include "sound_dsp.h"
 
 namespace ooe::emu
 {
-    /// CRC-32 (polynomial $04C11DB7 reflected, from $FFFFFFFF, inverted): CHECKSUM's and the firmware image's.
-    class Crc32
-    {
-    public:
-        void add(uint8_t b);
-        void add(const uint8_t *p, size_t n)
-        {
-            for (size_t i = 0; i < n; ++i)
-                add(p[i]);
-        }
-        uint32_t value() const { return ~state_; }
-        static uint32_t of(const uint8_t *p, size_t n)
-        {
-            Crc32 c;
-            c.add(p, n);
-            return c.value();
-        }
-
-    private:
-        uint32_t state_{0xFFFFFFFFu};
-    };
+    // Crc32 (CHECKSUM's and the firmware image's) is crc32.h's, shared with the device protocol's base.
 
     /// What the firmware needs of the chips. The emulator's front end implements it over its parts; a real
     /// card's would be pins or an FPGA's cores. Every call is at the firmware's current sample.

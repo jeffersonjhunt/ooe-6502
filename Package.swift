@@ -64,6 +64,7 @@ let cxxSources = [
     "components/devices/usb_card.cpp",
     "components/devices/via6522.cpp",
     "components/devices/video_card.cpp",
+    "components/devices/video_raster.cpp",
     "components/emu_log/emu_log.cpp",
     "components/machine/apple1.cpp",
     "components/machine/builtin_devices.cpp",
