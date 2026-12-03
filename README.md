@@ -94,7 +94,14 @@ machine only through `MachinePort` ([docs/MACHINE_PORT.md](docs/MACHINE_PORT.md)
 (`test/host/sd/demo.sparse`) in the SD slot. The site vendors the built page; the release tools and the scan for
 protected material that runs before every deploy are in [tools/release/](tools/release/README.md).
 
-A Swift client for the Mac, on the same core, is to come.
+## The Mac app
+
+The same core again, for macOS (`apps/mac`, stage 1; its own [README](apps/mac/README.md)): a SwiftUI app that runs
+the OO-1 1.0 kit with its screen, keyboard, sound, an SD card from a file, power, reset and the page's speeds. It
+reaches the core only through the C API, [`ooe_c.h`](components/capi/include/ooe_c.h) (`components/capi`, version
+0.1.0: reported, never checked), which is the web page's bindings call for call. Swift Package Manager builds the
+core on the Mac from [`Package.swift`](Package.swift); nothing else is installed there. On Linux, `test_capi` holds
+the C API and `test_mac_sources` (`tools/check_mac_sources.py`) holds the package's source list to CMake's.
 
 ## The OO-1 1.0 kit
 
@@ -288,6 +295,7 @@ components/
   machine/     Machine (built from a description), the device registry, Console, apple1::Io, load_image, load_hex
   debug/       Debugger, disassembler (6502, 65C02, 65816), the 65816's register view, ld65 symbols, BusTrace
   session/     Session: a machine run a budget of cycles at a time (the web app's core)
+  capi/        ooe_c.h: a C API over Session (the Mac app's way in), ooe_capi
   test_api/    ooe::test_api's Rig and ooe/test_time.h, with the build tree's CMake package and ooe-test-api.pc
 machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/;
                w65c816-proof/, a W65C816S's, which the test rig runs: the emulator and the Session run 6502s only)
@@ -296,6 +304,8 @@ apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player
 apps/web/      the WebAssembly module (embind over Session), its Dockerfile and node test
 apps/web/ui/   the web app: TypeScript + Vite, MachinePort (its own README)
+apps/mac/      the Mac app: SwiftUI over OOEKit over the C API, its XcodeGen project (its own README)
+Package.swift  the core for the Mac app, built by Swift Package Manager
 cmake/         roms.cmake: the kit (EMU_OO1_KIT); variants.cmake: the plain and testhooks libraries
 test/host/     tests (test/host/README.md), the frozen cards in sd/
 tools/         check.sh and the test map, fetch_fixtures.py, trace_diff.py, web_build.sh, release/, check_kit.py

@@ -1,0 +1,225 @@
+/**
+ * @file test_capi.cpp
+ * @brief The C API (components/capi, ooe_c.h), driven as the Mac app drives it: C calls and nothing else.
+ * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
+ *
+ * The OO-1 1.0 kit's machine, opened by its file alone (the BIOS found beside it, as the app finds it), run in
+ * 60 Hz frames at its own clock. What the app relies on: the greeting on the serial line, a key on the USB
+ * keyboard reaching the monitor, the video card's frames, the sound card's samples, an SD card in and out,
+ * power and START, and a machine that isn't open answering quietly. The Mac runs the same calls through
+ * Swift (apps/mac's tests); this holds the C side in the Linux gate.
+ */
+
+#include "harness.h"
+
+#include "ooe_c.h"
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace ooe::test;
+
+namespace
+{
+    const std::string MACHINE = EMU_OO1_KIT "/backplane.machine";
+    const std::string GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
+
+    struct Freer
+    {
+        void operator()(ooe_machine *m) const { ooe_free(m); }
+    };
+    using Machine = std::unique_ptr<ooe_machine, Freer>;
+
+    Machine opened()
+    {
+        Machine m(ooe_new());
+        if (m && !ooe_open(m.get(), MACHINE.c_str(), nullptr, nullptr))
+            std::printf("  %s\n", ooe_error(m.get()));
+        return m;
+    }
+
+    std::string take(ooe_machine *m)
+    {
+        size_t n = 0;
+        const char *text = ooe_take_output(m, &n);
+        return std::string(text, n);
+    }
+
+    /// One 60 Hz frame at the machine's own clock; @return the serial text it wrote
+    std::string frame(ooe_machine *m)
+    {
+        ooe_run(m, ooe_native_hz(m) / 60);
+        return take(m);
+    }
+
+    /// Frames until the text (accumulated in `out`) holds `want`.
+    bool until(ooe_machine *m, std::string &out, const std::string &want, int limit = 120)
+    {
+        for (int i = 0; i < limit; ++i)
+        {
+            out += frame(m);
+            if (out.find(want) != std::string::npos)
+                return true;
+        }
+        std::printf("  never saw '%s' in '%s'\n", want.c_str(), out.c_str());
+        return false;
+    }
+
+    Machine booted()
+    {
+        Machine m = opened();
+        std::string out;
+        if (!m || !ooe_is_open(m.get()) || !until(m.get(), out, GREETING))
+            return nullptr;
+        return m;
+    }
+
+    /// HID usages for the monitor's few characters, as apps/mac's keyboard sends them.
+    uint8_t usage(char c)
+    {
+        if (c >= 'A' && c <= 'F')
+            return static_cast<uint8_t>(0x04 + c - 'A');
+        if (c >= '1' && c <= '9')
+            return static_cast<uint8_t>(0x1E + c - '1');
+        if (c == '0')
+            return 0x27;
+        if (c == '.')
+            return 0x37;
+        return 0x28; // Return
+    }
+} // namespace
+
+TEST(the_version_is_the_headers)
+{
+    char want[32];
+    std::snprintf(want, sizeof want, "%d.%d.%d", OOE_C_VERSION_MAJOR, OOE_C_VERSION_MINOR, OOE_C_VERSION_PATCH);
+    CHECK_EQ(std::string(ooe_version()), std::string(want));
+}
+
+TEST(the_kit_boots_to_the_greeting_from_its_machine_file_alone)
+{
+    Machine m = opened();
+    REQUIRE(m && ooe_is_open(m.get()));
+    CHECK(ooe_has_card(m.get()) && ooe_has_video(m.get()) && ooe_has_usb(m.get()) && ooe_has_sd(m.get()));
+    CHECK(ooe_native_hz(m.get()) > 1'000'000);
+    std::string out;
+    CHECK(until(m.get(), out, GREETING, 30));
+    CHECK_EQ(ooe_run(m.get(), 1000), static_cast<int>(OOE_STOP_BUDGET));
+    CHECK(ooe_last_cycles(m.get()) >= 1000);
+}
+
+TEST(a_key_on_the_usb_keyboard_reaches_the_monitor)
+{
+    Machine m = booted();
+    REQUIRE(m != nullptr);
+    for (char c : std::string("C680.C684\r"))
+    {
+        ooe_usb_key(m.get(), usage(c), true);
+        ooe_usb_key(m.get(), usage(c), false);
+    }
+    CHECK(ooe_usb_queued(m.get()) > 0); // queued at the keyboard's pace, not taken at once
+    std::string out;
+    CHECK(until(m.get(), out, "C680: 00 01 02 7F 7F"));
+    CHECK_EQ(ooe_usb_queued(m.get()), 0u);
+}
+
+TEST(the_serial_line_goes_both_ways)
+{
+    Machine m = booted();
+    REQUIRE(m != nullptr);
+    const std::string keys = "C680.C684\r";
+    ooe_send(m.get(), keys.data(), keys.size());
+    std::string out;
+    CHECK(until(m.get(), out, "C680: 00 01 02 7F 7F"));
+}
+
+TEST(the_video_card_finishes_frames_the_app_can_draw)
+{
+    Machine m = booted();
+    REQUIRE(m != nullptr);
+    const uint64_t before = ooe_video_frames(m.get());
+    for (int i = 0; i < 60; ++i)
+        frame(m.get()); // a second: the splash is drawn by then
+    CHECK(ooe_video_frames(m.get()) >= before + 59); // a frame a frame, at the machine's own clock
+    const uint8_t *pixels = ooe_video_frame(m.get());
+    REQUIRE(pixels != nullptr);
+    bool lit = false;
+    for (size_t i = 0; i < size_t{OOE_VIDEO_WIDTH} * OOE_VIDEO_HEIGHT * 4 && !lit; i += 4)
+        lit = pixels[i] | pixels[i + 1] | pixels[i + 2];
+    CHECK(lit); // the BIOS's screen, not a black one
+}
+
+TEST(the_sound_card_makes_samples_at_the_rate_asked)
+{
+    Machine m = booted();
+    REQUIRE(m != nullptr);
+    std::vector<float> out(2 * 48'000);
+    CHECK_EQ(ooe_take_audio(m.get(), out.data(), 48'000), size_t{0}); // not asked for: none
+    ooe_set_audio_rate(m.get(), 48'000);
+    for (int i = 0; i < 15; ++i)
+        frame(m.get()); // a quarter second
+    const size_t frames = ooe_take_audio(m.get(), out.data(), 48'000);
+    CHECK(frames >= 11'900 && frames <= 12'100);
+}
+
+TEST(an_sd_card_goes_in_comes_out_and_saves)
+{
+    Machine m = booted();
+    REQUIRE(m != nullptr);
+    CHECK_EQ(ooe_sd_info(m.get()), -1);
+    std::vector<uint8_t> card(64 * 512, 0);
+    card[510] = 0x55; // something to see again
+    REQUIRE(ooe_insert_sd(m.get(), card.data(), card.size(), "blank.img"));
+    CHECK_EQ(ooe_sd_sectors(m.get()), uint64_t{64});
+    CHECK_EQ(ooe_sd_info(m.get()) & 2, 0);
+    size_t n = 0;
+    const uint8_t *saved = ooe_sd_save(m.get(), &n);
+    REQUIRE(saved != nullptr && n == card.size());
+    CHECK_EQ(saved[510], 0x55);
+    ooe_eject_sd(m.get());
+    CHECK_EQ(ooe_sd_info(m.get()), -1);
+    CHECK(!ooe_insert_sd(m.get(), card.data(), 100, "short.img")); // less than a sector
+    CHECK(std::strlen(ooe_error(m.get())) > 0);
+}
+
+TEST(power_and_start_boot_again)
+{
+    Machine m = booted();
+    REQUIRE(m != nullptr);
+    REQUIRE(ooe_power_cycle(m.get()));
+    std::string out;
+    CHECK(until(m.get(), out, GREETING, 30));
+    ooe_start(m.get());
+    out.clear();
+    CHECK(until(m.get(), out, GREETING, 30));
+}
+
+TEST(a_machine_not_open_answers_quietly)
+{
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    CHECK(!ooe_is_open(m.get()));
+    CHECK_EQ(ooe_run(m.get(), 1000), static_cast<int>(OOE_STOP_BUDGET));
+    CHECK(ooe_video_frame(m.get()) == nullptr);
+    CHECK_EQ(ooe_sd_info(m.get()), -1);
+    size_t n = 1;
+    ooe_take_output(m.get(), &n);
+    CHECK_EQ(n, size_t{0});
+    CHECK(!ooe_open(m.get(), "no_such.machine", nullptr, nullptr));
+    CHECK(std::string(ooe_error(m.get())).find("no_such.machine") != std::string::npos);
+    CHECK(!ooe_is_open(m.get()));
+}
+
+int main()
+{
+    if (!std::ifstream(MACHINE))
+    {
+        std::printf("SKIP: %s is not there\n", MACHINE.c_str());
+        return 77;
+    }
+    return run_all();
+}

@@ -1,0 +1,358 @@
+#pragma once
+
+/**
+ * @file ooe_c.h
+ * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
+ * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
+ * @version 0.1.0
+ * @date 2026-12-02
+ *
+ * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
+ *
+ * The Mac app (apps/mac) calls the emulator through this and nothing else: Swift imports C, and a C surface
+ * keeps the app out of the core's C++ (its classes, its layout variants, its exceptions). It is the web page's
+ * `Machine` (apps/web/bindings.cpp) call for call, under the same names in snake case, so the two front ends
+ * drive one core the same way; where the page's call hands back a view into the module's memory, this one
+ * hands back a pointer good until the next call of that kind on the same machine, or copies into the
+ * caller's buffer.
+ *
+ *   ooe_machine *m = ooe_new();
+ *   if (!ooe_open(m, "oo1/1.0/backplane.machine", NULL, NULL)) puts(ooe_error(m));
+ *   ooe_run(m, ooe_native_hz(m) / 60);  size_t n;  const char *text = ooe_take_output(m, &n);
+ *   ooe_free(m);
+ *
+ * ooe_open() first: on a machine that isn't open every call does nothing and returns 0, false, NULL or -1
+ * (as its "none" says). One machine is one thread's: nothing here locks. Bytes are bytes (a serial line's
+ * text is Latin-1, as the page's strings are); strings in are NUL-terminated UTF-8 paths and names.
+ *
+ * The version (OOE_C_VERSION_*, ooe_version()) is reported, never checked: the app shows the one it was
+ * built with and the library's, and a call that isn't there is a build error, not a refusal at run time.
+ *
+ * Nothing here changes the core: every call is a Session's, or a card's that Session hands out.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define OOE_C_VERSION_MAJOR 0
+#define OOE_C_VERSION_MINOR 1
+#define OOE_C_VERSION_PATCH 0
+
+/** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
+#define OOE_VIDEO_WIDTH 640
+#define OOE_VIDEO_HEIGHT 480
+/** ooe_lights(): A0-A19, D0-D7, then SYNC, RWB, VPB, RDY. */
+#define OOE_LIGHTS 32
+/** ooe_rtc(): 0-6 SEC-YEAR as the bridge last read them, 7 RTCCTL, 8 RTCREG, 9 RTCDATA, 10 a SET pending,
+ *  then from 16 the DS3231's registers $00-$12. */
+#define OOE_RTC_BYTES 35
+/** ooe_timebase(): TBCTL, MS0-MS3, MSSL-MSSH. */
+#define OOE_TIMEBASE_BYTES 7
+/** ooe_random(): RNGST, RNGCNT. */
+#define OOE_RANDOM_BYTES 2
+/** ooe_sound_sids(): both SIDs' 25 registers as last written, A's first. */
+#define OOE_SID_REGS 50
+
+/** ooe_run()'s why. */
+enum
+{
+    OOE_STOP_BUDGET = 0,  /**< ran the whole budget */
+    OOE_STOP_HALTED = 1,  /**< the Console card holds the CPU */
+    OOE_STOP_STOPPED = 2, /**< STP: only START, a reset or a power cycle gets out */
+};
+
+/** ooe_press()'s keys: the Console card's momentary switches (START is ooe_start()). */
+enum
+{
+    OOE_KEY_LOAD = 1,
+    OOE_KEY_EXAM = 2,
+    OOE_KEY_DEP = 4,
+    OOE_KEY_CONT = 8,
+};
+
+/** ooe_apple_switches()'s bits; the annunciators AN0-AN3 are bits 20-23. */
+enum
+{
+    OOE_APPLE_TEXT = 1u << 0,
+    OOE_APPLE_MIXED = 1u << 1,
+    OOE_APPLE_PAGE2 = 1u << 2,
+    OOE_APPLE_HIRES = 1u << 3,
+    OOE_APPLE_COL80 = 1u << 4,
+    OOE_APPLE_STORE80 = 1u << 5,
+    OOE_APPLE_ALTCHAR = 1u << 6,
+    OOE_APPLE_DHIRES = 1u << 7,
+    OOE_APPLE_RAMRD = 1u << 8,
+    OOE_APPLE_RAMWRT = 1u << 9,
+    OOE_APPLE_ALTZP = 1u << 10,
+    OOE_APPLE_INTCXROM = 1u << 11,
+    OOE_APPLE_SLOTC3ROM = 1u << 12,
+    OOE_APPLE_INTC8ROM = 1u << 13,
+    OOE_APPLE_LC_BANK2 = 1u << 14,
+    OOE_APPLE_LC_READ = 1u << 15,
+    OOE_APPLE_LC_WRITE = 1u << 16,
+    OOE_APPLE_IOUDIS = 1u << 17,
+    OOE_APPLE_AN_SHIFT = 20,
+};
+
+/** One machine: a Session and the buffers its calls hand back. */
+typedef struct ooe_machine ooe_machine;
+
+typedef struct ooe_registers
+{
+    uint16_t pc;
+    uint8_t a, x, y, s, p;
+} ooe_registers;
+
+/** One bus cycle of the trace ring. flags: 1 a write, 2 SYNC, 4 VPB. */
+typedef struct ooe_trace_row
+{
+    uint64_t cycle;
+    uint32_t physical; /**< A0-A23 */
+    uint16_t cpu;      /**< the CPU's address */
+    uint8_t data;
+    uint8_t module;
+    uint8_t flags;
+} ooe_trace_row;
+
+/** The sound card's 6510 (has false without the card). */
+typedef struct ooe_sound_cpu
+{
+    bool has;
+    uint16_t pc;
+    uint8_t a, x, y, s, p;
+    uint8_t state; /**< 0 running, 2 jammed */
+    uint64_t cycles;
+    uint8_t ddr, port;
+    uint16_t timer, latch; /**< CIA 1's timer A */
+    bool timer_on;
+    uint8_t frame, frame_en; /**< $DE03 FRAME; $DE04 FRAMEEN as bits 0-1 */
+    uint16_t raster;
+} ooe_sound_cpu;
+
+/** The card's firmware as a debugger sees it (has false without the card). */
+typedef struct ooe_sound_device
+{
+    bool has;
+    uint8_t tune, music, stream0, stream1;
+    uint32_t store_free, store;
+    bool boot, beep;
+    /** A letter each of the SIDs' six voices then the ES5503's sixteen: '.' free, 'E' an effect's, 'M' music's;
+     *  good until the next ooe_sound_device(). */
+    const char *voices;
+    uint32_t notes, image;
+} ooe_sound_device;
+
+/** A `.sid` tune on the card (has false for none). The strings are good until the next ooe_sid_info(). */
+typedef struct ooe_sid_info
+{
+    bool has;
+    const char *name, *author, *released;
+    const char *warnings; /**< one a line */
+    unsigned songs, song;
+    bool rsid, ntsc, mos8580;
+} ooe_sid_info;
+
+/* --- the machine ------------------------------------------------------------------------------------- */
+
+/** "MAJOR.MINOR.PATCH": the library's, which may differ from the header's OOE_C_VERSION_*. */
+const char *ooe_version(void);
+
+/** A machine with nothing open; NULL only if memory ran out. */
+ooe_machine *ooe_new(void);
+void ooe_free(ooe_machine *m);
+
+/**
+ * Build `machine` (a machine file) and reset it. `rom` replaces its first rom line's image and `symbols` is an
+ * ld65 label file; NULL or "" for either keeps the file's own (images are found beside the machine file). The
+ * random number chip reads the host's random device. A machine already open is closed first.
+ * @return false, with ooe_error()
+ */
+bool ooe_open(ooe_machine *m, const char *machine, const char *rom, const char *symbols);
+bool ooe_is_open(const ooe_machine *m);
+/** Why the last call that can fail failed; "" if it didn't. Good until the next call that can fail. */
+const char *ooe_error(const ooe_machine *m);
+
+/** Run up to `budget` CPU cycles (at most one instruction over). @return OOE_STOP_* */
+int ooe_run(ooe_machine *m, uint64_t budget);
+/** The cycles the last ooe_run() ran. */
+uint64_t ooe_last_cycles(const ooe_machine *m);
+/** Power off and on: a cold start. @return false, with ooe_error() */
+bool ooe_power_cycle(ooe_machine *m);
+
+/* --- the Console card (the front panel) -------------------------------------------------------------- */
+
+bool ooe_has_card(const ooe_machine *m);
+void ooe_set_switches(ooe_machine *m, uint32_t swr);
+void ooe_set_panel(ooe_machine *m, bool halt, bool bus_cycle);
+void ooe_set_lock(ooe_machine *m, bool locked);
+/** The momentary keys, OOE_KEY_* bits. */
+void ooe_press(ooe_machine *m, unsigned keys);
+/** START: a hard reset through the north bridge (the page's Reset). */
+void ooe_start(ooe_machine *m);
+/** The card's SPI header. */
+uint8_t ooe_card_read(const ooe_machine *m, uint8_t offset);
+void ooe_card_write(ooe_machine *m, uint8_t offset, uint8_t data);
+
+/** The panel's lamps into out[OOE_LIGHTS], each 0-1. @return OOE_LIGHTS, or 0 */
+size_t ooe_lights(ooe_machine *m, float *out);
+void ooe_set_lights(ooe_machine *m, bool on);
+
+/* --- the serial line --------------------------------------------------------------------------------- */
+
+void ooe_send(ooe_machine *m, const char *bytes, size_t length);
+/** What the machine wrote since the last call (*length its bytes; not NUL-terminated past them, but a NUL
+ *  follows). Good until the next ooe_take_output(). */
+const char *ooe_take_output(ooe_machine *m, size_t *length);
+
+/* --- the CPU and the bus ----------------------------------------------------------------------------- */
+
+ooe_registers ooe_regs(const ooe_machine *m);
+uint64_t ooe_cycles(const ooe_machine *m);
+bool ooe_halted(const ooe_machine *m);
+bool ooe_stopped(const ooe_machine *m);
+bool ooe_irq(ooe_machine *m);
+/** Reads with no bus cycle. */
+uint8_t ooe_peek(const ooe_machine *m, uint16_t addr);
+uint8_t ooe_peek_physical(const ooe_machine *m, uint32_t addr);
+uint32_t ooe_physical(const ooe_machine *m, uint16_t addr);
+/** I/O space ($000-$FFF, the cards' registers), with no bus cycle in either mode. */
+uint8_t ooe_peek_io(const ooe_machine *m, uint16_t offset);
+/** @return a label's or hex text's address, or -1 */
+int32_t ooe_resolve(const ooe_machine *m, const char *text);
+
+void ooe_set_trace(ooe_machine *m, bool on, uint32_t depth);
+/** The trace ring's newest rows, oldest first, into out[max]. @return the rows */
+size_t ooe_trace(const ooe_machine *m, ooe_trace_row *out, size_t max);
+
+/* --- the clock --------------------------------------------------------------------------------------- */
+
+/** The rate the caller runs the CPU at, in Hz (0 for flat out), so the cards keep real time at any speed. */
+void ooe_set_clock(ooe_machine *m, uint32_t hz);
+/** The machine's own CPU rate (its file's `clock cpu`): native mode's clock. */
+uint32_t ooe_native_hz(const ooe_machine *m);
+/** The clock the machine's mode fixes (Apple II mode), or 0. */
+uint32_t ooe_fixed_hz(const ooe_machine *m);
+
+/* --- the video card ---------------------------------------------------------------------------------- */
+
+bool ooe_has_video(const ooe_machine *m);
+/** Frames the card has finished: a new one is ready when this moves. */
+uint64_t ooe_video_frames(const ooe_machine *m);
+/** The last finished frame, OOE_VIDEO_WIDTH x OOE_VIDEO_HEIGHT x 4 bytes (R G B A); NULL without a card.
+ *  The card's own buffer: good until the next ooe_run(). */
+const uint8_t *ooe_video_frame(const ooe_machine *m);
+uint32_t ooe_vram_size(const ooe_machine *m);
+/** The card's memory by a 24-bit card address, with no bus cycle ($FF past what is fitted). */
+uint8_t ooe_vram_peek(const ooe_machine *m, uint32_t addr);
+void ooe_vram_poke(ooe_machine *m, uint32_t addr, uint8_t data);
+
+/* --- the USB card ------------------------------------------------------------------------------------ */
+
+bool ooe_has_usb(const ooe_machine *m);
+/** A key by its HID usage, queued at the keyboard's 8 ms polling pace. */
+void ooe_usb_key(ooe_machine *m, uint8_t usage, bool down);
+/** Key changes still waiting (a paste typing). */
+uint32_t ooe_usb_queued(const ooe_machine *m);
+void ooe_usb_drop_keys(ooe_machine *m);
+/** Absolute, in the card's MAXX/MAXY. */
+void ooe_usb_mouse_to(ooe_machine *m, int32_t x, int32_t y);
+void ooe_usb_mouse_move(ooe_machine *m, int32_t dx, int32_t dy);
+void ooe_usb_mouse_buttons(ooe_machine *m, uint8_t buttons);
+void ooe_usb_mouse_wheel(ooe_machine *m, int32_t steps);
+
+/* --- the serial card's joysticks --------------------------------------------------------------------- */
+
+bool ooe_has_joysticks(const ooe_machine *m);
+/** Stick n (0 or 1): bit 0 up, 1 down, 2 left, 3 right, 4 fire; held through power cycles. */
+void ooe_set_joystick(ooe_machine *m, unsigned n, uint8_t bits);
+uint8_t ooe_joystick(const ooe_machine *m, unsigned n);
+
+/* --- the SD card's slot ------------------------------------------------------------------------------ */
+
+bool ooe_has_sd(const ooe_machine *m);
+/** A card image (whole 512-byte sectors), copied and held in memory; the old card goes first.
+ *  @return false, with ooe_error() */
+bool ooe_insert_sd(ooe_machine *m, const uint8_t *bytes, size_t length, const char *name);
+void ooe_eject_sd(ooe_machine *m);
+/** -1 an empty slot, else bit 0 written to since it went in or was last saved, bit 1 write-protected. */
+int ooe_sd_info(const ooe_machine *m);
+uint64_t ooe_sd_sectors(const ooe_machine *m);
+/** A copy of the image (*length its bytes), which counts as saved; NULL for none. Good until the next
+ *  ooe_sd_save(). */
+const uint8_t *ooe_sd_save(ooe_machine *m, size_t *length);
+void ooe_set_sd_write_protect(ooe_machine *m, bool on);
+/** -1 without the card, else its STATUS register. */
+int ooe_sd_status(const ooe_machine *m);
+/** The commands the card has started (a light: one between two frames is activity). */
+uint64_t ooe_sd_commands(const ooe_machine *m);
+
+/* --- the sound card ---------------------------------------------------------------------------------- */
+
+/** Make the card's sound at `rate` samples a second (0: none), kept across power cycles. */
+void ooe_set_audio_rate(ooe_machine *m, uint32_t rate);
+/** What was made since the last call, left and right interleaved, into out[2 * max_frames].
+ *  @return the frames (pairs) written */
+size_t ooe_take_audio(ooe_machine *m, float *out, size_t max_frames);
+ooe_sound_cpu ooe_sound_cpu_state(const ooe_machine *m);
+/** A voice's envelope: bits 0-7 the level, 8-9 the phase, bit 10 held at 0; -1 without the card. */
+int ooe_sound_voice(const ooe_machine *m, unsigned chip, unsigned voice);
+ooe_sound_device ooe_sound_device_state(ooe_machine *m);
+/** Both SIDs' registers into out[OOE_SID_REGS]. @return OOE_SID_REGS, or 0 without the card */
+size_t ooe_sound_sids(const ooe_machine *m, uint8_t *out);
+/** A tune plays. */
+bool ooe_sound_running(const ooe_machine *m);
+/** A `.sid` tune on the card (song 0: its start song). @return false, with ooe_error() */
+bool ooe_load_sid(ooe_machine *m, const uint8_t *bytes, size_t length, unsigned song);
+bool ooe_sid_song(ooe_machine *m, unsigned song);
+void ooe_stop_sid(ooe_machine *m);
+ooe_sid_info ooe_sid_info_state(ooe_machine *m);
+
+/* --- the real-time clock and the north bridge -------------------------------------------------------- */
+
+/** Set the DS3231 from the host: milliseconds since 1970 on the local wall clock, the fraction its phase. */
+void ooe_set_rtc(ooe_machine *m, double ms);
+/** Keep it with the host's clock (the same clock). */
+void ooe_sync_rtc(ooe_machine *m, double ms);
+/** @return OOE_RTC_BYTES into out, or 0 without the bridge */
+size_t ooe_rtc(const ooe_machine *m, uint8_t *out);
+/** @return OOE_TIMEBASE_BYTES into out, taking no latch, or 0 without the bridge */
+size_t ooe_timebase(const ooe_machine *m, uint8_t *out);
+/** @return OOE_RANDOM_BYTES into out, taking no byte, or 0 without the bridge */
+size_t ooe_random(const ooe_machine *m, uint8_t *out);
+
+/* --- Apple II mode ----------------------------------------------------------------------------------- */
+
+/**
+ * The owner's IIe ROM (16 KB) and character ROM (4 or 8 KB) into ROM A's image 0 and set 0, and the Disk II
+ * card's PROMs, as files; NULL or "" for one leaves it out (all of them: taken out). A power cycle.
+ * @return false, with ooe_error(); the old ones and the flash stay
+ */
+bool ooe_load_cartridge(ooe_machine *m, const char *rom, const char *chars, const char *boot, const char *sequencer);
+bool ooe_apple_mode(const ooe_machine *m);
+/** OOE_APPLE_* bits, or -1 without the bridge. */
+int32_t ooe_apple_switches(const ooe_machine *m);
+
+/* --- the Disk II's drives (0 and 1) ------------------------------------------------------------------ */
+
+/** A .woz, .dsk, .do or .po file's bytes (name only breaks a tie). @return false, with ooe_error() */
+bool ooe_insert_disk(ooe_machine *m, unsigned drive, const uint8_t *bytes, size_t length, const char *name);
+void ooe_eject_disk(ooe_machine *m, unsigned drive);
+/** -1 for none, else bit 0 changed, bit 1 write-protected, bits 4-5 the format (0 WOZ, 1 DOS, 2 ProDOS). */
+int ooe_disk_info(const ooe_machine *m, unsigned drive);
+uint64_t ooe_disk_writes(const ooe_machine *m, unsigned drive);
+/** The disk as "woz", "dsk" or "po" (*length its bytes); NULL with ooe_error(). Good until the next call. */
+const uint8_t *ooe_save_disk(ooe_machine *m, unsigned drive, const char *format, size_t *length);
+void ooe_set_write_protect(ooe_machine *m, unsigned drive, bool on);
+/** -1 without the card, else bit 0 motor, 1 spinning, 2 drive 2, 3 Q6, 4 Q7, 8-15 data, 16-19 phases. */
+int32_t ooe_disk_status(const ooe_machine *m);
+/** The drive's head, in quarter tracks (0-159). */
+unsigned ooe_disk_quarter(const ooe_machine *m, unsigned drive);
+
+#ifdef __cplusplus
+}
+#endif

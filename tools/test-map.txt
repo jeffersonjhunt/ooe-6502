@@ -104,6 +104,16 @@ components/devices/splash_rom.h                 video bios backplane web
 third_party/minimp3/                            sound backplane web
 licenses/                                       none
 
+# --- the C API and the Mac app ------------------------------------------------------------------------
+# components/capi's CMakeLists.txt also lists the sources the Mac's Swift package must compile. The Mac app is
+# built and tested on a Mac (apps/mac/README.md): here only its package's source list is checked, against
+# CMake's, by test_mac_sources (tools/check_mac_sources.py), the one suite with the label mac.
+components/capi/CMakeLists.txt                  test_capi mac
+components/capi/                                test_capi
+apps/mac/                                       mac
+Package.swift                                   mac
+tools/check_mac_sources.py                      mac
+
 # --- the apps ----------------------------------------------------------------------------------------
 apps/emu/                                       app
 apps/sidcheck/                                  none
@@ -146,7 +156,7 @@ oo1/1.0/LICENSE*                                web
 oo1/1.0/                                        bios diagslow apple oodos backplane web
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
-machines/apple1*                                apple1 web
+machines/apple1*                                apple1 web mac
 machines/eater*                                 eater
 machines/clock-proof/                           test_machine
 machines/w65c816-proof/                         test_cpu65816
