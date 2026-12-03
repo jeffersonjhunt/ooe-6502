@@ -158,7 +158,9 @@ namespace ooe::emu
         return (addr & ~FLASH_MASK & ADDR_MASK) | (next & FLASH_MASK); // it counts within the flash's 21 bits
     }
 
-    unsigned DmaController::transfer4(Decoder &bus, unsigned n)
+    // Kept out of take_bus(), so revision 3's transfer() is inlined there as before: with both inlined, the OO-1's
+    // splash ran about 3% slower (trace_probe --bench).
+    __attribute__((noinline)) unsigned DmaController::transfer4(Decoder &bus, unsigned n)
     {
         // Revision 3's transfer() with each memory cycle routed by its side's space (NorthBridge::master_route()):
         // the RAM under the top megabyte by /TOPRAM, the flash by its offset, and the built-in wait states.
