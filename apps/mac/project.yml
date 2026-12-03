@@ -1,0 +1,49 @@
+# XcodeGen spec for the Mac app (apps/mac/README.md): the source of truth; the .xcodeproj is generated from it
+# (and gitignored). The apple-xcodebuild skill's xc-build.py regenerates it before every build, with the
+# XcodeGen version pinned in .xcodegen-version.
+#
+# The emulator's core is the Swift package at the top of the repository (Package.swift): OOEKit, Swift over
+# the C API (components/capi), which compiles the core's C++. The app carries the OO-1 1.0 kit (oo1/1.0) in
+# its bundle, as the folder 1.0, and opens backplane.machine from it, the BIOS beside it.
+name: OO1
+options:
+  bundleIdPrefix: com.oneoffendeavors
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  OOE:
+    path: ../..
+targets:
+  OO1:
+    type: application
+    supportedDestinations: [macOS]
+    sources:
+      - path: OO1
+      - path: ../../oo1/1.0
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: OOE
+        product: OOEKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.oo1
+        PRODUCT_NAME: OO1
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: OO-1
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
+        ENABLE_PREVIEWS: NO
+schemes:
+  OO1:
+    build:
+      targets:
+        OO1: all
+    test:
+      targets:
+        - package: OOE/OOEKitTests
