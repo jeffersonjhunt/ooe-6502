@@ -4,7 +4,7 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.2.0
+ * @version 0.3.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -32,6 +32,10 @@
  *
  * 0.2.0 added the debugger's two the page does in TypeScript or not at all: ooe_disassemble() and
  * ooe_symbol_at() (the Mac's debugger window). Additions only: every 0.1 call is as it was.
+ *
+ * 0.3.0 added the 65816's side, for the OO-2 in the Mac app: ooe_cpu(), ooe_regs816(), ooe_peek_long(),
+ * ooe_disassemble_long(), ooe_symbol_at_long() and ooe_resolve_long(), at the end of the CPU's group. Additions
+ * only: every 0.2 call is as it was.
  */
 
 #include <stdbool.h>
@@ -43,7 +47,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 2
+#define OOE_C_VERSION_MINOR 3
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
@@ -110,6 +114,15 @@ typedef struct ooe_registers
     uint16_t pc;
     uint8_t a, x, y, s, p;
 } ooe_registers;
+
+/** A 65816's registers (since 0.3.0): `pc` is A0-A23, the program bank (PBR) in bits 16-23. */
+typedef struct ooe_registers816
+{
+    uint32_t pc;
+    uint16_t c, x, y, s, d; /**< C: A in the low byte, B in the high */
+    uint8_t dbr, pbr, p;
+    bool e; /**< emulation mode */
+} ooe_registers816;
 
 /** One bus cycle of the trace ring. flags: 1 a write, 2 SYNC, 4 VPB. */
 typedef struct ooe_trace_row
@@ -242,6 +255,27 @@ const char *ooe_symbol_at(const ooe_machine *m, uint16_t addr);
 void ooe_set_trace(ooe_machine *m, bool on, uint32_t depth);
 /** The trace ring's newest rows, oldest first, into out[max]. @return the rows */
 size_t ooe_trace(const ooe_machine *m, ooe_trace_row *out, size_t max);
+
+/* The 65816's (the OO-2's), since 0.3.0. */
+
+/** The machine's CPU, its file's `cpu` line: "nmos6502", "w65c02s" or "w65c816s"; "" when not open. */
+const char *ooe_cpu(const ooe_machine *m);
+/** A 65816's registers; on a 6502 machine (or none) a set at the 65816's defaults. */
+ooe_registers816 ooe_regs816(const ooe_machine *m);
+/** A 24-bit address as the CPU would read it now (the north bridge's map, the OO-2's boot shadow too), with no
+ *  bus cycle. On a 6502 machine, bits 16-23 aren't decoded. */
+uint8_t ooe_peek_long(const ooe_machine *m, uint32_t addr);
+/**
+ * The 65816 instruction at A0-A23 `addr` as ca65 source (disasm65816.h), an immediate operand one byte or two as
+ * `m8` and `x8` say (the CPU's own widths for the instruction at the PC), a long operand or a target in the
+ * program bank as its 24-bit label, into text[size], NUL-terminated and cut to fit; no bus cycle.
+ * @return the instruction's length in bytes (1-4); 0 for none (not open, a 6502 machine, or no text buffer)
+ */
+unsigned ooe_disassemble_long(const ooe_machine *m, uint32_t addr, bool m8, bool x8, char *text, size_t size);
+/** The label at a 24-bit address, or NULL. Good until the machine is opened again or freed. */
+const char *ooe_symbol_at_long(const ooe_machine *m, uint32_t addr);
+/** A 24-bit address from "FF1234", "$FF1234", "FF:1234" or a label. @return it, or -1 */
+int32_t ooe_resolve_long(const ooe_machine *m, const char *text);
 
 /* --- the clock --------------------------------------------------------------------------------------- */
 

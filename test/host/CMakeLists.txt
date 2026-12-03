@@ -429,7 +429,9 @@ set_tests_properties(test_test_api PROPERTIES TIMEOUT 300) # two builds of a sma
 # On the testhooks set, as every suite here is; the app links the plain ooe_capi, the same source.
 emu_add_test(test_capi)
 target_link_libraries(test_capi PRIVATE ooe_capi_testhooks)
-target_compile_definitions(test_capi PRIVATE EMU_OO1_KIT="${EMU_OO1_KIT}")
+target_compile_definitions(test_capi PRIVATE EMU_OO1_KIT="${EMU_OO1_KIT}"
+        EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine"
+        EMU_OO2_PROOF_LBL="${EMU_TEST_ROMS}/oo2proof.lbl")
 # tools/check_mac_sources.py: the Mac's Package.swift compiles exactly the sources CMake builds for ooe_capi
 # and the libraries it links, and its copies of the generated files are this build's.
 add_test(NAME test_mac_sources
