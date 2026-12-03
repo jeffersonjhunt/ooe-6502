@@ -289,6 +289,7 @@ emu_add_test(test_bios)
 set_tests_properties(test_bios PROPERTIES TIMEOUT 600) # about 290 s alone under ASan (2026-11-07), more 4 at once
 emu_add_test(test_dma)
 emu_add_test(test_console_card)
+emu_add_test(test_dp_base) # the OO-2's device protocol's base (dp_card.h): rings, replies, transfers, handles, firmware
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -529,6 +530,7 @@ set(EMU_TEST_LABELS
     test_bios_diag              "bios bridge console video sound es5503 sid usb dma sd rtc backplane"
     test_dma                    "emu dma bridge"
     test_console_card           "emu console dma bridge"
+    test_dp_base                "emu dp"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"
     test_sound                  "emu sound dma bridge"
