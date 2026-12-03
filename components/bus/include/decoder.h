@@ -225,14 +225,6 @@ namespace ooe::emu
             (void)write;
             return Route{cpu_addr, true};
         }
-        /// Route a 65816's access to A0-A23 (`cpu_addr`'s bits 16-23 the bank). Default: bank 0 as route(),
-        /// any other bank memory at the 24-bit address.
-        virtual Route route_long(uint32_t cpu_addr, bool vector_pull, bool write) const
-        {
-            if ((cpu_addr & 0xFF0000) == 0)
-                return route(static_cast<uint16_t>(cpu_addr), vector_pull, write);
-            return Route{bus_address(Space::Memory, cpu_addr), true};
-        }
         /// A hard reset (power-on, the reset button): everything back to its reset value.
         virtual void reset() {}
         /// A /RESET pulse that is not a hard reset (Apple II mode's own, Ctrl-Reset):
@@ -270,6 +262,14 @@ namespace ooe::emu
         /// the DMA controller's cycles alike, asked on every cycle, so a bridge may follow its own
         /// registers live (the backplane's AP8). Default: where it was asked.
         virtual uint32_t redirect(uint32_t physical) const { return physical; }
+        /// Route a 65816's access to A0-A23 (`cpu_addr`'s bits 16-23 the bank). Default: bank 0 as route(),
+        /// any other bank memory at the 24-bit address.
+        virtual Route route_long(uint32_t cpu_addr, bool vector_pull, bool write) const
+        {
+            if ((cpu_addr & 0xFF0000) == 0)
+                return route(static_cast<uint16_t>(cpu_addr), vector_pull, write);
+            return Route{bus_address(Space::Memory, cpu_addr), true};
+        }
     };
 
     struct Mapping

@@ -539,69 +539,6 @@ namespace ooe::emu
         }
     }
 
-    const Mapping *Decoder::access_long(uint32_t addr, Route &r, bool write)
-    {
-        granting_ = 0;
-        const unsigned stolen = master_ ? master_->take_bus(*this) : 0;
-        last_granted_ = granting_;
-        r = bridge_->route_long(addr, vector_pull_, write);
-        const Mapping *m = find(r.where);
-        const unsigned waits = m ? m->wait : 0u;
-        now_ += 1 + waits;
-        last_wait_ = stolen + waits;
-        last_stolen_ = stolen;
-        last_ = Access{lines(r.where),
-                       space_of(r.where) == Space::Memory ? select(NorthBridge::Master::Cpu, m)
-                       : m                                ? m->module
-                                                          : NO_MODULE};
-        return m;
-    }
-
-    uint8_t Decoder::read_long(uint32_t addr)
-    {
-        if ((addr & 0xFF0000) == 0)
-            return read(static_cast<uint16_t>(addr));
-        Route r;
-        const Mapping *m = access_long(addr, r, false);
-        if (!m)
-            return UNMAPPED_READ;
-        const size_t slot = catch_up(*m);
-        const uint8_t v = m->device->read(device_offset(*m, r.where));
-        if (slots_[slot].scheduled)
-            schedule(slot);
-        return v;
-    }
-
-    void Decoder::write_long(uint32_t addr, uint8_t data)
-    {
-        if ((addr & 0xFF0000) == 0)
-        {
-            write(static_cast<uint16_t>(addr), data);
-            return;
-        }
-        last_cpu_write_ = data;
-        Route r;
-        const Mapping *m = access_long(addr, r, true);
-        if (!m || !r.writable)
-            return;
-        const size_t slot = catch_up(*m);
-        m->device->write(device_offset(*m, r.where), data);
-        if (slots_[slot].scheduled)
-        {
-            schedule(slot);
-            check_clock();
-        }
-    }
-
-    uint8_t Decoder::peek_long(uint32_t addr) const
-    {
-        if ((addr & 0xFF0000) == 0)
-            return peek(static_cast<uint16_t>(addr));
-        const Route r = bridge_->route_long(addr, false, false);
-        const Mapping *m = find(r.where);
-        return m ? m->device->peek(device_offset(*m, r.where)) : UNMAPPED_READ;
-    }
-
     void Decoder::poke(uint16_t addr, uint8_t data)
     {
         const Route r = route(addr, false, true);

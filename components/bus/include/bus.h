@@ -45,10 +45,6 @@ namespace ooe::emu
         /// and disassembler look at memory this way, so dumping a 6821 does
         /// not eat a keystroke.
         virtual uint8_t peek(uint16_t addr) const = 0;
-        /// A 65816's read, write and peek at A0-A23 (bits 16-23 the bank). Default: A16-A23 not decoded.
-        virtual uint8_t read_long(uint32_t addr) { return read(static_cast<uint16_t>(addr)); }
-        virtual void write_long(uint32_t addr, uint8_t data) { write(static_cast<uint16_t>(addr), data); }
-        virtual uint8_t peek_long(uint32_t addr) const { return peek(static_cast<uint16_t>(addr)); }
         /// A CPU cycle with no access (WAI, STP), so a bus that keeps time
         /// by counting accesses (Decoder) stays level with the CPU.
         virtual void idle() {}
@@ -60,5 +56,10 @@ namespace ooe::emu
         /// for wait states. The CPU counts them as clock cycles; the access
         /// itself happened once.
         virtual unsigned wait_states() const { return 0; }
+        // Last, so the 6502's calls keep their places in the table.
+        /// A 65816's read, write and peek at A0-A23 (bits 16-23 the bank). Default: A16-A23 not decoded.
+        virtual uint8_t read_long(uint32_t addr) { return read(static_cast<uint16_t>(addr)); }
+        virtual void write_long(uint32_t addr, uint8_t data) { write(static_cast<uint16_t>(addr), data); }
+        virtual uint8_t peek_long(uint32_t addr) const { return peek(static_cast<uint16_t>(addr)); }
     };
 } // namespace ooe::emu
