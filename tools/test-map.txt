@@ -169,6 +169,9 @@ oo1/1.0/                                        bios diagslow apple oodos backpl
 # oo2/0.1, oo-2's machine file and ROM BIOS, is its suite's alone; the font's licence goes with the ROM.
 oo2/0.1/LICENSE*                                none
 oo2/0.1/                                        test_oo2_kit
+# oo2/0.2 (BIOS 0.2: the splash and the flash update) is its own suite's.
+oo2/0.2/LICENSE*                                none
+oo2/0.2/                                        test_oo2_kit_02
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac
