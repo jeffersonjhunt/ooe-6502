@@ -55,7 +55,7 @@ namespace
     constexpr uint32_t CONSOLE = 0xF8E000;
     constexpr uint8_t VIDEO_MODULE = 0x9;
 
-    /// The kit's machine file with `edit` applied to its text, written to the scratch directory as `name`, its flash
+    /// The kit's machine file with `from` replaced by `to`, written to the scratch directory as `name`, its flash
     /// image the kit's by its full path. @return the file's path
     std::string kit_variant(const std::string &name, const std::string &from, const std::string &to)
     {
