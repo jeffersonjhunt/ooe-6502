@@ -95,6 +95,14 @@ namespace ooe::test_api
         return addr;
     }
 
+    std::optional<uint32_t> Labels::find_long(const std::string &name) const
+    {
+        uint32_t addr = 0;
+        if (!symbols_.find_long(name, addr))
+            return std::nullopt;
+        return addr;
+    }
+
     bool Rig::fail(const std::string &why)
     {
         error_ = why;
@@ -266,5 +274,36 @@ namespace ooe::test_api
         if (!at)
             return fail("no label " + name);
         return break_at(*at, limit, when);
+    }
+
+    std::optional<uint32_t> Rig::label_long(const std::string &name) const
+    {
+        if (auto at = labels_.find_long(name))
+            return at;
+        uint32_t addr = 0;
+        if (session_ && session_->symbols().find_long(name, addr))
+            return addr;
+        return std::nullopt;
+    }
+
+    bool Rig::break_at_long(uint32_t addr, const Duration &limit, const std::function<bool(const Rig &)> &when)
+    {
+        const uint64_t end = session_->cycles() + limit.at(cpu_hz());
+        auto there = [&] {
+            const auto &r = session_->regs816();
+            return (static_cast<uint32_t>(r.pbr) << 16 | r.pc) == (addr & 0xFFFFFF) && (!when || when(*this));
+        };
+        while (session_->cycles() < end && !there())
+            session_->run(1);
+        return there();
+    }
+
+    bool Rig::break_at_long(const std::string &name, const Duration &limit,
+                            const std::function<bool(const Rig &)> &when)
+    {
+        const std::optional<uint32_t> at = label_long(name);
+        if (!at)
+            return fail("no label " + name);
+        return break_at_long(*at, limit, when);
     }
 } // namespace ooe::test_api

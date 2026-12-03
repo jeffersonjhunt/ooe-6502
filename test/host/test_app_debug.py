@@ -26,7 +26,8 @@ so no flash command can be timed at 1.02 MHz, and leaving the mode puts
 and in on_clock_change by one call, the bus's set_cpu_rate (the CPU's
 clock domain); that a change moves every flash's cycles is test_machine's
 set_cpu_rate_moves_every_flash_s_cycles.
-Bad --load and --break arguments,
+The OO-2's 65816 under its debugger: --halt, --break at a 24-bit address,
+its status and fetch. Bad --load and --break arguments,
 an option missing its value or given twice, stop the app before the
 terminal goes raw.
 
@@ -370,6 +371,29 @@ def main():
         os.write(s.master, b"q\n")
         rc, lost = s.close()
         check(failures, "ctrl-c in a step: exit", rc == 0 and not lost, f"rc={rc} lost={lost} {text(s.log)}")
+
+        # The OO-2's 65816 (Debugger816): --halt at reset, --break at a 24-bit address in the copied system
+        # area (the proof ROM's guarded store, in emulation mode), its 24-bit status and listing; a bad 24-bit
+        # --break stops the app before the terminal is touched.
+        oo2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "machines", "oo2-proof",
+                           "oo2-proof.machine")
+        s = Session(binary, ["--machine", oo2, "--break", "00F805", "--halt"], cwd)
+        out = s.expect(PROMPT)
+        check(failures, "65816 --halt: not at the prompt at reset",
+              b"halted (--halt)" in out and b"PC=00:0000" in out and b"E=1" in out, text(out))
+        out = s.send(b"r\n", until=b"halted (break)", timeout=20)
+        out += s.expect(PROMPT)
+        check(failures, "65816 --break 00F805: not hit",
+              b"PC=00:F805" in out and b"00:F805  8D 00 F9     sta $F900" in out, text(out))
+        out = s.send(b"f F8D003 1\n")
+        check(failures, "65816 fetch: EMUCTL's guard", b"00:F8D003" not in out and b"F8:D003  60" in out, text(out))
+        os.write(s.master, b"q\n")
+        rc, lost = s.close()
+        check(failures, "65816 q: exit", rc == 0 and not lost, f"rc={rc} lost={lost}")
+        rc = subprocess.run([binary, "--machine", oo2, "--break", "1234567"], cwd=cwd, stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=10)
+        check(failures, "65816 --break: a bad address", rc.returncode == 1 and "not a 24-bit hex address" in rc.stderr,
+              rc.stderr)
 
         # Bad arguments stop the app before the terminal is touched.
         half = os.path.join(cwd, "half.rom")

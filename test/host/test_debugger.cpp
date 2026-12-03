@@ -8,17 +8,24 @@
  * The trace lines are checked character for character against
  * docs/BUS_TRACE.md, including the reset sequence's dummy stack reads and
  * vector pulls, since a board capture will be diffed against exactly these.
+ *
+ * The 65816's debugger (Debugger816, the OO-2's M2) on the OO-2 proof machine, a program poked into bank 1's
+ * RAM: its step, its listing, 24-bit breakpoints and labels, its register edits and the system area's guard.
  */
 
 #include "harness.h"
 
 #include "bus_trace.h"
 #include "debugger.h"
+#include "debugger816.h"
+#include "machine.h"
+#include "oo2_bridge.h"
 #include "memory_devices.h"
 #include "pia6821.h"
 
 #include <cstdio>
 #include <initializer_list>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -378,6 +385,83 @@ TEST(bus_trace_uses_the_north_bridge_address)
     CHECK_EQ(got[6], std::string("6 3FFFC 00 R -V 2"));
     CHECK_EQ(got[8], std::string("8 30200 EA R S- 2"));
     std::fclose(f);
+}
+
+TEST(the_65816_debugger_steps_lists_and_breaks_at_24_bit_addresses)
+{
+    std::string error;
+    std::unique_ptr<Machine> m = Machine::load(EMU_OO2_PROOF, {}, error);
+    REQUIRE(m != nullptr);
+    Decoder &bus = m->bus();
+    bus.reset();
+    // $012000: REP #$30; LDA #$1234; STA $3000; JML $012000
+    const uint8_t program[] = {0xC2, 0x30, 0xA9, 0x34, 0x12, 0x8D, 0x00, 0x30, 0x5C, 0x00, 0x20, 0x01};
+    for (uint32_t i = 0; i < sizeof program; ++i)
+        bus.write_physical(0x012000 + i, program[i]);
+    Symbols symbols;
+    symbols.add("loop", 0x012000);
+    symbols.add("store", 0x012005);
+    Cpu65816 cpu(bus);
+    cpu.reset();
+    Registers816 r = cpu.regs();
+    r.e = false;
+    r.pbr = 0x01;
+    r.dbr = 0x01;
+    r.pc = 0x2000;
+    r.p = 0x34; // M and X 8-bit, I
+    cpu.set_regs(r);
+    Debugger816 dbg(cpu, bus, symbols);
+
+    // The step view: the instruction before it runs, with its 24-bit address and label.
+    std::string out = dbg.command("s");
+    CHECK(contains(out, "01:2000  C2 30"));
+    CHECK(contains(out, "loop: rep #$30"));
+    CHECK(!cpu.m8() && !cpu.x8());
+    // The listing at the CPU's widths now: a 16-bit immediate, and JML naming its label.
+    out = dbg.command("l loop 4");
+    CHECK(contains(out, "lda #$1234"));
+    CHECK(contains(out, "01:2005"));
+    CHECK(contains(out, "jml f:loop"));
+    // A breakpoint at a label in bank 1: check() stops before its opcode fetch, and not again first on resume.
+    CHECK(contains(dbg.command("b store"), "break at 01:2005"));
+    CHECK(!dbg.check(dbg.pc()));
+    cpu.step(); // LDA
+    CHECK(dbg.check(dbg.pc()));
+    CHECK(dbg.halted());
+    CHECK(contains(dbg.command("b"), "01:2005  store"));
+    dbg.command("r");
+    CHECK(!dbg.check(dbg.pc()));
+    // A step that meets a breakpoint stops there.
+    out = dbg.command("s 10");
+    CHECK(contains(out, "break at 01:2005 after 4 instruction(s)"));
+    CHECK_EQ(bus.peek_long(0x013000), 0x34);
+    CHECK_EQ(bus.peek_long(0x013001), 0x12);
+    CHECK(contains(dbg.command("d 01:2005"), "deleted 01:2005"));
+    CHECK(contains(dbg.command("d 01:2005"), "no breakpoint"));
+    // Fetch: the CPU's view and the physical one; store as the CPU would.
+    CHECK(contains(dbg.command("f 012000 4"), "01:2000  C2 30 A9 34"));
+    CHECK(contains(dbg.command("fp $012000 2"), "01:2000  C2 30"));
+    CHECK(contains(dbg.command("st 013010 AB CD"), "01:3010  AB CD"));
+    CHECK_EQ(bus.peek_long(0x013011), 0xCD);
+    // Registers: 16-bit C, a 24-bit PC sets the bank too, E.
+    dbg.command("x C=BEEF PC=02:0010 DBR=7F");
+    CHECK_EQ(cpu.regs().a, 0xBEEF);
+    CHECK_EQ(cpu.regs().pbr, 0x02);
+    CHECK_EQ(cpu.regs().pc, 0x0010);
+    CHECK_EQ(cpu.regs().dbr, 0x7F);
+    CHECK(contains(dbg.command("x Q=1"), "bad register"));
+    dbg.command("x E=1");
+    CHECK(cpu.emulation());
+    // A store into the guarded system area from emulation mode is dropped, and aborts no instruction later.
+    bus.write_physical(0x00F900, 0x11);
+    bus.write_cycle(0xF8D000 + Oo2Bridge::EMUCTL, 0x60, BusCycle::STATUS_VDA);
+    dbg.command("st 00F900 22");
+    CHECK_EQ(bus.peek_physical(0x00F900), 0x11);
+    CHECK(!bus.take_abort());
+    CHECK(contains(dbg.command("b nowhere"), "bad arguments"));
+    CHECK(contains(dbg.command("h"), "24 bits"));
+    dbg.command("q");
+    CHECK(dbg.quit());
 }
 
 int main()

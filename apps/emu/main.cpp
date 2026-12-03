@@ -79,12 +79,14 @@
 #include "console.h"
 #include "cpu6502.h"
 #include "debugger.h"
+#include "debugger816.h"
 #include "disk2_card.h"
 #include "emu_log.h"
 #include "emulator.h"
 #include "joystick_ports.h"
 #include "loader.h"
 #include "machine.h"
+#include "oo2_bridge.h"
 #include "sd_card.h"
 #include "serial_card.h"
 #include "symbols.h"
@@ -188,18 +190,13 @@ namespace
     };
 
     /**
-     * @brief A 65816 machine (the OO-2's), on the same run loop (Emulator816): the trace and the Console card
-     * watch it, but there is no debugger yet (the OO-2's M2), so --break and --halt are refused.
+     * @brief A 65816 machine (the OO-2's), on the same run loop (Emulator816) with the 65816's debugger
+     * (Debugger816): --break at a 24-bit address or label, --halt, Ctrl-], the trace and the Console card.
      */
-    int run816(ooe::emu::Machine &machine, ooe::emu::Console &console, const Settings &settings)
+    int run816(ooe::emu::Machine &machine, ooe::emu::Console &console, const Settings &settings,
+               const ooe::emu::Symbols &symbols)
     {
         using namespace ooe::emu;
-        if (!settings.breaks.empty() || settings.start_halted)
-        {
-            std::fprintf(stderr, "emulator: cpu w65c816s: --break and --halt need the 65816's debugger, which isn't "
-                                 "built yet (the OO-2's M2)\n");
-            return 1;
-        }
         Cpu65816 cpu(machine.bus());
         CycleTee observers;
         std::FILE *trace_file = nullptr;
@@ -221,21 +218,47 @@ namespace
         if (!observers.empty())
             cpu.set_observer(&observers);
 
-        machine.bus().set_cpu_rate(settings.clock_hz);
-        Terminal terminal(console);
-        Emulator816 emulator(cpu, machine.bus(), terminal, settings.clock_hz, machine.find<ConsoleCard>());
-        emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
-        for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE})
-            on_signal(sig);
-        machine.bus().reset();
-        cpu.reset();
-        EMU_LOGI(TAG, "%s from $%04X at %u Hz", machine.cpu().c_str(), cpu.regs().pc, settings.clock_hz);
-        emulator.run(run_signals);
-        EMU_LOGI(TAG, "exiting");
+        Debugger816 debugger(cpu, machine.bus(), symbols, trace.get());
+        if (const Oo2Bridge *bridge = machine.find<Oo2Bridge>())
+            debugger.add_view("rtc", "   rtc                 the real-time clock: time, RTCCTL, the DS3231's registers\n",
+                              [bridge] { return bridge->clock().describe_clock(); });
+        if (JoystickPorts *joy = machine.find<JoystickPorts>())
+            debugger.add_command("joy", "   joy [1|2 STATE]     the joysticks: show, or hold one (u d l r f, uf, - for none)\n",
+                                 [joy](const std::vector<std::string> &args) { return joy->command(args); });
+        int rc = 0;
+        for (const std::string &b : settings.breaks)
+        {
+            uint32_t addr = 0;
+            if (debugger.parse_address(b, addr))
+                debugger.add_breakpoint(addr);
+            else
+            {
+                std::fprintf(stderr, "emulator: --break %s: not a 24-bit hex address, BB:AAAA or a known label\n",
+                             b.c_str());
+                rc = 1;
+            }
+        }
+        if (rc == 0)
+        {
+            machine.bus().set_cpu_rate(settings.clock_hz);
+            Terminal terminal(console);
+            Emulator816 emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.find<ConsoleCard>());
+            emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
+            for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE})
+                on_signal(sig);
+            machine.bus().reset();
+            cpu.reset();
+            EMU_LOGI(TAG, "%s from $%02X:%04X at %u Hz", machine.cpu().c_str(), cpu.regs().pbr, cpu.regs().pc,
+                     settings.clock_hz);
+            if (settings.start_halted)
+                terminal.write(debugger.halt("--halt"));
+            emulator.run(run_signals);
+            EMU_LOGI(TAG, "exiting");
+        }
         cpu.set_observer(nullptr);
         if (trace_file)
             std::fclose(trace_file);
-        return 0;
+        return rc;
     }
 
     /// Everything after the machine is built. Errors are reported before
@@ -262,8 +285,8 @@ namespace
             }
         }
 
-        if (machine.cpu() == "w65c816s") // the OO-2's: the same loop, no debugger until M2
-            return run816(machine, console, settings);
+        if (machine.cpu() == "w65c816s") // the OO-2's: the same loop, the 65816's debugger
+            return run816(machine, console, settings, symbols);
         const auto model = machine.cpu() == "w65c02s" ? Cpu6502::Model::W65C02S : Cpu6502::Model::Nmos6502;
         Cpu6502 cpu(machine.bus(), model);
 

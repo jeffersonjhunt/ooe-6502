@@ -26,11 +26,8 @@ namespace ooe::emu
     {
         using clock = std::chrono::steady_clock;
         const volatile std::sig_atomic_t &quit = signals.quit;
-        if constexpr (DEBUGGER)
-        {
-            debugger_->on_step([this] { after_step(); });
-            debugger_->on_interrupt([&signals] { return signals.quit != 0 || signals.interrupt != 0; });
-        }
+        debugger_.on_step([this] { after_step(); });
+        debugger_.on_interrupt([&signals] { return signals.quit != 0 || signals.interrupt != 0; });
 
         // Paced from (start, start_cycles), re-based whenever the rate changes
         // or running resumes; the totals are only for the log.
@@ -97,11 +94,8 @@ namespace ooe::emu
         }
         if (!halted())
             add_stretch();
-        if constexpr (DEBUGGER)
-        {
-            debugger_->on_step(nullptr); // it outlives this loop
-            debugger_->on_interrupt(nullptr);
-        }
+        debugger_.on_step(nullptr); // it outlives this loop
+        debugger_.on_interrupt(nullptr);
         EMU_LOGI(TAG, "%llu cycles in %.2f s running (%.3f MHz)", static_cast<unsigned long long>(run_cycles),
                  run_secs, run_secs > 0 ? static_cast<double>(run_cycles) / run_secs / 1e6 : 0.0);
     }
@@ -126,19 +120,15 @@ namespace ooe::emu
         unsigned ran = 0;
         while (ran < SLICE_CYCLES)
         {
-            if constexpr (DEBUGGER)
+            if (debugger_.check(break_pc()))
             {
-                if (debugger_->check(cpu_.regs().pc))
-                {
-                    terminal_.write("\n" + debugger_->halt("break"));
-                    break;
-                }
+                terminal_.write("\n" + debugger_.halt("break"));
+                break;
             }
             if (card_ && !card_->may_run(cpu_.regs().pc))
             {
-                if constexpr (DEBUGGER)
-                    terminal_.write("\n" + debugger_->halt("panel"));
-                break; // without a debugger the card holds the CPU until it lets go
+                terminal_.write("\n" + debugger_.halt("panel"));
+                break;
             }
             ran += cpu_.step();
             after_step();
@@ -148,10 +138,7 @@ namespace ooe::emu
         if (cpu_.state() == Cpu::State::Stopped && !stop_reported_ && !halted())
         {
             stop_reported_ = true;
-            if constexpr (DEBUGGER)
-                terminal_.write("\n" + debugger_->halt("STP"));
-            else
-                terminal_.write("\n[STP: the 65816 has stopped; only START or a reset gets out]\n");
+            terminal_.write("\n" + debugger_.halt("STP"));
         }
         else if (cpu_.state() != Cpu::State::Stopped)
             stop_reported_ = false;
@@ -187,10 +174,7 @@ namespace ooe::emu
         EMU_LOGD(TAG, "key %02X", key);
         if (key == Terminal::DEBUG_KEY)
         {
-            if constexpr (DEBUGGER)
-                terminal_.write("\n" + debugger_->halt("Ctrl-]"));
-            else
-                terminal_.write("\n[no debugger for the 65816 yet: the OO-2's M2 brings it]\n");
+            terminal_.write("\n" + debugger_.halt("Ctrl-]"));
             return true;
         }
         // Only reached with ISIG off; normally Ctrl-C arrives as SIGINT.

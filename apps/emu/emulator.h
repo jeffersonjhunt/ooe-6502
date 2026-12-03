@@ -4,8 +4,8 @@
  * @file emulator.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The run loop: keyboard, a slice of cycles, devices, IRQ, screen.
- * @version 0.7.0
- * @date 2026-12-02
+ * @version 0.8.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -32,11 +32,9 @@
  * after the instruction that made them, and START resets the machine.
  *
  * The loop is written once over either core (BasicEmulator<Cpu>): a
- * Cpu6502 (Emulator, with the debugger) or the OO-2's Cpu65816
- * (Emulator816). The 65816 has no debugger yet (the OO-2's M2 brings its
- * stepping, its register view and 24-bit breakpoints): Ctrl-] says so,
- * and the loop runs, paces, takes IRQ, /NMI and START and reports STP as
- * the 6502's does.
+ * Cpu6502 (Emulator, with the Debugger) or the OO-2's Cpu65816
+ * (Emulator816, with the Debugger816: its stepping, its register view, its
+ * disassembler and breakpoints at 24-bit addresses, PBR:PC).
  */
 
 #include <csignal>
@@ -49,6 +47,7 @@
 #include "cpu6502.h"
 #include "cpu65816.h"
 #include "debugger.h"
+#include "debugger816.h"
 #include "decoder.h"
 #include "terminal.h"
 
@@ -69,21 +68,15 @@ namespace ooe::emu
     public:
         /// Cycles between keyboard/screen polls: 64 us at 1 MHz.
         static constexpr unsigned SLICE_CYCLES = 64;
-        /// The core has the debugger (the 6502's; the 65816's is the OO-2's M2).
-        static constexpr bool DEBUGGER = std::is_same_v<Cpu, Cpu6502>;
+        /// The core's debugger: the 6502's Debugger, or the 65816's Debugger816.
+        using CpuDebugger = std::conditional_t<std::is_same_v<Cpu, Cpu6502>, Debugger, Debugger816>;
 
         /// Borrows everything; main() owns it and outlives run().
         /// `clock_hz` of 0 runs flat out. `card` may be nullptr (no console line).
-        BasicEmulator(Cpu &cpu, Decoder &bus, Terminal &terminal, Debugger &debugger, uint32_t clock_hz,
+        BasicEmulator(Cpu &cpu, Decoder &bus, Terminal &terminal, CpuDebugger &debugger, uint32_t clock_hz,
                       ConsoleCard *card = nullptr)
-            : cpu_(cpu), bus_(bus), terminal_(terminal), debugger_(&debugger), base_hz_(clock_hz),
+            : cpu_(cpu), bus_(bus), terminal_(terminal), debugger_(debugger), base_hz_(clock_hz),
               clock_hz_(clock_hz), card_(card)
-        {
-        }
-        /// A core with no debugger (the 65816's, until M2).
-        BasicEmulator(Cpu &cpu, Decoder &bus, Terminal &terminal, uint32_t clock_hz, ConsoleCard *card = nullptr)
-            : cpu_(cpu), bus_(bus), terminal_(terminal), debugger_(nullptr), base_hz_(clock_hz), clock_hz_(clock_hz),
-              card_(card)
         {
         }
 
@@ -103,31 +96,22 @@ namespace ooe::emu
         void after_step();
         /// The mode's clock if it fixes one, else --clock. @return true if it changed
         bool update_clock();
-        /// The debugger's state and its command, or none without one.
-        bool halted() const
+        bool halted() const { return debugger_.halted(); }
+        bool quit_asked() const { return debugger_.quit(); }
+        std::string command(const std::string &line) { return debugger_.command(line); }
+        /// Where the next opcode is fetched, as the debugger's breakpoints name it: PC, or PBR and PC.
+        auto break_pc() const
         {
-            if constexpr (DEBUGGER)
-                return debugger_->halted();
-            return false;
-        }
-        bool quit_asked() const
-        {
-            if constexpr (DEBUGGER)
-                return debugger_->quit();
-            return false;
-        }
-        std::string command(const std::string &line)
-        {
-            if constexpr (DEBUGGER)
-                return debugger_->command(line);
-            (void)line;
-            return {};
+            if constexpr (std::is_same_v<Cpu, Cpu6502>)
+                return cpu_.regs().pc;
+            else
+                return static_cast<uint32_t>(cpu_.regs().pbr) << 16 | cpu_.regs().pc;
         }
 
         Cpu &cpu_;
         Decoder &bus_;
         Terminal &terminal_;
-        Debugger *debugger_; ///< always set for a 6502 (DEBUGGER); nullptr for the 65816
+        CpuDebugger &debugger_;
         uint32_t base_hz_;  ///< --clock
         uint32_t clock_hz_; ///< what the loop paces by now
         std::function<void(uint32_t)> clock_changed_;
