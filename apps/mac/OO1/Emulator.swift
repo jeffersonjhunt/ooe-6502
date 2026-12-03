@@ -1,5 +1,6 @@
-// Emulator.swift — the app's machine: the OO-1 1.0 kit, run a budget of cycles each display frame, as the
-// web page runs it (apps/web/ui/src/port/wasm-port.ts).
+// Emulator.swift — the app's machine: the OO-1 1.0 kit by default, or the OO-2 proof machine or a machine file
+// (Machines.swift), run a budget of cycles each display frame, as the web page runs it (apps/web/ui/src/port/
+// wasm-port.ts).
 //
 // Each frame runs the clock's share of the time since the last (capped at 100 ms, so a stall doesn't try to
 // catch up on minutes) in slices of 50,000 cycles: at Max until 10 ms of the frame are used; at a set clock
@@ -11,11 +12,15 @@
 //
 // The SD card's file is also written when the card comes out, when the power goes off and when the app quits
 // (AppDelegate). A write that fails says so in an alert; the card stays changed, so the next save tries again.
+// The Disk II's disks are written back to their files at the same moments (AppleII.swift, OOEKit's DiskFile).
+//
+// A machine without a Console card (the OO-2 proof machine) has no HALT switch: the debugger's Halt pauses the
+// frame loop instead (`paused`), and Step runs one instruction (a budget of one cycle).
 //
 // Stage 2b's pieces each have their own file: the debugger's state (Debugger.swift's model over OOEKit's), the
 // mouse and the joysticks (Input.swift), Apple II mode's ROMs and the Disk II (AppleII.swift), the catalog
-// (CatalogView.swift) and the CRT look (Crt.swift). The machine is opened with the BIOS's labels (bios.rom.lbl,
-// beside it in the kit), as the page opens it, for the debugger.
+// (CatalogView.swift) and the CRT look (Crt.swift). The machine is opened with its labels (the kit's
+// bios.rom.lbl, beside it, as the page opens it), for the debugger.
 
 import AppKit
 import OOEKit
@@ -84,6 +89,22 @@ final class Emulator: ObservableObject {
     @Published var choosingDisk = false
     /// The drive the disk chooser is for.
     var diskDrive = 0
+    /// The disks' files, a drive each (AppleII.swift): their changes are written back to them.
+    var disks: [DiskFile?] = [nil, nil]
+    /// The last automatic save of a drive's disk failed: no more until one that is asked for works.
+    var diskAutosaveFailed = [false, false]
+    /// The machine the window runs (Machines.swift), and what it has.
+    @Published private(set) var choice: MachineChoice?
+    @Published private(set) var is65816 = false
+    /// A Console card: the front panel, the HALT switch, the breakpoint comparator.
+    @Published private(set) var hasPanel = false
+    /// The frame loop doesn't run the machine (the debugger's Halt on a machine without a panel).
+    @Published private(set) var paused = false
+    /// The file chooser for File ▸ Open Machine File….
+    @Published var choosingMachine = false
+    /// The front panel's switches as they are set (Panel.swift), and its lamps, read each frame while it shows.
+    @Published var panel = PanelSwitches()
+    let lamps = PanelLamps()
 
     @Published private(set) var powered = false
     @Published var speed: Speed = .native {
@@ -114,28 +135,66 @@ final class Emulator: ObservableObject {
     private var speedCycles: UInt64 = 0, speedTime = 0.0
 
     init() {
-        guard let kit = Bundle.main.url(forResource: "backplane", withExtension: "machine", subdirectory: "1.0") else {
+        joysticks.keysOn = UserDefaults.standard.bool(forKey: Self.joystickKeysKey)
+        last = CACurrentMediaTime()
+        ranUntil = last
+        guard let start = MachineChoice.starting else {
             failure = "The OO-1 1.0 kit is missing from the app (1.0/backplane.machine)."
             return
         }
-        do {
-            let labels = kit.deletingLastPathComponent().appendingPathComponent("bios.rom.lbl")
-            try machine.open(machine: kit, symbols: FileManager.default.fileExists(atPath: labels.path) ? labels : nil)
-            joysticks.keysOn = UserDefaults.standard.bool(forKey: Self.joystickKeysKey)
-            loadKeptCartridge()
-            machine.setRtc()
-            applyClock()
-            powered = true
-            speaker.start(machine: machine)
-        } catch {
-            failure = "Cannot open the OO-1: \(error)"
-        }
-        last = CACurrentMediaTime()
-        ranUntil = last
+        open(start)
+        speaker.start(machine: machine)
         // A card from the start (the UI tests', or a script's): OO1_SD_IMAGE names its file.
         if machine.isOpen, let path = ProcessInfo.processInfo.environment["OO1_SD_IMAGE"], !path.isEmpty {
             insertSd(from: URL(fileURLWithPath: path))
         }
+    }
+
+    /// Open `choice` in place of the machine there (whose card and disks are already written back): a new machine,
+    /// the power on.
+    func open(_ choice: MachineChoice) {
+        keyboard.releaseAll()
+        joysticks.releaseKeys()
+        speaker.clear()
+        // The machine there goes (ooe_open closes it first, even if the new one fails), and its card and disks.
+        sd = nil
+        sdName = nil
+        sdProtected = false
+        sdReadOnly = false
+        autosaveFailed = false
+        disks = [nil, nil]
+        diskAutosaveFailed = [false, false]
+        drives = [DriveState(), DriveState()]
+        cartridge = nil
+        do {
+            try machine.open(machine: choice.file, rom: choice.rom, symbols: choice.symbols)
+        } catch {
+            failure = "Cannot open \(choice.title): \(error)"
+            self.choice = nil
+            powered = false
+            frameImage = nil
+            onFrame?(nil)
+            return
+        }
+        self.choice = choice
+        is65816 = machine.is65816
+        hasPanel = machine.hasCard
+        paused = false
+        halted = false
+        if hasPanel { loadKeptCartridge() } // Apple II mode is the OO-1's
+        if hasPanel { breakpoints.write(machine) }
+        panel.locked = false
+        applyPanel()
+        machine.setRtc()
+        applyClock()
+        speaker.attach(machine)
+        videoSeen = .max
+        frameImage = nil
+        onFrame?(nil)
+        terminal.clear()
+        onSerial?()
+        measuredHz = 0
+        powered = true
     }
 
     var nativeMHz: String { String(format: "%.2f MHz", Double(machine.nativeHz) / 1e6) }
@@ -157,7 +216,7 @@ final class Emulator: ObservableObject {
         last = now
 
         var ran: UInt64 = 0
-        if powered {
+        if powered && !paused {
             let fixed = machine.fixedHz // Apple II mode: the clock follows the mode
             let clock: UInt32? = fixed != 0 ? fixed : speed == .max ? nil : speed == .native ? machine.nativeHz : speed.hz
             let budget = clock.map { UInt64((Double($0) * dt).rounded()) } ?? .max
@@ -181,6 +240,7 @@ final class Emulator: ObservableObject {
             }
             speaker.feed(machine.takeAudio())
             showVideo()
+            tickDisks(now: now)
             let commands = machine.sdCommands
             let busy = commands != sdCommands
             if busy != sdBusy { sdBusy = busy }
@@ -195,7 +255,12 @@ final class Emulator: ObservableObject {
                 }
             }
         }
-        if machine.halted != halted { halted = machine.halted }
+        if powered && paused {
+            drain() // a step's output and picture
+        }
+        let held = machine.halted || paused
+        if held != halted { halted = held }
+        lamps.update(machine, powered: powered)
         updateApple()
         ranUntil = CACurrentMediaTime()
         measure(ran, wall)
@@ -249,7 +314,8 @@ final class Emulator: ObservableObject {
         if on {
             do {
                 try machine.powerCycle()
-                breakpoints.write(machine) // the card forgot at power off: the armed one again
+                if hasPanel { breakpoints.write(machine) } // the card forgot at power off: the armed one again
+                paused = false
                 machine.setRtc()
                 videoSeen = .max
                 terminal.clear() // a fresh screen, as the page's
@@ -264,7 +330,38 @@ final class Emulator: ObservableObject {
             frameImage = nil
             onFrame?(nil)
             _ = saveSd(doing: "The power is off, but")
+            let disks = saveDisks()
+            if !disks.isEmpty, failure == nil {
+                failure = "The power is off, but " + disks.joined(separator: "; ")
+            }
         }
+    }
+
+    /// What a step made while the frame loop is paused: the serial line's text and the picture.
+    private func drain() {
+        let serial = machine.takeOutput()
+        if !serial.isEmpty {
+            terminal.write(serial)
+            onSerial?()
+        }
+        _ = machine.takeAudio()
+        showVideo()
+    }
+
+    /// The debugger's Halt and Run on a machine without a panel: the frame loop stops running it, or goes on.
+    func setPaused(_ on: Bool) {
+        guard on != paused else { return }
+        paused = on
+        last = CACurrentMediaTime() // no catching up on the time it was paused
+        if !on { speaker.clear() }
+    }
+
+    /// The debugger's Step on a machine without a panel: paused, then one instruction (a budget of one cycle).
+    func stepInstruction() {
+        guard powered else { return }
+        setPaused(true)
+        machine.run(cycles: 1)
+        drain()
     }
 
     /// START: a hard reset through the north bridge.
@@ -334,15 +431,17 @@ final class Emulator: ObservableObject {
         }
     }
 
-    /// The app is quitting: the card's changes written back. @return why not, or nil
-    func saveForQuit() -> String? {
-        guard let sd else { return nil }
-        do {
-            try sd.save(machine)
-            return nil
-        } catch {
-            return "The SD card's changes couldn't be written to \(sd.name): \(error.localizedDescription)"
+    /// The app is quitting: the card's and the disks' changes written back. @return why each that couldn't wasn't
+    func saveForQuit() -> [String] {
+        var why = saveDisks()
+        if let sd {
+            do {
+                try sd.save(machine)
+            } catch {
+                why.insert("The SD card's changes couldn't be written to \(sd.name): \(error.localizedDescription)", at: 0)
+            }
         }
+        return why
     }
 
     /// Typed or pasted in the terminal: to COM1, while the power is on.

@@ -194,6 +194,7 @@ final class ScreenNSView: NSView {
         if let closing { NotificationCenter.default.removeObserver(closing) }
         closing = nil
         guard let window else { return }
+        guardClose(window)
         // The machine's window closing takes the others (the terminal, the debugger) with it, so the last window
         // closes and the app quits (AppDelegate): the machine never runs on with only a side window open.
         closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
@@ -215,7 +216,21 @@ final class ScreenNSView: NSView {
         layoutPicture()
     }
 
-    @objc private func tick(_ link: CADisplayLink) { emulator?.frame() }
+    @objc private func tick(_ link: CADisplayLink) {
+        if let window, !(window.delegate is CloseGuard) { guardClose(window) } // SwiftUI set its own again
+        emulator?.frame()
+    }
+
+    /// The machine's window closes only by quitting: its close button and ⌘W ask the app to quit, and the app's
+    /// delegate asks about changes that can't be saved. Don't Quit leaves the window open and the machine running.
+    private var closeGuard: CloseGuard?
+
+    private func guardClose(_ window: NSWindow) {
+        if let closeGuard, window.delegate === closeGuard { return }
+        let g = CloseGuard(inner: window.delegate)
+        closeGuard = g
+        window.delegate = g
+    }
 
     // MARK: the keyboard
 
@@ -340,5 +355,32 @@ final class ScreenNSView: NSView {
         guard abs(scrolled) >= notch else { return }
         emulator?.mouseWheel(scrolled > 0 ? -1 : 1)
         scrolled = 0
+    }
+}
+
+/// The machine's window's delegate in front of SwiftUI's: everything goes on to SwiftUI's, but for the question
+/// whether the window may close, which is the app's whether it may quit (AppDelegate.applicationShouldTerminate).
+/// The window never closes by itself: quitting takes it, and refusing the quit keeps it as it was.
+@MainActor
+final class CloseGuard: NSObject, NSWindowDelegate {
+    /// SwiftUI's own, kept (the window holds its delegate weakly). Only read, and only for the runtime's questions.
+    nonisolated(unsafe) private let inner: NSWindowDelegate?
+
+    init(inner: NSWindowDelegate?) {
+        self.inner = inner
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // After this returns: the close button's click (or ⌘W) is over before the quit's alert shows.
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+        return false
+    }
+
+    nonisolated override func responds(to aSelector: Selector!) -> Bool {
+        super.responds(to: aSelector) || (inner?.responds(to: aSelector) ?? false)
+    }
+
+    nonisolated override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        inner?.responds(to: aSelector) == true ? inner : super.forwardingTarget(for: aSelector)
     }
 }

@@ -73,7 +73,7 @@ extension Emulator {
 
     /// The mouse at a point on the 640 x 480 picture, with the buttons held (nil: unchanged).
     func mouse(x: Int, y: Int, buttons: UInt8?) {
-        guard powered, !appleMode else { return }
+        guard powered, !appleMode, machine.hasUsb else { return }
         var px = Int32(max(0, min(639, x))), py = Int32(max(0, min(479, y)))
         if machine.usbMouseAbsolute {
             let (mx, my) = machine.usbMouseLimits
@@ -85,10 +85,10 @@ extension Emulator {
     }
 
     func mouseWheel(_ steps: Int32) {
-        guard powered, !appleMode, steps != 0 else { return }
+        guard powered, !appleMode, machine.hasUsb, steps != 0 else { return }
         machine.usbMouseWheel(steps)
     }
 
     /// The program draws its own pointer: the Mac's is hidden over the picture.
-    var machineHasPointer: Bool { powered && !appleMode && machine.usbMouseAbsolute }
+    var machineHasPointer: Bool { powered && !appleMode && machine.hasUsb && machine.usbMouseAbsolute }
 }

@@ -4,8 +4,8 @@
 #
 # The emulator's core is the Swift package at the top of the repository (Package.swift): OOEKit, Swift over
 # the C API (components/capi), which compiles the core's C++. The app carries the OO-1 1.0 kit (oo1/1.0) in
-# its bundle, as the folder 1.0, and opens backplane.machine from it, the BIOS beside it. OO1UITests drives the
-# built app (XCUITest, Tests/OO1UITests).
+# its bundle, as the folder 1.0, and opens backplane.machine from it, the BIOS beside it; and the OO-2 proof
+# machine, its ROM and labels. OO1UITests drives the built app (XCUITest, Tests/OO1UITests).
 name: OO1
 options:
   bundleIdPrefix: com.oneoffendeavors
@@ -28,6 +28,14 @@ targets:
       - path: OO1
       - path: ../../oo1/1.0
         type: folder
+        buildPhase: resources
+      # The OO-2 proof machine (File ▸ OO-2 Proof Machine): its file, the proof ROM (opened as the file's flash
+      # image, the C API's `rom`) and its labels, at the top of the bundle's resources.
+      - path: ../../machines/oo2-proof/oo2-proof.machine
+        buildPhase: resources
+      - path: ../../test/host/roms/oo2proof.rom
+        buildPhase: resources
+      - path: ../../test/host/roms/oo2proof.lbl
         buildPhase: resources
     dependencies:
       - package: OOE

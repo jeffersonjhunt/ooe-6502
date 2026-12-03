@@ -1,12 +1,15 @@
-# The OO-1 on a Mac (stage 2b)
+# The OO-1 on a Mac (stage 3)
 
 A SwiftUI app that runs the OO-1 1.0 kit (`oo1/1.0`) on ooe-6502's core: one window with the video card's
 screen, the USB keyboard, the sound card, an SD card image from a file, power, reset (START) and the web page's
 speeds (1.02, 1.79 and 3.58 MHz, the machine's own, and Max); the serial terminal, a second window on COM1
 (Machine ▸ Serial Terminal, ⇧⌘T, or the toolbar's Terminal); the debugger, a third (Machine ▸ Debugger, ⇧⌘D);
-the USB mouse and the joysticks; Apple II mode's ROMs and the Disk II; the disk catalog; and the CRT look. The
-terminal and the debugger close with the machine's window, and the app quits with it: the machine never runs
-on without its screen.
+the USB mouse and the joysticks; Apple II mode's ROMs and the Disk II; the disk catalog; the CRT look; the front
+panel (Machine ▸ Front Panel, ⇧⌘F); and the OO-2 proof machine (File ▸ OO-2 Proof Machine). The terminal, the
+debugger and the panel close with the machine's window, and the app quits with it: the machine never runs on
+without its screen. Closing the machine's window is quitting, and it stays open until the quit is confirmed:
+Don't Quit at the unsaved-changes prompt leaves it open and the machine running (`ScreenView.swift`'s
+`CloseGuard`).
 
 - **The screen** fills the window's content: the picture is the largest 4:3 rectangle that fits, letterboxed in
   black, and the window opens 4:3 (its height set from its width) so the picture fills it exactly. With the power
@@ -45,14 +48,42 @@ on without its screen.
   apart by size and contents as `cartridge.ts` does), or the catalog gives its stand-in; they are kept in the
   app's support folder (`~/Library/Application Support/OO-1/Apple II`) for next time and sent nowhere. Start
   Apple IIe, Reset and Reboot are the page's. Two drives each take .woz, .dsk, .do and .po from a file or the
-  catalog, with Write-Protect, Save Disk As… (its own format while it fits, else WOZ) and Eject, which asks
-  before a changed disk is lost, as quitting does. The picture in the mode is the IIe's 560 x 384, as the page
-  shows it.
+  catalog, with Write-Protect, Save Disk As… (its own format while it fits, else WOZ) and Eject. The picture in
+  the mode is the IIe's 560 x 384, as the page shows it.
+- **A changed disk goes back to its own file** (`Kit/DiskFile.swift`), as an SD card does: on eject (or another
+  disk going in, or another machine opening), at power off, at quit, and once it has had no write for two
+  seconds with its drive stopped. A `.woz` is written as WOZ (WOZ 2: a WOZ 1 file becomes WOZ 2 at its first
+  save). A sector image (`.dsk`, `.do`, `.po`) is written as sectors in the order the core read it in, which is
+  the file's own: the core reads every track back as 16 plain sectors (`DiskImage::to_sectors`). Where it can't
+  (copy protection, a program's own format, a track written over without sectors), nothing is written over the
+  sector image: the core has no other way to make sectors of it, and a sector file can't hold it. Eject and quit
+  then say why and offer Save Disk As… (WOZ), and the disk's changes go to that file from then on. A file that
+  can't be written goes in write-protected. A catalog disk is kept in the support folder (`Disks/`), as its
+  cards are, so its changes are kept too.
 - **The catalog** (`OO1/CatalogView.swift`, `Kit/Catalog.swift`) is the page's: each folder's `index.json` on
   the assets site, read with a plain HTTPS GET (a generic User-Agent) at most once a minute, an item downloaded,
   checked against its sha256 and unzipped. An SD card from it is kept in the support folder (`Cards/`) and goes
   in from there, so its changes are saved like any card's; one already there asks whether to use that copy or a
   fresh one. Disks go into their drive; ROMs join the cartridge. (`.sid` tunes aren't played here yet.)
+- **The OO-2** (`OO1/Machines.swift`): File ▸ OO-2 Proof Machine opens `machines/oo2-proof` with its ROM
+  (`test/host/roms/oo2proof.rom`) and labels (`oo2proof.lbl`), all three in the bundle; File ▸ OO-1 1.0 Kit
+  goes back (the default, as ever), and Open Machine File… (⇧⌘O) opens any machine file, its images beside it
+  and its labels if a `.lbl` of its name is there. The slot's card and the drives' disks are written back first.
+  The OO-2's frames are the C API's video calls (its DpVideo card's, since M4b), COM1 is the terminal, and the
+  power and Reset (START, a plain reset without a Console card) work as the OO-1's. There is no USB card yet, so
+  the screen takes no keys: type in the terminal.
+- **The debugger for a 65816** (C API 0.3.0's `ooe_cpu`, `ooe_regs816`, `ooe_peek_long`,
+  `ooe_disassemble_long`, `ooe_symbol_at_long`, `ooe_resolve_long`): C X Y S D DBR PBR P E and the PC as
+  PBR:PC; the flags as native mode's (M, X) or emulation mode's; the disassembly from the PC at the CPU's
+  widths (a REP or SEP on the way changes them for the lines after), with 24-bit labels; Memory by 24-bit
+  addresses or labels. Without a Console card there is no HALT switch: Halt pauses the frame loop, Step runs one
+  instruction (a one-cycle budget), Run goes on; the Breakpoints tab says there is no comparator.
+- **The front panel** (`OO1/Panel.swift`) is the page's (`panel/panel.ts`, `ui/panel-state.ts`): A0-A19 and
+  D0-D7 glowing with their lines' duty since the last frame (frozen on the latched cycle when halted), POWER,
+  RUN, HALT, SYNC, RWB, VPB, RDY, BE (dark: not modelled), IRQ and AMODE; the switch register in orange and gold
+  hex digits, LOAD ADRS, EXAM, DEP, CONT, HALT/ENABLE, S INST/S BUS CYCLE and START; the keyswitch (OFF, RUN,
+  LOCK); the SWR, ADDR and DATA readouts. The debugger's Run, Halt and Step move the same HALT switch. The card
+  counts the lamps only while the panel's window is open.
 - **The CRT look** (`OO1/Crt.swift`; View ▸ CRT Look, ⇧⌘K; off by default, remembered) draws the screen through
   Metal with a small shader after the page's monitor (`crt.css`): a dark line under each of the picture's rows
   (faded when the window is too small for them), the vignette, the glass's reflection and rounded corners, a
@@ -70,17 +101,26 @@ on without its screen.
   Core Animation layer of Core Graphics images (`ScreenView.swift`), and AVAudioEngine (`Speaker.swift`).
 - **Tests** ([`Tests/OOEKitTests`](Tests/OOEKitTests)): Swift Testing, through the C API: the kit boots to the
   BIOS's greeting, a key on the USB keyboard reaches the monitor, the sound card's samples come, the terminal's
-  text, and a card's file getting the machine's writes (a small program typed at the monitor writes sector 0).
+  text, and a card's file getting the machine's writes (a small program typed at the monitor writes sector 0);
+  a disk's file getting them in its own format (`DiskFileTests`: the Disk II's native-mode switches read at the
+  monitor write a half track, which a sector image survives, or wipe track 0, which it doesn't; no Apple PROM
+  needed); the OO-2 proof machine's banner, frame, 24-bit labels and one-instruction steps.
 - **UI tests** ([`Tests/OO1UITests`](Tests/OO1UITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
   machine's window (the app quitting), and an SD card's file changes when the card is ejected; the debugger
   halts, steps and runs, a breakpoint at ECHO stops the machine when a key is echoed, the CRT look turns on and
   off with the screen lit, ROMs and a disk show in the Apple II menu, and the catalog lists the site's cards
-  (that one reads the site's public index). The app reads `OO1_SD_IMAGE` (a card to put in at the start),
-  `OO1_SD_AUTOSAVE` (the quiet seconds before a save; 0 for none), `OO1_SUPPORT_DIR` (the support folder; a run
-  with one keeps no breakpoints), `OO1_APPLE_ROMS` (ROM files, colon-separated), `OO1_DISK1` (a disk for drive 1)
-  and `OO1_CRT` (1 or 0: the look at the start) for them.
+  (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
+  refused at the unsaved-changes prompt leaving the machine's window open and running (⌘Q and the close
+  button), the OO-2 opened from the File menu to a lit screen and its banner on COM1, its 65816 halted, stepped
+  from the reset vector and run in the debugger, and the front panel's lamps and switches. The app reads
+  `OO1_SD_IMAGE` (a card to put in at the start), `OO1_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
+  none), `OO1_DISK_AUTOSAVE` (the same for disks), `OO1_SUPPORT_DIR` (the support folder; a run with one keeps no
+  breakpoints), `OO1_APPLE_ROMS` (ROM files, colon-separated), `OO1_DISK1` (a disk for drive 1), `OO1_CRT` (1 or
+  0: the look at the start) and `OO1_MACHINE` (`oo2-proof`, or a machine file: the one to start with) for them.
+  The screenshot tests run only with `TEST_RUNNER_OO1_SHOTS=1`; their pictures are the result bundle's
+  attachments.
 
 ## Building
 
@@ -101,5 +141,6 @@ message says what to change. `test_capi` holds the C API itself.
 
 ## Not yet
 
-The OO-2's 65816 in the debugger (when its frames are in the C API), the panel's lamps and switches, the
-debugger's Devices tab, playing `.sid` tunes, and loading another BIOS.
+The OO-2's keyboard and the debugger's breakpoints on it (its USB and Console cards are the core's M5), the
+trace's bank byte (`ooe_trace_row` has none), the debugger's Devices tab, playing `.sid` tunes, and loading
+another BIOS.

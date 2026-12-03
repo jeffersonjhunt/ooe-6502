@@ -9,7 +9,8 @@
 // - an SD card goes into the app's support folder (Cards/, unzipped) and in from there, so its changes are
 //   written back to that file as any card's are; a card already there asks whether to use that copy (with its
 //   changes) or replace it with a fresh one;
-// - a disk goes into its drive, as a file's would;
+// - a disk is kept in the support folder too (Disks/), and goes into its drive from there, so its changes are
+//   written back to that file as any disk's are;
 // - a ROM joins the cartridge (Apple II mode's ROMs, AppleII.swift).
 //
 // A failed download leaves the slot as it was, and the sheet says why, with Try Again. The .sid folder isn't
@@ -148,7 +149,8 @@ final class CatalogModel: ObservableObject {
             if item.protect { emulator.setSdProtected(true) }
             return emulator.sdName == item.slotName
         case .disk:
-            try emulator.insertDisk(request.drive, data, name: item.slotName, protect: item.protect)
+            guard let url = try emulator.keepCatalogDisk(data, name: item.slotName) else { return false }
+            emulator.insertDisk(request.drive, from: url, protect: item.protect)
             return emulator.drives[request.drive].name == item.slotName
         case .iieRom, .iieChars, .disk2Boot, .disk2Seq:
             let part: Cartridges.Part = switch request.slot {
@@ -240,7 +242,7 @@ struct CatalogSheet: View {
     private var hint: String {
         switch model.request.slot {
         case .sd: return "Kept in the app's folder, and its changes saved there, as any card's."
-        case .disk: return "Goes in the drive, as Insert… does."
+        case .disk: return "Kept in the app's folder, and its changes saved there, as any disk's."
         default: return "Kept by the app, as Load… does: the machine restarts on it."
         }
     }
