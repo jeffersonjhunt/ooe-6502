@@ -6,8 +6,11 @@
 // until the budget is done or the machine has had four times what the rest of the frame took (at least
 // 12 ms), so a Mac too slow for the clock runs the machine slower, not the window. The DS3231 is kept with
 // this Mac's clock at every speed but Max. Then the new video frame goes to the screen, the samples to the
-// speaker, and the serial line's text is drained (stage 1 has no terminal: the BIOS and OODOS draw on the
-// video card).
+// speaker, the serial line's output (COM1) to the terminal (OOEKit's Terminal, shown in its own window), and a
+// changed SD card is written back to its file once the card has been quiet (OOEKit's SdFile, which says when).
+//
+// The SD card's file is also written when the card comes out, when the power goes off and when the app quits
+// (AppDelegate). A write that fails says so in an alert; the card stays changed, so the next save tries again.
 
 import AppKit
 import OOEKit
@@ -48,6 +51,10 @@ final class Emulator: ObservableObject {
 
     let machine = Machine()
     let speaker = Speaker()
+    /// COM1's output, kept while the terminal's window is closed too.
+    let terminal = Terminal()
+    /// Told when the terminal's text changes.
+    var onSerial: (() -> Void)?
     lazy var keyboard = UsbKeyboard { [machine] usage, down in machine.usbKey(usage, down: down) }
 
     @Published private(set) var powered = false
@@ -57,11 +64,21 @@ final class Emulator: ObservableObject {
     @Published private(set) var failure: String?
     @Published private(set) var sdName: String?
     @Published private(set) var sdBusy = false
+    @Published private(set) var sdProtected = false
+    /// The card's file can't be written: the switch stays on.
+    @Published private(set) var sdReadOnly = false
+    /// Insert… asked for (the menu's or the toolbar's): the window shows the file chooser.
+    @Published var choosingCard = false
+    /// The serial terminal types capitals (the page's CAPS, on by default: the monitors know only capitals).
+    @Published var serialCaps = true
+    private var sd: SdFile?
+    /// The last automatic save failed: no more until one that is asked for (eject, power off, quit) works.
+    private var autosaveFailed = false
     @Published private(set) var measuredHz = 0.0
     /// The newest video frame, for the screen.
     private(set) var frameImage: CGImage?
-    /// Told when frameImage changes.
-    var onFrame: ((CGImage) -> Void)?
+    /// Told when frameImage changes (nil: the power went off, the screen is dark).
+    var onFrame: ((CGImage?) -> Void)?
 
     private var last = 0.0, ranUntil = 0.0, page = 0.0
     private var videoSeen: UInt64 = .max
@@ -84,6 +101,10 @@ final class Emulator: ObservableObject {
         }
         last = CACurrentMediaTime()
         ranUntil = last
+        // A card from the start (the UI tests', or a script's): OO1_SD_IMAGE names its file.
+        if machine.isOpen, let path = ProcessInfo.processInfo.environment["OO1_SD_IMAGE"], !path.isEmpty {
+            insertSd(from: URL(fileURLWithPath: path))
+        }
     }
 
     var nativeMHz: String { String(format: "%.2f MHz", Double(machine.nativeHz) / 1e6) }
@@ -121,12 +142,26 @@ final class Emulator: ObservableObject {
             // The DS3231 counts the CPU's time, so a slow frame leaves it behind: it catches up as the machine
             // runs. Max is meant to run ahead of it.
             if ran > 0 && clock != nil { machine.syncRtc() }
-            _ = machine.takeOutput()
+            let serial = machine.takeOutput()
+            if !serial.isEmpty {
+                terminal.write(serial)
+                onSerial?()
+            }
             speaker.feed(machine.takeAudio())
             showVideo()
             let commands = machine.sdCommands
-            sdBusy = commands != sdCommands
+            let busy = commands != sdCommands
+            if busy != sdBusy { sdBusy = busy }
             sdCommands = commands
+            if let sd, !autosaveFailed, sd.quiet > 0 {
+                do {
+                    try sd.tick(machine, now: now)
+                } catch {
+                    autosaveFailed = true
+                    failure = "Couldn't write the SD card's changes to \(sd.name): \(error.localizedDescription)"
+                        + " They are kept: eject the card, or turn the power off, to try again."
+                }
+            }
         }
         ranUntil = CACurrentMediaTime()
         measure(ran, wall)
@@ -181,6 +216,8 @@ final class Emulator: ObservableObject {
                 try machine.powerCycle()
                 machine.setRtc()
                 videoSeen = .max
+                terminal.clear() // a fresh screen, as the page's
+                onSerial?()
                 powered = true
             } catch {
                 failure = "Power on failed: \(error)"
@@ -188,6 +225,9 @@ final class Emulator: ObservableObject {
         } else {
             powered = false
             measuredHz = 0
+            frameImage = nil
+            onFrame?(nil)
+            _ = saveSd(doing: "The power is off, but")
         }
     }
 
@@ -200,19 +240,77 @@ final class Emulator: ObservableObject {
 
     // MARK: the SD card
 
+    /// Seconds a changed card waits, quiet, before it is written back: 2, or OO1_SD_AUTOSAVE's (0: only on eject,
+    /// power off, quit and Save SD Card; the UI tests' way to see eject write it).
+    static let autosaveQuiet = ProcessInfo.processInfo.environment["OO1_SD_AUTOSAVE"].flatMap(Double.init) ?? 2
+
+    /// Put the card image at `url` in the slot, the card there first written back (if that fails, it stays).
     func insertSd(from url: URL) {
+        guard saveSd(doing: "\(url.lastPathComponent) wasn't put in:") else { return }
         do {
-            let data = try Data(contentsOf: url)
-            try machine.insertSd(data, name: url.lastPathComponent)
-            sdName = url.lastPathComponent
+            let card = try SdFile(url: url, in: machine, quiet: Self.autosaveQuiet, now: CACurrentMediaTime())
+            sd = card
+            sdName = card.name
+            sdReadOnly = card.readOnly
+            sdProtected = card.readOnly
+            autosaveFailed = false
         } catch {
-            failure = "Cannot use \(url.lastPathComponent) as an SD card: \(error)"
+            sd = nil
+            sdName = nil
+            failure = "Cannot use \(url.lastPathComponent) as an SD card: \(error.localizedDescription)"
         }
     }
 
+    /// Take the card out, written back first: if that fails it stays in, and the alert says so.
     func ejectSd() {
+        guard saveSd(doing: "The card is still in:") else { return }
         machine.ejectSd()
+        sd = nil
         sdName = nil
+        sdProtected = false
+        sdReadOnly = false
+    }
+
+    /// The card's write-protect switch (always on for a file that can't be written).
+    func setSdProtected(_ on: Bool) {
+        guard sd != nil, !sdReadOnly else { return }
+        machine.setSdWriteProtect(on)
+        sdProtected = on
+    }
+
+    /// Write the card's changes to its file now (the menu's Save SD Card).
+    func saveSdNow() { _ = saveSd(doing: "") }
+
+    /// Write a changed card back to its file. On a failure the alert says what (`doing` first) and why.
+    /// @return false if it failed
+    @discardableResult
+    func saveSd(doing: String) -> Bool {
+        guard let sd else { return true }
+        do {
+            try sd.save(machine)
+            autosaveFailed = false
+            return true
+        } catch {
+            failure = [doing, "couldn't write the SD card's changes to \(sd.name): \(error.localizedDescription)"]
+                .filter { !$0.isEmpty }.joined(separator: " ")
+            return false
+        }
+    }
+
+    /// The app is quitting: the card's changes written back. @return why not, or nil
+    func saveForQuit() -> String? {
+        guard let sd else { return nil }
+        do {
+            try sd.save(machine)
+            return nil
+        } catch {
+            return "The SD card's changes couldn't be written to \(sd.name): \(error.localizedDescription)"
+        }
+    }
+
+    /// Typed or pasted in the terminal: to COM1, while the power is on.
+    func sendSerial(_ bytes: [UInt8]) {
+        if powered && !bytes.isEmpty { machine.send(bytes) }
     }
 
     func dismissFailure() { failure = nil }
