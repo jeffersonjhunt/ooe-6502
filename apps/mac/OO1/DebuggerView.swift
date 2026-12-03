@@ -65,7 +65,8 @@ final class DebuggerModel: ObservableObject {
     @Published var memoryField = "0200"
     @Published private(set) var trace: [TraceRow] = []
     @Published var newBreakpoint = ""
-    @Published var bpRead = false, bpWrite = false
+    @Published var bpRead = false
+    @Published var bpWrite = false
     @Published private(set) var bpError: String?
     @Published private(set) var breakpoints: [Breakpoint] = []
     @Published private(set) var armed: Int?
