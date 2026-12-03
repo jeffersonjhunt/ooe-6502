@@ -104,9 +104,9 @@ final class CatalogModel: ObservableObject {
             }
             do {
                 let url = Catalog.fileURL(item, in: request.slot.folder)
-                let bytes = try await Catalog.fetch(url) { [weak self] got, total in
+                let bytes = try await Catalog.fetch(url) { got, total in
                     let text = total > 0 ? "\(Catalog.fileSize(Int(got))) of \(Catalog.fileSize(Int(total)))" : Catalog.fileSize(Int(got))
-                    Task { @MainActor in if self?.busy == true { self?.progress = text } }
+                    Task { @MainActor in if self.busy { self.progress = text } }
                 }
                 try Task.checkCancellation()
                 progress = item.gzip ? "Unzipping…" : "Checking…"
