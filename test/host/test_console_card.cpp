@@ -575,7 +575,6 @@ TEST(a_breakpoint_matches_only_with_a20_to_a23_0)
 
 namespace
 {
-    constexpr uint32_t CONSOLE2 = 0xF8E000;
     constexpr uint32_t DMA2 = 0xF88000;
     constexpr uint32_t USB2 = 0xF8B000;
 
