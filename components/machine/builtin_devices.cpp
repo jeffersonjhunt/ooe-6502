@@ -257,7 +257,8 @@ namespace ooe::emu
         }
 
         /// What a line that takes no `rev=` is told.
-        const char *const REV_WHY = "rev: only a dma (3 or 4) or sd (1 or 2) line chooses a revision";
+        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, or an sd line, 1 or 2, chooses a "
+                                    "revision)";
 
         /// A line's `rev=`: one of `allowed`, the first the default. @return false, with `error`
         bool revision(const DeviceLine &line, std::initializer_list<unsigned> allowed, unsigned &rev,

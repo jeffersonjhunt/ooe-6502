@@ -915,7 +915,9 @@ TEST(the_machine_files_rev_words)
     CHECK_EQ(build_error(bridge + "sd 7000-707F space=io drq rev=2\n"), "");
     CHECK(build_error(bridge + "dma 8000-807F space=io rev=5\n").find("rev= wants 3 or 4") != std::string::npos);
     CHECK(build_error(bridge + "sd 7000-707F space=io rev=3\n").find("rev= wants 1 or 2") != std::string::npos);
-    CHECK(build_error(bridge + "via6522 6040-604F space=io rev=2\n").find("only a dma") != std::string::npos);
+    // Another line's rev= is still an unknown option (test_video_rev2's video and usb), saying who takes one.
+    CHECK(build_error(bridge + "via6522 6040-604F space=io rev=2\n").find("unknown option 'rev' (only a dma line") !=
+          std::string::npos);
     // Without rev=, the OO-1's revisions.
     std::string error;
     auto m = Machine::build("cpu w65c816s\nclock master hz=6300000000/22\nclock osc ticks=20\nclock cpu ticks=28\n"
