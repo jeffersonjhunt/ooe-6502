@@ -1,4 +1,4 @@
-; oo2proof.s: the OO-2 proof machine's test ROM (machines/oo2-proof), milestones M1's and M2's done-checks.
+; oo2proof.s: the OO-2 proof machine's test ROM (machines/oo2-proof), milestones M1's, M2's and M3's done-checks.
 ;
 ; Our own program, for the emulator's suites (test_oo2_proof), until the OO-2's own ROM exists (oo-2's
 ; hw/design.md, "The kit": ooe-6502 keeps a proof copy of oo-2.machine with a small test ROM of its own). It does
@@ -23,12 +23,26 @@
 ;      random source's RNGST and RNGCNT,
 ;  11. sets EMUCTL's SYSRO and ABORT and, in emulation mode, stores into the system area: the bridge drops the
 ;      store and pulls ABORTB, the ABORT handler turns the guard off and returns, and the store runs again,
-;  12. and prints a line for each, then "ready".
+;  12. and prints a line for each;
 ;
-; The image is the flash's first three pages (oo2proof.cfg): page 0 this code, pages 1 and 2 a line each.
+; then M3's ("The order of work": DMA and storage), on the DMA controller's revision 4 and the SD card's revision 2:
 ;
-; The equates are a port of oo-2's backplane/bios/backplane.inc (main 22ef0ca), the OO-2's part, copied rather
-; than included: ooe-6502 builds nothing from oo-2's files.
+;  13. copies 256 bytes from bank 1 into the RAM under the top megabyte ($F00000, DSPACE's RAM bit: /TOPRAM), reads
+;      $F00000 as the CPU (the aperture: nothing yet), and copies them back (ASPACE's RAM bit), WIDE both ways,
+;  14. copies flash page 3's first 256 bytes into RAM by DMA (ASPACE's FLASH, ADDR $030000), and compares them with
+;      what slot 1 shows of page 3,
+;  15. sends a line from flash page 3 to COM1 by a fly-by straight from the flash (ASPACE's FLASH, the serial card's
+;      transmit stream on demand),
+;  16. reads the SD card's ID, then, with a card in the slot, IDENTIFY's word-port flag, sector 1 through DATAW by
+;      16-bit reads, and sector 2 by DMA with WIDE word grants, printing the text each sector begins with
+;      (test_oo2_proof builds the card; with none, it says so),
+;  17. and prints a line for each, then "ready".
+;
+; The image is the flash's first four pages (oo2proof.cfg): page 0 this code, pages 1 and 2 a line each, page 3
+; M3's line for the flash's DMA and its fly-by.
+;
+; The equates are a port of oo-2's backplane/bios/backplane.inc (main 22ef0ca; M3's from main ee9ad0d), the OO-2's
+; part, copied rather than included: ooe-6502 builds nothing from oo-2's files.
 
         .p816
         .smart  off
@@ -36,6 +50,7 @@
 ; --- from oo-2's backplane.inc (main 22ef0ca) --------------------------------------------------------------
 IO_BASE         = $F80000
 ROM_SLOT0       = $FC0000
+ROM_SLOT1       = $FD0000
 ROM_FIXED       = $FF0000
 NB              = IO_BASE + $D000      ; $F8D000
 NB_IVBASEL      = NB + $00
@@ -45,6 +60,7 @@ NB_EMUCTL       = NB + $03
 NB_BOOTCTL      = NB + $04
 NB_RTCCTL       = NB + $07
 NB_ROMPG0       = NB + $0A
+NB_ROMPG1       = NB + $0B
 NB_SEC          = NB + $10
 NB_RNGST        = NB + $19
 NB_RNGCNT       = NB + $1A
@@ -81,6 +97,54 @@ UART_MCR_OUT2   = $08
 UART_LSR_THRE   = $20
 UART_IER_THRE   = $02
 UART_DIV19200   = 6
+SER_DMASEL1     = SER + $20
+DMA             = IO_BASE + $8000      ; $F88000
+DMA_ADDR        = DMA + $00
+DMA_ASPACE      = DMA + $03
+DMA_COUNT       = DMA + $04
+DMA_MODE        = DMA + $06
+DMA_CTRL        = DMA + $07
+DMA_DEST        = DMA + $08
+DMA_DSPACE      = DMA + $0B
+DMA_CARD        = DMA + $0C
+DMA_STATUS      = DMA + $0D
+DMA_CONTROL     = DMA + $7E
+DMA_ID          = DMA + $7F
+DMA_B0          = $00
+DMA_B3          = $30
+DMA_B4          = $40
+DMA_SP_RAM      = $01
+DMA_SP_FLASH    = $02
+DMA_DEMAND_IN   = $01
+DMA_DEMAND_OUT  = $05
+DMA_M2M         = $0A
+DMA_ENABLE      = $01
+DMA_GO          = $03
+DMA_ON          = $71
+DMA_CH0         = $01
+DMA_CH3         = $08
+DMA_CH4         = $10
+DMA_NONE        = $08
+DMA_WIDE        = $10
+DMA_MOD_SD      = $07
+SD              = IO_BASE + $7000      ; $F87000
+SD_CTRL         = SD + $00
+SD_STATUS       = SD + $01
+SD_CMD          = SD + $03
+SD_UNIT         = SD + $04
+SD_LBA          = SD + $06
+SD_COUNT        = SD + $0A
+SD_DATAW        = SD + $14
+SD_ID           = SD + $7F
+SD_BUSY         = $80
+SD_READY        = $40
+SD_PRESENT      = $20
+SD_DATA_READY   = $08
+SD_ERR          = $01
+SD_CTRL_DMA     = $01
+SD_READ         = $20
+SD_IDENTIFY     = $EC
+SD_IDENT_WORD   = $04
 
 ; COM1 as the ROM leaves it (backplane.inc's SERSET): 19,200 8-N-1, the FIFOs on, DTR, RTS and OUT2, no
 ; interrupts. Long stores, an 8-bit A: no RAM and no stack needed.
@@ -101,6 +165,12 @@ UART_DIV19200   = 6
 .endmacro
 ; --- end of the port ---------------------------------------------------------------------------------------
 
+; Ours, not backplane.inc's: the TL16C552A's FCR bit 3, DMA mode 1 (TXRDY while the transmit FIFO has room), and the
+; serial card's DMASEL source for COM1's transmitter (hw/design.md, "The serial card"), which M3's fly-by uses.
+UART_FCR_DMA    = $08
+SER_SRC_COM1_TX = 2
+SER_MODULE      = $06
+
 BANK0_VECTORS   = $00FFE0              ; native and emulation mode's vectors, 32 bytes
 BANK0_ENTRY     = $00F800              ; the system area's entry code (SYSTEM below)
 MARK            = $001000              ; a byte of bank 0 written under the shadow
@@ -110,6 +180,37 @@ GUARDED         = $00F900              ; M2: the store the system area's guard r
 GUARD_VALUE     = $A5
 TB_COUNT        = 5                    ; M2: the milliseconds the timebase counts
 TBSUB_TOP       = 10227                ; TBSUB's top, in native cycles since the tick
+BUF_A           = $010000              ; M3: a 256-byte pattern in bank 1
+BUF_B           = $010200              ; M3: 512 bytes in bank 1, each copy's or sector's destination
+TOPRAM_BUF      = $F00000              ; M3: the RAM under the aperture, DMA's only
+FLASH_PAGE3     = $030000              ; M3: flash page 3, as DMA's FLASH space addresses it
+COPY_SIZE       = 256
+
+; M3: channel 3 copies `count` bytes from `src` in `sspace` to `dst` in `dspace`, WIDE, memory to memory, and the
+; CPU waits for its terminal count.
+.macro COPY src, sspace, dst, dspace, count
+                lda     #<(src)
+                sta     f:DMA_ADDR + DMA_B3
+                lda     #>(src)
+                sta     f:DMA_ADDR + DMA_B3 + 1
+                lda     #^(src)
+                sta     f:DMA_ADDR + DMA_B3 + 2
+                lda     #sspace
+                sta     f:DMA_ASPACE + DMA_B3
+                lda     #<(dst)
+                sta     f:DMA_DEST + DMA_B3
+                lda     #>(dst)
+                sta     f:DMA_DEST + DMA_B3 + 1
+                lda     #^(dst)
+                sta     f:DMA_DEST + DMA_B3 + 2
+                lda     #dspace
+                sta     f:DMA_DSPACE + DMA_B3
+                lda     #<(count)
+                sta     f:DMA_COUNT + DMA_B3
+                lda     #>(count)
+                sta     f:DMA_COUNT + DMA_B3 + 1
+                jsr     copy
+.endmacro
 
 ; Print the 0-ended string at the 24-bit address `addr`.
 .macro PUTS addr
@@ -131,6 +232,8 @@ t0:     .res    1                      ; M2: MS0 at the count's start
 bad:    .res    1                      ; M2: a TBSUB out of range
 aborts: .res    1                      ; M2: ABORTs taken
 abort_pc: .res  2                      ; M2: the address the ABORT pushed
+tmp:    .res    1                      ; M3: dma_wait's channels
+cpu_saw: .res   1                      ; M3: the CPU's read of TOPRAM_BUF
 
         .code
         .a8
@@ -326,8 +429,214 @@ native: cld
         PUTS    s_again
         bra     @done
 @gbad:  PUTS    s_gbad
-@done:  PUTS    s_ready
+@done:  jsr     m3
+        PUTS    s_ready
 @idle:  bra     @idle
+
+; M3: DMA revision 4 (the RAM under the top megabyte, the flash) and the SD card's word port.
+m3:     lda     #DMA_ON                ; the master enable, no burst limit
+        sta     f:DMA_CONTROL
+        ; 13. 256 bytes into the RAM under $F00000 and back.
+        ldx     #0
+@fill:  txa
+        eor     #$5A
+        sta     f:BUF_A,x
+        lda     #0
+        sta     f:BUF_B,x
+        inx
+        bne     @fill
+        COPY    BUF_A, 0, TOPRAM_BUF, DMA_SP_RAM, COPY_SIZE
+        lda     f:TOPRAM_BUF           ; the CPU's read: the aperture's, not the RAM's
+        sta     cpu_saw
+        COPY    TOPRAM_BUF, DMA_SP_RAM, BUF_B, 0, COPY_SIZE
+        PUTS    s_dma
+        lda     f:DMA_ID
+        jsr     puthex
+        ldx     #0
+@back:  lda     f:BUF_A,x
+        cmp     f:BUF_B,x
+        bne     @lost
+        inx
+        bne     @back
+        PUTS    s_topram
+        lda     cpu_saw
+        cmp     #$FF
+        bne     @seen
+        PUTS    s_cpuff
+        bra     @flash
+@seen:  PUTS    s_cpusees
+        bra     @flash
+@lost:  PUTS    s_toplost
+
+        ; 14. Flash page 3 by DMA, against what slot 1 shows of it.
+@flash: COPY    FLASH_PAGE3, DMA_SP_FLASH, BUF_B, 0, COPY_SIZE
+        lda     #3
+        sta     f:NB_ROMPG1
+        PUTS    s_flash
+        PUTS    BUF_B                  ; the page's own line
+        ldx     #0
+@fcmp:  lda     f:BUF_B,x
+        cmp     f:ROM_SLOT1,x
+        bne     @fbad
+        inx
+        bne     @fcmp
+        PUTS    s_slot1
+        bra     @fly
+@fbad:  PUTS    s_fbad
+
+        ; 15. A line of page 3 to COM1 by a fly-by from the flash: COM1's transmit stream, on demand.
+@fly:   lda     f:COM1 + UART_LSR      ; the lines before it sent first
+        and     #UART_LSR_THRE
+        beq     @fly
+        lda     #UART_FCR_ON | UART_FCR_DMA
+        sta     f:COM1 + UART_FCR
+        lda     #SER_SRC_COM1_TX
+        sta     f:SER_DMASEL1
+        lda     #<FLY
+        sta     f:DMA_ADDR + DMA_B4
+        lda     #>FLY
+        sta     f:DMA_ADDR + DMA_B4 + 1
+        lda     #^FLY
+        sta     f:DMA_ADDR + DMA_B4 + 2
+        lda     #DMA_SP_FLASH
+        sta     f:DMA_ASPACE + DMA_B4
+        lda     #FLY_SIZE
+        sta     f:DMA_COUNT + DMA_B4
+        lda     #0
+        sta     f:DMA_COUNT + DMA_B4 + 1
+        lda     #SER_MODULE
+        sta     f:DMA_CARD + DMA_B4
+        lda     #DMA_DEMAND_OUT
+        sta     f:DMA_MODE + DMA_B4
+        lda     #DMA_ENABLE
+        sta     f:DMA_CTRL + DMA_B4
+        lda     #DMA_CH4
+        jsr     dma_wait
+        lda     #0
+        sta     f:SER_DMASEL1
+        lda     #UART_FCR_ON
+        sta     f:COM1 + UART_FCR
+
+        ; 16. The SD card: its ID; IDENTIFY's flag, sector 1 through DATAW, sector 2 by DMA with word grants.
+        PUTS    s_sd
+        lda     f:SD_ID
+        jsr     puthex
+        lda     f:SD_STATUS
+        and     #SD_PRESENT
+        bne     @ready
+        PUTS    s_nocard
+        rts
+@ready: lda     f:SD_STATUS            ; started up: about 50 ms from power-on or the card put in
+        and     #SD_READY
+        beq     @ready
+        lda     #SD_IDENTIFY
+        sta     f:SD_CMD
+        jsr     sd_words
+        lda     f:BUF_B + 5            ; IDENTIFY's flags
+        and     #SD_IDENT_WORD
+        beq     @noword
+        PUTS    s_word
+        bra     @dataw
+@noword: PUTS   s_noword
+@dataw: lda     #1
+        jsr     sd_sector
+        jsr     sd_words
+        PUTS    s_dataw
+        PUTS    BUF_B
+        PUTS    s_eol
+        ldx     #0                     ; DMA's sector into a cleared buffer
+        txa
+@clear: sta     f:BUF_B,x
+        sta     f:BUF_B + $100,x
+        inx
+        bne     @clear
+        lda     #<BUF_B
+        sta     f:DMA_ADDR + DMA_B0
+        lda     #>BUF_B
+        sta     f:DMA_ADDR + DMA_B0 + 1
+        lda     #^BUF_B
+        sta     f:DMA_ADDR + DMA_B0 + 2
+        lda     #0
+        sta     f:DMA_ASPACE + DMA_B0
+        sta     f:DMA_COUNT + DMA_B0
+        lda     #>512
+        sta     f:DMA_COUNT + DMA_B0 + 1
+        lda     #DMA_MOD_SD | DMA_WIDE
+        sta     f:DMA_CARD + DMA_B0
+        lda     #DMA_DEMAND_IN
+        sta     f:DMA_MODE + DMA_B0
+        lda     #DMA_ENABLE
+        sta     f:DMA_CTRL + DMA_B0
+        lda     #2
+        jsr     sd_sector
+        lda     #SD_CTRL_DMA           ; the card's /DREQ follows DATA
+        sta     f:SD_CTRL
+        lda     #DMA_CH0
+        jsr     dma_wait
+        lda     #0
+        sta     f:SD_CTRL
+        jsr     sd_idle
+        PUTS    s_sddma
+        PUTS    BUF_B
+        PUTS    s_eol
+        rts
+
+; M3: channel 3's copy, its registers but CARD, MODE and CTRL written (COPY), then its terminal count waited for.
+copy:   lda     #DMA_NONE | DMA_WIDE
+        sta     f:DMA_CARD + DMA_B3
+        lda     #DMA_M2M
+        sta     f:DMA_MODE + DMA_B3
+        lda     #DMA_GO
+        sta     f:DMA_CTRL + DMA_B3
+        lda     #DMA_CH3
+; Wait for the terminal count of the channels in A, then clear it.
+dma_wait:
+        sta     tmp
+@wait:  lda     f:DMA_STATUS
+        and     tmp
+        beq     @wait
+        lda     tmp
+        sta     f:DMA_STATUS
+        rts
+
+; M3: READ (or the command written after) one sector, unit 0, LBA A.
+sd_sector:
+        sta     f:SD_LBA
+        lda     #0
+        sta     f:SD_UNIT
+        sta     f:SD_LBA + 1
+        sta     f:SD_LBA + 2
+        sta     f:SD_LBA + 3
+        sta     f:SD_COUNT + 1
+        lda     #1
+        sta     f:SD_COUNT
+        lda     #SD_READ
+        sta     f:SD_CMD
+        rts
+
+; M3: the sector at DATA into BUF_B through DATAW, a 16-bit read a word; then the command done.
+sd_words:
+        lda     f:SD_STATUS
+        and     #SD_DATA_READY | SD_ERR
+        beq     sd_words
+        rep     #$30
+        .a16
+        .i16
+        ldx     #0
+@word:  lda     f:SD_DATAW             ; $14 then $15: the even byte in the low half
+        sta     f:BUF_B,x
+        inx
+        inx
+        cpx     #512
+        bne     @word
+        sep     #$30
+        .a8
+        .i8
+sd_idle:
+        lda     f:SD_STATUS
+        and     #SD_BUSY
+        bne     sd_idle
+        rts
 
 ; Wait for a vectored IRQ's handler to set irq_id, at most 65,536 tries.
 wait_irq:
@@ -415,7 +724,7 @@ putc:   pha
         rts
 
         .rodata
-banner:    .byte   $0D, $0A, "OO-2 proof ROM (ooe-6502, M2)", $0D, $0A, 0
+banner:    .byte   $0D, $0A, "OO-2 proof ROM (ooe-6502, M3)", $0D, $0A, 0
 s_bridge:  .byte   "bridge ", 0
 s_bad:     .byte   " (not D5)", 0
 s_off:     .byte   ": shadow off", 0
@@ -441,6 +750,20 @@ s_rngcnt:  .byte   ", RNGCNT ", 0
 s_guard:   .byte   "guard: ABORT from ", 0
 s_again:   .byte   ", the store run again", $0D, $0A, 0
 s_gbad:    .byte   ", guard BAD", $0D, $0A, 0
+s_dma:     .byte   "dma ", 0
+s_topram:  .byte   ": 256 bytes to the RAM under F00000 and back", 0
+s_toplost: .byte   ": the RAM under F00000 LOST THEM", $0D, $0A, 0
+s_cpuff:   .byte   "; the CPU reads FF there", $0D, $0A, 0
+s_cpusees: .byte   "; the CPU SEES THEM", $0D, $0A, 0
+s_flash:   .byte   "flash: ", 0
+s_slot1:   .byte   ", as slot 1 shows it", $0D, $0A, 0
+s_fbad:    .byte   ", NOT as slot 1 shows it", $0D, $0A, 0
+s_sd:      .byte   "sd ", 0
+s_nocard:  .byte   ": no card", $0D, $0A, 0
+s_word:    .byte   ": IDENTIFY's word port", 0
+s_noword:  .byte   ": IDENTIFY says NO WORD PORT", 0
+s_dataw:   .byte   "; DATAW: ", 0
+s_sddma:   .byte   "sd by DMA, WIDE: ", 0
 
 ; The system area's code, copied to BANK0_ENTRY ($00F800): the entry code, where every interrupt but those below
 ; returns at once; M2's guard test and its ABORT handler, which run in bank 0 because emulation mode's interrupts
@@ -497,3 +820,10 @@ SYSTEM_SIZE = * - entry
         .byte   "page 1", 0
         .segment "PAGE2"
         .byte   "page 2", 0
+
+; M3: page 3, read by DMA's FLASH space: its line, then the line its fly-by sends to COM1.
+        .segment "PAGE3"
+        .byte   "page 3 by DMA", 0
+flyline: .byte  "page 3 to COM1 by a fly-by", $0D, $0A
+FLY_SIZE = * - flyline
+FLY      = FLASH_PAGE3 | .loword(flyline)  ; its flash offset: page 3, at its offset in the page

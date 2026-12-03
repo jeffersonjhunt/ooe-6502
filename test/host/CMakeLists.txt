@@ -502,7 +502,7 @@ set(EMU_TEST_LABELS
     test_harte                  "emu cpu"
     test_harte65816             "emu cpu65816"
     test_cpu65816               "emu cpu65816"
-    test_oo2_proof              "emu oo2 cpu65816 machine serial flash"
+    test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
