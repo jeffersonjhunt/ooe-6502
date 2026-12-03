@@ -29,7 +29,7 @@ function(emu_add_test_exe name)
     emu_house_flags(${name})
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
     target_compile_definitions(${name} PRIVATE EMU_FIXTURE_DIR="${EMU_FIXTURE_DIR}")
-    target_link_libraries(${name} PRIVATE ${EMU_TEST_SESSION} emu_debug emu_cpu6502 emu_cpu65816 ${EMU_TEST_MACHINE}
+    target_link_libraries(${name} PRIVATE ${EMU_TEST_SESSION} emu_debug emu_debug65816 emu_cpu6502 emu_cpu65816 ${EMU_TEST_MACHINE}
             ${EMU_TEST_DEVICES} emu_bus emu_log emu_test_time)
 endfunction()
 
