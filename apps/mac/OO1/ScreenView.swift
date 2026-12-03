@@ -111,15 +111,28 @@ final class ScreenNSView: NSView {
         CATransaction.commit()
     }
 
+    private var closing: NSObjectProtocol?
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         link?.invalidate()
         link = nil
-        guard window != nil else { return }
+        if let closing { NotificationCenter.default.removeObserver(closing) }
+        closing = nil
+        guard let window else { return }
+        // The machine's window closing takes the others (the terminal, the debugger) with it, so the last window
+        // closes and the app quits (AppDelegate): the machine never runs on with only a side window open.
+        closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                for other in NSApp.windows where other !== window && other.isVisible && other.styleMask.contains(.titled) {
+                    other.close()
+                }
+            }
+        }
         let link = displayLink(target: self, selector: #selector(tick))
         link.add(to: .main, forMode: .common)
         self.link = link
-        window?.makeFirstResponder(self)
+        window.makeFirstResponder(self)
     }
 
     @objc private func tick(_ link: CADisplayLink) { emulator?.frame() }
