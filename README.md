@@ -358,7 +358,9 @@ MIT ([LICENSE](LICENSE)). The CPU core is derived from [gianlucag/mos6502](https
 vendored unchanged in `third_party/minimp3` (CC0, `licenses/minimp3_LICENSE`). The kit's `bios.rom` holds the IBM
 VGA 8x16 font from VileR's Ultimate Oldschool PC Font Pack, under CC BY-SA 4.0
 ([oo1/1.0/LICENSE-CC-BY-SA-4.0.txt](oo1/1.0/LICENSE-CC-BY-SA-4.0.txt)); the demo card carries GW-BASIC, under
-Microsoft's MIT License ([oo1/1.0/LICENSE-gwbasic.txt](oo1/1.0/LICENSE-gwbasic.txt)).
+Microsoft's MIT License ([oo1/1.0/LICENSE-gwbasic.txt](oo1/1.0/LICENSE-gwbasic.txt)). The One Off Endeavors
+logo, in the video card's splash (`splash_rom.h`) and the OO-2 kits' flash page 8, is not MIT: all rights reserved
+([LOGO-NOTICE.md](LOGO-NOTICE.md)).
 
 ## Links
 
