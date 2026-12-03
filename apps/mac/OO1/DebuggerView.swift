@@ -1,8 +1,8 @@
 // DebuggerView.swift — the debugger's window (Machine ▸ Debugger, ⇧⌘D): the web page's debugger pane (apps/web/ui/
 // src/debugger/) for the OO-1's 6502, with the disassembly and the memory view the page doesn't have yet.
 //
-// - Run, Halt and Step are the panel's (OOEKit's PanelControl: the HALT switch and CONT); the state says running,
-//   halted (and where a breakpoint stopped it), stopped (STP) or off.
+// - Run, Halt and Step are the panel's (the Emulator's: the HALT switch and CONT, as the front panel shows them);
+//   the state says running, halted (and where a breakpoint stopped it), stopped (STP) or off.
 // - CPU: PC A X Y S P, the flags and the cycle count, and the disassembly from the PC (the C API's, ca65's text,
 //   with the BIOS's labels), the PC's line marked. The listing holds still while the PC stays in it, so a step
 //   moves the mark, not the page; Go shows another address or label instead of following the PC.
@@ -13,7 +13,13 @@
 //   recorded only while this tab shows, so it costs nothing otherwise.
 //
 // It reads the machine ten times a second while the window is open (the frame loop runs the machine; this only
-// looks), and not at all while it is closed. The OO-2's 65816 comes when its frames are in the C API.
+// looks), and not at all while it is closed.
+//
+// The OO-2's 65816 (C API 0.4.0): C X Y S D DBR PBR P and E, the PC as PBR:PC, the flags as native mode's (M and
+// X) or emulation mode's; the disassembly from the PC at the CPU's widths (following a REP or SEP on the way),
+// with its 24-bit labels; Memory by 24-bit addresses as the CPU reads them now. The proof machine has no Console
+// card, so Halt pauses the frame loop, Step runs one instruction, and Run goes on; the Breakpoints tab says there
+// is no comparator. The trace's physical addresses are A0-A23.
 
 import AppKit
 import OOEKit
@@ -53,6 +59,13 @@ final class DebuggerModel: ObservableObject {
         }
     }
     @Published private(set) var registers: Registers?
+    /// The 65816's, on a 65816 machine (then `registers` is nil).
+    @Published private(set) var registers816: Registers816?
+    @Published private(set) var lines816: [DisassemblyLine816] = []
+    @Published private(set) var memory816: [(addr: UInt32, bytes: [UInt8])] = []
+    /// Where the 65816's listing starts while it doesn't follow the PC, and its memory view.
+    @Published var listingAt816: UInt32?
+    @Published var memoryAt816: UInt32 = 0x00_0200
     @Published private(set) var cycles: UInt64 = 0
     @Published private(set) var state = "off"
     @Published private(set) var hit: String?
@@ -110,8 +123,14 @@ final class DebuggerModel: ObservableObject {
         guard emulator.powered else {
             state = "off"
             registers = nil
+            registers816 = nil
             return
         }
+        if emulator.is65816 {
+            refresh816()
+            return
+        }
+        registers816 = nil
         let r = machine.registers
         if r != registers { registers = r }
         cycles = machine.cycles
@@ -131,6 +150,29 @@ final class DebuggerModel: ObservableObject {
         }
     }
 
+    private func refresh816() {
+        registers = nil
+        let r = machine.registers816
+        if r != registers816 { registers816 = r }
+        cycles = machine.cycles
+        hit = emulator.breakpointsHere ? Breakpoints.hit(machine).map { "Breakpoint: \(hex($0.physical, 6))" } : nil
+        let s = machine.stopped ? "stopped (STP)" : emulator.halted ? "halted" : "running"
+        if s != state { state = s }
+        switch tab {
+        case .cpu:
+            if let at = listingAt816 {
+                lines816 = machine.disassemblyLong(from: at, count: Self.lines, m8: r.m8, x8: r.x8, emulation: r.e)
+            } else {
+                let keep = lines816.prefix(Self.lines - 6).contains { $0.addr == r.pc }
+                lines816 = machine.disassemblyLong(from: keep ? lines816[0].addr : r.pc, count: Self.lines,
+                                                   m8: r.m8, x8: r.x8, emulation: r.e)
+            }
+        case .memory: memory816 = machine.memoryRowsLong(from: memoryAt816, rows: Self.memoryRows)
+        case .trace: trace = machine.trace(max: Self.traceRows)
+        case .breakpoints: break
+        }
+    }
+
     /// From listingAt, or from the PC: kept still while the PC is in its first lines.
     private func listing(pc: UInt16) {
         if let at = listingAt {
@@ -143,25 +185,56 @@ final class DebuggerModel: ObservableObject {
 
     // MARK: the controls
 
+    // A machine with a Console card: its HALT switch and CONT. Without one (the OO-2 proof machine): the frame
+    // loop paused, and one instruction run at a time.
+
     func run() {
+        guard emulator.hasPanel else {
+            emulator.setPaused(false)
+            refresh()
+            return
+        }
         Breakpoints.clearHit(machine)
-        PanelControl.run(machine)
+        emulator.panelRun()
         refresh()
     }
 
     func halt() {
-        PanelControl.halt(machine)
+        guard emulator.hasPanel else {
+            emulator.setPaused(true)
+            refresh()
+            return
+        }
+        emulator.panelHalt()
         refresh()
     }
 
     func step() {
+        guard emulator.hasPanel else {
+            emulator.stepInstruction()
+            refresh()
+            return
+        }
         Breakpoints.clearHit(machine)
-        PanelControl.step(machine)
+        emulator.panelStep()
     }
 
     /// Show the listing from an address or label (empty: follow the PC).
     func goListing() {
         let t = listingField.trimmingCharacters(in: .whitespaces)
+        if emulator.is65816 {
+            if t.isEmpty {
+                listingAt816 = nil
+                fieldError = nil
+            } else if let a = machine.resolveLong(t) {
+                listingAt816 = a
+                fieldError = nil
+            } else {
+                fieldError = "\(t): not a label or a 24-bit hex address"
+            }
+            refresh()
+            return
+        }
         if t.isEmpty {
             listingAt = nil
             fieldError = nil
@@ -176,6 +249,16 @@ final class DebuggerModel: ObservableObject {
 
     func goMemory() {
         let t = memoryField.trimmingCharacters(in: .whitespaces)
+        if emulator.is65816 {
+            if let a = machine.resolveLong(t) {
+                memoryAt816 = a
+                fieldError = nil
+            } else {
+                fieldError = "\(t): not a label or a 24-bit hex address"
+            }
+            refresh()
+            return
+        }
         if let a = machine.resolve(t) {
             memoryAt = a
             fieldError = nil
@@ -186,8 +269,13 @@ final class DebuggerModel: ObservableObject {
     }
 
     func page(_ rows: Int) {
-        memoryAt &+= UInt16(truncatingIfNeeded: rows * 16)
-        memoryField = hex(memoryAt, 4)
+        if emulator.is65816 {
+            memoryAt816 = UInt32(truncatingIfNeeded: Int64(memoryAt816) + Int64(rows * 16)) & 0xFF_FFFF
+            memoryField = hex(memoryAt816, 6)
+        } else {
+            memoryAt &+= UInt16(truncatingIfNeeded: rows * 16)
+            memoryField = hex(memoryAt, 4)
+        }
         refresh()
     }
 
@@ -241,14 +329,14 @@ struct DebuggerWindow: View {
             HStack(spacing: 8) {
                 Button("Run") { model.run() }
                     .accessibilityIdentifier("dbg-run")
-                    .help("HALT to ENABLE, then CONT")
+                    .help(emulator.hasPanel ? "HALT to ENABLE, then CONT" : "The machine runs on (no Console card: the frame loop)")
                 Button("Halt") { model.halt() }
                     .accessibilityIdentifier("dbg-halt")
-                    .help("The HALT switch down")
+                    .help(emulator.hasPanel ? "The HALT switch down" : "The frame loop stops running the machine (no Console card)")
                 Button("Step") { model.step() }
                     .accessibilityIdentifier("dbg-step")
                     .keyboardShortcut(.downArrow, modifiers: [.command])
-                    .help("One instruction: S INST, then CONT (⌘↓)")
+                    .help(emulator.hasPanel ? "One instruction: S INST, then CONT (⌘↓)" : "One instruction (⌘↓)")
                 Text(model.state)
                     .font(.callout.weight(.semibold))
                     .accessibilityIdentifier("dbg-state")
@@ -281,7 +369,8 @@ struct DebuggerWindow: View {
         .font(.system(.body, design: .monospaced))
         .frame(minWidth: 520, idealWidth: 600, minHeight: 480, idealHeight: 620)
         .navigationTitle("Debugger")
-        .navigationSubtitle(emulator.powered ? "the OO-1's 6502" : "off")
+        .navigationSubtitle(!emulator.powered ? "off" : emulator.is65816 ? "\(emulator.choice?.title ?? "the machine")'s 65816"
+                            : "\(emulator.choice?.title ?? "the OO-1")'s 6502")
         .onAppear { model.appear() }
         .onDisappear { model.disappear() }
     }
@@ -290,7 +379,9 @@ struct DebuggerWindow: View {
 
     private var cpu: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let r = model.registers {
+            if let r = model.registers816 {
+                registers816(r)
+            } else if let r = model.registers {
                 HStack(spacing: 16) {
                     register("PC", hex(r.pc, 4), id: "dbg-pc")
                     register("A", hex(r.a, 2), id: "dbg-a")
@@ -314,26 +405,86 @@ struct DebuggerWindow: View {
                     .accessibilityIdentifier("dbg-listing-field")
                 Button("Go") { model.goListing() }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(model.lines) { line in
-                        let here = line.addr == model.registers?.pc
-                        HStack(spacing: 10) {
-                            Text(here ? "▶" : " ").foregroundStyle(.orange)
-                            Text(hex(line.addr, 4))
-                            Text(line.bytes.map { hex($0, 2) }.joined(separator: " ")).frame(width: 70, alignment: .leading)
-                                .foregroundStyle(.secondary)
-                            Text(line.label.map { "\($0):" } ?? "").frame(width: 110, alignment: .leading).foregroundStyle(.teal)
-                                .lineLimit(1)
-                            Text(line.text)
-                        }
-                        .background(here ? Color.orange.opacity(0.12) : Color.clear)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if emulator.is65816 {
+                listing816
+            } else {
+                listing
             }
-            .accessibilityIdentifier("dbg-disasm")
         }
+    }
+
+    private let flags816 = ["N", "V", "M", "X", "D", "I", "Z", "C"]
+    private let flagsEmulation = ["N", "V", "1", "B", "D", "I", "Z", "C"]
+
+    private func registers816(_ r: Registers816) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                register("PC", "\(hex(r.pbr, 2)):\(hex(r.pc & 0xFFFF, 4))", id: "dbg-pc")
+                register("C", hex(r.c, 4), id: "dbg-c")
+                register("X", hex(r.x, 4), id: "dbg-x")
+                register("Y", hex(r.y, 4), id: "dbg-y")
+                register("S", hex(r.s, 4), id: "dbg-s")
+            }
+            HStack(spacing: 14) {
+                register("D", hex(r.d, 4), id: "dbg-d")
+                register("DBR", hex(r.dbr, 2), id: "dbg-dbr")
+                register("PBR", hex(r.pbr, 2), id: "dbg-pbr")
+                register("P", hex(r.p, 2), id: "dbg-p")
+                register("E", r.e ? "1" : "0", id: "dbg-e")
+            }
+            HStack(spacing: 6) {
+                let names = r.e ? flagsEmulation : flags816
+                ForEach(0..<8, id: \.self) { i in
+                    Text(names[i]).foregroundStyle((r.p >> (7 - i)) & 1 == 1 ? Color.primary : Color.secondary.opacity(0.4))
+                }
+                Text(r.e ? "emulation" : "native").foregroundStyle(.secondary).padding(.leading, 8)
+                Text("cycle \(model.cycles)").foregroundStyle(.secondary).padding(.leading, 8)
+            }
+        }
+    }
+
+    private var listing816: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(model.lines816) { line in
+                    let here = line.addr == model.registers816?.pc
+                    HStack(spacing: 10) {
+                        Text(here ? "▶" : " ").foregroundStyle(.orange)
+                        Text("\(hex(line.addr >> 16, 2)):\(hex(line.addr & 0xFFFF, 4))")
+                        Text(line.bytes.map { hex($0, 2) }.joined(separator: " ")).frame(width: 90, alignment: .leading)
+                            .foregroundStyle(.secondary)
+                        Text(line.label.map { "\($0):" } ?? "").frame(width: 110, alignment: .leading).foregroundStyle(.teal)
+                            .lineLimit(1)
+                        Text(line.text)
+                    }
+                    .background(here ? Color.orange.opacity(0.12) : Color.clear)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("dbg-disasm")
+    }
+
+    private var listing: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(model.lines) { line in
+                    let here = line.addr == model.registers?.pc
+                    HStack(spacing: 10) {
+                        Text(here ? "▶" : " ").foregroundStyle(.orange)
+                        Text(hex(line.addr, 4))
+                        Text(line.bytes.map { hex($0, 2) }.joined(separator: " ")).frame(width: 70, alignment: .leading)
+                            .foregroundStyle(.secondary)
+                        Text(line.label.map { "\($0):" } ?? "").frame(width: 110, alignment: .leading).foregroundStyle(.teal)
+                            .lineLimit(1)
+                        Text(line.text)
+                    }
+                    .background(here ? Color.orange.opacity(0.12) : Color.clear)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("dbg-disasm")
     }
 
     private func register(_ name: String, _ value: String, id: String) -> some View {
@@ -354,22 +505,47 @@ struct DebuggerWindow: View {
                 Button { model.page(16) } label: { Image(systemName: "chevron.down") }.help("On 256 bytes")
             }
             VStack(alignment: .leading, spacing: 1) {
-                ForEach(model.memory, id: \.addr) { row in
-                    HStack(spacing: 10) {
-                        Text(hex(row.addr, 4)).foregroundStyle(.secondary)
-                        Text(row.bytes.map { hex($0, 2) }.joined(separator: " "))
-                        Text(String(row.bytes.map { (0x20..<0x7F).contains($0 & 0x7F) ? Character(UnicodeScalar($0 & 0x7F)) : "." }))
-                            .foregroundStyle(.secondary)
+                if emulator.is65816 {
+                    ForEach(model.memory816, id: \.addr) { row in
+                        memoryRow("\(hex(row.addr >> 16, 2)):\(hex(row.addr & 0xFFFF, 4))", row.bytes)
                     }
+                } else {
+                    ForEach(model.memory, id: \.addr) { row in memoryRow(hex(row.addr, 4), row.bytes) }
                 }
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("dbg-memory")
-            Text("As the CPU sees it now, through the windows; read with no bus cycle.").font(.caption).foregroundStyle(.secondary)
+            Text(emulator.is65816 ? "24-bit addresses, as the CPU reads them now (the north bridge's map); with no bus cycle."
+                 : "As the CPU sees it now, through the windows; read with no bus cycle.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
+    private func memoryRow(_ addr: String, _ bytes: [UInt8]) -> some View {
+        HStack(spacing: 10) {
+            Text(addr).foregroundStyle(.secondary)
+            Text(bytes.map { hex($0, 2) }.joined(separator: " "))
+            Text(String(bytes.map { (0x20..<0x7F).contains($0 & 0x7F) ? Character(UnicodeScalar($0 & 0x7F)) : "." }))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
     private var breakpoints: some View {
+        if !emulator.hasPanel {
+            Text("This machine has no Console card, so no breakpoint comparator: Halt and Step work the frame loop instead.")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("dbg-bp-none")
+        } else if !emulator.breakpointsHere {
+            Text("The debugger's breakpoints are the OO-1's for now: this Console card's comparator is 24 bits. Halt and Step work its HALT switch.")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("dbg-bp-none")
+        } else {
+            breakpointList
+        }
+    }
+
+    private var breakpointList: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 TextField("Label, CPU address, or five-digit physical", text: $model.newBreakpoint)
@@ -420,7 +596,7 @@ struct DebuggerWindow: View {
                         ForEach(Array(model.trace.enumerated()), id: \.offset) { i, r in
                             HStack(spacing: 0) {
                                 Text(String(r.cycle)).frame(width: 130, alignment: .leading)
-                                Text(hex(r.physical, 5)).frame(width: 60, alignment: .leading)
+                                Text(hex(r.physical, emulator.is65816 ? 6 : 5)).frame(width: 60, alignment: .leading)
                                 Text(hex(r.cpu, 4)).frame(width: 60, alignment: .leading)
                                 Text(hex(r.data, 2)).frame(width: 60, alignment: .leading)
                                 Text(r.write ? "W" : "R").frame(width: 60, alignment: .leading)

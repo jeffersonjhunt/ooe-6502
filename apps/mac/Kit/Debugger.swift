@@ -206,3 +206,44 @@ extension Machine {
         }
     }
 }
+
+/// One line of a 65816's disassembly: its address is A0-A23.
+public struct DisassemblyLine816: Equatable, Identifiable, Sendable {
+    public var addr: UInt32
+    public var bytes: [UInt8]
+    public var text: String
+    public var label: String?
+    public var id: UInt32 { addr }
+}
+
+extension Machine {
+    /// `count` 65816 instructions from `addr` (A0-A23) on, an immediate operand's width as `m8` and `x8` say at the
+    /// first (the CPU's own, for a listing from the PC) and as a REP or SEP on the way changes them (in native
+    /// mode, `emulation` false). The bytes wrap within the bank, as the CPU fetches them.
+    public func disassemblyLong(from addr: UInt32, count: Int, m8: Bool, x8: Bool, emulation: Bool = false) -> [DisassemblyLine816] {
+        var lines: [DisassemblyLine816] = []
+        var pc = addr & 0xFF_FFFF
+        var m8 = m8, x8 = x8
+        let next = { (a: UInt32, n: UInt32) in (a & 0xFF_0000) | ((a &+ n) & 0xFFFF) }
+        for _ in 0..<count {
+            guard let d = disassembleLong(pc, m8: m8, x8: x8) else { break }
+            let bytes = (0..<UInt32(d.length)).map { peekLong(next(pc, $0)) }
+            lines.append(DisassemblyLine816(addr: pc, bytes: bytes, text: d.text, label: symbol(atLong: pc)))
+            if !emulation, bytes.count == 2, bytes[0] == 0xC2 || bytes[0] == 0xE2 { // REP, SEP
+                let set = bytes[0] == 0xE2
+                if bytes[1] & 0x20 != 0 { m8 = set }
+                if bytes[1] & 0x10 != 0 { x8 = set }
+            }
+            pc = next(pc, UInt32(d.length))
+        }
+        return lines
+    }
+
+    /// 16 bytes a row from `addr` (A0-A23, as the CPU reads it now), with no bus cycle.
+    public func memoryRowsLong(from addr: UInt32, rows: Int) -> [(addr: UInt32, bytes: [UInt8])] {
+        (0..<rows).map { r in
+            let a = (addr &+ UInt32(r * 16)) & 0xFF_FFFF
+            return (a, (0..<16).map { peekLong((a &+ UInt32($0)) & 0xFF_FFFF) })
+        }
+    }
+}

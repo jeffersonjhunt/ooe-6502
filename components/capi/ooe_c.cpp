@@ -2,7 +2,7 @@
  * @file ooe_c.cpp
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The C API (ooe_c.h) over a Session: the web page's bindings (apps/web/bindings.cpp), call for call.
- * @version 0.2.0
+ * @version 0.4.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -17,6 +17,7 @@
 #include "ooe_c.h"
 
 #include "disasm.h"
+#include "disasm65816.h"
 #include "session.h"
 
 #include <algorithm>
@@ -53,8 +54,8 @@ namespace
     /// A NULL or empty C string as "".
     std::string text(const char *s) { return s ? std::string(s) : std::string(); }
 
-    /// The CPU's view of memory for the disassembler: peek() alone, through the Session (no bus cycle); a read is a
-    /// peek and a write goes nowhere, though the disassembler makes neither.
+    /// The CPU's view of memory for the disassemblers: peek() and a 65816's peek_long() alone, through the Session
+    /// (no bus cycle); a read is a peek and a write goes nowhere, though the disassemblers make neither.
     class PeekBus final : public Bus
     {
     public:
@@ -62,6 +63,8 @@ namespace
         uint8_t read(uint16_t addr) override { return s_.peek(addr); }
         void write(uint16_t, uint8_t) override {}
         uint8_t peek(uint16_t addr) const override { return s_.peek(addr); }
+        uint8_t read_long(uint32_t addr) override { return s_.peek_long(addr); }
+        uint8_t peek_long(uint32_t addr) const override { return s_.peek_long(addr); }
 
     private:
         const Session &s_;
@@ -304,6 +307,53 @@ size_t ooe_trace(const ooe_machine *m, ooe_trace_row *out, size_t max)
     for (size_t i = 0; i < n; ++i)
         out[i] = ooe_trace_row{rows[i].cycle, rows[i].physical, rows[i].cpu, rows[i].data, rows[i].module, rows[i].flags};
     return n;
+}
+
+const char *ooe_cpu(const ooe_machine *m)
+{
+    const Session *s = open(m);
+    return s ? s->cpu().c_str() : "";
+}
+
+ooe_registers816 ooe_regs816(const ooe_machine *m)
+{
+    static constexpr Registers816 DEFAULTS{};
+    const Session *s = open(m);
+    const Registers816 &r = s ? s->regs816() : DEFAULTS;
+    return ooe_registers816{static_cast<uint32_t>(r.pbr) << 16 | r.pc, r.a, r.x, r.y, r.s, r.d, r.dbr, r.pbr, r.p, r.e};
+}
+
+uint8_t ooe_peek_long(const ooe_machine *m, uint32_t addr)
+{
+    const Session *s = open(m);
+    return s ? s->peek_long(addr & 0xFFFFFF) : 0;
+}
+
+unsigned ooe_disassemble_long(const ooe_machine *m, uint32_t addr, bool m8, bool x8, char *text_out, size_t size)
+{
+    const Session *s = open(m);
+    if (!s || !text_out || !size || s->cpu() != "w65c816s")
+        return 0;
+    const PeekBus bus(*s);
+    const Disassembly d = disassemble65816(bus, addr & 0xFFFFFF, m8, x8, &s->symbols());
+    const size_t n = std::min(d.text.size(), size - 1);
+    d.text.copy(text_out, n);
+    text_out[n] = '\0';
+    return d.length;
+}
+
+const char *ooe_symbol_at_long(const ooe_machine *m, uint32_t addr)
+{
+    const Session *s = open(m);
+    const std::string *name = s ? s->symbols().name_at_long(addr & 0xFFFFFF) : nullptr;
+    return name ? name->c_str() : nullptr;
+}
+
+int32_t ooe_resolve_long(const ooe_machine *m, const char *text_in)
+{
+    const Session *s = open(m);
+    uint32_t addr = 0;
+    return s && text_in && s->resolve_long(text_in, addr) ? static_cast<int32_t>(addr & 0xFFFFFF) : -1;
 }
 
 /* --- the clock ----------------------------------------------------------------------------------------- */

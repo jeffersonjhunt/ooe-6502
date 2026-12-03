@@ -7,7 +7,8 @@
  * 60 Hz frames at its own clock. What the app relies on: the greeting on the serial line, a key on the USB
  * keyboard reaching the monitor, the video card's frames, the sound card's samples, an SD card in and out,
  * power and START, the debugger's disassembly and labels, and a machine that isn't open answering quietly. The Mac runs the same calls through
- * Swift (apps/mac's tests); this holds the C side in the Linux gate.
+ * Swift (apps/mac's tests); this holds the C side in the Linux gate. And the OO-2 proof machine (machines/oo2-proof)
+ * as the app opens it (0.4.0): its banner on COM1, its frames, and the 65816's registers, disassembly and labels.
  */
 
 #include "harness.h"
@@ -261,6 +262,99 @@ TEST(the_oo2s_gamepads_reach_the_usb_card)
     CHECK(!ooe_has_pads(one.get()));
     ooe_set_pad(one.get(), 0, 0x0001);
     CHECK_EQ(ooe_pad(one.get(), 0), 0);
+}
+
+TEST(the_oo2_proof_machine_runs_and_its_65816_shows_in_the_debugger)
+{
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    REQUIRE(ooe_open(m.get(), EMU_OO2_PROOF, nullptr, nullptr));
+    CHECK_EQ(std::string(ooe_cpu(m.get())), std::string("w65c816s"));
+    CHECK(ooe_regs816(m.get()).e); // out of reset in emulation mode
+    CHECK(ooe_has_video(m.get()));
+    CHECK(ooe_has_card(m.get())); // M5's Console card, revision 2
+    // The 6502's calls have nothing to say of a 65816; the 65816's say it.
+    char text[64];
+    CHECK_EQ(ooe_disassemble(m.get(), 0xFFFC, text, sizeof text), 0u);
+    std::string out;
+    REQUIRE(until(m.get(), out, "OO-2 proof ROM", 30));
+    const uint64_t frames = ooe_video_frames(m.get());
+    for (int i = 0; i < 60; ++i) // a second: the ROM's checks, then its banner drawn on the card
+        out += frame(m.get());
+    CHECK(ooe_video_frames(m.get()) > frames);
+    const uint8_t *f = ooe_video_frame(m.get());
+    REQUIRE(f != nullptr);
+    bool lit = false;
+    for (size_t i = 0; i < size_t{OOE_VIDEO_WIDTH} * OOE_VIDEO_HEIGHT * 4 && !lit; i += 4)
+        lit = f[i] | f[i + 1] | f[i + 2];
+    CHECK(lit);
+
+    // Native, in ROM_FIXED's bank: the PC carries PBR in A16-A23, and the instruction there disassembles at the
+    // CPU's own widths, read as the CPU would read it.
+    const ooe_registers816 r = ooe_regs816(m.get());
+    CHECK(!r.e);
+    CHECK_EQ(r.pc >> 16, uint32_t{r.pbr});
+    const bool m8 = r.e || (r.p & 0x20), x8 = r.e || (r.p & 0x10);
+    uint32_t pc = r.pc;
+    for (int i = 0; i < 6; ++i)
+    {
+        const unsigned n = ooe_disassemble_long(m.get(), pc, m8, x8, text, sizeof text);
+        CHECK(n >= 1 && n <= 4);
+        CHECK(std::strlen(text) >= 3);
+        pc = (pc & 0xFF0000) | ((pc + n) & 0xFFFF); // the bytes wrap in the bank, as the CPU fetches them
+    }
+    CHECK_EQ(ooe_peek_long(m.get(), 0xFFFFFC), ooe_peek_long(m.get(), 0xFFFFFC));
+    CHECK_EQ(ooe_resolve_long(m.get(), "FF:1234"), 0xFF1234);
+    CHECK_EQ(ooe_resolve_long(m.get(), "$FF1234"), 0xFF1234);
+    CHECK_EQ(ooe_resolve_long(m.get(), "not a label"), -1);
+    CHECK(ooe_symbol_at_long(m.get(), r.pc) == nullptr); // no labels given
+
+    // One instruction a step: a budget of one cycle runs exactly one, as the app's Step does.
+    const uint64_t before = ooe_cycles(m.get());
+    ooe_run(m.get(), 1);
+    CHECK(ooe_cycles(m.get()) > before);
+    // (A long store's own cycles with the bus's wait states: 9 at FF:0395.)
+    CHECK(ooe_last_cycles(m.get()) >= 1 && ooe_last_cycles(m.get()) <= 16);
+
+    // Power and reset: a cold start, and the Console card's START; the banner again each time.
+    REQUIRE(ooe_power_cycle(m.get()));
+    out.clear();
+    CHECK(until(m.get(), out, "OO-2 proof ROM", 30));
+    ooe_start(m.get());
+    out.clear();
+    CHECK(until(m.get(), out, "OO-2 proof ROM", 30));
+    CHECK(ooe_regs816(m.get()).pc >> 16 == ooe_regs816(m.get()).pbr);
+}
+
+TEST(the_oo2_proof_roms_labels_are_24_bit)
+{
+    // The proof ROM's label file (test/host/roms/oo2proof.lbl, as the Mac app opens the machine): its labels are in
+    // the flash's banks, read and named whole.
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    REQUIRE(ooe_open(m.get(), EMU_OO2_PROOF, nullptr, EMU_OO2_PROOF_LBL));
+    const int32_t entry = ooe_resolve_long(m.get(), "entry");
+    CHECK_EQ(entry, 0xFFF800);
+    REQUIRE(ooe_symbol_at_long(m.get(), 0xFFF800) != nullptr);
+    CHECK_EQ(std::string(ooe_symbol_at_long(m.get(), 0xFFF800)), std::string("entry"));
+    CHECK(ooe_symbol_at_long(m.get(), 0x00F800) == nullptr); // bank 0's address isn't the flash's
+    char text[64];
+    CHECK(ooe_disassemble_long(m.get(), 0xFFF800, true, true, text, sizeof text) >= 1);
+}
+
+TEST(a_6502_machine_answers_the_65816s_calls_quietly)
+{
+    Machine m = opened();
+    REQUIRE(m != nullptr);
+    CHECK_EQ(std::string(ooe_cpu(m.get())), std::string("w65c02s"));
+    char text[16] = "x";
+    CHECK_EQ(ooe_disassemble_long(m.get(), 0xFFFC, true, true, text, sizeof text), 0u);
+    CHECK(ooe_regs816(m.get()).e); // the 65816's defaults
+    Machine none(ooe_new());
+    CHECK_EQ(std::string(ooe_cpu(none.get())), std::string(""));
+    CHECK_EQ(ooe_resolve_long(none.get(), "FF1234"), -1);
+    CHECK(ooe_symbol_at_long(none.get(), 0xFF1234) == nullptr);
+    CHECK_EQ(ooe_peek_long(none.get(), 0xFF1234), 0);
 }
 
 int main()

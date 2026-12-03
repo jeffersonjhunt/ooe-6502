@@ -3,7 +3,7 @@
 # cc65's ca65 and ld65 (V2.18 or later). The built images are committed with their sums (MANIFEST, held by
 # tools/check_kit.py), so the suites need no cc65; this Makefile is for changing a source.
 #
-#   make             assemble every ROM here (then update MANIFEST: sha256sum *.rom a1mon.lbl)
+#   make             assemble every ROM here (then update MANIFEST: sha256sum *.rom *.lbl)
 #   make check       assemble into a scratch folder and compare with the committed images
 
 CA65 ?= ca65
@@ -12,6 +12,8 @@ OUT  ?= .
 
 ROMS = a1mon.rom sermon.rom lcd8.rom lcd4.rom kbd.rom blink.rom oo2proof.rom
 OBJS = $(ROMS:.rom=.o)
+# The label files ld65 writes beside two of them: the monitor's, and the OO-2 proof ROM's (the Mac app's debugger)
+LBLS = a1mon.lbl oo2proof.lbl
 
 all: $(addprefix $(OUT)/,$(ROMS))
 
@@ -20,7 +22,7 @@ define rom
 $(OUT)/$(1).o: $(2) $(or $(4),rom.cfg)
 	$(CA65) -g $(3) -o $$@ $$<
 $(OUT)/$(1).rom: $(OUT)/$(1).o $(or $(4),rom.cfg)
-	$(LD65) -C $(or $(4),rom.cfg) -o $$@ $(if $(filter a1mon,$(1)),-Ln $(OUT)/$(1).lbl) $$<
+	$(LD65) -C $(or $(4),rom.cfg) -o $$@ $(if $(filter a1mon oo2proof,$(1)),-Ln $(OUT)/$(1).lbl) $$<
 endef
 
 $(eval $(call rom,a1mon,mon.s,))
@@ -33,8 +35,8 @@ $(eval $(call rom,oo2proof,oo2proof.s,,oo2proof.cfg))
 
 check:
 	@tmp=$$(mktemp -d) && $(MAKE) --no-print-directory -s OUT=$$tmp all && \
-	  bad=0; for f in $(ROMS) a1mon.lbl; do cmp -s $$tmp/$$f $$f || { echo "$$f: differs from its source"; bad=1; }; done; \
-	  for f in $(ROMS) $(OBJS) a1mon.lbl; do rm -f "$$tmp/$$f"; done; rmdir "$$tmp"; \
+	  bad=0; for f in $(ROMS) $(LBLS); do cmp -s $$tmp/$$f $$f || { echo "$$f: differs from its source"; bad=1; }; done; \
+	  for f in $(ROMS) $(OBJS) $(LBLS); do rm -f "$$tmp/$$f"; done; rmdir "$$tmp"; \
 	  [ $$bad = 0 ] && echo "test ROMs: all $(words $(ROMS)) match their sources"
 
 clean:

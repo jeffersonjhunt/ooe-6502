@@ -1,41 +1,36 @@
-// OO1App.swift — the OO-1 on a Mac: a window running the OO-1 1.0 kit, its screen, keyboard, mouse, joysticks
-// and sound, an SD card from a file (its changes written back to it), power, reset and the page's speeds, Apple II
-// mode's ROMs and the Disk II, the disk catalog and the CRT look; and two more windows, the serial terminal on
-// COM1 and the debugger, which close with the machine's. The emulator is ooe-6502's core, reached through its C
-// API only (OOEKit over components/capi).
+// OO1App.swift — the OO-1 on a Mac: a window running the OO-1 1.0 kit (or the OO-2 proof machine, or a machine
+// file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
+// to it), power, reset and the page's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
+// too), the disk catalog and the CRT look; and two more windows, the serial terminal on COM1 and the debugger,
+// which close with the machine's. Closing the machine's window is quitting: the window stays until the quit is
+// confirmed. The emulator is ooe-6502's core, reached through its C API only (OOEKit over components/capi).
 
 import AppKit
 import OOEKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The app's delegate: it owns the emulator, so quitting can write the SD card's changes first.
+/// The app's delegate: it owns the emulator, so quitting can write the SD card's and the disks' changes first.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let emulator = Emulator()
 
+    /// Every way out comes here (⌘Q, the menu, the machine's window closing: ScreenView's close guard). Changes that
+    /// can't be written back are asked about; Don't Quit leaves everything, the machine's window included, as it was.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let disks = emulator.unsavedDisks
-        if !disks.isEmpty {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "A disk's changes aren't saved"
-            alert.informativeText = "\(disks.joined(separator: " and ")) changed in the Disk II. Save Disk As… keeps them.\n\nQuit anyway, and lose them?"
-            alert.addButton(withTitle: "Don't Quit")
-            alert.addButton(withTitle: "Quit Anyway")
-            if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
-        }
-        guard let why = emulator.saveForQuit() else { return .terminateNow }
+        let why = emulator.saveForQuit()
+        guard !why.isEmpty else { return .terminateNow }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "The SD card's changes weren't saved"
-        alert.informativeText = why + "\n\nQuit anyway, and lose them?"
+        alert.messageText = "Some changes aren't saved"
+        alert.informativeText = why.joined(separator: "\n\n") + "\n\nQuit anyway, and lose them?"
         alert.addButton(withTitle: "Don't Quit")
         alert.addButton(withTitle: "Quit Anyway")
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
 
-    /// The machine's window closed: the app goes (and saves the card), as the machine stops with its window.
+    /// The machine's window doesn't close by itself (ScreenView asks to quit instead), so this is for the side
+    /// windows' sake only: with the machine's window gone the app has gone too.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
@@ -57,6 +52,11 @@ struct OO1App: App {
             DebuggerWindow(emulator: delegate.emulator)
         }
         .defaultSize(width: 600, height: 620)
+        Window("Front Panel", id: "panel") {
+            PanelWindow(emulator: delegate.emulator)
+        }
+        .defaultSize(width: 820, height: 300)
+        .windowResizability(.contentSize)
     }
 }
 
@@ -65,7 +65,12 @@ struct MachineCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        CommandGroup(replacing: .newItem) {}
+        CommandGroup(replacing: .newItem) {
+            Button("OO-1 1.0 Kit") { emulator.switchMachine(to: .oo1) }
+            Button("OO-2 Proof Machine") { emulator.switchMachine(to: .oo2Proof) }
+            Button("Open Machine File…") { emulator.choosingMachine = true }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
+        }
         CommandMenu("Machine") {
             Button(emulator.powered ? "Power Off" : "Power On") { emulator.setPower(!emulator.powered) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
@@ -79,6 +84,7 @@ struct MachineCommands: Commands {
             Divider()
             Button("Insert SD Card…") { emulator.choosingCard = true }
                 .keyboardShortcut("o")
+                .disabled(!emulator.machine.hasSd)
             Button("Save SD Card") { emulator.saveSdNow() }
                 .keyboardShortcut("s")
                 .disabled(emulator.sdName == nil)
@@ -88,6 +94,7 @@ struct MachineCommands: Commands {
                 .keyboardShortcut("e")
                 .disabled(emulator.sdName == nil)
             Button("SD Card from the Catalog…") { emulator.catalog = CatalogRequest(slot: .sd) }
+                .disabled(!emulator.machine.hasSd)
             Divider()
             Toggle("Joystick Keys", isOn: Binding(get: { emulator.joysticks.keysOn }, set: { emulator.setJoystickKeys($0) }))
                 .keyboardShortcut("j", modifiers: [.command, .shift])
@@ -96,10 +103,15 @@ struct MachineCommands: Commands {
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Debugger") { openWindow(id: "debugger") }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+            Button("Front Panel") { openWindow(id: "panel") }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(!emulator.hasPanel)
         }
         CommandMenu("Apple II") {
             Button("Load IIe ROMs…") { emulator.choosingRoms = true }
+                .disabled(!emulator.hasApple)
             Button("IIe ROM from the Catalog…") { emulator.catalog = CatalogRequest(slot: .iieRom) }
+                .disabled(!emulator.hasApple)
             Menu("Other ROMs from the Catalog") {
                 Button("Character ROM…") { emulator.catalog = CatalogRequest(slot: .iieChars) }
                 Button("Disk II Boot PROM…") { emulator.catalog = CatalogRequest(slot: .disk2Boot) }
@@ -122,12 +134,14 @@ struct MachineCommands: Commands {
                         emulator.diskDrive = d
                         emulator.choosingDisk = true
                     }
+                    .disabled(!emulator.hasDiskII)
                     Button("Disk from the Catalog…") { emulator.catalog = CatalogRequest(slot: .disk, drive: d) }
+                        .disabled(!emulator.hasDiskII)
                     Button("Save Disk As…") { emulator.saveDiskAs(d) }
                         .disabled(emulator.drives[d].info == nil)
                     Toggle("Write-Protect", isOn: Binding(get: { emulator.drives[d].info?.writeProtected ?? false },
                                                          set: { emulator.setDiskProtect(d, $0) }))
-                        .disabled(emulator.drives[d].info == nil)
+                        .disabled(emulator.drives[d].info == nil || emulator.disks[d]?.readOnly == true)
                     Button("Eject Disk") { emulator.ejectDisk(d) }
                         .disabled(emulator.drives[d].info == nil)
                 }
@@ -175,6 +189,7 @@ struct ContentView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { emulator.choosingCard = true } label: { Label("SD Card", systemImage: "sdcard") }
                         .help("Put an SD card image in the slot")
+                        .disabled(!emulator.machine.hasSd)
                     if emulator.sdName != nil {
                         Button { emulator.ejectSd() } label: { Label("Eject", systemImage: "eject") }
                             .help("Take the card out, its changes written to its file")
@@ -185,7 +200,7 @@ struct ContentView: View {
                         .help("The debugger: registers, the disassembly, memory, breakpoints and the bus trace")
                 }
             }
-            .navigationTitle("OO-1")
+            .navigationTitle(emulator.choice?.title ?? "OO-1")
             .navigationSubtitle(subtitle)
             .fileImporter(isPresented: $emulator.choosingCard, allowedContentTypes: [.data]) { result in
                 if case .success(let url) = result {
@@ -207,6 +222,13 @@ struct ContentView: View {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     emulator.insertDisk(emulator.diskDrive, from: url)
+                }
+            })
+            .background(Color.clear.fileImporter(isPresented: $emulator.choosingMachine, allowedContentTypes: Emulator.machineTypes) { result in
+                if case .success(let url) = result {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    emulator.openMachineFile(url)
                 }
             })
             .sheet(item: $emulator.catalog) { request in

@@ -10,15 +10,15 @@ foreach(v ${EMU_VARIANTS})
     emu_variant_target(session emu_session ${v})
     add_library(${t} STATIC ooe_c.cpp)
     target_include_directories(${t} PUBLIC include)
-    target_link_libraries(${t} PRIVATE ${session} emu_log)
+    target_link_libraries(${t} PRIVATE ${session} emu_debug65816 emu_log) # emu_debug65816: the 65816's disassembler (0.3.0)
     emu_house_flags(${t})
 endforeach()
 
 # What the plain ooe_capi is built from, for tools/check_mac_sources.py (the Mac's Package.swift must compile
 # the same): each core library's folder, sources and links, read at configure time. The tool walks the links
 # from ooe_capi and refuses one that isn't listed here, so a new dependency can't slip past it.
-set(capi_libraries ooe_capi emu_session emu_machine emu_devices emu_minimp3 emu_debug emu_cpu6502 emu_cpu65816 emu_bus
-    emu_timebase emu_log)
+set(capi_libraries ooe_capi emu_session emu_machine emu_devices emu_minimp3 emu_debug emu_debug65816 emu_cpu6502
+    emu_cpu65816 emu_bus emu_timebase emu_log)
 set(capi_lines "")
 foreach(t ${capi_libraries})
     get_target_property(type ${t} TYPE)

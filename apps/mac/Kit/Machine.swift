@@ -175,6 +175,9 @@ public final class Machine {
         return Registers(pc: r.pc, a: r.a, x: r.x, y: r.y, s: r.s, p: r.p)
     }
 
+    /// The /IRQ line: some device is asserting it (the panel's IRQ lamp).
+    public var irq: Bool { ooe_irq(m) }
+
     /// A byte at a CPU address (through the windows), with no bus cycle.
     public func peek(_ addr: UInt16) -> UInt8 { ooe_peek(m, addr) }
     /// A byte at a physical address (A0-A23, the CPU card's view), with no bus cycle.
@@ -212,6 +215,55 @@ public final class Machine {
             TraceRow(cycle: $0.cycle, physical: $0.physical, cpu: $0.cpu, data: $0.data, module: $0.module, flags: $0.flags)
         }
     }
+
+    // MARK: the 65816 (the OO-2's; C API 0.4.0)
+
+    /// The machine's CPU, its file's `cpu` line: "nmos6502", "w65c02s" or "w65c816s" ("" when not open).
+    public var cpu: String { String(cString: ooe_cpu(m)) }
+    /// A 65816 machine (the OO-2): its registers, memory and disassembly are the long calls'.
+    public var is65816: Bool { cpu == "w65c816s" }
+
+    public var registers816: Registers816 {
+        let r = ooe_regs816(m)
+        return Registers816(pc: r.pc, c: r.c, x: r.x, y: r.y, s: r.s, d: r.d, dbr: r.dbr, pbr: r.pbr, p: r.p, e: r.e)
+    }
+
+    /// A byte at a 24-bit address as the CPU would read it now, with no bus cycle.
+    public func peekLong(_ addr: UInt32) -> UInt8 { ooe_peek_long(m, addr & 0xFF_FFFF) }
+
+    /// The 65816 instruction at `addr` (A0-A23) at the widths given, as ca65 source, and its length; nil for none.
+    public func disassembleLong(_ addr: UInt32, m8: Bool, x8: Bool) -> (text: String, length: Int)? {
+        var buffer = [CChar](repeating: 0, count: 96)
+        let n = buffer.withUnsafeMutableBufferPointer { ooe_disassemble_long(m, addr, m8, x8, $0.baseAddress, $0.count) }
+        guard n > 0 else { return nil }
+        return (String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self), Int(n))
+    }
+
+    /// The label at a 24-bit address, or nil.
+    public func symbol(atLong addr: UInt32) -> String? { ooe_symbol_at_long(m, addr).map { String(cString: $0) } }
+
+    /// "FF1234", "$FF1234", "FF:1234" or a label, as a 24-bit address; nil if it is none.
+    public func resolveLong(_ text: String) -> UInt32? {
+        let v = ooe_resolve_long(m, text)
+        return v < 0 ? nil : UInt32(v)
+    }
+
+    // MARK: the front panel's lamps and switches
+
+    /// The panel's lamps, each 0-1 (A0-A19, D0-D7, then SYNC, RWB, VPB, RDY): their duty since the last call;
+    /// nil without a Console card.
+    public func lights() -> [Float]? {
+        var out = [Float](repeating: 0, count: Int(OOE_LIGHTS))
+        let n = out.withUnsafeMutableBufferPointer { ooe_lights(m, $0.baseAddress) }
+        return n == 0 ? nil : out
+    }
+
+    /// The lamps lit or dark (the panel's LAMPS switch): dark, the card counts nothing.
+    public func setLights(_ on: Bool) { ooe_set_lights(m, on) }
+    /// The panel's twenty switches (SWR, bits 0-19).
+    public func setSwitches(_ swr: UInt32) { ooe_set_switches(m, swr) }
+    /// The keyswitch's LOCK: the panel's switches and keys do nothing.
+    public func setLock(_ locked: Bool) { ooe_set_lock(m, locked) }
 
     // MARK: the USB mouse and the joysticks
 
@@ -300,6 +352,19 @@ public final class Machine {
 public struct Registers: Equatable, Sendable {
     public var pc: UInt16
     public var a, x, y, s, p: UInt8
+}
+
+/// A 65816's registers: `pc` is A0-A23 (PBR in bits 16-23).
+public struct Registers816: Equatable, Sendable {
+    public var pc: UInt32
+    public var c, x, y, s, d: UInt16
+    public var dbr, pbr, p: UInt8
+    /// Emulation mode.
+    public var e: Bool
+    /// The accumulator and memory are 8 bits (M, or emulation mode).
+    public var m8: Bool { e || p & 0x20 != 0 }
+    /// The index registers are 8 bits (X, or emulation mode).
+    public var x8: Bool { e || p & 0x10 != 0 }
 }
 
 /// One bus cycle of the trace ring (docs/BUS_TRACE.md's terms).

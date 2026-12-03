@@ -27,7 +27,16 @@ final class Speaker {
         }
         self.queue = queue
         self.node = node
-        machine.setAudioRate(UInt32(rate.rounded()))
+        self.rate = UInt32(rate.rounded())
+        machine.setAudioRate(self.rate)
+    }
+
+    /// The output's rate, once started (0: no sound).
+    private(set) var rate: UInt32 = 0
+
+    /// A machine opened since start(): asked for samples at the output's rate too.
+    func attach(_ machine: Machine) {
+        if rate > 0 { machine.setAudioRate(rate) }
     }
 
     /// The render block runs on the audio thread, so it is made outside the main actor and touches only the queue.

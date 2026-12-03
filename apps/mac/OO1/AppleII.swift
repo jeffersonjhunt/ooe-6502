@@ -8,15 +8,21 @@
 // out. Start Apple IIe is what the owner would do at the machine: START, then C806R at the Woz Monitor; Reset
 // and Reboot are typed on the USB keyboard (Control-Delete, and with Open Apple), as the keys do it.
 //
-// The drives take .woz, .dsk, .do and .po images, from a file or the catalog; each has its write-protect notch,
-// Save Disk As… (in the format it came in, or WOZ when it no longer fits one) and Eject, which asks before a
-// changed disk is lost, as does quitting. A disk boots nothing by going in, as on a real IIe.
+// The drives take .woz, .dsk, .do and .po images, from a file or the catalog (kept in the support folder's Disks/,
+// as its cards are in Cards/), each with its write-protect notch, Save Disk As… and Eject. A changed disk is written
+// back to its own file (OOEKit's DiskFile), as an SD card is: when it comes out, when the power goes off, when the
+// app quits, and once it has been quiet with its drive stopped. A sector image is written as sectors in its own
+// order; when the disk no longer reads as plain sectors (DiskFile says why) it can't go back into that file, and
+// eject and quit ask, offering Save Disk As… (WOZ), after which the disk's changes go to the new file. A disk boots
+// nothing by going in, as on a real IIe.
 //
 // For the UI tests: OO1_SUPPORT_DIR puts the support folder elsewhere, OO1_APPLE_ROMS names ROM files to load at
-// the start (colon-separated), and OO1_DISK1 a disk for drive 1.
+// the start (colon-separated), OO1_DISK1 a disk for drive 1, and OO1_DISK_AUTOSAVE the quiet seconds before a
+// disk is written back (0: only on eject, power off and quit).
 
 import AppKit
 import OOEKit
+import QuartzCore
 import UniformTypeIdentifiers
 
 /// A drive as the menus show it.
@@ -43,6 +49,10 @@ extension Emulator {
     /// A disk image is a few hundred KB, a few MB as a WOZ: bigger is a wrong file.
     static let maxDisk = 16 * 1024 * 1024
     static let diskTypes: [UTType] = ["woz", "dsk", "do", "po"].compactMap { UTType(filenameExtension: $0) } + [.data]
+
+    /// The machine has Apple II mode (the OO-1's north bridge), and a Disk II card.
+    var hasApple: Bool { machine.isOpen && machine.appleSwitches != nil }
+    var hasDiskII: Bool { machine.isOpen && machine.diskStatus != nil }
 
     // MARK: the cartridge
 
@@ -153,44 +163,74 @@ extension Emulator {
 
     // MARK: the drives
 
-    func insertDisk(_ drive: Int, from url: URL) {
+    /// Seconds a changed disk waits, quiet with its drive stopped, before it is written back: 2, or
+    /// OO1_DISK_AUTOSAVE's (0: only on eject, power off and quit).
+    static let diskAutosaveQuiet = ProcessInfo.processInfo.environment["OO1_DISK_AUTOSAVE"].flatMap(Double.init) ?? 2
+
+    func insertDisk(_ drive: Int, from url: URL, protect: Bool = false) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size <= Self.maxDisk else {
             failure = "\(url.lastPathComponent): \(Catalog.fileSize(size)) is too big for a 5.25-inch disk's image"
             return
         }
+        guard releaseDisk(drive, doing: "\(url.lastPathComponent) wasn't put in") else { return }
         do {
-            try insertDisk(drive, try Data(contentsOf: url), name: url.lastPathComponent, protect: false)
+            disks[drive] = try DiskFile(url: url, drive: drive, in: machine, protect: protect, quiet: Self.diskAutosaveQuiet,
+                                        now: CACurrentMediaTime())
+            drives[drive].name = url.lastPathComponent
+            diskAutosaveFailed[drive] = false
         } catch {
+            disks[drive] = nil
+            drives[drive].name = nil
             failure = "Cannot use \(url.lastPathComponent) as a disk: \(error)"
         }
-    }
-
-    /// A disk's bytes into a drive, the old one going first (asked about if changed).
-    func insertDisk(_ drive: Int, _ bytes: Data, name: String, protect: Bool) throws {
-        guard confirmDiskLoss(drive) else { return }
-        try machine.insertDisk(drive, bytes, name: name)
-        if protect { machine.setDiskWriteProtect(drive, true) }
-        drives[drive].name = name
         updateApple()
     }
 
+    /// A catalog disk: kept in the support folder (Disks/), so its changes are written back there, as a card's are.
+    /// @return the file, or nil if the owner said no
+    func keepCatalogDisk(_ data: Data, name: String) throws -> URL? {
+        let folder = Self.supportFolder.appendingPathComponent("Disks", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let alert = NSAlert()
+            alert.messageText = "\(name) is already here"
+            alert.informativeText = "A copy from the catalog is in \(folder.path), with any changes the machine made to it. Use that copy, or replace it with a fresh one?"
+            alert.addButton(withTitle: "Use My Copy")
+            alert.addButton(withTitle: "Replace It")
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: break
+            case .alertSecondButtonReturn: try data.write(to: url, options: .atomic)
+            default: return nil
+            }
+        } else {
+            try data.write(to: url, options: .atomic)
+        }
+        return url
+    }
+
     func ejectDisk(_ drive: Int) {
-        guard confirmDiskLoss(drive) else { return }
+        guard releaseDisk(drive, doing: "The disk is still in") else { return }
         machine.ejectDisk(drive)
+        disks[drive] = nil
         drives[drive].name = nil
         updateApple()
     }
 
     func setDiskProtect(_ drive: Int, _ on: Bool) {
+        guard !(disks[drive]?.readOnly ?? false) else { return }
         machine.setDiskWriteProtect(drive, on)
         updateApple()
     }
 
-    /// The disk to a file the owner names: its own format while it fits, else WOZ.
-    func saveDiskAs(_ drive: Int) {
-        guard let info = machine.diskInfo(drive) else { return }
-        var format = info.format.saveFormat
+    /// The disk to a file the owner names: its own format while it fits, else WOZ. The disk then belongs to that
+    /// file: its changes go there. @return whether it was written
+    @discardableResult
+    func saveDiskAs(_ drive: Int) -> Bool {
+        guard let info = machine.diskInfo(drive) else { return false }
+        var format = disks[drive]?.format ?? info.format.saveFormat
         var data: Data
         do {
             data = try machine.saveDisk(drive, format: format)
@@ -200,36 +240,76 @@ extension Emulator {
                 data = try machine.saveDisk(drive, format: format)
             } catch {
                 failure = "The disk couldn't be saved: \(error)"
-                return
+                return false
             }
         }
         let panel = NSSavePanel()
         let stem = (drives[drive].name ?? "disk").replacingOccurrences(of: #"\.(woz|dsk|do|po)$"#, with: "", options: [.regularExpression, .caseInsensitive])
         panel.nameFieldStringValue = "\(stem.isEmpty ? "disk" : stem).\(format)"
         panel.allowedContentTypes = [UTType(filenameExtension: format) ?? .data]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
         do {
             try data.write(to: url, options: .atomic)
         } catch {
             failure = "The disk couldn't be written to \(url.lastPathComponent): \(error.localizedDescription)"
+            return false
+        }
+        disks[drive]?.adopt(url: url, format: format, in: machine)
+        drives[drive].name = url.lastPathComponent
+        diskAutosaveFailed[drive] = false
+        return true
+    }
+
+    /// Write a changed disk back to its file. On a failure the alert says what (`doing` first) and why.
+    /// @return why it couldn't, or nil
+    func saveDisk(_ drive: Int) -> String? {
+        guard let disk = disks[drive] else { return nil }
+        do {
+            try disk.save(machine)
+            diskAutosaveFailed[drive] = false
+            return nil
+        } catch {
+            return "\(error)"
         }
     }
 
-    /// A changed disk in `drive` is lost by what comes next: ask. @return true to go ahead
-    private func confirmDiskLoss(_ drive: Int) -> Bool {
-        guard let info = machine.diskInfo(drive), info.changed else { return true }
+    /// The disk in `drive` is about to come out (eject, another disk, another machine): written back first; if it
+    /// can't be, ask (Save Disk As… or lose the changes). @return true to go ahead
+    func releaseDisk(_ drive: Int, doing: String) -> Bool {
+        guard let why = saveDisk(drive) else { return true }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "The disk in drive \(drive + 1) was changed"
-        alert.informativeText = "\(drives[drive].name ?? "It") has changes that aren't saved anywhere. Save it first with Save Disk As…, or let them go."
+        alert.messageText = "The disk in drive \(drive + 1) has changes that aren't saved"
+        alert.informativeText = "\(why).\n\n\(doing) unless you save it elsewhere or let the changes go."
         alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Save Disk As…")
         alert.addButton(withTitle: "Lose the Changes")
-        return alert.runModal() == .alertSecondButtonReturn
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return saveDiskAs(drive) && saveDisk(drive) == nil
+        case .alertThirdButtonReturn: return true
+        default: return false
+        }
     }
 
-    /// Changed disks the app would lose by quitting: their names.
-    var unsavedDisks: [String] {
-        (0..<2).compactMap { d in machine.diskInfo(d)?.changed == true ? (drives[d].name ?? "drive \(d + 1)") : nil }
+    /// Each frame while the machine runs: a changed disk, quiet with its drive stopped, written back.
+    func tickDisks(now: Double) {
+        for d in 0..<2 {
+            guard let disk = disks[d], !diskAutosaveFailed[d] else { continue }
+            do {
+                try disk.tick(machine, now: now, spinning: drives[d].spinning)
+            } catch DiskFileError.notSectors {
+                // Not tried again until the disk changes once more; eject and quit say so.
+            } catch {
+                diskAutosaveFailed[d] = true
+                failure = "Couldn't write drive \(d + 1)'s changes to \(disk.name): \(error.localizedDescription)."
+                    + " They are kept: eject the disk, or turn the power off, to try again."
+            }
+        }
+    }
+
+    /// The power going off, or the app quitting: every disk written back. @return why each that couldn't wasn't
+    func saveDisks() -> [String] {
+        (0..<2).compactMap { saveDisk($0) }
     }
 
     /// The window's subtitle's part: "Apple II" in the mode, the drives' disks.
