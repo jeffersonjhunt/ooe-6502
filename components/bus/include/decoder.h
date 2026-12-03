@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.17.0
- * @date 2026-12-01
+ * @version 0.18.0
+ * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -34,6 +34,12 @@
  * 24-bit offset (bus_address()). A route also says whether the access may
  * write (a window's RO bit), so a write through a read-only window is
  * dropped while poke() still loads it.
+ *
+ * A W65C816S drives A16-A23 itself (Bus::read_long()). Bank 0 is the
+ * 6502's 64 KB, routed by the bridge as above (VPB and the vector fetch are
+ * bank 0's); another bank asks NorthBridge::route_long(), by default memory
+ * at the 24-bit address, A0-A23 straight through. The backplane's bridge,
+ * an OO-1's, has no say there: no 65816 sits behind it.
  *
  * Mappings in one space may overlap; the later one wins, which is how a
  * 4-byte PIA sits inside a 32 KB ROM image on the Apple-1 without splitting
@@ -219,6 +225,14 @@ namespace ooe::emu
             (void)write;
             return Route{cpu_addr, true};
         }
+        /// Route a 65816's access to A0-A23 (`cpu_addr`'s bits 16-23 the bank). Default: bank 0 as route(),
+        /// any other bank memory at the 24-bit address.
+        virtual Route route_long(uint32_t cpu_addr, bool vector_pull, bool write) const
+        {
+            if ((cpu_addr & 0xFF0000) == 0)
+                return route(static_cast<uint16_t>(cpu_addr), vector_pull, write);
+            return Route{bus_address(Space::Memory, cpu_addr), true};
+        }
         /// A hard reset (power-on, the reset button): everything back to its reset value.
         virtual void reset() {}
         /// A /RESET pulse that is not a hard reset (Apple II mode's own, Ctrl-Reset):
@@ -321,6 +335,10 @@ namespace ooe::emu
         void write(uint16_t addr, uint8_t data) override;
         void poke(uint16_t addr, uint8_t data) override;
         uint8_t peek(uint16_t addr) const override;
+        /// A 65816's accesses: bank 0 as read(), write() and peek(); another bank by NorthBridge::route_long().
+        uint8_t read_long(uint32_t addr) override;
+        void write_long(uint32_t addr, uint8_t data) override;
+        uint8_t peek_long(uint32_t addr) const override;
         void idle() override;
         void vector_pull(bool active) override { vector_pull_ = active; }
         unsigned wait_states() const override { return last_wait_; }
@@ -500,6 +518,8 @@ namespace ooe::emu
         /// Route a CPU access, count its cycles (wait states and any bus
         /// master's cycles too) and record it in last_.
         const Mapping *access(uint16_t addr, Route &r, bool write);
+        /// access() for a 65816's cycle outside bank 0: routed by NorthBridge::route_long(), no vector fetch.
+        const Mapping *access_long(uint32_t addr, Route &r, bool write);
         /// Count one bus master cycle to memory at `where` (a bus address, redirected), stretched by
         /// the memory's /WAIT or `card_wait`, whichever is longer; @return the mapping (or nullptr)
         /// and its cycles in `cycles`.
