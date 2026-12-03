@@ -309,6 +309,7 @@ emu_add_test(test_oodos_card)
 emu_suite_properties(test_bios_sd TIMEOUT 300) # the boot at power-on waits out the 5 s splash; with B5's updates 452 s alone under ASan, so split in three
 set_tests_properties(test_oodos_card PROPERTIES TIMEOUT 1800) # each case boots the card through the 5 s splash: about 710 s alone under ASan (2026-11-05)
 emu_add_test(test_oodos_boot)
+target_link_libraries(test_oodos_boot PRIVATE emu_test_api) # the test API's proof (B-5): its rigs are ooe::test_api's
 set_tests_properties(test_oodos_boot PROPERTIES TIMEOUT 600) # dozens of boots from 17-33 MB cards, under ASan
 emu_add_test(test_oodos_e2e)
 set_tests_properties(test_oodos_e2e PROPERTIES TIMEOUT 600) # a few boots of the whole card, under ASan
