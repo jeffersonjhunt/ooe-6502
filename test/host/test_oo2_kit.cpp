@@ -11,7 +11,8 @@
  * - the banner on COM1 and on the screen, and the card table naming every card of the machine file;
  * - a monitor command typed on the USB keyboard (not COM1), answered on the screen;
  * - the B command showing the boot sector of a card built here, the far call switching the drivers' slot for it;
- * - B with no card in the slot, saying so.
+ * - B with no card in the slot, saying so;
+ * - load_kit() refusing a folder with two .machine files and no MANIFEST naming one.
  */
 
 #include "harness.h"
@@ -19,8 +20,11 @@
 
 #include "ooe/test_api.h"
 
+#include <filesystem>
 #include <string>
 #include <vector>
+
+#include <unistd.h>
 
 using namespace ooe::test;
 using namespace ooe::emu;
@@ -34,7 +38,7 @@ namespace
     /// The kit loaded with its labels, and run to the monitor's prompt. @return whether it got there
     bool boot(Rig &rig)
     {
-        return rig.load(KIT + "/oo-2.machine", "", KIT + "/bios.rom.lbl") && rig.wait_for(READY, ms(3000));
+        return rig.load_kit(KIT) && rig.wait_for(READY, ms(3000));
     }
 
     /// Run on until the next prompt the monitor prints, and take what came. @return the output, "" if none came
@@ -99,7 +103,7 @@ TEST(the_monitor_answers_the_usb_keyboard_on_the_screen)
 TEST(b_shows_the_sd_cards_boot_sector)
 {
     Rig rig;
-    REQUIRE(rig.load(KIT + "/oo-2.machine", "", KIT + "/bios.rom.lbl"));
+    REQUIRE(rig.load_kit(KIT));
     REQUIRE(rig.insert_sd(boot_card(), "boot"));
     REQUIRE(rig.wait_for(READY, ms(3000)));
     rig.take_output();
@@ -123,6 +127,21 @@ TEST(b_without_a_card_says_so)
     rig.take_output();
     rig.type("B\r");
     CHECK(has(answer(rig), "SD: no card\r\n"));
+}
+
+TEST(load_kit_refuses_two_machine_files_and_no_manifest_naming_one)
+{
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("oo2kit-" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    fs::copy_file(KIT + "/oo-2.machine", dir / "a.machine");
+    fs::copy_file(KIT + "/oo-2.machine", dir / "b.machine");
+    Rig rig;
+    CHECK(!rig.load_kit(dir.string()));
+    CHECK(!rig.loaded());
+    CHECK(has(rig.error(), "2 .machine files and no MANIFEST naming one"));
+    fs::remove_all(dir);
 }
 
 int main()

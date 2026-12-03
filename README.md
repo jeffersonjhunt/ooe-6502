@@ -56,8 +56,8 @@ their sums (held by `tools/check_kit.py`), so they need neither cc65 nor a 6502 
 ## The test API
 
 A test outside this tree (OODOS's, OO-Amp's) drives a machine through `ooe::test_api` ([its
-header](components/test_api/include/ooe/test_api.h), version 0.6.0: reported, never checked): a `Rig` loads a machine
-file or a kit (`load_kit("oo1/1.0")`), runs for durations on the machine's own clock (`run_for(ms(500))`,
+header](components/test_api/include/ooe/test_api.h), version 0.7.0: reported, never checked): a `Rig` loads a machine
+file or a kit (`load_kit("oo1/1.0")`, its machine file the one its MANIFEST names or the folder's one `.machine`), runs for durations on the machine's own clock (`run_for(ms(500))`,
 [ooe/test_time.h](components/test_api/include/ooe/test_time.h)), types on the serial line (`type`) or the USB keyboard
 (`type_usb`), reads the serial output (`take_output`, `wait_for`) and the video card's text (`screen_text`), reads
 and writes physical memory, puts a card image in the SD slot (`insert_sd`), and stops at a label of an ld65 `-Ln` file
