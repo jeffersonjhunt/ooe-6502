@@ -120,9 +120,10 @@
  * bridge (oo2_bridge.h). Revision 3 has no spaces: $n3 and $nB read $FF, and its cycles reach memory at the
  * address, as they always have.
  *
- * Not modelled yet: the external grant (the Console card's and the bus spy's, oo-2's "Taking the bus"), before
- * which the controller starts no take until RDY is released; it comes with the Console card's revision 2 (M5),
- * which first asks for one.
+ * The external grant (oo-2's "Taking the bus"; the Console card's revision 2, M5) is the decoder's
+ * (decoder.h, ExternalMaster): at a cycle boundary it grants the external master before it offers the bus to this
+ * controller, so a grant never falls inside a take, and the master's cycles are all made, RDY released, before the
+ * controller polls again. The bus spy, the other external master, isn't modelled.
  */
 
 #include <array>
