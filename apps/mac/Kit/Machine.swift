@@ -146,6 +146,9 @@ public final class Machine {
 
     public var sdSectors: UInt64 { ooe_sd_sectors(m) }
 
+    /// The card's write-protect switch.
+    public func setSdWriteProtect(_ on: Bool) { ooe_set_sd_write_protect(m, on) }
+
     /// A copy of the card, which counts as saved; nil for none.
     public func sdSave() -> Data? {
         var n = 0
