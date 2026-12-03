@@ -298,6 +298,11 @@ emu_add_test(test_dpvideo) # the OO-2's video card on the protocol (dp_video.h),
 target_link_libraries(test_dpvideo PRIVATE emu_test_api)
 target_compile_definitions(test_dpvideo PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
+# The test API's faults for the OO-2's ROM diagnostics (0.8.0: oo-2's hw/design.md, "Fault injection for the
+# diagnostics"), each applied to the kit's machine, seen and cleared.
+emu_add_test(test_oo2_faults)
+target_link_libraries(test_oo2_faults PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -543,6 +548,7 @@ set(EMU_TEST_LABELS
     test_console_card           "emu console dma bridge"
     test_dp_base                "emu dp"
     test_dpvideo                "emu dp oo2 dma machine"
+    test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"
     test_sound                  "emu sound dma bridge"
