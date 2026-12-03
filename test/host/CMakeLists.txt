@@ -257,6 +257,10 @@ target_compile_definitions(test_oo2_proof PRIVATE
 emu_add_test(test_oo2_kit)
 target_link_libraries(test_oo2_kit PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
+# Its second (oo2/0.2, BIOS 0.2, oo-2's R2a): the boot splash from flash page 8 and the monitor's flash update.
+emu_add_test(test_oo2_kit_02)
+target_link_libraries(test_oo2_kit_02 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_02 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.2")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -515,6 +519,7 @@ set(EMU_TEST_LABELS
     test_cpu65816               "emu cpu65816"
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
     test_oo2_kit                "oo2 cpu65816 machine serial flash dma sd dp usb console"
+    test_oo2_kit_02             "oo2 cpu65816 machine serial flash dma dp video"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
