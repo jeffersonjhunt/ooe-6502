@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""The committed images' sums: the OO-1 1.0 kit (oo1/1.0/MANIFEST) and the emulator's test ROMs
-(test/host/roms/MANIFEST). Each file listed is there, with the sha256 its manifest gives; the kit's folder holds
-nothing the manifest doesn't list, and the test ROMs' folder no image (.rom) or label file (.lbl) it doesn't.
+"""The committed images' sums: every machine's kit (oo1/1.0/MANIFEST, oo2/0.1/MANIFEST: each folder oo<n>/<version>/
+with a MANIFEST) and the emulator's test ROMs (test/host/roms/MANIFEST). Each file listed is there, with the sha256
+its manifest gives; a kit's folder holds nothing its manifest doesn't list, and the test ROMs' folder no image
+(.rom) or label file (.lbl) it doesn't.
 
     python3 -I tools/check_kit.py
 """
 
+import glob
 import hashlib
 import os
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# (folder, the files in it the manifest must list: None for every one)
-MANIFESTS = (("oo1/1.0", None), ("test/host/roms", (".rom", ".lbl")))
+# (folder, the files in it the manifest must list: None for every one): the kits, found, then the test ROMs
+KITS = sorted(os.path.relpath(os.path.dirname(m), REPO)
+              for m in glob.glob(os.path.join(REPO, "oo[0-9]", "*", "MANIFEST")))
+MANIFESTS = tuple((kit, None) for kit in KITS) + (("test/host/roms", (".rom", ".lbl")),)
 
 
 def check(folder, kinds):
