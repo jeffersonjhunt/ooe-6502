@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.6.0
+ * @version 0.7.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -29,7 +29,8 @@
  * additive) the OO-2's video card's text in screen_text(), and the protocol cards: dp_card(), dp_send(),
  * dp_command(), dp_events(), dp_read() and dp_write(); 0.6.0 (M5, additive) the USB card's gamepads, pad() and
  * unplug_pad(), and the Console card's EXAM and DEP by the external grant with a /TOPRAM flag, exam() and dep(), the
- * grant's cycles in the session's trace (Session::TRACE_GRANT, TRACE_MASTER); the rest of the OO-2's list (the
+ * grant's cycles in the session's trace (Session::TRACE_GRANT, TRACE_MASTER); 0.7.0 (additive) load_kit() finds a
+ * kit's machine file as oo-2's hw/design.md says, by its MANIFEST or the one .machine in the folder; the rest of the OO-2's list (the
  * flash's pages) comes with the milestones that need it.
  */
 
@@ -88,8 +89,10 @@ namespace ooe::test_api
 
         // ---- loading ---------------------------------------------------------------------------------------
 
-        /// A kit's folder (oo1/1.0): its backplane.machine, the images beside it, its bios.rom.lbl's labels
-        /// (when there is one). The machine reset, not yet run. @return false, with error()
+        /// A kit's folder (oo1/1.0, oo2/0.1): its machine file, the images beside it, its bios.rom.lbl's labels
+        /// (when there is one). The machine file is the .machine its MANIFEST names (0.7.0), else the one .machine
+        /// in the folder; none, or more than one, is an error. The machine reset, not yet run. @return false,
+        /// with error()
         bool load_kit(const std::string &dir);
         /// A machine file; `rom` replaces its first rom line's image (empty keeps it); `labels` an ld65 -Ln
         /// file the session knows too (empty: none). @return false, with error()

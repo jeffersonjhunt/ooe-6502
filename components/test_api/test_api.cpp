@@ -10,7 +10,11 @@
 #include "usb_card.h"
 #include "video_card.h"
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <utility>
+#include <vector>
 
 namespace ooe::test_api
 {
@@ -111,10 +115,46 @@ namespace ooe::test_api
 
     bool Rig::load_kit(const std::string &dir)
     {
+        namespace fs = std::filesystem;
+        const auto is_machine = [](const fs::path &p) { return p.extension() == ".machine"; };
+        // The MANIFEST's lines (`<sha256>  <path>`, # comments): the .machine files it names.
+        std::vector<std::string> named;
+        if (std::ifstream manifest{fs::path(dir) / "MANIFEST"})
+        {
+            for (std::string line; std::getline(manifest, line);)
+            {
+                std::istringstream fields(line);
+                std::string sum, path;
+                if (line.empty() || line[0] == '#' || !(fields >> sum >> path))
+                    continue;
+                if (is_machine(path))
+                    named.push_back(fs::path(path).filename().string());
+            }
+        }
+        if (named.size() > 1)
+            return fail(dir + ": its MANIFEST names " + std::to_string(named.size()) + " .machine files, not one");
+        std::string machine;
+        if (named.size() == 1)
+            machine = named[0];
+        else
+        {
+            // Else the one .machine file in the folder.
+            std::vector<std::string> found;
+            std::error_code ec;
+            for (const auto &e : fs::directory_iterator(dir, ec))
+                if (e.is_regular_file() && is_machine(e.path()))
+                    found.push_back(e.path().filename().string());
+            if (ec)
+                return fail(dir + ": " + ec.message());
+            if (found.size() != 1)
+                return fail(dir + ": " + std::to_string(found.size()) +
+                            " .machine files and no MANIFEST naming one; a kit has one");
+            machine = found[0];
+        }
         const std::string labels = dir + "/bios.rom.lbl";
         std::string error;
         Labels probe;
-        return load(dir + "/backplane.machine", "", probe.load(labels, error) ? labels : "");
+        return load(dir + "/" + machine, "", probe.load(labels, error) ? labels : "");
     }
 
     bool Rig::load(const std::string &machine, const std::string &rom, const std::string &labels)
