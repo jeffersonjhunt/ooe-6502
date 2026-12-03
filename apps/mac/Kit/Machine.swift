@@ -216,7 +216,7 @@ public final class Machine {
         }
     }
 
-    // MARK: the 65816 (the OO-2's; C API 0.3.0)
+    // MARK: the 65816 (the OO-2's; C API 0.4.0)
 
     /// The machine's CPU, its file's `cpu` line: "nmos6502", "w65c02s" or "w65c816s" ("" when not open).
     public var cpu: String { String(cString: ooe_cpu(m)) }

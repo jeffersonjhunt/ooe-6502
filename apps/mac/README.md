@@ -69,15 +69,18 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   (`test/host/roms/oo2proof.rom`) and labels (`oo2proof.lbl`), all three in the bundle; File ▸ OO-1 1.0 Kit
   goes back (the default, as ever), and Open Machine File… (⇧⌘O) opens any machine file, its images beside it
   and its labels if a `.lbl` of its name is there. The slot's card and the drives' disks are written back first.
-  The OO-2's frames are the C API's video calls (its DpVideo card's, since M4b), COM1 is the terminal, and the
-  power and Reset (START, a plain reset without a Console card) work as the OO-1's. There is no USB card yet, so
-  the screen takes no keys: type in the terminal.
-- **The debugger for a 65816** (C API 0.3.0's `ooe_cpu`, `ooe_regs816`, `ooe_peek_long`,
+  The OO-2's frames are the C API's video calls (its DpVideo card's), COM1 is the terminal, and the power and
+  Reset (START) work as the OO-1's. Since M5 it has a USB card (revision 2: the keyboard reaches it as the
+  OO-1's does, though the proof ROM doesn't read it; its four gamepads aren't wired to the app yet) and a Console
+  card (revision 2): the front panel and the HALT switch are the OO-1's, the panel showing A0-A19 of its 24 bits.
+- **The debugger for a 65816** (C API 0.4.0's `ooe_cpu`, `ooe_regs816`, `ooe_peek_long`,
   `ooe_disassemble_long`, `ooe_symbol_at_long`, `ooe_resolve_long`): C X Y S D DBR PBR P E and the PC as
   PBR:PC; the flags as native mode's (M, X) or emulation mode's; the disassembly from the PC at the CPU's
   widths (a REP or SEP on the way changes them for the lines after), with 24-bit labels; Memory by 24-bit
-  addresses or labels. Without a Console card there is no HALT switch: Halt pauses the frame loop, Step runs one
-  instruction (a one-cycle budget), Run goes on; the Breakpoints tab says there is no comparator.
+  addresses or labels. Halt, Step and Run work the Console card's HALT switch, S INST and CONT, as on the
+  OO-1; a machine file without a Console card has no HALT switch, so there Halt pauses the frame loop, Step runs
+  one instruction (a one-cycle budget) and Run goes on. The breakpoints are the OO-1's (20 bits, through its
+  windows); the OO-2's 24-bit comparator isn't wired to them yet, and its Breakpoints tab says so.
 - **The front panel** (`OO1/Panel.swift`) is the page's (`panel/panel.ts`, `ui/panel-state.ts`): A0-A19 and
   D0-D7 glowing with their lines' duty since the last frame (frozen on the latched cycle when halted), POWER,
   RUN, HALT, SYNC, RWB, VPB, RDY, BE (dark: not modelled), IRQ and AMODE; the switch register in orange and gold
@@ -141,6 +144,7 @@ message says what to change. `test_capi` holds the C API itself.
 
 ## Not yet
 
-The OO-2's keyboard and the debugger's breakpoints on it (its USB and Console cards are the core's M5), the
-trace's bank byte (`ooe_trace_row` has none), the debugger's Devices tab, playing `.sid` tunes, and loading
+The OO-2's gamepads and the debugger's breakpoints on its 24-bit comparator, the panel's A20-A23, the
+"Publishing changes from within view updates" runtime warning in the debugger's UI tests (not from appear() or
+the tab's refresh: deferring those left it), the trace's bank byte (`ooe_trace_row` has none), the debugger's Devices tab, playing `.sid` tunes, and loading
 another BIOS.

@@ -1,5 +1,6 @@
 // Panel.swift — the front panel (Machine ▸ Front Panel, ⇧⌘F): the web page's (apps/web/ui/src/panel/panel.ts and
-// ui/panel-state.ts), the Console card's lamps and switches, for a machine that has the card (the OO-1).
+// ui/panel-state.ts), the Console card's lamps and switches, for a machine that has the card (the OO-1, and the OO-2 since M5:
+// its revision 2's SWR and lamps are 24 bits, of which the panel shows A0-A19, as ooe_lights() gives them).
 //
 // Lamps: A0-A19 (the physical address, after the north bridge) and D0-D7, each glowing with the share of bus cycles
 // its line was high since the last frame (the card counts them while the lamps are on: while this window is open),

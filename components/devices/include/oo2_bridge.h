@@ -5,7 +5,7 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, EMUCTL, the timebase, the real-time clock and the random source.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -164,6 +164,8 @@ namespace ooe::emu
         static constexpr uint16_t IVBASE_RESET = 0xFF80;
         static constexpr uint8_t IVBASE_ALIGN = 0xC0; ///< IVBASEL's bits that are kept: a 64-byte table
         static constexpr uint8_t REVISION = 5;
+        static constexpr uint8_t DMA_MODULE = 0x8;      ///< the DMA controller's block: the CPU card's too
+        static constexpr uint8_t EXTERNAL_MODULE = 0xE; ///< PS0-PS3 in the external grant and an external master's cycles
 
         // The built-in wait states (hw/design.md, "Wait states and the read budget").
         static constexpr uint8_t IO_WAIT = 1;
@@ -206,8 +208,17 @@ namespace ooe::emu
         Route route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const override;
         void vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write) override;
         void reset() override;
-        uint8_t memory_select(Master master) const override { return master == Master::Cpu ? MODULE : 0x8; }
+        uint8_t memory_select(Master master) const override
+        {
+            return master == Master::Cpu ? MODULE : master == Master::Dma ? DMA_MODULE : EXTERNAL_MODULE;
+        }
         Route master_route(uint32_t physical, uint8_t space, bool write) const override;
+        /// M5: an external master's cycle (the Console card's EXAM and DEP, after its grant), as the backplane
+        /// carries it: below the top megabyte the RAM; with /TOPRAM the RAM under it; the aperture, a read one wait
+        /// state; an I/O cycle at $F8xxxx to the card A12-A15 name, with the I/O wait state, except the CPU card's
+        /// own blocks (the bridge's and the DMA controller's), which answer no backplane cycle; the reserved range
+        /// and the flash answer nothing either (a read $FF).
+        Route external_route(uint32_t physical, bool topram, bool write) const override;
 
         // MirrorSource and the mirror's fly-by: the timebase's, held inside (channel 7, CARD $0D).
         bool mirror_request() const override { return clock_.mirror_request(); }

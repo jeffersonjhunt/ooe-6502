@@ -4,7 +4,7 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -33,9 +33,12 @@
  * 0.2.0 added the debugger's two the page does in TypeScript or not at all: ooe_disassemble() and
  * ooe_symbol_at() (the Mac's debugger window). Additions only: every 0.1 call is as it was.
  *
- * 0.3.0 added the 65816's side, for the OO-2 in the Mac app: ooe_cpu(), ooe_regs816(), ooe_peek_long(),
+ * 0.3.0 added the OO-2's gamepads (the USB card's revision 2), at the end of the joysticks' group:
+ * ooe_has_pads(), ooe_set_pad(), ooe_unplug_pad() and ooe_pad(). Additions only: every 0.2 call is as it was.
+ *
+ * 0.4.0 added the 65816's side, for the OO-2 in the Mac app: ooe_cpu(), ooe_regs816(), ooe_peek_long(),
  * ooe_disassemble_long(), ooe_symbol_at_long() and ooe_resolve_long(), at the end of the CPU's group. Additions
- * only: every 0.2 call is as it was.
+ * only: every 0.3 call is as it was.
  */
 
 #include <stdbool.h>
@@ -47,7 +50,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 3
+#define OOE_C_VERSION_MINOR 4
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
@@ -115,7 +118,7 @@ typedef struct ooe_registers
     uint8_t a, x, y, s, p;
 } ooe_registers;
 
-/** A 65816's registers (since 0.3.0): `pc` is A0-A23, the program bank (PBR) in bits 16-23. */
+/** A 65816's registers (since 0.4.0): `pc` is A0-A23, the program bank (PBR) in bits 16-23. */
 typedef struct ooe_registers816
 {
     uint32_t pc;
@@ -256,7 +259,7 @@ void ooe_set_trace(ooe_machine *m, bool on, uint32_t depth);
 /** The trace ring's newest rows, oldest first, into out[max]. @return the rows */
 size_t ooe_trace(const ooe_machine *m, ooe_trace_row *out, size_t max);
 
-/* The 65816's (the OO-2's), since 0.3.0. */
+/* The 65816's (the OO-2's), since 0.4.0. */
 
 /** The machine's CPU, its file's `cpu` line: "nmos6502", "w65c02s" or "w65c816s"; "" when not open. */
 const char *ooe_cpu(const ooe_machine *m);
@@ -321,6 +324,15 @@ bool ooe_has_joysticks(const ooe_machine *m);
 /** Stick n (0 or 1): bit 0 up, 1 down, 2 left, 3 right, 4 fire; held through power cycles. */
 void ooe_set_joystick(ooe_machine *m, unsigned n, uint8_t bits);
 uint8_t ooe_joystick(const ooe_machine *m, unsigned n);
+/** 0.3.0: the USB card has gamepads (its revision 2, the OO-2's). */
+bool ooe_has_pads(const ooe_machine *m);
+/** Gamepad n (0-3), plugged in by that number if it isn't: bit 0 up, 1 down, 2 left, 3 right, 4 A, 5 B, 6 X,
+ *  7 Y, 8 L, 9 R, 10 Select, 11 Start; held through power cycles. */
+void ooe_set_pad(ooe_machine *m, unsigned n, uint16_t bits);
+/** Gamepad n unplugged. */
+void ooe_unplug_pad(ooe_machine *m, unsigned n);
+/** Gamepad n's buttons as the card has them (0: none, or not plugged in). */
+uint16_t ooe_pad(const ooe_machine *m, unsigned n);
 
 /* --- the SD card's slot ------------------------------------------------------------------------------ */
 

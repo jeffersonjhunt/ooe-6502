@@ -8,7 +8,7 @@
  * keyboard reaching the monitor, the video card's frames, the sound card's samples, an SD card in and out,
  * power and START, the debugger's disassembly and labels, and a machine that isn't open answering quietly. The Mac runs the same calls through
  * Swift (apps/mac's tests); this holds the C side in the Linux gate. And the OO-2 proof machine (machines/oo2-proof)
- * as the app opens it (0.3.0): its banner on COM1, its frames, and the 65816's registers, disassembly and labels.
+ * as the app opens it (0.4.0): its banner on COM1, its frames, and the 65816's registers, disassembly and labels.
  */
 
 #include "harness.h"
@@ -246,6 +246,24 @@ TEST(the_debugger_disassembles_with_the_kits_labels)
     CHECK_EQ(ooe_disassemble(m.get(), static_cast<uint16_t>(echo), nullptr, 0), 0u);
 }
 
+TEST(the_oo2s_gamepads_reach_the_usb_card)
+{
+    // 0.3.0: the USB card's revision 2's pads, on the OO-2 proof machine; the OO-1's card has none.
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    if (!ooe_open(m.get(), EMU_OO2_PROOF, nullptr, nullptr))
+        std::printf("  %s\n", ooe_error(m.get()));
+    CHECK(ooe_has_pads(m.get()));
+    ooe_set_pad(m.get(), 1, 0x0811);
+    CHECK_EQ(ooe_pad(m.get(), 1), 0x0811);
+    ooe_unplug_pad(m.get(), 1);
+    CHECK_EQ(ooe_pad(m.get(), 1), 0);
+    Machine one = opened();
+    CHECK(!ooe_has_pads(one.get()));
+    ooe_set_pad(one.get(), 0, 0x0001);
+    CHECK_EQ(ooe_pad(one.get(), 0), 0);
+}
+
 TEST(the_oo2_proof_machine_runs_and_its_65816_shows_in_the_debugger)
 {
     Machine m(ooe_new());
@@ -254,7 +272,7 @@ TEST(the_oo2_proof_machine_runs_and_its_65816_shows_in_the_debugger)
     CHECK_EQ(std::string(ooe_cpu(m.get())), std::string("w65c816s"));
     CHECK(ooe_regs816(m.get()).e); // out of reset in emulation mode
     CHECK(ooe_has_video(m.get()));
-    CHECK(!ooe_has_card(m.get()));
+    CHECK(ooe_has_card(m.get())); // M5's Console card, revision 2
     // The 6502's calls have nothing to say of a 65816; the 65816's say it.
     char text[64];
     CHECK_EQ(ooe_disassemble(m.get(), 0xFFFC, text, sizeof text), 0u);
@@ -295,9 +313,10 @@ TEST(the_oo2_proof_machine_runs_and_its_65816_shows_in_the_debugger)
     const uint64_t before = ooe_cycles(m.get());
     ooe_run(m.get(), 1);
     CHECK(ooe_cycles(m.get()) > before);
-    CHECK(ooe_last_cycles(m.get()) >= 1 && ooe_last_cycles(m.get()) <= 8);
+    // (A long store's own cycles with the bus's wait states: 9 at FF:0395.)
+    CHECK(ooe_last_cycles(m.get()) >= 1 && ooe_last_cycles(m.get()) <= 16);
 
-    // Power and reset without a Console card: a cold start, and START a plain reset; the banner again each time.
+    // Power and reset: a cold start, and the Console card's START; the banner again each time.
     REQUIRE(ooe_power_cycle(m.get()));
     out.clear();
     CHECK(until(m.get(), out, "OO-2 proof ROM", 30));

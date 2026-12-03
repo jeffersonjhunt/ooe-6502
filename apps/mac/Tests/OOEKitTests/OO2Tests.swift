@@ -1,4 +1,4 @@
-// OO2Tests.swift — the OO-2 proof machine through the C API's 65816 calls (0.3.0), as the app opens it: its file,
+// OO2Tests.swift — the OO-2 proof machine through the C API's 65816 calls (0.4.0), as the app opens it: its file,
 // the proof ROM and its labels; the banner on COM1, a lit frame, the registers, a listing with 24-bit labels, and
 // one instruction a step.
 
@@ -21,7 +21,7 @@ func openedOO2() throws -> Machine {
 @Test func theOO2ProofMachineBootsToItsBannerAndALitScreen() throws {
     let m = try openedOO2()
     #expect(m.is65816 && m.cpu == "w65c816s")
-    #expect(m.hasVideo && !m.hasCard)
+    #expect(m.hasVideo && m.hasCard && m.hasUsb) // M5: the Console card's revision 2, the USB card's
     #expect(m.registers816.e) // out of reset in emulation mode
     #expect(run(m, until: "OO-2 proof ROM", frames: 30).contains("OO-2 proof ROM"))
     runFrames(m, 60)

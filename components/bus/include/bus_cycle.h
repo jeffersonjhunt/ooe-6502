@@ -4,8 +4,8 @@
  * @file bus_cycle.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One bus cycle as the CPU's pins show it, and things that watch them.
- * @version 0.3.0
- * @date 2026-12-02
+ * @version 0.4.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -25,6 +25,11 @@
  * address selects nothing), E, the M and X widths its MX pin shows, and MLB.
  * `sync` is VDA and VPA both (an opcode fetch) and `vector_pull` is VPB. A
  * 6502's cycles leave `bank` and `status` 0.
+ *
+ * The OO-2's external grant (oo-2's hw/design.md, "Taking the bus: the CPU card's grant"; Decoder::grant_external())
+ * makes cycles of its own, which `master` names: the arbiter's grant cycle (/DMA and /IACK low, PS0-PS3 $E), then
+ * the external master's take (BE low, PS0-PS3 $E, /MEM and /OE high), its accesses, and its idle cycle before it
+ * lets the bus go. Every other cycle leaves `master` 0.
  */
 
 #include <cstdint>
@@ -46,6 +51,7 @@ namespace ooe::emu
         uint8_t data_high{0};     ///< D8-D15 on a word cycle; 0 on a byte cycle
         uint8_t bank{0};          ///< A16-A23: a 65816's bank byte; 0 on a 6502
         uint8_t status{0};        ///< a 65816's pins (STATUS_*); 0 on a 6502
+        uint8_t master{0};        ///< an external grant's cycle (MASTER_*); 0 for any other
 
         static constexpr uint8_t STATUS_VDA = 0x01;   ///< valid data address
         static constexpr uint8_t STATUS_VPA = 0x02;   ///< valid program address
@@ -54,6 +60,11 @@ namespace ooe::emu
         static constexpr uint8_t STATUS_X = 0x10;     ///< MX shows X: 8-bit index registers
         static constexpr uint8_t STATUS_MLB = 0x20;   ///< memory lock: a read-modify-write's cycles
         static constexpr uint8_t STATUS_65816 = 0x80; ///< the other bits are a 65816's pins
+
+        static constexpr uint8_t MASTER_GRANT = 1;  ///< the arbiter's external grant cycle
+        static constexpr uint8_t MASTER_TAKE = 2;   ///< the external master's first cycle: BE low, nothing selected
+        static constexpr uint8_t MASTER_ACCESS = 3; ///< its access: a memory cycle, or an I/O cycle at $F8xxxx
+        static constexpr uint8_t MASTER_IDLE = 4;   ///< its idle cycle, everything inactive, before it lets go
     };
 
     class CycleObserver

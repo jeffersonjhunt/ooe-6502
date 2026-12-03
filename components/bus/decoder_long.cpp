@@ -7,7 +7,8 @@
  * built-in wait states with the card's /WAIT; a read the bridge answers itself (Route::driven), and a write it
  * drops with ABORTB (Route::abort). A file of their own so that decoder.cpp, the 6502's hot path, is
  * compiled as it was. A bus master's routed cycles (DMA revision 4's spaces, NorthBridge::master_route()) and
- * /TOPRAM's reach for tools are here too, for the same reason: the OO-1's DMA cycles stay decoder.cpp's.
+ * /TOPRAM's reach for tools are here too, for the same reason: the OO-1's DMA cycles stay decoder.cpp's. So is the
+ * OO-2's external grant (grant_external()), which only a 65816's cycles make.
  */
 
 #include "decoder.h"
@@ -53,7 +54,11 @@ namespace ooe::emu
     const Mapping *Decoder::access_long(uint32_t addr, Route &r, bool write)
     {
         granting_ = 0;
-        const unsigned stolen = master_ ? master_->take_bus(*this) : 0;
+        unsigned stolen = 0;
+        // The arbiter: an external master asking by RDY first, outside the CPU's lock; then the DMA controller.
+        if (external_ && !(status_ & BusCycle::STATUS_MLB) && external_->bus_request())
+            stolen = grant_external(true);
+        stolen += master_ ? master_->take_bus(*this) : 0;
         last_granted_ = granting_;
         if (vector_pull_ && !write && (addr & 0xFF0000) == 0)
             bridge_->vector_fetch_long(addr, status_, last_cpu_write_); // as access() does, with the pins
@@ -99,6 +104,78 @@ namespace ooe::emu
             schedule(slot);
             check_clock();
         }
+    }
+
+    unsigned Decoder::grant_external(bool timed)
+    {
+        if (!external_ || external_held_)
+            return 0;
+        const uint64_t start = now_;
+        external_held_ = true;
+        external_timed_ = timed;
+        ++external_grants_;
+        const uint8_t self = bridge_->memory_select(NorthBridge::Master::External);
+        const uint8_t id = self == NO_MODULE ? IDLE_MODULE : self; // PS0-PS3 0xE on the OO-2
+        external_seen(BusCycle::MASTER_GRANT, 0, id, 1, UNMAPPED_READ, false); // /MEM high, /DMA and /IACK low
+        external_seen(BusCycle::MASTER_TAKE, 0, id, 1, UNMAPPED_READ, false);  // BE low: /MEM and /OE high
+        external_->use_bus(*this);
+        external_seen(BusCycle::MASTER_IDLE, 0, IDLE_MODULE, 1, UNMAPPED_READ, false); // everything inactive
+        external_held_ = false; // BE, then RDY, let go
+        external_timed_ = true;
+        const unsigned cycles = static_cast<unsigned>(now_ - start);
+        granting_ += cycles; // the CPU's held cycles, which the DMA observer never saw
+        return cycles;
+    }
+
+    uint8_t Decoder::external_cycle(uint32_t physical, bool topram, bool write, uint8_t data)
+    {
+        physical &= PHYSICAL_SPACE - 1;
+        const Route r = bridge_->external_route(physical, topram, write);
+        const Mapping *m = find(r.where);
+        const unsigned cycles = 1u + r.wait + (m ? unsigned{m->wait} : 0u);
+        if (external_timed_)
+            now_ += cycles;
+        if (m)
+            catch_up(*m);
+        uint8_t v = data;
+        if (write)
+        {
+            if (m && r.writable)
+                m->device->write(device_offset(*m, r.where), data);
+        }
+        else
+            v = m ? m->device->read(device_offset(*m, r.where)) : UNMAPPED_READ;
+        accessed(m);
+        // PS0-PS3: an I/O cycle's from A12-A15 (/MEM high), whoever answers; any other is a memory cycle, the
+        // master's own ID on them.
+        uint8_t module = bridge_->memory_select(NorthBridge::Master::External);
+        if (!(topram && physical >= TOP_MEGABYTE) && io_.block != 0x80 && physical >= io_.base &&
+            physical - io_.base < io_.size)
+            module = static_cast<uint8_t>((physical - io_.base) / io_.block);
+        else if (module == NO_MODULE)
+            module = m ? m->module : NO_MODULE; // a bus with no /MEM: the mapping's
+        external_seen(BusCycle::MASTER_ACCESS, physical, module, 0, v, write,
+                      topram && physical >= TOP_MEGABYTE);
+        return v;
+    }
+
+    void Decoder::external_seen(uint8_t kind, uint32_t physical, uint8_t module, unsigned cycles, uint8_t data,
+                                bool write, bool topram)
+    {
+        if (external_timed_)
+            now_ += cycles;
+        if (!grant_observer_)
+            return;
+        last_ = Access{physical, module, false, topram};
+        BusCycle c;
+        c.cycle = now_;
+        c.addr = static_cast<uint16_t>(physical);
+        c.bank = static_cast<uint8_t>(physical >> 16);
+        c.data = data;
+        c.write = write;
+        c.dma = kind != BusCycle::MASTER_GRANT; // BE low from the take on
+        c.master = kind;
+        grant_observer_->on_cycle(c);
     }
 
     uint8_t Decoder::peek_physical(uint32_t physical, bool topram) const

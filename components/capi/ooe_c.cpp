@@ -2,7 +2,7 @@
  * @file ooe_c.cpp
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The C API (ooe_c.h) over a Session: the web page's bindings (apps/web/bindings.cpp), call for call.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -462,6 +462,22 @@ uint8_t ooe_joystick(const ooe_machine *m, unsigned n)
     const JoystickPorts *j = open(m) ? open(m)->joysticks() : nullptr;
     return j ? j->pressed(n) : 0;
 }
+
+bool ooe_has_pads(const ooe_machine *m) { return open(m) && open(m)->has_pads(); }
+
+void ooe_set_pad(ooe_machine *m, unsigned n, uint16_t bits)
+{
+    if (Session *s = open(m))
+        s->set_pad(n, bits);
+}
+
+void ooe_unplug_pad(ooe_machine *m, unsigned n)
+{
+    if (Session *s = open(m))
+        s->unplug_pad(n);
+}
+
+uint16_t ooe_pad(const ooe_machine *m, unsigned n) { return open(m) ? open(m)->pad(n) : uint16_t{0}; }
 
 /* --- the SD card --------------------------------------------------------------------------------------- */
 

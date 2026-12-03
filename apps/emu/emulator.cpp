@@ -125,7 +125,12 @@ namespace ooe::emu
                 terminal_.write("\n" + debugger_.halt("break"));
                 break;
             }
-            if (card_ && !card_->may_run(cpu_.regs().pc))
+            bool may_run = true;
+            if constexpr (std::is_same_v<Cpu, Cpu6502>)
+                may_run = !card_ || card_->may_run(cpu_.regs().pc);
+            else
+                may_run = !card_ || card_->may_run_long(break_pc()); // PBR and PC: the OO-2's card compares 24 bits
+            if (!may_run)
             {
                 terminal_.write("\n" + debugger_.halt("panel"));
                 break;

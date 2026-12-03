@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.5.0
+ * @version 0.6.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -27,8 +27,10 @@
  * 24-bit labels and breaks, label_long() and break_at_long(); 0.4.0 (M3, additive) the RAM under the top
  * megabyte, peek_physical(), read_physical(), poke_physical() and write_physical() with a /TOPRAM flag; 0.5.0 (M4b,
  * additive) the OO-2's video card's text in screen_text(), and the protocol cards: dp_card(), dp_send(),
- * dp_command(), dp_events(), dp_read() and dp_write(); the rest of the OO-2's list (the flash's pages, the
- * gamepads) comes with the milestones that need it.
+ * dp_command(), dp_events(), dp_read() and dp_write(); 0.6.0 (M5, additive) the USB card's gamepads, pad() and
+ * unplug_pad(), and the Console card's EXAM and DEP by the external grant with a /TOPRAM flag, exam() and dep(), the
+ * grant's cycles in the session's trace (Session::TRACE_GRANT, TRACE_MASTER); the rest of the OO-2's list (the
+ * flash's pages) comes with the milestones that need it.
  */
 
 #include "ooe/test_time.h"
@@ -125,6 +127,12 @@ namespace ooe::test_api
         bool type_usb(const std::string &text);
         /// One key change, a HID usage, at the keyboard's pace. @return false, with error(): no USB card
         bool usb_key(uint8_t usage, bool down);
+        /// (0.6.0) Gamepad `n` (0-3) holds `buttons` (UsbCard::PAD_UP and the rest: the d-pad, A, B, X, Y, L, R,
+        /// Select, Start), plugged in by that number if it isn't, and kept through power cycles. @return false, with
+        /// error(): no USB card with gamepads (its revision 2)
+        bool pad(unsigned n, uint16_t buttons);
+        /// (0.6.0) Gamepad `n` unplugged. @return false, with error(): no gamepads
+        bool unplug_pad(unsigned n);
 
         // ---- the screen ----------------------------------------------------------------------------------------
 
@@ -181,6 +189,17 @@ namespace ooe::test_api
         void eject_sd() { session_->eject_sd(); }
         /// The mass storage card (its units, its registers), or nullptr.
         ooe::emu::SdCard *sd() const { return session_->sd(); }
+
+        // ---- the Console card (0.6.0) -------------------------------------------------------------------------
+
+        /// An EXAM at the 24-bit physical `addr`, `topram` pulling /TOPRAM, by the Console card's revision 2 as its
+        /// remote panel makes one: the card takes the bus by the CPU card's external grant. Halted, it takes no time;
+        /// running, the machine runs on to the grant (the next cycle boundary outside a DMA take and the CPU's lock).
+        /// An I/O register's read has its side effects; the CPU card's own registers and the flash read $FF.
+        /// @return the byte, or nothing, with error(): no revision 2 card, or the CPU stopped
+        std::optional<uint8_t> exam(uint32_t addr, bool topram = false);
+        /// A DEP of `data` the same way (the switches' low byte carries it, and keeps it). @return false, with error()
+        bool dep(uint32_t addr, uint8_t data, bool topram = false);
 
         // ---- labels and breaks ---------------------------------------------------------------------------------
 

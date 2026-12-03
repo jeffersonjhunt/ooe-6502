@@ -14,8 +14,10 @@
 // (AppDelegate). A write that fails says so in an alert; the card stays changed, so the next save tries again.
 // The Disk II's disks are written back to their files at the same moments (AppleII.swift, OOEKit's DiskFile).
 //
-// A machine without a Console card (the OO-2 proof machine) has no HALT switch: the debugger's Halt pauses the
-// frame loop instead (`paused`), and Step runs one instruction (a budget of one cycle).
+// A machine without a Console card has no HALT switch: the debugger's Halt pauses the frame loop instead
+// (`paused`), and Step runs one instruction (a budget of one cycle). The OO-2 proof machine has one since M5
+// (revision 2), and its HALT switch is used as the OO-1's; the debugger's breakpoints are still the OO-1's
+// (`breakpointsHere`): a 20-bit list, resolved through the OO-1's windows.
 //
 // Stage 2b's pieces each have their own file: the debugger's state (Debugger.swift's model over OOEKit's), the
 // mouse and the joysticks (Input.swift), Apple II mode's ROMs and the Disk II (AppleII.swift), the catalog
@@ -98,6 +100,9 @@ final class Emulator: ObservableObject {
     @Published private(set) var is65816 = false
     /// A Console card: the front panel, the HALT switch, the breakpoint comparator.
     @Published private(set) var hasPanel = false
+    /// The debugger's breakpoints (the OO-1's, 20 bits, kept between runs) are written to this machine's card:
+    /// a Console card on a 6502's bus. The OO-2's 24-bit comparator is left alone (stage 4).
+    var breakpointsHere: Bool { hasPanel && !is65816 }
     /// The frame loop doesn't run the machine (the debugger's Halt on a machine without a panel).
     @Published private(set) var paused = false
     /// The file chooser for File ▸ Open Machine File….
@@ -181,8 +186,8 @@ final class Emulator: ObservableObject {
         hasPanel = machine.hasCard
         paused = false
         halted = false
-        if hasPanel { loadKeptCartridge() } // Apple II mode is the OO-1's
-        if hasPanel { breakpoints.write(machine) }
+        if !is65816 { loadKeptCartridge() } // Apple II mode is the OO-1's
+        if breakpointsHere { breakpoints.write(machine) }
         panel.locked = false
         applyPanel()
         machine.setRtc()
@@ -314,7 +319,7 @@ final class Emulator: ObservableObject {
         if on {
             do {
                 try machine.powerCycle()
-                if hasPanel { breakpoints.write(machine) } // the card forgot at power off: the armed one again
+                if breakpointsHere { breakpoints.write(machine) } // the card forgot at power off: the armed one again
                 paused = false
                 machine.setRtc()
                 videoSeen = .max

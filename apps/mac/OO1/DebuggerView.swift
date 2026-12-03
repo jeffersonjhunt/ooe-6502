@@ -15,7 +15,7 @@
 // It reads the machine ten times a second while the window is open (the frame loop runs the machine; this only
 // looks), and not at all while it is closed.
 //
-// The OO-2's 65816 (C API 0.3.0): C X Y S D DBR PBR P and E, the PC as PBR:PC, the flags as native mode's (M and
+// The OO-2's 65816 (C API 0.4.0): C X Y S D DBR PBR P and E, the PC as PBR:PC, the flags as native mode's (M and
 // X) or emulation mode's; the disassembly from the PC at the CPU's widths (following a REP or SEP on the way),
 // with its 24-bit labels; Memory by 24-bit addresses as the CPU reads them now. The proof machine has no Console
 // card, so Halt pauses the frame loop, Step runs one instruction, and Run goes on; the Breakpoints tab says there
@@ -155,7 +155,7 @@ final class DebuggerModel: ObservableObject {
         let r = machine.registers816
         if r != registers816 { registers816 = r }
         cycles = machine.cycles
-        hit = emulator.hasPanel ? Breakpoints.hit(machine).map { "Breakpoint: \(hex($0.physical, 6))" } : nil
+        hit = emulator.breakpointsHere ? Breakpoints.hit(machine).map { "Breakpoint: \(hex($0.physical, 6))" } : nil
         let s = machine.stopped ? "stopped (STP)" : emulator.halted ? "halted" : "running"
         if s != state { state = s }
         switch tab {
@@ -534,6 +534,10 @@ struct DebuggerWindow: View {
     private var breakpoints: some View {
         if !emulator.hasPanel {
             Text("This machine has no Console card, so no breakpoint comparator: Halt and Step work the frame loop instead.")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("dbg-bp-none")
+        } else if !emulator.breakpointsHere {
+            Text("The debugger's breakpoints are the OO-1's for now: this Console card's comparator is 24 bits. Halt and Step work its HALT switch.")
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("dbg-bp-none")
         } else {

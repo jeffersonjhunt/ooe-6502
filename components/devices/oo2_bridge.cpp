@@ -92,6 +92,25 @@ namespace ooe::emu
                      FLASH_DMA_WAIT};
     }
 
+    Route Oo2Bridge::external_route(uint32_t physical, bool topram, bool write) const
+    {
+        const uint32_t a = physical & (PHYSICAL_SPACE - 1);
+        if (a < TOPMB)
+            return Route{bus_address(Space::Memory, a), true, 0};
+        if (topram) // /TOPRAM: the RAM card's part, whatever is over it
+            return Route{bus_address(Space::TopRam, a), true, 0};
+        if (a < IO_BASE) // the aperture: a read one wait state, a write none
+            return Route{bus_address(Space::Memory, a), true, write ? uint8_t{0} : APERTURE_READ_WAIT};
+        if (a < IO_BASE + IO_SIZE)
+        {
+            const uint32_t module = (a - IO_BASE) / IO_BLOCK;
+            if (module == MODULE || module == DMA_MODULE) // the CPU card's: no backplane cycle reaches them
+                return Route{NOWHERE, false, IO_WAIT};
+            return Route{bus_address(Space::Io, a - IO_BASE), true, IO_WAIT};
+        }
+        return Route{NOWHERE, false, 0}; // the reserved range and the flash: nothing answers
+    }
+
     void Oo2Bridge::vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write)
     {
         (void)last_write;
