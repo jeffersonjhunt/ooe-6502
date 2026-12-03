@@ -32,6 +32,10 @@ components/session/                             machine all
 components/emu_log/                             all
 # The master tick (B-2a): the machine's loader builds its clock lines' domains from it (B-2b), so it is core.
 components/timebase/                            timebase all
+# The test API (B-5): ooe/test_time.h is every suite's durations; the Rig and the package are the out-of-tree
+# consumer's (test_test_api) and test_oodos_boot's, whose rigs are the API's.
+components/test_api/include/ooe/test_time.h     all
+components/test_api/                            test_test_api test_oodos_boot
 components/devices/memory_devices.cpp           all
 components/devices/include/memory_devices.h     all
 components/devices/include/peripheral.h         all
@@ -120,6 +124,7 @@ test/host/mp3/                                  sound web
 test/host/roms/                                 test_rom_boot test_eater test_app_tty test_app_debug test_app_eater
 test/host/fixtures/                             none
 test/host/README.md                             none
+test/host/test_api_consumer/                    test_test_api
 test/host/test_*                                self
 tools/fetch_fixtures.py                         test_fetch_fixtures
 tools/make_sd_images.sh                         sd

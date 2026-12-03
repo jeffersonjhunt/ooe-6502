@@ -1,0 +1,270 @@
+/**
+ * @file test_api.cpp
+ * @brief The test API's Rig (ooe/test_api.h).
+ * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
+ */
+
+#include "ooe/test_api.h"
+
+#include "sd_media.h"
+#include "usb_card.h"
+#include "video_card.h"
+
+#include <utility>
+
+namespace ooe::test_api
+{
+    namespace
+    {
+        constexpr Version VERSION{OOE_TEST_API_MAJOR, OOE_TEST_API_MINOR, OOE_TEST_API_PATCH}; // CMakeLists.txt's
+
+        constexpr uint8_t LEFT_SHIFT = 0xE1;
+
+        /// The HID usage of a key on a US keyboard, and whether it wants Shift; usage 0: no key.
+        struct Key
+        {
+            uint8_t usage{0};
+            bool shift{false};
+        };
+        Key key_of(char c)
+        {
+            if (c >= 'a' && c <= 'z')
+                return {static_cast<uint8_t>(0x04 + (c - 'a')), false};
+            if (c >= 'A' && c <= 'Z')
+                return {static_cast<uint8_t>(0x04 + (c - 'A')), true};
+            if (c >= '1' && c <= '9')
+                return {static_cast<uint8_t>(0x1E + (c - '1')), false};
+            switch (c)
+            {
+            case '0': return {0x27, false};
+            case '\r':
+            case '\n': return {0x28, false};
+            case '\x1B': return {0x29, false};
+            case '\b': return {0x2A, false};
+            case '\t': return {0x2B, false};
+            case ' ': return {0x2C, false};
+            case '-': return {0x2D, false};
+            case '=': return {0x2E, false};
+            case '[': return {0x2F, false};
+            case ']': return {0x30, false};
+            case '\\': return {0x31, false};
+            case ';': return {0x33, false};
+            case '\'': return {0x34, false};
+            case '`': return {0x35, false};
+            case ',': return {0x36, false};
+            case '.': return {0x37, false};
+            case '/': return {0x38, false};
+            case '!': return {0x1E, true};
+            case '@': return {0x1F, true};
+            case '#': return {0x20, true};
+            case '$': return {0x21, true};
+            case '%': return {0x22, true};
+            case '^': return {0x23, true};
+            case '&': return {0x24, true};
+            case '*': return {0x25, true};
+            case '(': return {0x26, true};
+            case ')': return {0x27, true};
+            case '_': return {0x2D, true};
+            case '+': return {0x2E, true};
+            case '{': return {0x2F, true};
+            case '}': return {0x30, true};
+            case '|': return {0x31, true};
+            case ':': return {0x33, true};
+            case '"': return {0x34, true};
+            case '~': return {0x35, true};
+            case '<': return {0x36, true};
+            case '>': return {0x37, true};
+            case '?': return {0x38, true};
+            default: return {};
+            }
+        }
+    } // namespace
+
+    Version version() { return VERSION; }
+
+    std::string version_string()
+    {
+        return std::to_string(VERSION.major) + "." + std::to_string(VERSION.minor) + "." + std::to_string(VERSION.patch);
+    }
+
+    std::optional<uint16_t> Labels::find(const std::string &name) const
+    {
+        uint16_t addr = 0;
+        if (!symbols_.find(name, addr))
+            return std::nullopt;
+        return addr;
+    }
+
+    bool Rig::fail(const std::string &why)
+    {
+        error_ = why;
+        return false;
+    }
+
+    bool Rig::load_kit(const std::string &dir)
+    {
+        const std::string labels = dir + "/bios.rom.lbl";
+        std::string error;
+        Labels probe;
+        return load(dir + "/backplane.machine", "", probe.load(labels, error) ? labels : "");
+    }
+
+    bool Rig::load(const std::string &machine, const std::string &rom, const std::string &labels)
+    {
+        std::string error;
+        auto s = Session::create({machine, rom, labels}, error);
+        if (!s)
+            return fail(error);
+        session_ = std::move(s);
+        output_.clear();
+        error_.clear();
+        return true;
+    }
+
+    Rig::RunResult Rig::run(uint64_t n) { return session_->run(n); }
+
+    bool Rig::wait_for(const std::string &text, const Duration &limit, const Duration &step)
+    {
+        const uint64_t each = step.at(cpu_hz()), steps = each ? (limit.at(cpu_hz()) + each - 1) / each : 0;
+        output_ += session_->take_output();
+        for (uint64_t i = 0; i < steps && output_.find(text) == std::string::npos; ++i)
+        {
+            session_->run(each);
+            output_ += session_->take_output();
+        }
+        return output_.find(text) != std::string::npos;
+    }
+
+    std::string Rig::take_output()
+    {
+        std::string out = std::move(output_);
+        output_.clear();
+        return out + session_->take_output();
+    }
+
+    bool Rig::usb_key(uint8_t usage, bool down)
+    {
+        ooe::emu::UsbCard *usb = session_->usb();
+        if (!usb)
+            return fail("no USB card");
+        usb->queue_key(usage, down);
+        return true;
+    }
+
+    bool Rig::type_usb(const std::string &text)
+    {
+        if (!session_->usb())
+            return fail("no USB card");
+        for (char c : text)
+            if (key_of(c).usage == 0)
+                return fail(std::string("no key for character ") + std::to_string(static_cast<unsigned char>(c)));
+        for (char c : text)
+        {
+            const Key k = key_of(c);
+            if (k.shift)
+                usb_key(LEFT_SHIFT, true);
+            usb_key(k.usage, true);
+            usb_key(k.usage, false);
+            if (k.shift)
+                usb_key(LEFT_SHIFT, false);
+        }
+        return true;
+    }
+
+    std::string Rig::screen_text() const
+    {
+        using ooe::emu::VideoCard;
+        const VideoCard *v = session_->video();
+        if (!v || !(v->peek(VideoCard::CTRL) & VideoCard::DISPLAY))
+            return {};
+        for (unsigned n = 0; n < 2; ++n)
+        {
+            const uint8_t layer = n ? VideoCard::LAYER1 : VideoCard::LAYER0;
+            const uint8_t type = v->peek(layer + VideoCard::CONFIG) & 0x07;
+            if (!(v->peek(VideoCard::CTRL) & (n ? VideoCard::LAYER1_ON : VideoCard::LAYER0_ON)) ||
+                (type != VideoCard::TEXT80 && type != VideoCard::TEXT40))
+                continue;
+            auto reg16 = [&](uint8_t at) {
+                return static_cast<unsigned>(v->peek(layer + at) | v->peek(static_cast<uint32_t>(layer + at + 1)) << 8);
+            };
+            const unsigned cols = type == VideoCard::TEXT80 ? 80 : 40, rows = VideoCard::HEIGHT / 16;
+            const uint32_t map = uint32_t{reg16(VideoCard::Rev2::MAPBASE)} << 8;
+            const unsigned first = (reg16(VideoCard::Rev2::VSCROLL) & 0x3FF) / 16;
+            const unsigned left = (reg16(VideoCard::Rev2::HSCROLL) & 0x3FF) / 8;
+            std::string out;
+            for (unsigned r = 0; r < rows; ++r)
+            {
+                std::string line;
+                for (unsigned c = 0; c < cols; ++c)
+                {
+                    const uint32_t cell = map + ((first + r) % rows) * cols * 2 + ((left + c) % cols) * 2;
+                    const uint8_t ch = v->card_peek(cell);
+                    line += ch >= 0x20 && ch < 0x7F ? static_cast<char>(ch) : '.';
+                }
+                line.erase(line.find_last_not_of(' ') + 1);
+                out += line + '\n';
+            }
+            return out;
+        }
+        return {};
+    }
+
+    std::vector<uint8_t> Rig::read_physical(uint32_t addr, size_t n) const
+    {
+        std::vector<uint8_t> out(n);
+        for (size_t i = 0; i < n; ++i)
+            out[i] = session_->peek_physical(static_cast<uint32_t>(addr + i));
+        return out;
+    }
+
+    void Rig::write_physical(uint32_t addr, const std::vector<uint8_t> &bytes)
+    {
+        for (size_t i = 0; i < bytes.size(); ++i)
+            session_->write_physical(static_cast<uint32_t>(addr + i), bytes[i]);
+    }
+
+    bool Rig::insert_sd(std::vector<uint8_t> bytes, const std::string &name)
+    {
+        std::string error;
+        return session_->insert_sd(std::move(bytes), name, error) || fail(error);
+    }
+
+    bool Rig::insert_sd(std::shared_ptr<ooe::emu::SdMedia> media)
+    {
+        std::string error;
+        return session_->insert_sd(std::move(media), error) || fail(error);
+    }
+
+    bool Rig::add_labels(const std::string &path)
+    {
+        std::string error;
+        return labels_.load(path, error) || fail(error);
+    }
+
+    std::optional<uint16_t> Rig::label(const std::string &name) const
+    {
+        if (auto at = labels_.find(name))
+            return at;
+        uint16_t addr = 0;
+        if (session_ && session_->symbols().find(name, addr))
+            return addr;
+        return std::nullopt;
+    }
+
+    bool Rig::break_at(uint16_t addr, const Duration &limit, const std::function<bool(const Rig &)> &when)
+    {
+        const uint64_t end = session_->cycles() + limit.at(cpu_hz());
+        auto there = [&] { return session_->regs().pc == addr && (!when || when(*this)); };
+        while (session_->cycles() < end && !there())
+            session_->run(1);
+        return there();
+    }
+
+    bool Rig::break_at(const std::string &name, const Duration &limit, const std::function<bool(const Rig &)> &when)
+    {
+        const std::optional<uint16_t> at = label(name);
+        if (!at)
+            return fail("no label " + name);
+        return break_at(*at, limit, when);
+    }
+} // namespace ooe::test_api

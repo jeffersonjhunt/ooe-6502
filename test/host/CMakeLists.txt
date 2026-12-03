@@ -30,7 +30,7 @@ function(emu_add_test_exe name)
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
     target_compile_definitions(${name} PRIVATE EMU_FIXTURE_DIR="${EMU_FIXTURE_DIR}")
     target_link_libraries(${name} PRIVATE ${EMU_TEST_SESSION} emu_debug emu_cpu6502 ${EMU_TEST_MACHINE}
-            ${EMU_TEST_DEVICES} emu_bus emu_log)
+            ${EMU_TEST_DEVICES} emu_bus emu_log emu_test_time)
 endfunction()
 
 # A suite's CTest entries: EMU_RUNS_<suite>, those that run its cases (the suite's own name, or its parts
@@ -385,6 +385,16 @@ target_compile_definitions(test_eater PRIVATE
         EMU_TEST_ROMS="${EMU_TEST_ROMS}"
         EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 
+# --- the test API (B-5) ---------------------------------------------------------
+#
+# test_api_consumer/, a project of its own, built against this build tree's package and its ooe-test-api.pc,
+# boots the kit to the monitor through ooe/test_api.h (test_test_api.py). test_oodos_boot's rigs are the API's.
+
+add_test(NAME test_test_api
+         COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_LIST_DIR}/test_test_api.py" "${PROJECT_BINARY_DIR}"
+                 "${EMU_OO1_KIT}" "${CMAKE_CXX_COMPILER}" "${CMAKE_BUILD_TYPE}" "${CMAKE_GENERATOR}")
+set_tests_properties(test_test_api PROPERTIES TIMEOUT 300) # two builds of a small project, two boots
+
 # --- the app itself ----------------------------------------------------------
 #
 # The real `emulator` binary, in a pty. In the `dev` preset it has ASan, so
@@ -504,6 +514,7 @@ set(EMU_TEST_LABELS
     test_oodos_card             "oodos bios sd backplane debug"
     test_oodos_boot             "oodos bios sd backplane debug"
     test_oodos_e2e              "oodos bios sd backplane debug"
+    test_test_api               "bios backplane serial usb video sd debug"
     test_iie                    "apple iie bios usb video disk2 backplane"
     test_pacing                 "emu app"
     test_app_tty                "emu app apple1 debug pia"
