@@ -1,7 +1,8 @@
-// OO1App.swift — the OO-1 on a Mac: a window running the OO-1 1.0 kit, its screen, keyboard and sound, an SD
-// card from a file (its changes written back to it), power, reset and the page's speeds; and a second window,
-// the serial terminal on COM1. The emulator is ooe-6502's core, reached through its C API only (OOEKit over
-// components/capi).
+// OO1App.swift — the OO-1 on a Mac: a window running the OO-1 1.0 kit, its screen, keyboard, mouse, joysticks
+// and sound, an SD card from a file (its changes written back to it), power, reset and the page's speeds, Apple II
+// mode's ROMs and the Disk II, the disk catalog and the CRT look; and two more windows, the serial terminal on
+// COM1 and the debugger, which close with the machine's. The emulator is ooe-6502's core, reached through its C
+// API only (OOEKit over components/capi).
 
 import AppKit
 import OOEKit
@@ -14,6 +15,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let emulator = Emulator()
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let disks = emulator.unsavedDisks
+        if !disks.isEmpty {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "A disk's changes aren't saved"
+            alert.informativeText = "\(disks.joined(separator: " and ")) changed in the Disk II. Save Disk As… keeps them.\n\nQuit anyway, and lose them?"
+            alert.addButton(withTitle: "Don't Quit")
+            alert.addButton(withTitle: "Quit Anyway")
+            if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
+        }
         guard let why = emulator.saveForQuit() else { return .terminateNow }
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -42,6 +53,10 @@ struct OO1App: App {
             TerminalWindow(emulator: delegate.emulator)
         }
         .defaultSize(width: 700, height: 520)
+        Window("Debugger", id: "debugger") {
+            DebuggerWindow(emulator: delegate.emulator)
+        }
+        .defaultSize(width: 600, height: 620)
     }
 }
 
@@ -72,10 +87,60 @@ struct MachineCommands: Commands {
             Button("Eject SD Card") { emulator.ejectSd() }
                 .keyboardShortcut("e")
                 .disabled(emulator.sdName == nil)
+            Button("SD Card from the Catalog…") { emulator.catalog = CatalogRequest(slot: .sd) }
+            Divider()
+            Toggle("Joystick Keys", isOn: Binding(get: { emulator.joysticks.keysOn }, set: { emulator.setJoystickKeys($0) }))
+                .keyboardShortcut("j", modifiers: [.command, .shift])
             Divider()
             Button("Serial Terminal") { openWindow(id: "terminal") }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
+            Button("Debugger") { openWindow(id: "debugger") }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
         }
+        CommandMenu("Apple II") {
+            Button("Load IIe ROMs…") { emulator.choosingRoms = true }
+            Button("IIe ROM from the Catalog…") { emulator.catalog = CatalogRequest(slot: .iieRom) }
+            Menu("Other ROMs from the Catalog") {
+                Button("Character ROM…") { emulator.catalog = CatalogRequest(slot: .iieChars) }
+                Button("Disk II Boot PROM…") { emulator.catalog = CatalogRequest(slot: .disk2Boot) }
+                Button("Disk II Sequencer PROM…") { emulator.catalog = CatalogRequest(slot: .disk2Seq) }
+            }
+            .disabled(emulator.cartridge == nil)
+            Button("Eject IIe ROMs") { emulator.ejectRoms() }
+                .disabled(emulator.cartridge == nil)
+            Divider()
+            Button("Start Apple IIe") { emulator.startApple() }
+                .disabled(emulator.cartridge == nil || !emulator.powered)
+            Button("Reset (Control-Reset)") { emulator.appleReset(reboot: false) }
+                .disabled(!emulator.appleMode)
+            Button("Reboot (Control-Open Apple-Reset)") { emulator.appleReset(reboot: true) }
+                .disabled(!emulator.appleMode)
+            Divider()
+            ForEach(0..<2, id: \.self) { d in
+                Menu(driveTitle(d)) {
+                    Button("Insert Disk…") {
+                        emulator.diskDrive = d
+                        emulator.choosingDisk = true
+                    }
+                    Button("Disk from the Catalog…") { emulator.catalog = CatalogRequest(slot: .disk, drive: d) }
+                    Button("Save Disk As…") { emulator.saveDiskAs(d) }
+                        .disabled(emulator.drives[d].info == nil)
+                    Toggle("Write-Protect", isOn: Binding(get: { emulator.drives[d].info?.writeProtected ?? false },
+                                                         set: { emulator.setDiskProtect(d, $0) }))
+                        .disabled(emulator.drives[d].info == nil)
+                    Button("Eject Disk") { emulator.ejectDisk(d) }
+                        .disabled(emulator.drives[d].info == nil)
+                }
+            }
+        }
+        CommandGroup(after: .toolbar) {
+            Toggle("CRT Look", isOn: $emulator.crt)
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+        }
+    }
+
+    private func driveTitle(_ d: Int) -> String {
+        "Drive \(d + 1)" + (emulator.drives[d].name.map { ": \($0)" } ?? "")
     }
 }
 
@@ -116,6 +181,8 @@ struct ContentView: View {
                     }
                     Button { openWindow(id: "terminal") } label: { Label("Terminal", systemImage: "terminal") }
                         .help("The serial terminal: COM1")
+                    Button { openWindow(id: "debugger") } label: { Label("Debugger", systemImage: "ladybug") }
+                        .help("The debugger: registers, the disassembly, memory, breakpoints and the bus trace")
                 }
             }
             .navigationTitle("OO-1")
@@ -126,6 +193,24 @@ struct ContentView: View {
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                     emulator.insertSd(from: url)
                 }
+            }
+            .background(Color.clear.fileImporter(isPresented: $emulator.choosingRoms, allowedContentTypes: [.data],
+                                                 allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result {
+                    let scoped = urls.map { $0.startAccessingSecurityScopedResource() }
+                    defer { for (url, s) in zip(urls, scoped) where s { url.stopAccessingSecurityScopedResource() } }
+                    emulator.loadRoms(urls)
+                }
+            })
+            .background(Color.clear.fileImporter(isPresented: $emulator.choosingDisk, allowedContentTypes: Emulator.diskTypes) { result in
+                if case .success(let url) = result {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    emulator.insertDisk(emulator.diskDrive, from: url)
+                }
+            })
+            .sheet(item: $emulator.catalog) { request in
+                CatalogSheet(emulator: emulator, request: request)
             }
             .alert("OO-1", isPresented: Binding(get: { emulator.failure != nil }, set: { if !$0 { emulator.dismissFailure() } })) {
                 Button("OK") { emulator.dismissFailure() }
@@ -140,6 +225,8 @@ struct ContentView: View {
         if let card = emulator.sdName {
             parts.append("SD: \(card)" + (emulator.sdProtected ? " (protected)" : "") + (emulator.sdBusy ? " ●" : ""))
         }
+        parts += emulator.appleSubtitle
+        if emulator.powered && emulator.halted { parts.append("halted") }
         return parts.joined(separator: " · ")
     }
 }

@@ -1,6 +1,7 @@
 // OO1UITests.swift — the app driven as a person drives it (XCUITest, macOS): it starts to a lit screen, the power
-// goes off and on, the serial terminal shows the BIOS's greeting and takes typing, and an SD card's file gets the
-// machine's writes when the card is ejected.
+// goes off and on, the serial terminal shows the BIOS's greeting and takes typing and closes with the machine's
+// window, and an SD card's file gets the machine's writes when the card is ejected. (Stage 2b's pieces are in
+// OO1Stage2bUITests.swift.)
 //
 // The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
 // unknown launch argument would be a file to open); and -ApplePersistenceIgnoreState YES, so a run that ended
@@ -77,6 +78,16 @@ final class OO1UITests: XCTestCase {
         terminal.typeText("c680.c684") // Caps is on: the monitor gets capitals
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually { self.terminalText(app).contains("C680: 00 01 02") }, terminalText(app))
+    }
+
+    func testTheTerminalClosesWithTheMachinesWindow() {
+        let app = launch()
+        _ = openTerminal(app)
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 10))
+        main.buttons[XCUIIdentifierCloseWindow].click()
+        // The terminal goes with it, so no window is left and the app quits: nothing runs headless.
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15), "the app still runs: \(app.windows.count) windows")
     }
 
     func testAnSdCardsFileGetsTheMachinesWritesWhenEjected() throws {

@@ -11,6 +11,11 @@
 //
 // The SD card's file is also written when the card comes out, when the power goes off and when the app quits
 // (AppDelegate). A write that fails says so in an alert; the card stays changed, so the next save tries again.
+//
+// Stage 2b's pieces each have their own file: the debugger's state (Debugger.swift's model over OOEKit's), the
+// mouse and the joysticks (Input.swift), Apple II mode's ROMs and the Disk II (AppleII.swift), the catalog
+// (CatalogView.swift) and the CRT look (Crt.swift). The machine is opened with the BIOS's labels (bios.rom.lbl,
+// beside it in the kit), as the page opens it, for the debugger.
 
 import AppKit
 import OOEKit
@@ -56,12 +61,35 @@ final class Emulator: ObservableObject {
     /// Told when the terminal's text changes.
     var onSerial: (() -> Void)?
     lazy var keyboard = UsbKeyboard { [machine] usage, down in machine.usbKey(usage, down: down) }
+    /// The serial card's joysticks, from keys (off by default) and game controllers (Input.swift).
+    lazy var joysticks = Joysticks { [machine] n, bits in machine.setJoystick(n, bits) }
+    let pads = GamePads()
+    /// The debugger's breakpoints, kept between runs (none armed at the start, as the page).
+    let breakpoints = Breakpoints(saved: BreakpointStore.load())
+    /// The panel holds the CPU (HALT, a breakpoint): the debugger's Run or Halt.
+    @Published private(set) var halted = false
+    /// Apple II mode, and the cartridge in (AppleII.swift).
+    @Published var appleMode = false
+    @Published var cartridge: Cartridge?
+    /// The Disk II's drives: what is in each, and its light.
+    @Published var drives: [DriveState] = [DriveState(), DriveState()]
+    /// The screen through Metal with the CRT look (View ▸ CRT Look); off, Core Graphics as before.
+    @Published var crt = Crt.startsOn {
+        didSet { UserDefaults.standard.set(crt, forKey: Crt.defaultsKey) }
+    }
+    /// The catalog's sheet, for a row (CatalogView.swift); nil: closed.
+    @Published var catalog: CatalogRequest?
+    /// The file chooser for Apple II mode's ROMs, or a drive's disk.
+    @Published var choosingRoms = false
+    @Published var choosingDisk = false
+    /// The drive the disk chooser is for.
+    var diskDrive = 0
 
     @Published private(set) var powered = false
     @Published var speed: Speed = .native {
         didSet { applyClock() }
     }
-    @Published private(set) var failure: String?
+    @Published var failure: String?
     @Published private(set) var sdName: String?
     @Published private(set) var sdBusy = false
     @Published private(set) var sdProtected = false
@@ -81,7 +109,7 @@ final class Emulator: ObservableObject {
     var onFrame: ((CGImage?) -> Void)?
 
     private var last = 0.0, ranUntil = 0.0, page = 0.0
-    private var videoSeen: UInt64 = .max
+    var videoSeen: UInt64 = .max
     private var sdCommands: UInt64 = 0
     private var speedCycles: UInt64 = 0, speedTime = 0.0
 
@@ -91,7 +119,10 @@ final class Emulator: ObservableObject {
             return
         }
         do {
-            try machine.open(machine: kit)
+            let labels = kit.deletingLastPathComponent().appendingPathComponent("bios.rom.lbl")
+            try machine.open(machine: kit, symbols: FileManager.default.fileExists(atPath: labels.path) ? labels : nil)
+            joysticks.keysOn = UserDefaults.standard.bool(forKey: Self.joystickKeysKey)
+            loadKeptCartridge()
             machine.setRtc()
             applyClock()
             powered = true
@@ -142,6 +173,7 @@ final class Emulator: ObservableObject {
             // The DS3231 counts the CPU's time, so a slow frame leaves it behind: it catches up as the machine
             // runs. Max is meant to run ahead of it.
             if ran > 0 && clock != nil { machine.syncRtc() }
+            pads.poll(joysticks)
             let serial = machine.takeOutput()
             if !serial.isEmpty {
                 terminal.write(serial)
@@ -163,6 +195,8 @@ final class Emulator: ObservableObject {
                 }
             }
         }
+        if machine.halted != halted { halted = machine.halted }
+        updateApple()
         ranUntil = CACurrentMediaTime()
         measure(ran, wall)
     }
@@ -210,10 +244,12 @@ final class Emulator: ObservableObject {
     func setPower(_ on: Bool) {
         guard on != powered, machine.isOpen else { return }
         keyboard.releaseAll()
+        joysticks.releaseKeys()
         speaker.clear()
         if on {
             do {
                 try machine.powerCycle()
+                breakpoints.write(machine) // the card forgot at power off: the armed one again
                 machine.setRtc()
                 videoSeen = .max
                 terminal.clear() // a fresh screen, as the page's
@@ -235,6 +271,7 @@ final class Emulator: ObservableObject {
     func reset() {
         guard powered else { return }
         keyboard.releaseAll()
+        joysticks.releaseKeys()
         machine.start()
     }
 

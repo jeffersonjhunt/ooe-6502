@@ -6,7 +6,7 @@
  * The OO-1 1.0 kit's machine, opened by its file alone (the BIOS found beside it, as the app finds it), run in
  * 60 Hz frames at its own clock. What the app relies on: the greeting on the serial line, a key on the USB
  * keyboard reaching the monitor, the video card's frames, the sound card's samples, an SD card in and out,
- * power and START, and a machine that isn't open answering quietly. The Mac runs the same calls through
+ * power and START, the debugger's disassembly and labels, and a machine that isn't open answering quietly. The Mac runs the same calls through
  * Swift (apps/mac's tests); this holds the C side in the Linux gate.
  */
 
@@ -209,9 +209,40 @@ TEST(a_machine_not_open_answers_quietly)
     size_t n = 1;
     ooe_take_output(m.get(), &n);
     CHECK_EQ(n, size_t{0});
+    char text[16] = "x";
+    CHECK_EQ(ooe_disassemble(m.get(), 0xC000, text, sizeof text), 0u);
+    CHECK(ooe_symbol_at(m.get(), 0xC000) == nullptr);
     CHECK(!ooe_open(m.get(), "no_such.machine", nullptr, nullptr));
     CHECK(std::string(ooe_error(m.get())).find("no_such.machine") != std::string::npos);
     CHECK(!ooe_is_open(m.get()));
+}
+
+TEST(the_debugger_disassembles_with_the_kits_labels)
+{
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    const std::string labels = EMU_OO1_KIT "/bios.rom.lbl";
+    REQUIRE(ooe_open(m.get(), MACHINE.c_str(), nullptr, labels.c_str()));
+    const int32_t echo = ooe_resolve(m.get(), "ECHO");
+    REQUIRE(echo >= 0);
+    CHECK_EQ(std::string(ooe_symbol_at(m.get(), static_cast<uint16_t>(echo))), std::string("ECHO"));
+    CHECK(ooe_symbol_at(m.get(), static_cast<uint16_t>(echo + 1)) == nullptr);
+
+    // Each instruction's length is its opcode's, walking on from ECHO; the text is ca65's, lower case.
+    char text[64];
+    uint16_t pc = static_cast<uint16_t>(echo);
+    for (int i = 0; i < 8; ++i)
+    {
+        const unsigned n = ooe_disassemble(m.get(), pc, text, sizeof text);
+        CHECK(n >= 1 && n <= 3);
+        CHECK(std::strlen(text) >= 3);
+        pc = static_cast<uint16_t>(pc + n);
+    }
+    // A short buffer is cut and still ended; none at all is no answer.
+    char tiny[3];
+    CHECK(ooe_disassemble(m.get(), static_cast<uint16_t>(echo), tiny, sizeof tiny) >= 1);
+    CHECK_EQ(std::strlen(tiny), size_t{2});
+    CHECK_EQ(ooe_disassemble(m.get(), static_cast<uint16_t>(echo), nullptr, 0), 0u);
 }
 
 int main()

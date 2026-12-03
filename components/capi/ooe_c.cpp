@@ -2,8 +2,8 @@
  * @file ooe_c.cpp
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The C API (ooe_c.h) over a Session: the web page's bindings (apps/web/bindings.cpp), call for call.
- * @version 0.1.0
- * @date 2026-12-02
+ * @version 0.2.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -16,8 +16,10 @@
 
 #include "ooe_c.h"
 
+#include "disasm.h"
 #include "session.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <exception>
@@ -50,6 +52,20 @@ namespace
 
     /// A NULL or empty C string as "".
     std::string text(const char *s) { return s ? std::string(s) : std::string(); }
+
+    /// The CPU's view of memory for the disassembler: peek() alone, through the Session (no bus cycle); a read is a
+    /// peek and a write goes nowhere, though the disassembler makes neither.
+    class PeekBus final : public Bus
+    {
+    public:
+        explicit PeekBus(const Session &s) : s_(s) {}
+        uint8_t read(uint16_t addr) override { return s_.peek(addr); }
+        void write(uint16_t, uint8_t) override {}
+        uint8_t peek(uint16_t addr) const override { return s_.peek(addr); }
+
+    private:
+        const Session &s_;
+    };
 
     /// Run `f`, turning anything the core throws into ooe_error() and `fallback`.
     template <typename F, typename R>
@@ -246,6 +262,30 @@ int32_t ooe_resolve(const ooe_machine *m, const char *text_in)
     const Session *s = open(m);
     uint16_t addr = 0;
     return s && text_in && s->resolve(text_in, addr) ? addr : -1;
+}
+
+unsigned ooe_disassemble(const ooe_machine *m, uint16_t addr, char *text_out, size_t size)
+{
+    const Session *s = open(m);
+    if (!s || !text_out || !size)
+        return 0;
+    if (s->cpu() == "w65c816s")
+        return 0; // a 65816's is disasm65816.h's, not here yet
+    // The Session's own rule for the 6502's model (session.cpp, build()).
+    const Cpu6502::Model model = s->cpu() == "w65c02s" ? Cpu6502::Model::W65C02S : Cpu6502::Model::Nmos6502;
+    const PeekBus bus(*s);
+    const Disassembly d = disassemble(model, bus, addr, &s->symbols());
+    const size_t n = std::min(d.text.size(), size - 1);
+    d.text.copy(text_out, n);
+    text_out[n] = '\0';
+    return d.length;
+}
+
+const char *ooe_symbol_at(const ooe_machine *m, uint16_t addr)
+{
+    const Session *s = open(m);
+    const std::string *name = s ? s->symbols().name_at(addr) : nullptr;
+    return name ? name->c_str() : nullptr;
 }
 
 void ooe_set_trace(ooe_machine *m, bool on, uint32_t depth)
