@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -24,8 +24,9 @@
  * The API's version, version(), is reported, never checked, until the API's own 1.0: read it to say what a run
  * used, not to refuse one. 0.2.0 (the OO-2's M1, additive: oo-2's hw/design.md, "The test API") adds a 65816
  * machine's loading (load() runs a `cpu w65c816s` file), cpu(), regs816() and peek_cpu(); 0.3.0 (M2, additive)
- * 24-bit labels and breaks, label_long() and break_at_long(); the rest of the OO-2's list (/TOPRAM, the flash's
- * pages, the protocol cards, the gamepads) comes with the milestones that need it.
+ * 24-bit labels and breaks, label_long() and break_at_long(); 0.4.0 (M3, additive) the RAM under the top
+ * megabyte, peek_physical(), read_physical(), poke_physical() and write_physical() with a /TOPRAM flag; the rest
+ * of the OO-2's list (the flash's pages, the protocol cards, the gamepads) comes with the milestones that need it.
  */
 
 #include "ooe/test_time.h"
@@ -143,6 +144,12 @@ namespace ooe::test_api
         /// Into RAM at a physical address, no bus cycle taken (a test's setup).
         void poke_physical(uint32_t addr, uint8_t data) { session_->write_physical(addr, data); }
         void write_physical(uint32_t addr, const std::vector<uint8_t> &bytes);
+        /// The same four with /TOPRAM as given (0.4.0): `topram` true reaches the OO-2's RAM under the top
+        /// megabyte (its `topram` line's), which the CPU never sees; below $F00000 it changes nothing.
+        uint8_t peek_physical(uint32_t addr, bool topram) const { return session_->peek_physical(addr, topram); }
+        std::vector<uint8_t> read_physical(uint32_t addr, size_t n, bool topram) const;
+        void poke_physical(uint32_t addr, uint8_t data, bool topram) { session_->write_physical(addr, data, topram); }
+        void write_physical(uint32_t addr, const std::vector<uint8_t> &bytes, bool topram);
 
         // ---- the SD slot -----------------------------------------------------------------------------------------
 

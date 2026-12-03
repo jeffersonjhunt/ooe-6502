@@ -56,12 +56,13 @@ their sums (held by `tools/check_kit.py`), so they need neither cc65 nor a 6502 
 ## The test API
 
 A test outside this tree (OODOS's, OO-Amp's) drives a machine through `ooe::test_api` ([its
-header](components/test_api/include/ooe/test_api.h), version 0.3.0: reported, never checked): a `Rig` loads a machine
+header](components/test_api/include/ooe/test_api.h), version 0.4.0: reported, never checked): a `Rig` loads a machine
 file or a kit (`load_kit("oo1/1.0")`), runs for durations on the machine's own clock (`run_for(ms(500))`,
 [ooe/test_time.h](components/test_api/include/ooe/test_time.h)), types on the serial line (`type`) or the USB keyboard
 (`type_usb`), reads the serial output (`take_output`, `wait_for`) and the video card's text (`screen_text`), reads
 and writes physical memory, puts a card image in the SD slot (`insert_sd`), and stops at a label of an ld65 `-Ln` file
-(`add_labels`, `break_at`; a 65816's 24-bit labels and breaks, `label_long` and `break_at_long`). It is built on the libraries' testhooks variant, so a test can use the devices' fault
+(`add_labels`, `break_at`; a 65816's 24-bit labels and breaks, `label_long` and `break_at_long`), and the OO-2's RAM under
+the top megabyte with a /TOPRAM flag (`peek_physical(addr, true)`, `write_physical(addr, bytes, true)`). It is built on the libraries' testhooks variant, so a test can use the devices' fault
 hooks too; take it as a package, never by listing libraries or passing `-DEMU_FAULT_HOOKS`:
 
 ```
@@ -291,14 +292,14 @@ components/
   bus/         Bus (read/write for the CPU, poke for devices); Device; Decoder + NorthBridge
   cpu6502/     Cpu6502: NMOS 6502 / W65C02S, bus-cycle accurate
   cpu65816/    Cpu65816: the W65C816S (the OO-2's CPU), native and emulation modes, bus-cycle accurate
-  devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the OO-2's Oo2Bridge (M2: vectored IRQs, EMUCTL, revision 4's timebase, RTC and random source), the cards; Hd44780 and Ps2Keyboard on a 6522's pins
+  devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the OO-2's Oo2Bridge (M2: vectored IRQs, EMUCTL, revision 4's timebase, RTC and random source), the cards (M3: the DmaController's revision 4 with ASPACE, DSPACE and /TOPRAM, the SdCard's revision 2 with DATAW); Hd44780 and Ps2Keyboard on a 6522's pins
   machine/     Machine (built from a description), the device registry, Console, apple1::Io, load_image, load_hex
   debug/       Debugger and Debugger816 (the 65816's), disassembler (6502, 65C02, 65816), ld65 symbols (24-bit), BusTrace
   session/     Session: a machine run a budget of cycles at a time (the web app's core)
   capi/        ooe_c.h: a C API over Session (the Mac app's way in), ooe_capi
   test_api/    ooe::test_api's Rig and ooe/test_time.h, with the build tree's CMake package and ooe-test-api.pc
 machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/;
-               w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1 and M2 with its test ROM, test/host/roms/oo2proof.s)
+               w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1, M2 and M3 with its test ROM, test/host/roms/oo2proof.s)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player

@@ -231,6 +231,20 @@ namespace ooe::test_api
             session_->write_physical(static_cast<uint32_t>(addr + i), bytes[i]);
     }
 
+    std::vector<uint8_t> Rig::read_physical(uint32_t addr, size_t n, bool topram) const
+    {
+        std::vector<uint8_t> out(n);
+        for (size_t i = 0; i < n; ++i)
+            out[i] = session_->peek_physical(static_cast<uint32_t>(addr + i), topram);
+        return out;
+    }
+
+    void Rig::write_physical(uint32_t addr, const std::vector<uint8_t> &bytes, bool topram)
+    {
+        for (size_t i = 0; i < bytes.size(); ++i)
+            session_->write_physical(static_cast<uint32_t>(addr + i), bytes[i], topram);
+    }
+
     bool Rig::insert_sd(std::vector<uint8_t> bytes, const std::string &name)
     {
         std::string error;
