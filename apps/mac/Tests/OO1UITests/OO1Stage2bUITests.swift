@@ -50,13 +50,17 @@ final class OO1Stage2bUITests: XCTestCase {
 
     /// A text's string: SwiftUI's Text is a static text whose value (or label) is what it shows.
     private func text(_ e: XCUIElement) -> String {
+        guard e.exists else { return "" }
         if let v = e.value as? String, !v.isEmpty { return v }
         return e.label
     }
 
-    private func openDebugger(_ app: XCUIApplication) {
+    /// The debugger's window open, on `tab` (the window remembers the last one).
+    private func openDebugger(_ app: XCUIApplication, tab: String = "CPU") {
         menu(app, "Machine", "Debugger")
         XCTAssertTrue(app.buttons["dbg-halt"].waitForExistence(timeout: 10))
+        let button = app.radioButtons[tab].exists ? app.radioButtons[tab] : app.buttons[tab]
+        button.click()
     }
 
     func testTheDebuggerHaltsStepsAndRunsTheMachine() {
@@ -68,6 +72,7 @@ final class OO1Stage2bUITests: XCTestCase {
         app.buttons["dbg-halt"].click()
         XCTAssertTrue(eventually(5) { self.text(state) == "halted" }, text(state))
         let pc = app.staticTexts["dbg-pc"]
+        XCTAssertTrue(pc.waitForExistence(timeout: 5))
         let before = text(pc)
         XCTAssertEqual(before.count, 4)
         // A few steps: the PC moves (a loop may come back, so not every step is a new address).
@@ -86,9 +91,7 @@ final class OO1Stage2bUITests: XCTestCase {
     func testABreakpointStopsTheMachineAtTheMonitorsEcho() {
         let app = launch()
         XCTAssertTrue(eventually { (app.images["screen"].value as? String) == "lit" })
-        openDebugger(app)
-        let tab = app.radioButtons["Breakpoints"].exists ? app.radioButtons["Breakpoints"] : app.buttons["Breakpoints"]
-        tab.click()
+        openDebugger(app, tab: "Breakpoints")
         let field = app.textFields["dbg-bp-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.click()
@@ -139,6 +142,29 @@ final class OO1Stage2bUITests: XCTestCase {
         apple.click()
         XCTAssertTrue(eventually(5) { !apple.menuItems["Start Apple IIe"].isEnabled })
         app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// Not a check: pictures of the app for the record (the CRT look on; the debugger open), written as PNGs to the
+    /// folder OO1_SHOTS names (TEST_RUNNER_OO1_SHOTS to xcodebuild). Skipped without it.
+    func testScreenshotsForTheRecord() throws {
+        guard let dir = ProcessInfo.processInfo.environment["OO1_SHOTS"], !dir.isEmpty else {
+            throw XCTSkip("OO1_SHOTS names no folder")
+        }
+        let folder = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let app = launch(["OO1_CRT": "1"])
+        let screen = app.images["screen"]
+        XCTAssertTrue(eventually { (screen.value as? String) == "lit" })
+        RunLoop.current.run(until: Date().addingTimeInterval(3)) // the BIOS's screen settled
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        try main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("oo1-crt.png"))
+        menu(app, "View", "CRT Look") // off again: the debugger's picture with the plain screen beside it
+        openDebugger(app)
+        app.buttons["dbg-halt"].click()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let debugger = app.windows.containing(.button, identifier: "dbg-halt").firstMatch
+        try debugger.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("oo1-debugger.png"))
+        app.buttons["dbg-run"].click()
     }
 
     func testTheCatalogListsTheSitesCards() {
