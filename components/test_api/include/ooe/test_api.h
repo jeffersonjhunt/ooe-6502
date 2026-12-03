@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.7.0
+ * @version 0.8.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -30,12 +30,17 @@
  * dp_command(), dp_events(), dp_read() and dp_write(); 0.6.0 (M5, additive) the USB card's gamepads, pad() and
  * unplug_pad(), and the Console card's EXAM and DEP by the external grant with a /TOPRAM flag, exam() and dep(), the
  * grant's cycles in the session's trace (Session::TRACE_GRANT, TRACE_MASTER); 0.7.0 (additive) load_kit() finds a
- * kit's machine file as oo-2's hw/design.md says, by its MANIFEST or the one .machine in the folder; the rest of the OO-2's list (the
- * flash's pages) comes with the milestones that need it.
+ * kit's machine file as oo-2's hw/design.md says, by its MANIFEST or the one .machine in the folder; 0.8.0 (additive)
+ * the faults for the diagnostics (oo-2's hw/design.md, "Fault injection for the diagnostics"; its diag.md's "What is
+ * left", item 7): each applied to the loaded machine by a call (fault_*(), at the end of the class) and cleared by
+ * clear_fault() or clear_faults(), the overlays moved here from test/host (ooe/fault_devices.h) and the models'
+ * hooks (Oo2Bridge, DmaController, DpCard and SdCard's set_faults() and the rest), and power_cycle(); the rest of
+ * the OO-2's list (the flash's pages) comes with the milestones that need it.
  */
 
 #include "ooe/test_time.h"
 
+#include "oo2_bridge.h"
 #include "session.h"
 #include "symbols.h"
 
@@ -45,6 +50,11 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace ooe::test
+{
+    struct Overlay; // ooe/fault_devices.h
+}
 
 namespace ooe::test_api
 {
@@ -100,6 +110,9 @@ namespace ooe::test_api
         bool loaded() const { return session_ != nullptr; }
         /// Why the last call that could fail did.
         const std::string &error() const { return error_; }
+        /// (0.8.0) The keyswitch OFF and back to RUN (Session::power_cycle()): a new machine from the same files, so
+        /// every fault is gone with the old one, and forgotten. @return false, with error()
+        bool power_cycle();
 
         // ---- time --------------------------------------------------------------------------------------------
 
@@ -236,12 +249,138 @@ namespace ooe::test_api
         /// STP: only a reset gets out.
         bool stopped() const { return session_->stopped(); }
 
+        // ---- faults for the diagnostics (0.8.0) ------------------------------------------------------------------
+        //
+        // oo-2's hw/design.md, "Fault injection for the diagnostics": each one a real board could have, for the stage
+        // that should name it. A call applies one to the loaded machine and returns its FaultId (0, with error(): the
+        // machine hasn't the part, or the arguments are out of range); clear_fault() takes it off. An overlay
+        // (ooe/fault_devices.h) is mapped over the machine's own devices and, cleared, passes everything through; a
+        // hook is the model's own (EMU_FAULT_HOOKS), set and put back. One fault a hook at a time: a second of the
+        // same kind on the same part replaces the first's setting, and clearing either puts the part right. Faults
+        // outlast a reset (START, CTRL's RESET: a stuck bit stays stuck) and go with the machine: load() and
+        // power_cycle() forget them (a power cycle through session() leaves records that clear_fault() mustn't
+        // touch: use the Rig's).
+
+        /// A fault applied; 0 is none.
+        using FaultId = unsigned;
+        /// Stages 1, 2, 3 and 4-6 (an overlay, BitFault): the `size` bytes at `first` in `space` read
+        /// (v AND and_mask) OR or_mask: a bad cell (bank 0's stack or system area, a stuck bit for the march), a data
+        /// line stuck on one RAM part (its 2 MB), or in Space::Rom (offsets into the CPU card's flash, page x $10000)
+        /// a flash page's byte wrong. A block of any size, 24-bit, over whatever is mapped there.
+        FaultId fault_bits(uint32_t first, uint32_t size, uint8_t and_mask, uint8_t or_mask,
+                           ooe::emu::Space space = ooe::emu::Space::Memory);
+        /// Stages 9 and 12-13 (an overlay, BitFault): I/O register `io_offset` (Space::Io: $F80000 + io_offset on
+        /// the OO-2) reads (v AND read_and) OR read_or and takes (d AND write_and) OR write_or, its card's /WAIT
+        /// kept: an ID byte wrong, the VIA's timer wrong (a counter's bit stuck), a DISPLAY bit stuck (a write mask:
+        /// the lights and the read back both).
+        FaultId fault_register(uint32_t io_offset, uint8_t read_and, uint8_t read_or, uint8_t write_and = 0xFF,
+                               uint8_t write_or = 0);
+        /// Stage 3 (an overlay on word cycles, WordLaneFault): D8-D15 wrong on a word cycle only (DMA's WIDE), the
+        /// odd byte (v AND and_mask) OR or_mask, read or written, over the `size` bytes at `first` (both even); the
+        /// CPU's byte cycles never see it.
+        FaultId fault_word_lane(uint32_t first, uint32_t size, uint8_t and_mask, uint8_t or_mask);
+        /// Stages 4-6 (an overlay, AddressFault): over the `size` bytes at `first`, an address `a` reaches
+        /// (a AND and_mask) OR or_mask: A`n` stuck at 0 is and_mask ~(1 << n), stuck at 1 or_mask 1 << n; reads and
+        /// writes, so two cells answer as one.
+        FaultId fault_address(uint32_t first, uint32_t size, uint32_t and_mask, uint32_t or_mask);
+        /// Stages 4-6 (an overlay, AddressFault): lines A`line_a` and A`line_b` shorted (each reads as their AND).
+        FaultId fault_address_short(uint32_t first, uint32_t size, unsigned line_a, unsigned line_b);
+        /// Stages 4-6 and 12-13 (an overlay, FloatingBus): nothing answers the `size` bytes at `first` in `space`: a
+        /// read gives the last byte the 65816 fetched, a write goes nowhere: a RAM part not answering (one `ram`
+        /// line floated, its 2 MB), or an empty module's block, whose ID byte read twice disagrees. A 65816
+        /// machine's.
+        FaultId fault_floating(uint32_t first, uint32_t size, ooe::emu::Space space = ooe::emu::Space::Memory);
+        /// Stage 13 (an overlay, the OO-1's SerialFault): COM2's receiver loses bit 3, so its internal loopback
+        /// gives every byte back with it clear.
+        FaultId fault_com2_loopback();
+        /// Stage 1 (a bridge hook): ROMPG`slot`'s bits stuck: the page the slot shows, and ROMPG reads, is
+        /// (written AND and_mask) OR or_mask.
+        FaultId fault_rompg(unsigned slot, uint8_t and_mask, uint8_t or_mask);
+        /// Stage 2 (a bridge hook): BOOTCTL's SHADOW stuck at 1, a 0 written ignored.
+        FaultId fault_shadow_stuck();
+        /// Stage 3 (a bridge hook): the bank-byte latch's bits stuck: a CPU cycle's A16-A23 are
+        /// (bank AND and_mask) OR or_mask.
+        FaultId fault_bank_latch(uint8_t and_mask, uint8_t or_mask);
+        /// Stage 7 (a bridge hook): ID `id`'s line in the interrupt poll stuck low (0-$F).
+        FaultId fault_poll_low(uint8_t id);
+        /// Stage 7 (a bridge hook): IRQWHO reads (v AND and_mask) OR or_mask.
+        FaultId fault_irqwho(uint8_t and_mask, uint8_t or_mask);
+        /// Stage 7 (a bridge hook): EMUCTL's SYSRO not dropping a write to the system area.
+        FaultId fault_sysro_dead();
+        /// Stage 7 (a bridge hook): EMUCTL's ABORT not pulled (SYSRO still drops the write).
+        FaultId fault_abort_dead();
+        /// Stage 7 (a bridge hook): RTCCTL's BUSY stuck at 1.
+        FaultId fault_rtc_busy();
+        /// Stage 7 (a bridge hook): the timebase's, carried from the OO-1's: MSF never set, MSF not cleared by a 1,
+        /// MSS not restarted.
+        FaultId fault_timebase(ooe::emu::Oo2Bridge::TimebaseFault kind);
+        /// Stage 8 (a DMA hook): channel `channel`'s register `reg` ($0-$C of its block) holds (written AND and_mask)
+        /// OR or_mask.
+        FaultId fault_dma_register(unsigned channel, uint8_t reg, uint8_t and_mask, uint8_t or_mask);
+        /// Stage 8 (a DMA hook): ASPACE's and DSPACE's RAM bit ignored: /TOPRAM never pulled.
+        FaultId fault_dma_topram_ignored();
+        /// Stage 8 (a DMA hook): channel `channel`'s transfer never reaches its count: it stops with `left` bytes
+        /// (or fewer) to go, ENABLE still set, no TC.
+        FaultId fault_dma_stall(unsigned channel, uint32_t left = 1);
+        /// Stages 9-11 (a base hook): the protocol card in `module` never sets READY: its firmware is restarted
+        /// (FWRESTART) and never comes up. Cleared, it is restarted again and comes up.
+        FaultId fault_dp_never_ready(uint8_t module);
+        /// Stages 9-11 (the base's firmware record): FELLBACK set: an image marked to boot on trial in the other
+        /// slot fails to come up at a FWRESTART, and the card falls back to the one it ran. Cleared, the record is
+        /// put back and the card restarted.
+        FaultId fault_dp_fellback(uint8_t module);
+        /// Stages 9-11 (a base hook): the protocol's register at `offset` ($080-$0BF: DP_MAGIC, DP_CLASS) reads
+        /// (v AND and_mask) OR or_mask.
+        FaultId fault_dp_register(uint8_t module, uint32_t offset, uint8_t and_mask, uint8_t or_mask);
+        /// Stages 9-11 (a base hook): IDENTIFY's reply byte `index` (0-63) XORed with `x`, disagreeing with the
+        /// registers.
+        FaultId fault_dp_identify(uint8_t module, unsigned index, uint8_t x);
+        /// Stages 9-11 (a base hook, sound's set_faults() moved to the base): SELFTEST finds the parts in `parts`
+        /// failing.
+        FaultId fault_dp_selftest(uint8_t module, uint32_t parts);
+        /// Stages 9-11 (a base hook): a bad cell of card memory at `addr`, holding (v AND and_mask) OR or_mask, so
+        /// CHECKSUM fails.
+        FaultId fault_dp_memory(uint8_t module, uint32_t addr, uint8_t and_mask, uint8_t or_mask);
+        /// Stages 9-11 (a base hook, sound's set_irq_dead() moved to the base): the card's line dead.
+        FaultId fault_dp_irq_dead(uint8_t module);
+        /// Stage 12 (an SD card hook): the card's READ of unit 0's sector `lba` fails, ERR_CRC
+        /// (SdCard::ANY_LBA: every sector).
+        FaultId fault_sd_read(uint64_t lba);
+        /// Stage 12 (an SD card hook): DATAW's bytes swapped, and a word grant's lanes.
+        FaultId fault_sd_dataw_swapped();
+        /// Take fault `id` off. @return false, with error(), for an id that isn't applied
+        bool clear_fault(FaultId id);
+        /// Take every fault off.
+        void clear_faults();
+        /// The faults applied now.
+        size_t faults() const { return faults_.size(); }
+
         /// The session under the rig: for what it doesn't wrap.
         Session &session() { return *session_; }
         const Session &session() const { return *session_; }
 
     private:
         bool fail(const std::string &why);
+        /// fail()'s for a fault: 0, with error().
+        FaultId no_fault(const std::string &why);
+        /// A fault applied: its overlay (owned here while the machine maps it), if any, and how it comes off.
+        struct Fault
+        {
+            FaultId id{0};
+            std::unique_ptr<ooe::emu::Device> overlay;
+            std::function<void()> clear;
+        };
+        /// An overlay `f` (its fields set) mapped over bus address `first`. @return its id, or 0
+        FaultId add_overlay(std::unique_ptr<ooe::test::Overlay> f, uint32_t first, const std::string &what);
+        /// A hook's fault: `clear` puts it back. @return its id
+        FaultId add_hook(std::function<void()> clear);
+        /// The machine's faults forgotten (it has gone): their overlays freed.
+        void forget_faults();
+
+        // Declared before session_, so destroyed after it: the machine maps the overlays they own.
+        std::vector<Fault> faults_;
+        std::vector<std::unique_ptr<ooe::emu::Device>> cleared_; ///< overlays taken off, still mapped
+        FaultId next_fault_{1};
 
         std::unique_ptr<Session> session_;
         std::string output_; ///< taken from the session, not yet by take_output()

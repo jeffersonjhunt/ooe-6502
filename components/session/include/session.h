@@ -4,7 +4,7 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -279,6 +279,10 @@ namespace ooe::emu
         /// A device of the machine by its name= ("rom_a", "rom_b": the flash), or nullptr: a test's, for what
         /// the Session doesn't wrap (the flash's fault hooks).
         Device *device(const std::string &name) const { return machine_->find(name); }
+        /// The machine itself, its bus and its devices: a test's, for what the Session doesn't wrap (the test API's
+        /// faults, which map their overlays on its bus). A power cycle builds a new one.
+        Machine &machine() { return *machine_; }
+        const Machine &machine() const { return *machine_; }
         /// The device protocol's card in module `module` (0-$F), as the I/O decode maps it, or nullptr.
         DpCard *dp_card(uint8_t module) const
         {

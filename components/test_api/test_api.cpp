@@ -6,6 +6,11 @@
 
 #include "ooe/test_api.h"
 
+#include "ooe/fault_devices.h"
+
+#include "dma_controller.h"
+#include "dp_card.h"
+#include "sd_card.h"
 #include "sd_media.h"
 #include "usb_card.h"
 #include "video_card.h"
@@ -164,8 +169,18 @@ namespace ooe::test_api
         if (!s)
             return fail(error);
         session_ = std::move(s);
+        forget_faults(); // the old machine went with the old session
         output_.clear();
         error_.clear();
+        return true;
+    }
+
+    bool Rig::power_cycle()
+    {
+        std::string error;
+        if (!session_->power_cycle(error))
+            return fail(error);
+        forget_faults(); // the old machine is gone: its faults with it
         return true;
     }
 
@@ -487,5 +502,374 @@ namespace ooe::test_api
         if (!at)
             return fail("no label " + name);
         return break_at_long(*at, limit, when);
+    }
+    // ---- faults for the diagnostics (0.8.0) ------------------------------------------------------------------
+
+    namespace
+    {
+        using ooe::emu::bus_address;
+        using ooe::emu::Space;
+
+        /// The machine's DMA controller, revision 4's or any.
+        ooe::emu::DmaController *dma_of(ooe::emu::Machine &m) { return m.find<ooe::emu::DmaController>(); }
+
+        /// A protocol card brought up to now, `data` written to its CTRL as a host's driver would, and its next event
+        /// asked again (a register write with no bus cycle).
+        void dp_ctrl(ooe::emu::Machine &m, ooe::emu::DpCard &card, uint8_t data)
+        {
+            m.bus().bring_up(card);
+            card.write(ooe::emu::dp::CTRL, data);
+            m.bus().reschedule(card);
+        }
+    } // namespace
+
+    Rig::FaultId Rig::no_fault(const std::string &why)
+    {
+        fail(why);
+        return 0;
+    }
+
+    void Rig::forget_faults()
+    {
+        faults_.clear();
+        cleared_.clear();
+    }
+
+    Rig::FaultId Rig::add_overlay(std::unique_ptr<ooe::test::Overlay> f, uint32_t first, const std::string &what)
+    {
+        if (!session_)
+            return no_fault("no machine loaded");
+        if (!f->bytes || uint64_t{ooe::emu::offset_of(first)} + f->bytes > ooe::emu::PHYSICAL_SPACE)
+            return no_fault(what + ": the block is empty or runs past A0-A23");
+        if (!ooe::test::overlay_over(session_->machine(), *f, first))
+            return no_fault(what + ": it can't be mapped there");
+        ooe::test::Overlay *raw = f.get();
+        const FaultId id = next_fault_++;
+        faults_.push_back(Fault{id, std::move(f), [raw] { raw->active = false; }});
+        error_.clear();
+        return id;
+    }
+
+    Rig::FaultId Rig::add_hook(std::function<void()> clear)
+    {
+        const FaultId id = next_fault_++;
+        faults_.push_back(Fault{id, nullptr, std::move(clear)});
+        error_.clear();
+        return id;
+    }
+
+    bool Rig::clear_fault(FaultId id)
+    {
+        for (auto it = faults_.begin(); it != faults_.end(); ++it)
+        {
+            if (it->id != id)
+                continue;
+            it->clear();
+            if (it->overlay)
+                cleared_.push_back(std::move(it->overlay)); // still mapped: it passes everything through now
+            faults_.erase(it);
+            return true;
+        }
+        return fail("no fault " + std::to_string(id));
+    }
+
+    void Rig::clear_faults()
+    {
+        while (!faults_.empty())
+            clear_fault(faults_.back().id);
+    }
+
+    Rig::FaultId Rig::fault_bits(uint32_t first, uint32_t size, uint8_t and_mask, uint8_t or_mask, Space space)
+    {
+        auto f = std::make_unique<ooe::test::BitFault>();
+        f->bytes = size;
+        f->read_and = and_mask;
+        f->read_or = or_mask;
+        return add_overlay(std::move(f), bus_address(space, first), "fault_bits");
+    }
+
+    Rig::FaultId Rig::fault_register(uint32_t io_offset, uint8_t read_and, uint8_t read_or, uint8_t write_and,
+                                     uint8_t write_or)
+    {
+        auto f = std::make_unique<ooe::test::BitFault>();
+        f->bytes = 1;
+        f->read_and = read_and;
+        f->read_or = read_or;
+        f->write_and = write_and;
+        f->write_or = write_or;
+        return add_overlay(std::move(f), bus_address(Space::Io, io_offset), "fault_register");
+    }
+
+    Rig::FaultId Rig::fault_word_lane(uint32_t first, uint32_t size, uint8_t and_mask, uint8_t or_mask)
+    {
+        if ((first | size) & 1)
+            return no_fault("fault_word_lane: the block's start and size are even");
+        auto f = std::make_unique<ooe::test::WordLaneFault>();
+        f->bytes = size;
+        f->and_mask = and_mask;
+        f->or_mask = or_mask;
+        return add_overlay(std::move(f), bus_address(Space::Memory, first), "fault_word_lane");
+    }
+
+    Rig::FaultId Rig::fault_address(uint32_t first, uint32_t size, uint32_t and_mask, uint32_t or_mask)
+    {
+        auto f = std::make_unique<ooe::test::AddressFault>();
+        f->bytes = size;
+        f->and_mask = and_mask & (ooe::emu::PHYSICAL_SPACE - 1);
+        f->or_mask = or_mask & (ooe::emu::PHYSICAL_SPACE - 1);
+        return add_overlay(std::move(f), bus_address(Space::Memory, first), "fault_address");
+    }
+
+    Rig::FaultId Rig::fault_address_short(uint32_t first, uint32_t size, unsigned line_a, unsigned line_b)
+    {
+        if (line_a > 23 || line_b > 23 || line_a == line_b)
+            return no_fault("fault_address_short: two lines of A0-A23");
+        auto f = std::make_unique<ooe::test::AddressFault>();
+        f->bytes = size;
+        f->shorts.emplace_back(line_a, line_b);
+        return add_overlay(std::move(f), bus_address(Space::Memory, first), "fault_address_short");
+    }
+
+    Rig::FaultId Rig::fault_floating(uint32_t first, uint32_t size, Space space)
+    {
+        if (!session_)
+            return no_fault("no machine loaded");
+        if (cpu() != "w65c816s")
+            return no_fault("fault_floating: a 65816 machine's (the OO-1's is FloatingMemory)");
+        auto f = std::make_unique<ooe::test::FloatingBus>();
+        f->bytes = size;
+        f->regs = &session_->regs816();
+        return add_overlay(std::move(f), bus_address(space, first), "fault_floating");
+    }
+
+    Rig::FaultId Rig::fault_com2_loopback()
+    {
+        if (!session_)
+            return no_fault("no machine loaded");
+        auto f = std::make_unique<ooe::test::SerialFault>();
+        if (!ooe::test::serial_fault_on(session_->machine(), *f))
+            return no_fault("fault_com2_loopback: no serial card");
+        ooe::test::SerialFault *raw = f.get();
+        const FaultId id = next_fault_++;
+        faults_.push_back(Fault{id, std::move(f), [raw] { raw->active = false; }});
+        error_.clear();
+        return id;
+    }
+
+    // The north bridge's hooks: one field of its Faults each, put back by the clear.
+#define OOE_BRIDGE_FAULT(name, set, unset)                                                                            \
+    do                                                                                                                \
+    {                                                                                                                 \
+        if (!session_)                                                                                                \
+            return no_fault("no machine loaded");                                                                     \
+        ooe::emu::Oo2Bridge *b = session_->machine().find<ooe::emu::Oo2Bridge>();                                     \
+        if (!b)                                                                                                       \
+            return no_fault(std::string(name) + ": no OO-2 north bridge");                                            \
+        ooe::emu::Oo2Bridge::Faults now = b->faults();                                                                \
+        [&](ooe::emu::Oo2Bridge::Faults &f) { set; }(now);                                                            \
+        b->set_faults(now);                                                                                           \
+        return add_hook([=] {                                                                                         \
+            ooe::emu::Oo2Bridge::Faults was = b->faults();                                                            \
+            [&](ooe::emu::Oo2Bridge::Faults &f) { unset; }(was);                                                       \
+            b->set_faults(was);                                                                                       \
+        });                                                                                                           \
+    } while (false)
+
+    Rig::FaultId Rig::fault_rompg(unsigned slot, uint8_t and_mask, uint8_t or_mask)
+    {
+        if (slot >= ooe::emu::Oo2Bridge::SLOTS)
+            return no_fault("fault_rompg: slots 0-2");
+        OOE_BRIDGE_FAULT("fault_rompg", (f.rompg_and[slot] = and_mask, f.rompg_or[slot] = or_mask),
+                         (f.rompg_and[slot] = 0xFF, f.rompg_or[slot] = 0));
+    }
+
+    Rig::FaultId Rig::fault_shadow_stuck()
+    {
+        OOE_BRIDGE_FAULT("fault_shadow_stuck", f.shadow_stuck = true, f.shadow_stuck = false);
+    }
+
+    Rig::FaultId Rig::fault_bank_latch(uint8_t and_mask, uint8_t or_mask)
+    {
+        OOE_BRIDGE_FAULT("fault_bank_latch", (f.bank_and = and_mask, f.bank_or = or_mask),
+                         (f.bank_and = 0xFF, f.bank_or = 0));
+    }
+
+    Rig::FaultId Rig::fault_poll_low(uint8_t id)
+    {
+        if (id >= ooe::emu::MODULE_IDS)
+            return no_fault("fault_poll_low: IDs 0-$F");
+        const uint16_t line = static_cast<uint16_t>(1u << id);
+        OOE_BRIDGE_FAULT("fault_poll_low", f.poll_low = static_cast<uint16_t>(f.poll_low | line),
+                         f.poll_low = static_cast<uint16_t>(f.poll_low & ~line));
+    }
+
+    Rig::FaultId Rig::fault_irqwho(uint8_t and_mask, uint8_t or_mask)
+    {
+        OOE_BRIDGE_FAULT("fault_irqwho", (f.irqwho_and = and_mask, f.irqwho_or = or_mask),
+                         (f.irqwho_and = 0xFF, f.irqwho_or = 0));
+    }
+
+    Rig::FaultId Rig::fault_sysro_dead()
+    {
+        OOE_BRIDGE_FAULT("fault_sysro_dead", f.sysro_dead = true, f.sysro_dead = false);
+    }
+
+    Rig::FaultId Rig::fault_abort_dead()
+    {
+        OOE_BRIDGE_FAULT("fault_abort_dead", f.abort_dead = true, f.abort_dead = false);
+    }
+
+    Rig::FaultId Rig::fault_rtc_busy()
+    {
+        OOE_BRIDGE_FAULT("fault_rtc_busy", f.rtc_busy = true, f.rtc_busy = false);
+    }
+
+    Rig::FaultId Rig::fault_timebase(ooe::emu::Oo2Bridge::TimebaseFault kind)
+    {
+        OOE_BRIDGE_FAULT("fault_timebase", f.timebase = kind,
+                         f.timebase = ooe::emu::Oo2Bridge::TimebaseFault::None);
+    }
+#undef OOE_BRIDGE_FAULT
+
+    // DMA's hooks.
+#define OOE_DMA_FAULT(name, set, unset)                                                                               \
+    do                                                                                                                \
+    {                                                                                                                 \
+        if (!session_)                                                                                                \
+            return no_fault("no machine loaded");                                                                     \
+        ooe::emu::DmaController *d = dma_of(session_->machine());                                                     \
+        if (!d)                                                                                                       \
+            return no_fault(std::string(name) + ": no DMA controller");                                               \
+        ooe::emu::DmaController::Faults now = d->faults();                                                            \
+        [&](ooe::emu::DmaController::Faults &f) { set; }(now);                                                        \
+        d->set_faults(now);                                                                                           \
+        return add_hook([=] {                                                                                         \
+            ooe::emu::DmaController::Faults was = d->faults();                                                        \
+            [&](ooe::emu::DmaController::Faults &f) { unset; }(was);                                                   \
+            d->set_faults(was);                                                                                       \
+        });                                                                                                           \
+    } while (false)
+
+    Rig::FaultId Rig::fault_dma_register(unsigned channel, uint8_t reg, uint8_t and_mask, uint8_t or_mask)
+    {
+        if (channel >= ooe::emu::DmaController::CHANNELS || reg > ooe::emu::DmaController::CARD)
+            return no_fault("fault_dma_register: channels 0-7, registers $0-$C");
+        OOE_DMA_FAULT("fault_dma_register",
+                      (f.channel = channel, f.reg = reg, f.reg_and = and_mask, f.reg_or = or_mask),
+                      (f.reg_and = 0xFF, f.reg_or = 0));
+    }
+
+    Rig::FaultId Rig::fault_dma_topram_ignored()
+    {
+        OOE_DMA_FAULT("fault_dma_topram_ignored", f.topram_ignored = true, f.topram_ignored = false);
+    }
+
+    Rig::FaultId Rig::fault_dma_stall(unsigned channel, uint32_t left)
+    {
+        if (channel >= ooe::emu::DmaController::CHANNELS || !left)
+            return no_fault("fault_dma_stall: channels 0-7, and a byte or more left");
+        const uint8_t bit = static_cast<uint8_t>(1u << channel);
+        OOE_DMA_FAULT("fault_dma_stall", (f.stall = static_cast<uint8_t>(f.stall | bit), f.stall_left = left),
+                      f.stall = static_cast<uint8_t>(f.stall & ~bit));
+    }
+#undef OOE_DMA_FAULT
+
+    // The protocol base's hooks, on the card in a module.
+#define OOE_DP_CARD(name)                                                                                             \
+    if (!session_)                                                                                                    \
+        return no_fault("no machine loaded");                                                                         \
+    ooe::emu::DpCard *card = session_->dp_card(module);                                                               \
+    if (!card)                                                                                                        \
+        return no_fault(std::string(name) + ": no protocol card in module " + std::to_string(module))
+
+    Rig::FaultId Rig::fault_dp_never_ready(uint8_t module)
+    {
+        OOE_DP_CARD("fault_dp_never_ready");
+        ooe::emu::Machine &m = session_->machine();
+        card->set_never_ready(true);
+        dp_ctrl(m, *card, ooe::emu::dp::CTRL_FWRESTART); // READY clear, and the image never comes up
+        return add_hook([card, &m] {
+            card->set_never_ready(false);
+            dp_ctrl(m, *card, ooe::emu::dp::CTRL_FWRESTART);
+        });
+    }
+
+    Rig::FaultId Rig::fault_dp_fellback(uint8_t module)
+    {
+        OOE_DP_CARD("fault_dp_fellback");
+        ooe::emu::Machine &m = session_->machine();
+        const ooe::emu::DpCard::Firmware was = card->firmware();
+        ooe::emu::DpCard::Firmware f = was;
+        const uint8_t run = static_cast<uint8_t>(card->running_slot() & 1), other = static_cast<uint8_t>(run ^ 1);
+        f.slots[other] = f.slots[run];
+        f.slots[other].state = ooe::emu::DpCard::SLOT_TRIAL;
+        f.slots[other].comes_up = false; // the image marked to boot fails its own checks
+        f.boot = other;
+        card->set_firmware(f);
+        dp_ctrl(m, *card, ooe::emu::dp::CTRL_FWRESTART);
+        return add_hook([card, &m, was] {
+            card->set_firmware(was);
+            dp_ctrl(m, *card, ooe::emu::dp::CTRL_FWRESTART);
+        });
+    }
+
+    Rig::FaultId Rig::fault_dp_register(uint8_t module, uint32_t offset, uint8_t and_mask, uint8_t or_mask)
+    {
+        OOE_DP_CARD("fault_dp_register");
+        if (offset < ooe::emu::dp::OWN_SIZE || offset >= ooe::emu::dp::REGS_END)
+            return no_fault("fault_dp_register: the protocol's registers, $080-$0BF");
+        card->set_register_fault(offset, and_mask, or_mask);
+        return add_hook([card] { card->set_register_fault(0, 0xFF, 0); });
+    }
+
+    Rig::FaultId Rig::fault_dp_identify(uint8_t module, unsigned index, uint8_t x)
+    {
+        OOE_DP_CARD("fault_dp_identify");
+        if (index >= 64 || !x)
+            return no_fault("fault_dp_identify: bytes 0-63, and a bit to flip");
+        card->set_identify_fault(index, x);
+        return add_hook([card] { card->set_identify_fault(0, 0); });
+    }
+
+    Rig::FaultId Rig::fault_dp_selftest(uint8_t module, uint32_t parts)
+    {
+        OOE_DP_CARD("fault_dp_selftest");
+        card->set_faults(parts);
+        return add_hook([card] { card->set_faults(0); });
+    }
+
+    Rig::FaultId Rig::fault_dp_memory(uint8_t module, uint32_t addr, uint8_t and_mask, uint8_t or_mask)
+    {
+        OOE_DP_CARD("fault_dp_memory");
+        if (addr >= card->memory_size())
+            return no_fault("fault_dp_memory: past the card's memory");
+        card->set_memory_fault(addr, and_mask, or_mask);
+        return add_hook([card] { card->set_memory_fault(UINT32_MAX, 0xFF, 0); });
+    }
+
+    Rig::FaultId Rig::fault_dp_irq_dead(uint8_t module)
+    {
+        OOE_DP_CARD("fault_dp_irq_dead");
+        card->set_irq_dead(true);
+        return add_hook([card] { card->set_irq_dead(false); });
+    }
+#undef OOE_DP_CARD
+
+    Rig::FaultId Rig::fault_sd_read(uint64_t lba)
+    {
+        if (!session_ || !session_->sd())
+            return no_fault("fault_sd_read: no SD card");
+        ooe::emu::SdCard *sd = session_->sd();
+        sd->set_read_fault(lba);
+        return add_hook([sd] { sd->set_read_fault(ooe::emu::SdCard::NO_LBA); });
+    }
+
+    Rig::FaultId Rig::fault_sd_dataw_swapped()
+    {
+        if (!session_ || !session_->sd() || session_->sd()->revision() < 2)
+            return no_fault("fault_sd_dataw_swapped: no SD card with DATAW (revision 2)");
+        ooe::emu::SdCard *sd = session_->sd();
+        sd->set_dataw_swapped(true);
+        return add_hook([sd] { sd->set_dataw_swapped(false); });
     }
 } // namespace ooe::test_api
