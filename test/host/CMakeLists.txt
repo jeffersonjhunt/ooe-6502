@@ -253,6 +253,10 @@ emu_add_test(test_oo2_proof)
 target_link_libraries(test_oo2_proof PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_proof PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
+# The OO-2's first kit (oo2/0.1, oo-2's own ROM BIOS): booted to the kickoff's "done" on the test API's Rig.
+emu_add_test(test_oo2_kit)
+target_link_libraries(test_oo2_kit PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -510,6 +514,7 @@ set(EMU_TEST_LABELS
     test_harte65816             "emu cpu65816"
     test_cpu65816               "emu cpu65816"
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
+    test_oo2_kit                "oo2 cpu65816 machine serial flash dma sd dp usb console"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"

@@ -165,6 +165,11 @@ oo1/1.0/ooldr.lbl                               test_oodos_boot
 oo1/1.0/LICENSE*                                web
 oo1/1.0/                                        bios diagslow apple oodos backplane web
 
+# --- the OO-2 kits (frozen: tools/check_kit.py holds each to its MANIFEST) ----------------------------
+# oo2/0.1, oo-2's machine file and ROM BIOS, is its suite's alone; the font's licence goes with the ROM.
+oo2/0.1/LICENSE*                                none
+oo2/0.1/                                        test_oo2_kit
+
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac
 machines/eater*                                 eater
