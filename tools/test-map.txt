@@ -50,6 +50,10 @@ test/host/harness.h                             all
 test/host/test_support.h                        all
 test/host/test_time.h                           all
 
+# The W65C816S (the OO-2's CPU): no machine runs it yet but its proof; the disassembler and the register view
+# (components/debug) are the page's too.
+components/cpu65816/                            cpu65816 debug web
+
 # --- the debugger and the bus trace ------------------------------------------------------------------
 components/debug/                               debug web
 tools/trace_diff.py                             debug
@@ -145,6 +149,7 @@ oo1/1.0/                                        bios diagslow apple oodos backpl
 machines/apple1*                                apple1 web
 machines/eater*                                 eater
 machines/clock-proof/                           test_machine
+machines/w65c816-proof/                         test_cpu65816
 docs/                                           none
 README.md                                       none
 .clangd                                         none

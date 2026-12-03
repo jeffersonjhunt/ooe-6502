@@ -13,13 +13,18 @@
  * branch, which is what the `a:` prefix is for, and a third time for a
  * backward BBR/BBS.
  *
+ * The 65816's disassembler (disasm65816.h) the same way, at each of the four widths M and X give: lengths against
+ * Cpu65816, and the round trip through ca65's `.p816` with `.a8`/`.a16` and `.i8`/`.i16`.
+ *
  * Without cc65 the round trip is reported as skipped rather than passed.
  */
 
 #include "harness.h"
 #include "test_support.h"
 
+#include "cpu65816.h"
 #include "disasm.h"
+#include "disasm65816.h"
 #include "symbols.h"
 
 #include <cstdio>
@@ -101,6 +106,170 @@ namespace
         }
     }
 } // namespace
+
+namespace
+{
+    constexpr bool WIDTHS[4][2] = {{true, true}, {true, false}, {false, true}, {false, false}}; // M 8-bit, X 8-bit
+
+    /// 16 MB of RAM for the 65816.
+    class LongBus : public Bus
+    {
+    public:
+        LongBus() : mem_(1u << 24, 0) {}
+        uint8_t read(uint16_t addr) override { return mem_[addr]; }
+        void write(uint16_t addr, uint8_t data) override { mem_[addr] = data; }
+        uint8_t peek(uint16_t addr) const override { return mem_[addr]; }
+        uint8_t read_long(uint32_t addr) override { return mem_[addr & 0xFFFFFF]; }
+        void write_long(uint32_t addr, uint8_t data) override { mem_[addr & 0xFFFFFF] = data; }
+        uint8_t peek_long(uint32_t addr) const override { return mem_[addr & 0xFFFFFF]; }
+        uint8_t &at(uint32_t addr) { return mem_[addr & 0xFFFFFF]; }
+
+    private:
+        std::vector<uint8_t> mem_;
+    };
+
+    /// The 65816's opcodes that put something other than "next instruction" in PC.
+    bool changes_flow65816(uint8_t op)
+    {
+        switch (op)
+        {
+        case 0x00: case 0x02: case 0x20: case 0x22: case 0x40: case 0x4C: case 0x5C: case 0x60: case 0x6B:
+        case 0x6C: case 0x7C: case 0x80: case 0x82: case 0xDC: case 0xFC:
+            return true;
+        default:
+            return (op & 0x1F) == 0x10; // the eight conditional branches
+        }
+    }
+
+    void round_trip65816(bool m8, bool x8, uint8_t b1, uint8_t b2, uint8_t b3)
+    {
+        constexpr uint16_t ORG = 0x1000;
+        LongBus bus;
+        std::vector<uint8_t> want;
+        std::string source = std::string(".p816\n") + (m8 ? ".a8\n" : ".a16\n") + (x8 ? ".i8\n" : ".i16\n") +
+                             ".org $1000\n";
+        uint16_t pc = ORG;
+        for (unsigned op = 0; op < 256; ++op)
+        {
+            const uint8_t bytes[4] = {static_cast<uint8_t>(op), b1, b2, b3};
+            for (int i = 0; i < 4; ++i)
+                bus.at(static_cast<uint16_t>(pc + i)) = bytes[i];
+            const Disassembly d = disassemble65816(bus, pc, m8, x8);
+            source += d.text + "\n";
+            if (op == 0x00)
+                source += ".byte $" + std::string(1, "0123456789ABCDEF"[b1 >> 4]) + "0123456789ABCDEF"[b1 & 15] +
+                          "\n"; // BRK's signature byte
+            want.insert(want.end(), bytes, bytes + d.length);
+            pc = static_cast<uint16_t>(pc + d.length);
+        }
+#if defined(EMU_CA65) && defined(EMU_LD65)
+        const std::string base = std::string(EMU_TEST_TMP "/disasm_65816_") + (m8 ? "m8" : "m16") + (x8 ? "x8" : "x16");
+        std::ofstream(base + ".s") << source;
+        const std::string cmd = std::string(EMU_CA65 " -o ") + base + ".o " + base + ".s && " EMU_LD65 " -t none -S " +
+                                std::to_string(ORG) + " -o " + base + ".bin " + base + ".o";
+        CHECK_EQ(std::system(cmd.c_str()), 0);
+        std::ifstream in(base + ".bin", std::ios::binary);
+        const std::vector<uint8_t> got((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK_EQ(got.size(), want.size());
+        size_t at = 0;
+        while (at < got.size() && at < want.size() && got[at] == want[at])
+            ++at;
+        if (at < want.size() || at < got.size())
+        {
+            std::printf("  65816 %s %s, operands %02X %02X %02X: first difference at byte %zu (see %s.s)\n",
+                        m8 ? "a8" : "a16", x8 ? "i8" : "i16", b1, b2, b3, at, base.c_str());
+            CHECK(false);
+        }
+#else
+        (void)want;
+#endif
+    }
+} // namespace
+
+TEST(lengths65816_match_how_far_the_core_moves_pc)
+{
+    int checked = 0;
+    for (const auto &w : WIDTHS)
+    {
+        for (unsigned op = 0; op < 256; ++op)
+        {
+            if (changes_flow65816(static_cast<uint8_t>(op)))
+                continue;
+            LongBus bus;
+            bus.at(0x050400) = static_cast<uint8_t>(op);
+            Cpu65816 c(bus);
+            Registers816 r;
+            r.e = false;
+            r.pbr = 0x05;
+            r.pc = 0x0400;
+            r.s = 0x1FF0;
+            r.a = 0; // MVN and MVP: one byte, then done
+            r.p = static_cast<uint8_t>((w[0] ? Cpu65816::FLAG_M : 0) | (w[1] ? Cpu65816::FLAG_X : 0));
+            c.set_regs(r);
+            c.step();
+            const unsigned moved = static_cast<uint16_t>(c.regs().pc - 0x0400);
+            const unsigned length = instruction_length65816(static_cast<uint8_t>(op), w[0], w[1]);
+            if (moved != length)
+                std::printf("  65816 m8=%d x8=%d %02X: core moves PC %u, disassembler says %u\n", w[0], w[1], op,
+                            moved, length);
+            CHECK_EQ(moved, length);
+            ++checked;
+        }
+    }
+    CHECK(checked > 900); // four widths, all but the jumps and branches
+}
+
+TEST(formats65816)
+{
+    LongBus bus;
+    auto text = [&](std::initializer_list<uint8_t> bytes, bool m8 = true, bool x8 = true) {
+        uint32_t a = 0x120300;
+        for (const uint8_t b : bytes)
+            bus.at(a++) = b;
+        return disassemble65816(bus, 0x120300, m8, x8).text;
+    };
+    CHECK_EQ(text({0xA9, 0x34, 0x12}), std::string("lda #$34"));
+    CHECK_EQ(text({0xA9, 0x34, 0x12}, false), std::string("lda #$1234"));
+    CHECK_EQ(disassemble65816(bus, 0x120300, false, true).length, 3u);
+    CHECK_EQ(text({0xA2, 0x34, 0x12}, false, false), std::string("ldx #$1234"));
+    CHECK_EQ(text({0xAF, 0x56, 0x34, 0x12}), std::string("lda f:$123456"));
+    CHECK_EQ(text({0xB7, 0x12}), std::string("lda [$12],y"));
+    CHECK_EQ(text({0xB3, 0x05}), std::string("lda ($05,s),y"));
+    CHECK_EQ(text({0x54, 0x7E, 0x01}), std::string("mvn #$01,#$7E")); // source, destination
+    CHECK_EQ(text({0x82, 0xFD, 0xFF}), std::string("brl $0300"));   // within the bank
+    CHECK_EQ(text({0xC2, 0x30}, false, false), std::string("rep #$30"));
+    CHECK_EQ(text({0xDC, 0x00, 0x80}), std::string("jml [$8000]"));
+
+    // The register view: native mode's M and X, and the instruction at PC.
+    bus.at(0x120300) = 0xEA;
+    Cpu65816 c(bus);
+    Registers816 r;
+    r.e = false;
+    r.pbr = 0x12;
+    r.pc = 0x0300;
+    r.a = 0x4142;
+    r.p = Cpu65816::FLAG_X;
+    c.set_regs(r);
+    const std::string s = status65816(c, bus);
+    CHECK(s.find("PC=12:0300 C=4142") != std::string::npos);
+    CHECK(s.find("nvmXdizc E=0") != std::string::npos);
+    CHECK(s.find("12:0300  EA") != std::string::npos);
+    CHECK(s.find(" nop\n") != std::string::npos);
+}
+
+TEST(reassembles65816_to_the_same_bytes)
+{
+#if defined(EMU_CA65) && defined(EMU_LD65)
+    for (const auto &w : WIDTHS)
+    {
+        round_trip65816(w[0], w[1], 0x12, 0x34, 0x56); // absolute operands above $FF, forward branches
+        round_trip65816(w[0], w[1], 0x80, 0x00, 0x00); // $00xx absolute and long operands, backward branches
+    }
+#else
+    std::printf("  SKIPPED: no ca65/ld65, 65816 round trip not run\n");
+    ++round_trip_skips;
+#endif
+}
 
 TEST(instruction_counts)
 {

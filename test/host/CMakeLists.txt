@@ -29,7 +29,7 @@ function(emu_add_test_exe name)
     emu_house_flags(${name})
     target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
     target_compile_definitions(${name} PRIVATE EMU_FIXTURE_DIR="${EMU_FIXTURE_DIR}")
-    target_link_libraries(${name} PRIVATE ${EMU_TEST_SESSION} emu_debug emu_cpu6502 ${EMU_TEST_MACHINE}
+    target_link_libraries(${name} PRIVATE ${EMU_TEST_SESSION} emu_debug emu_debug65816 emu_cpu6502 emu_cpu65816 ${EMU_TEST_MACHINE}
             ${EMU_TEST_DEVICES} emu_bus emu_log emu_test_time)
 endfunction()
 
@@ -234,6 +234,17 @@ foreach(cpu 6502 wdc65c02)
     emu_entry(test_harte test_harte_${cpu})
     set_tests_properties(test_harte_${cpu} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
+# The W65C816S (the OO-2's CPU): Harte's 65816 set, one CTest test a mode; and the core's own suite, with the
+# proof machine (machines/w65c816-proof).
+emu_add_test_exe(test_harte65816)
+foreach(mode native emulation)
+    add_test(NAME test_harte65816_${mode} COMMAND test_harte65816 ${mode})
+    emu_entry(test_harte65816 test_harte65816_${mode})
+    set_tests_properties(test_harte65816_${mode} PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+emu_add_test(test_cpu65816)
+target_compile_definitions(test_cpu65816 PRIVATE
+        EMU_W65C816_PROOF="${PROJECT_SOURCE_DIR}/machines/w65c816-proof/w65c816-proof.machine")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -463,6 +474,8 @@ set(EMU_TEST_LABELS
     test_cpu_smoke              "emu cpu"
     test_dormann                "emu cpu"
     test_harte                  "emu cpu"
+    test_harte65816             "emu cpu65816"
+    test_cpu65816               "emu cpu65816"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"

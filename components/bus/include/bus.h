@@ -4,8 +4,8 @@
  * @file bus.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief What the CPU sees: a 64 KB address space of reads and writes.
- * @version 0.4.0
- * @date 2026-10-22
+ * @version 0.5.0
+ * @date 2026-12-02
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -20,6 +20,12 @@
  *
  * Phase 3 (docs/EMULATOR_PLAN.md) puts an address decoder and devices
  * behind this interface; the CPU will not change.
+ *
+ * A W65C816S drives A0-A23 (its bank byte on the data lines, latched): it
+ * calls the `_long` forms, with the bank in bits 16-23. Their defaults drop
+ * A16-A23, as a bus that decodes only A0-A15 would, so a 64 KB bus needs
+ * nothing new; the Decoder routes them (decoder.h). A 65816 cycle with
+ * neither VDA nor VPA selects nothing: it is an idle(), not an access.
  */
 
 #include <cstdint>
@@ -50,5 +56,10 @@ namespace ooe::emu
         /// for wait states. The CPU counts them as clock cycles; the access
         /// itself happened once.
         virtual unsigned wait_states() const { return 0; }
+        // Last, so the 6502's calls keep their places in the table.
+        /// A 65816's read, write and peek at A0-A23 (bits 16-23 the bank). Default: A16-A23 not decoded.
+        virtual uint8_t read_long(uint32_t addr) { return read(static_cast<uint16_t>(addr)); }
+        virtual void write_long(uint32_t addr, uint8_t data) { write(static_cast<uint16_t>(addr), data); }
+        virtual uint8_t peek_long(uint32_t addr) const { return peek(static_cast<uint16_t>(addr)); }
     };
 } // namespace ooe::emu

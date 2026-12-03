@@ -118,8 +118,8 @@ namespace ooe::emu
             const std::string &type = w[0];
             if (type == "cpu")
             {
-                if (w.size() != 2 || (w[1] != "nmos6502" && w[1] != "w65c02s"))
-                    return fail("cpu: want nmos6502 or w65c02s");
+                if (w.size() != 2 || std::find(CPU_TYPES.begin(), CPU_TYPES.end(), w[1]) == CPU_TYPES.end())
+                    return fail("cpu: want nmos6502, w65c02s or w65c816s");
                 m->cpu_ = w[1];
                 continue;
             }

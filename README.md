@@ -30,7 +30,7 @@ program. Input can be a pipe or a file instead of a terminal: keys, Ctrl-] and d
 ## Testing
 
 ```
-python3 tools/fetch_fixtures.py          # optional: Dormann's and Harte's CPU tests
+python3 tools/fetch_fixtures.py          # optional: Dormann's and Harte's CPU tests (the 65816's too)
 cmake --preset fast && cmake --build --preset fast && ctest --preset fast
 ```
 
@@ -283,12 +283,14 @@ components/
   emu_log/     TAG-scoped printf logging (EMU_LOGE/W/I/D; EMU_LOGV with EMU_TRACE)
   bus/         Bus (read/write for the CPU, poke for devices); Device; Decoder + NorthBridge
   cpu6502/     Cpu6502: NMOS 6502 / W65C02S, bus-cycle accurate
+  cpu65816/    Cpu65816: the W65C816S (the OO-2's CPU), native and emulation modes, bus-cycle accurate
   devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the cards; Hd44780 and Ps2Keyboard on a 6522's pins
   machine/     Machine (built from a description), the device registry, Console, apple1::Io, load_image, load_hex
-  debug/       Debugger, disassembler, ld65 symbols, BusTrace
+  debug/       Debugger, disassembler (6502, 65C02, 65816), the 65816's register view, ld65 symbols, BusTrace
   session/     Session: a machine run a budget of cycles at a time (the web app's core)
   test_api/    ooe::test_api's Rig and ooe/test_time.h, with the build tree's CMake package and ooe-test-api.pc
-machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/)
+machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/;
+               w65c816-proof/, a W65C816S's, which the test rig runs: the emulator and the Session run 6502s only)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player
