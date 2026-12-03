@@ -1,43 +1,55 @@
-// ScreenView.swift — the video card's frame on a layer, and the keyboard.
+// ScreenView.swift — the video card's frame on a layer, the keyboard, the mouse and the joysticks' keys.
 //
 // The display is Core Graphics on Core Animation: each new 640 x 480 RGBA frame becomes a CGImage set as a
 // layer's contents, scaled with nearest-neighbour filtering. The frame is finished on the CPU by the emulated
-// card, so there is nothing for the GPU to compute; Core Animation already composites the layer on the GPU, and
-// a Metal pipeline would only add a texture upload and shaders for the same picture. (A CRT shader, the page's
-// look, is a reason for Metal later.)
+// card, so there is nothing for the GPU to compute; Core Animation already composites the layer on the GPU. With
+// the CRT look on (View ▸ CRT Look, Crt.swift) a Metal layer takes the picture's place instead, and the frame
+// goes to it as a texture; off, the Metal side isn't made at all.
 //
 // The view fills the window's content and is black; the picture's layer is the largest 4:3 rectangle that fits,
 // centred, its edges on whole device pixels, so a window of another shape is letterboxed in black. The window
 // opens with its content 4:3 (its height set from its width once, at the first layout), so the picture fills
-// it exactly. With the power off the screen is dark.
+// it exactly. With the power off the screen is dark. In Apple II mode the picture is the IIe's 560 x 384, cut
+// from the card's frame and filling the screen, as the page shows it (an Apple's picture filled its TV).
 //
 // The view is the first responder for the keys: key down and up, and flagsChanged for the modifiers, go to
-// the USB keyboard (OOEKit's UsbKeyboard, mapped as the page maps them). Command with a key is left to the
-// menus. A display link (vsync) drives the emulator's frames. For the UI tests the view is an accessibility
-// image, "screen", whose value is "off", "dark" (on, nothing drawn) or "lit".
+// the joysticks' keys while they are on and the key is theirs, else to the USB keyboard (OOEKit's UsbKeyboard,
+// mapped as the page maps them). Command with a key is left to the menus. The mouse over the picture goes to
+// the USB card (Input.swift). A display link (vsync) drives the emulator's frames. For the UI tests the view is
+// an accessibility image, "screen", whose value is "off", "dark" (on, nothing drawn) or "lit", and whose label
+// says when the CRT look is on.
 
 import AppKit
 import OOEKit
 import SwiftUI
 
 struct ScreenView: NSViewRepresentable {
-    let emulator: Emulator
+    @ObservedObject var emulator: Emulator
 
     func makeNSView(context: Context) -> ScreenNSView {
         let view = ScreenNSView()
         view.emulator = emulator
         emulator.onFrame = { [weak view] image in view?.show(image) }
+        view.setCrt(emulator.crt)
         view.show(emulator.frameImage)
         return view
     }
 
-    func updateNSView(_ nsView: ScreenNSView, context: Context) {}
+    func updateNSView(_ nsView: ScreenNSView, context: Context) {
+        nsView.setCrt(emulator.crt)
+        nsView.setApple(emulator.appleMode)
+    }
 }
 
 final class ScreenNSView: NSView {
     var emulator: Emulator?
     private var link: CADisplayLink?
     private let screen = CALayer()
+    /// The CRT look's renderer while it is on.
+    private var crt: CrtRenderer?
+    private var apple = false
+    private var closing: NSObjectProtocol?
+    private var cursorHidden = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -69,6 +81,48 @@ final class ScreenNSView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
+    // MARK: the picture
+
+    /// The CRT look on or off: the Metal layer made or dropped, the Core Graphics layer the other way.
+    func setCrt(_ on: Bool) {
+        guard on != (crt != nil) else { return }
+        if on {
+            do {
+                let renderer = try CrtRenderer()
+                renderer.apple = apple
+                layer?.addSublayer(renderer.layer)
+                crt = renderer
+                screen.isHidden = true
+                needsLayout = true
+                if emulator?.frameImage != nil, let machine = emulator?.machine {
+                    machine.withVideoFrame { renderer.upload($0) }
+                }
+            } catch {
+                emulator?.failure = "The CRT look needs Metal: \(error)"
+                emulator?.crt = false
+                return
+            }
+        } else {
+            crt?.layer.removeFromSuperlayer()
+            crt = nil
+            screen.isHidden = false
+        }
+        setAccessibilityLabel(on ? "The OO-1's screen, CRT look" : "The OO-1's screen")
+        layoutPicture()
+    }
+
+    /// Apple II mode: the IIe's picture cut from the frame.
+    func setApple(_ on: Bool) {
+        guard on != apple else { return }
+        apple = on
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        screen.contentsRect = on ? Crt.applePicture : CGRect(x: 0, y: 0, width: 1, height: 1)
+        CATransaction.commit()
+        crt?.apple = on
+        crt?.draw()
+    }
+
     override func layout() {
         super.layout()
         if !shaped, window != nil, bounds.width > 0 {
@@ -77,10 +131,22 @@ final class ScreenNSView: NSView {
             // restores) once more after the first layout, and would undo a change made now.
             DispatchQueue.main.async { [weak self] in self?.shapeWindow() }
         }
+        layoutPicture()
+    }
+
+    private func layoutPicture() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        screen.frame = pictureRect()
+        let rect = pictureRect()
+        screen.frame = rect
+        if let crt {
+            let scale = window?.backingScaleFactor ?? 2
+            crt.layer.frame = rect
+            crt.layer.contentsScale = scale
+            crt.layer.drawableSize = CGSize(width: rect.width * scale, height: rect.height * scale)
+        }
         CATransaction.commit()
+        crt?.draw()
     }
 
     /// The window's height set so the view is 4:3 at its width, the top left kept: the picture fills it.
@@ -105,13 +171,21 @@ final class ScreenNSView: NSView {
     }
 
     func show(_ image: CGImage?) {
+        if let crt {
+            // The card's own buffer, straight into the texture (it is good until the next run).
+            if image != nil, let machine = emulator?.machine {
+                machine.withVideoFrame { crt.upload($0) }
+            } else {
+                crt.clear()
+            }
+            crt.draw()
+            return
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         screen.contents = image
         CATransaction.commit()
     }
-
-    private var closing: NSObjectProtocol?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -133,6 +207,12 @@ final class ScreenNSView: NSView {
         link.add(to: .main, forMode: .common)
         self.link = link
         window.makeFirstResponder(self)
+        layoutPicture()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        layoutPicture()
     }
 
     @objc private func tick(_ link: CADisplayLink) { emulator?.frame() }
@@ -143,7 +223,9 @@ final class ScreenNSView: NSView {
 
     private func modifiers(_ event: NSEvent) -> KeyModifiers {
         var m: KeyModifiers = []
-        if event.modifierFlags.contains(.shift) { m.insert(.shift) }
+        // While the left Shift is joystick 2's fire, keys go unshifted (the right Shift still shifts).
+        let rightShift = event.modifierFlags.rawValue & 0x4 != 0 // NX_DEVICERSHIFTKEYMASK
+        if event.modifierFlags.contains(.shift) && (!(emulator?.joysticks.shiftTaken ?? false) || rightShift) { m.insert(.shift) }
         if event.modifierFlags.contains(.control) { m.insert(.control) }
         if event.modifierFlags.contains(.option) { m.insert(.option) }
         if event.modifierFlags.contains(.command) { m.insert(.command) }
@@ -152,13 +234,18 @@ final class ScreenNSView: NSView {
 
     override func keyDown(with event: NSEvent) {
         guard let emulator, emulator.powered else { return }
-        if !emulator.keyboard.down(keyCode: event.keyCode, modifiers: modifiers(event)) {
+        let mods = modifiers(event)
+        if emulator.joysticks.keyDown(keyCode: event.keyCode, shortcut: !mods.isDisjoint(with: [.command, .control, .option])) {
+            return
+        }
+        if !emulator.keyboard.down(keyCode: event.keyCode, modifiers: mods) {
             super.keyDown(with: event)
         }
     }
 
     override func keyUp(with event: NSEvent) {
         guard let emulator else { return }
+        if emulator.joysticks.keyUp(keyCode: event.keyCode) { return }
         if !emulator.keyboard.up(keyCode: event.keyCode) { super.keyUp(with: event) }
     }
 
@@ -173,11 +260,85 @@ final class ScreenNSView: NSView {
         default: nil
         }
         guard let flag else { return }
+        // The left Shift is joystick 2's fire while the keys are on (its own bit, NX_DEVICELSHIFTKEYMASK).
+        if event.keyCode == 0x38, emulator.joysticks.shift(isDown: event.modifierFlags.rawValue & 0x2 != 0) { return }
         emulator.keyboard.modifier(keyCode: event.keyCode, isDown: event.modifierFlags.contains(flag))
     }
 
     override func resignFirstResponder() -> Bool {
         emulator?.keyboard.releaseAll()
+        emulator?.joysticks.releaseKeys()
         return super.resignFirstResponder()
+    }
+
+    // MARK: the mouse
+
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    /// The event's point on the 640 x 480 picture, and whether it is on it.
+    private func picturePoint(_ event: NSEvent) -> (x: Int, y: Int, inside: Bool) {
+        let p = convert(event.locationInWindow, from: nil)
+        let r = pictureRect()
+        let x = Int(((p.x - r.minX) / r.width * CGFloat(Machine.videoWidth)).rounded(.down))
+        let y = Int(((r.maxY - p.y) / r.height * CGFloat(Machine.videoHeight)).rounded(.down))
+        return (x, y, r.contains(p))
+    }
+
+    /// Bit 0 left, 1 right, 2 middle: the Mac's pressed buttons are HID's order.
+    private var buttons: UInt8 { UInt8(truncatingIfNeeded: NSEvent.pressedMouseButtons & 7) }
+
+    private func mouse(_ event: NSEvent) {
+        guard let emulator else { return }
+        let p = picturePoint(event)
+        if p.inside || NSEvent.pressedMouseButtons != 0 { emulator.mouse(x: p.x, y: p.y, buttons: buttons) }
+        // A program drawing its own pointer: the Mac's hides over the picture, so one shows.
+        let hide = p.inside && emulator.machineHasPointer
+        if hide != cursorHidden {
+            cursorHidden = hide
+            if hide { NSCursor.hide() } else { NSCursor.unhide() }
+        }
+    }
+
+    override func mouseMoved(with event: NSEvent) { mouse(event) }
+    override func mouseDragged(with event: NSEvent) { mouse(event) }
+    override func rightMouseDragged(with event: NSEvent) { mouse(event) }
+    override func otherMouseDragged(with event: NSEvent) { mouse(event) }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        mouse(event)
+    }
+    override func mouseUp(with event: NSEvent) { mouse(event) }
+    override func rightMouseDown(with event: NSEvent) { mouse(event) } // the right button is the machine's
+    override func rightMouseUp(with event: NSEvent) { mouse(event) }
+    override func otherMouseDown(with event: NSEvent) { mouse(event) }
+    override func otherMouseUp(with event: NSEvent) { mouse(event) }
+
+    override func mouseExited(with event: NSEvent) {
+        if cursorHidden {
+            cursorHidden = false
+            NSCursor.unhide()
+        }
+    }
+
+    private var scrolled: CGFloat = 0
+
+    override func scrollWheel(with event: NSEvent) {
+        guard picturePoint(event).inside, event.scrollingDeltaY != 0 else { return }
+        // A step a notch, or a trackpad's every 12 points; down is the page's way (a browser's deltaY is the
+        // Mac's, negated).
+        scrolled += event.scrollingDeltaY
+        let notch: CGFloat = event.hasPreciseScrollingDeltas ? 12 : 0.1
+        guard abs(scrolled) >= notch else { return }
+        emulator?.mouseWheel(scrolled > 0 ? -1 : 1)
+        scrolled = 0
     }
 }

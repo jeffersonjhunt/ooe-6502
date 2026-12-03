@@ -195,7 +195,7 @@ public final class Machine {
         var buffer = [CChar](repeating: 0, count: 96)
         let n = buffer.withUnsafeMutableBufferPointer { ooe_disassemble(m, addr, $0.baseAddress, $0.count) }
         guard n > 0 else { return nil }
-        return (String(cString: buffer), Int(n))
+        return (String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self), Int(n))
     }
 
     /// The label at a CPU address, or nil.
