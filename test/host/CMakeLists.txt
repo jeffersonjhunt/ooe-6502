@@ -359,6 +359,12 @@ target_compile_definitions(test_dpvideo PRIVATE
 emu_add_test(test_oo2_faults)
 target_link_libraries(test_oo2_faults PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
+# The test API's raised IRQs (0.11.0: spurious_irq(), module_irq()), seen by a hand-written program on the kit's
+# machine.
+emu_add_test(test_oo2_irq)
+target_link_libraries(test_oo2_irq PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_irq PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1"
+        EMU_W65C816_PROOF="${PROJECT_SOURCE_DIR}/machines/w65c816-proof/w65c816-proof.machine")
 # The OO-2's ROM diagnostics (kit oo2/0.8, BIOS 0.8, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
 # the sound card's stage 10 from the retired test_oo2_diag_04 and _05), a clean machine and each fault the test API
 # applies, named by the stage that should. Each case is a whole quick run (about 45 s of the machine's, 12 s of the
@@ -664,6 +670,7 @@ set(EMU_TEST_LABELS
     test_dpsound                "emu dp oo2 sound machine"
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
+    test_oo2_irq                "emu oo2 cpu65816 machine"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"

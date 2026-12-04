@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.10.0
+ * @version 0.11.0
  * @date 2026-12-04
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -39,7 +39,9 @@
  * (dp_sound.h): the protocol's faults reach it by its module as any protocol card's, and fault_sound_codec(), its
  * codec's clock wrong (the diagnostics' stage 10, "a short stream's rate"). 0.10.0 (a removal, before the API's
  * 1.0) drops fault_sysro_dead() and fault_abort_dead(): the OO-2's north bridge has no EMUCTL now (oo-2's spec,
- * 2026-12-04: the OO-2 runs no OO-1 software), so there is no guard for them to break.
+ * 2026-12-04: the OO-2 runs no OO-1 software), so there is no guard for them to break. 0.11.0 (additive) one IRQ
+ * raised on the OO-2, spurious_irq() and module_irq() (with irq_held()): /IRQ pulled once, the bridge's poll seeing
+ * no card or the module named, dropped when the CPU fetches its vector (OODOS S2's P12, the owner, 2026-12-04).
  */
 
 #include "ooe/test_time.h"
@@ -220,6 +222,26 @@ namespace ooe::test_api
         std::optional<uint8_t> exam(uint32_t addr, bool topram = false);
         /// A DEP of `data` the same way (the switches' low byte carries it, and keeps it). @return false, with error()
         bool dep(uint32_t addr, uint8_t data, bool topram = false);
+
+        // ---- the OO-2's interrupts (0.11.0) ----------------------------------------------------------------------
+        //
+        // One IRQ raised by the north bridge's hook (Oo2Bridge::raise_irq(), the testhooks variant), for the handlers
+        // a test can't otherwise reach (oo-2's hw/design.md, "Vectored IRQs"). /IRQ is pulled once, whatever the I
+        // flag, and held until the CPU takes it: its next IRQ vector fetch, native mode's $00FFEE (after the poll in
+        // its first cycle has seen it, or not) or emulation mode's $00FFFE (memory's vector, IRQ's and BRK's alike);
+        // a reset drops it too. Then it is gone: nothing to clear. One at a time.
+
+        /// /IRQ with no card answering the poll: the vector is IVBASE + 4 x 15, the spurious entry (a card that let go
+        /// between /IRQ and the fetch), and IRQWHO reads NONE meanwhile. @return false, with error(): no OO-2 north
+        /// bridge, or one already held
+        bool spurious_irq();
+        /// /IRQ with module `module`'s line low in the poll (0-$E, a card there with its IRQ wired: `irq` on its
+        /// line, or the bridge's own $D): IRQL, IRQH and IRQWHO show it, and the vector is that module's entry; the
+        /// card's own registers say nothing, so its handler finds nothing to do. @return false, with error(): no OO-2
+        /// north bridge, a module out of range or with no such card, or one already held
+        bool module_irq(uint8_t module);
+        /// An IRQ spurious_irq() or module_irq() raised is still held: the CPU hasn't taken it.
+        bool irq_held() const;
 
         // ---- labels and breaks ---------------------------------------------------------------------------------
 
