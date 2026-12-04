@@ -261,6 +261,11 @@ target_compile_definitions(test_oo2_kit PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DI
 emu_add_test(test_oo2_kit_02)
 target_link_libraries(test_oo2_kit_02 PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_02 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.2")
+# Its fourth (oo2/0.4, BIOS 0.4, oo-2's sound card fitted): the splash's sound from flash pages 9-10, Break stopping
+# it, BEL ringing the card's bell, the jump table's BEEP and STOP, and the machine with no sound card.
+emu_add_test(test_oo2_kit_04)
+target_link_libraries(test_oo2_kit_04 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_04 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.4")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -350,6 +355,12 @@ set(EMU_SLOW_test_oo2_diag
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.3")
+# BIOS 0.4's stage 10 (the sound card's, oo2/0.4): a clean run, no card, its three faults, and stage 14's tones. Each
+# case is a whole run, so each its own share.
+set(EMU_SPLIT_test_oo2_diag_04 6)
+emu_add_test(test_oo2_diag_04)
+target_link_libraries(test_oo2_diag_04 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_diag_04 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.4")
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -570,6 +581,7 @@ set(EMU_TEST_LABELS
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
     test_oo2_kit                "oo2 cpu65816 machine serial flash dma sd dp usb console"
     test_oo2_kit_02             "oo2 cpu65816 machine serial flash dma dp video"
+    test_oo2_kit_04             "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
@@ -601,6 +613,7 @@ set(EMU_TEST_LABELS
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sd serial via console usb"
+    test_oo2_diag_04            "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"
     test_sound                  "emu sound dma bridge"

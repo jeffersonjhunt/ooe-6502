@@ -143,6 +143,7 @@ test/host/sid_known_failures.txt                test_sid_corpus
 test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
+test/host/oo2_diag.h                            test_oo2_diag oo2diagslow test_oo2_diag_04
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session
 test/host/perf_ledger.h                         test_bios_diag test_session
 # The perf ledger (docs/testing.md, "The perf ledger"): figures compared, never asserted, so a change to them or

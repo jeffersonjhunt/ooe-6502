@@ -16,6 +16,9 @@
  * cycles only by stage 8 (the CPU makes no word cycles), channel 3 stalled first by stage 7 (NB3 borrows its
  * terminal count), and an ID byte read twice disagreeing as no card (SKIP: a floating bus is an empty slot).
  *
+ * The run's helpers (oo2_diag.h) are test_oo2_diag_04's too, which runs BIOS 0.4's diagnostics (stage 10, the sound
+ * card's) on oo2/0.4; this suite stays on oo2/0.3, where the sound card isn't fitted.
+ *
  * A whole quick run is about 45 s of the machine's time, about 12 s of the host's, so most fault cases are the slow
  * share (CMakeLists.txt, label oo2diagslow); the clean run, the monitor's T and the faults of stages 1-4
  * stay in the shares every gate runs.
@@ -31,6 +34,8 @@
 #include "oo2_bridge.h"
 #include "ooe/test_api.h"
 
+#include "oo2_diag.h" // the Diag rig, kit_variant() and expect(), shared with test_oo2_diag_04
+
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -42,157 +47,11 @@ using namespace ooe::test;
 using namespace ooe::emu;
 using ooe::test_api::Rig;
 
+using namespace oo2diag;
+
 namespace
 {
-    const std::string KIT = EMU_OO2_KIT;
-    const std::string READY = "? for its commands\r\n*";
-    const std::string ASK = "CONT or Y within 5 s";
-    const std::string END = "ANY KEY";
-    const std::string FATAL_END = "A RESET LEAVES";
-    ScratchDir scratch("test_oo2_diag");
-
     constexpr uint8_t VIDEO_MODULE = 0x9;
-    constexpr uint32_t SWITCH19 = 1u << 19;
-
-    /// The kit's machine file with `from` replaced by `to` (as test_oo2_faults makes it). @return its path
-    std::string kit_variant(const std::string &name, const std::string &from, const std::string &to)
-    {
-        std::ifstream in(KIT + "/oo-2.machine");
-        std::stringstream ss;
-        ss << in.rdbuf();
-        std::string text = ss.str();
-        const auto replace = [&text](const std::string &a, const std::string &b) {
-            const size_t at = text.find(a);
-            if (at != std::string::npos)
-                text.replace(at, a.size(), b);
-            return at != std::string::npos;
-        };
-        if (!replace("name=flash  bios.rom", "name=flash  " + KIT + "/bios.rom") || !replace(from, to))
-            std::printf("  the kit's machine file isn't as this suite expects\n");
-        const std::string path = scratch.file(name);
-        std::ofstream(path) << text;
-        return path;
-    }
-
-    /// A card for the SD slot: a boot sector's signature, the rest zero (stage 12 only reads it).
-    std::vector<uint8_t> sd_card()
-    {
-        std::vector<uint8_t> card(256 * 512, 0); // SD4 reads 128 sectors
-        card[510] = 0x55;
-        card[511] = 0xAA;
-        return card;
-    }
-
-    /// The kit's machine loaded (or a variant), a card in the SD slot, not yet run.
-    struct Diag
-    {
-        Rig rig;
-        bool ok{false};
-        std::string out;
-
-        explicit Diag(const std::string &machine = "")
-        {
-            ok = (machine.empty() ? rig.load_kit(KIT) : rig.load(machine)) && rig.insert_sd(sd_card(), "diag");
-            if (!ok)
-                std::printf("  %s\n", rig.error().c_str());
-        }
-
-        /// A quick run by switch 19 at the reset: the question, Y, then to `until` (the summary's last line, or a
-        /// fatal stage's). @return whether it got there
-        bool run_by_switch(const std::string &until = END)
-        {
-            rig.session().machine().find<ConsoleCard>()->set_switches(SWITCH19);
-            if (!rig.wait_for(ASK, ms(3000)))
-                return done(false);
-            rig.type("Y");
-            return done(rig.wait_for(until, ms(240000)));
-        }
-
-        bool done(bool got)
-        {
-            out += rig.take_output();
-            if (!got)
-                std::printf("  the run didn't end; it printed:\n%s\n", out.c_str());
-            return got;
-        }
-
-        /// Whether `at` starts a line (each of the report's lines begins with a CR, the test's line redrawn).
-        bool line_start(size_t at) const { return at == 0 || out[at - 1] == '\n' || out[at - 1] == '\r'; }
-
-        /// The line that starts with `start` (the first), or "".
-        std::string line(const std::string &start) const
-        {
-            size_t at = 0;
-            while ((at = out.find(start, at)) != std::string::npos)
-            {
-                if (line_start(at))
-                    return out.substr(at, out.find('\r', at) - at);
-                ++at;
-            }
-            return "";
-        }
-
-        /// Stage `n`'s result: its line's last word.
-        std::string stage(int n) const
-        {
-            char head[8];
-            std::snprintf(head, sizeof head, "%2d  ", n);
-            const std::string l = line(head);
-            return l.size() < 4 ? "" : l.substr(l.rfind(' ') + 1);
-        }
-
-        /// The first stage whose line ends FAIL, or -1.
-        int first_failed() const
-        {
-            for (int n = 1; n <= 14; ++n)
-                if (stage(n) == "FAIL")
-                    return n;
-            return -1;
-        }
-
-        /// Whether a line of test `name` (four spaces, then its name) ends with `result`.
-        bool ends(const std::string &name, const std::string &result) const
-        {
-            const std::string start = "    " + name;
-            size_t at = 0;
-            while ((at = out.find(start, at)) != std::string::npos)
-            {
-                const std::string l = out.substr(at, out.find('\r', at) - at);
-                if (line_start(at) && l.size() > result.size() &&
-                    l.compare(l.size() - result.size(), result.size(), result) == 0)
-                    return true;
-                ++at;
-            }
-            return false;
-        }
-        bool failed(const std::string &name) const { return ends(name, "FAIL"); }
-
-        /// The fault named: `stage_n` the first stage to fail, `test` failed in it. Prints the run if not.
-        bool named(int stage_n, const std::string &test) const
-        {
-            const bool right = first_failed() == stage_n && failed(test) &&
-                               line("RESULT: ").find("FAILED") != std::string::npos;
-            if (!right)
-                std::printf("  wanted stage %d, %s; the run printed:\n%s\n", stage_n, test.c_str(), out.c_str());
-            return right;
-        }
-
-        /// A stage of 0-2 that stops the run: its report on COM1.
-        bool fatal(int stage_n) const
-        {
-            const bool right = out.find("DIAGNOSTICS: STAGE " + std::to_string(stage_n) + " FAILED") != std::string::npos;
-            if (!right)
-                std::printf("  wanted stage %d to stop the run; it printed:\n%s\n", stage_n, out.c_str());
-            return right;
-        }
-    };
-
-    /// The faulted machine's quick run names `test` in `stage_n`.
-    void expect(Diag &d, int stage_n, const std::string &test)
-    {
-        REQUIRE(d.run_by_switch());
-        CHECK(d.named(stage_n, test));
-    }
 
     /// The card address of the video card's first allocation after FREEALL (P4's), found by making one.
     uint32_t video_first_block(Rig &rig)
