@@ -95,7 +95,7 @@ func bootProm() -> Data {
 }
 
 @Test func aCartridgeIsKeptAndComesBack() throws {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oo1-cart-\(UUID().uuidString)")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-cart-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: dir) }
     let c = Cartridge(rom: iieRom(), diskBoot: bootProm())
     let urls = try Cartridges.keep(c, in: dir)

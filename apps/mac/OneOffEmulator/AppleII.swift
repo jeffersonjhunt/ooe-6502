@@ -16,8 +16,8 @@
 // eject and quit ask, offering Save Disk As… (WOZ), after which the disk's changes go to the new file. A disk boots
 // nothing by going in, as on a real IIe.
 //
-// For the UI tests: OO1_SUPPORT_DIR puts the support folder elsewhere, OO1_APPLE_ROMS names ROM files to load at
-// the start (colon-separated), OO1_DISK1 a disk for drive 1, and OO1_DISK_AUTOSAVE the quiet seconds before a
+// For the UI tests: OOE_SUPPORT_DIR puts the support folder elsewhere, OOE_APPLE_ROMS names ROM files to load at
+// the start (colon-separated), OOE_DISK1 a disk for drive 1, and OOE_DISK_AUTOSAVE the quiet seconds before a
 // disk is written back (0: only on eject, power off and quit).
 
 import AppKit
@@ -36,12 +36,12 @@ struct DriveState: Equatable {
 extension Emulator {
     /// Where the app keeps what it is given: the cartridge, and the catalog's cards.
     static var supportFolder: URL {
-        if let dir = ProcessInfo.processInfo.environment["OO1_SUPPORT_DIR"], !dir.isEmpty {
+        if let dir = ProcessInfo.processInfo.environment["OOE_SUPPORT_DIR"], !dir.isEmpty {
             return URL(fileURLWithPath: dir, isDirectory: true)
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("OO-1", isDirectory: true)
+        return base.appendingPathComponent("One Off Emulator", isDirectory: true)
     }
 
     static var cartridgeFolder: URL { supportFolder.appendingPathComponent("Apple II", isDirectory: true) }
@@ -56,15 +56,15 @@ extension Emulator {
 
     // MARK: the cartridge
 
-    /// At the start: the cartridge kept from last time, or OO1_APPLE_ROMS's files; and OO1_DISK1's disk.
+    /// At the start: the cartridge kept from last time, or OOE_APPLE_ROMS's files; and OOE_DISK1's disk.
     func loadKeptCartridge() {
         let env = ProcessInfo.processInfo.environment
-        if let roms = env["OO1_APPLE_ROMS"], !roms.isEmpty {
+        if let roms = env["OOE_APPLE_ROMS"], !roms.isEmpty {
             loadRoms(roms.split(separator: ":").map { URL(fileURLWithPath: String($0)) })
         } else if let kept = Cartridges.load(from: Self.cartridgeFolder) {
             plug(kept)
         }
-        if let disk = env["OO1_DISK1"], !disk.isEmpty {
+        if let disk = env["OOE_DISK1"], !disk.isEmpty {
             insertDisk(0, from: URL(fileURLWithPath: disk))
         }
     }
@@ -164,8 +164,8 @@ extension Emulator {
     // MARK: the drives
 
     /// Seconds a changed disk waits, quiet with its drive stopped, before it is written back: 2, or
-    /// OO1_DISK_AUTOSAVE's (0: only on eject, power off and quit).
-    static let diskAutosaveQuiet = ProcessInfo.processInfo.environment["OO1_DISK_AUTOSAVE"].flatMap(Double.init) ?? 2
+    /// OOE_DISK_AUTOSAVE's (0: only on eject, power off and quit).
+    static let diskAutosaveQuiet = ProcessInfo.processInfo.environment["OOE_DISK_AUTOSAVE"].flatMap(Double.init) ?? 2
 
     func insertDisk(_ drive: Int, from url: URL, protect: Bool = false) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0

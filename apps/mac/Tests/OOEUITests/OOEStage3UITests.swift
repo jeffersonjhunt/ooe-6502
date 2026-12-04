@@ -1,4 +1,4 @@
-// OO1Stage3UITests.swift — stage 3's pieces driven as a person drives them: a changed Apple II disk written back to
+// OOEStage3UITests.swift — stage 3's pieces driven as a person drives them: a changed Apple II disk written back to
 // its own file when the power goes off; a quit refused at the unsaved-changes prompt leaving the machine's window open
 // and running; the OO-2 proof machine opened from the File menu to a lit screen and its banner on COM1; the
 // 65816's debugger halting, stepping and running it; the front panel's lamps and switches.
@@ -8,18 +8,18 @@
 // how). On a half track that leaves the disk's 35 tracks as they were, so the sector image is written back; on
 // track 0 for a whole turn it wipes the track, so the disk can't go back into a .dsk and quitting asks.
 //
-// The skill's macOS rules hold as in OO1UITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState);
-// each run has its own support folder (OO1_SUPPORT_DIR) and no automatic disk saves (OO1_DISK_AUTOSAVE 0).
+// The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState);
+// each run has its own support folder (OOE_SUPPORT_DIR) and no automatic disk saves (OOE_DISK_AUTOSAVE 0).
 
 import AppKit
 import XCTest
 
 @MainActor
-final class OO1Stage3UITests: XCTestCase {
+final class OOEStage3UITests: XCTestCase {
     private var support: URL!
 
     override func setUp() async throws {
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("oo1-ui-\(UUID().uuidString)")
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
     }
 
@@ -31,7 +31,7 @@ final class OO1Stage3UITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
-        app.launchEnvironment = ["OO1_SUPPORT_DIR": support.path, "OO1_CRT": "0", "OO1_DISK_AUTOSAVE": "0"]
+        app.launchEnvironment = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_DISK_AUTOSAVE": "0"]
             .merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
@@ -126,7 +126,7 @@ final class OO1Stage3UITests: XCTestCase {
         let long = Date(timeIntervalSince1970: 1_000_000_000)
         try FileManager.default.setAttributes([.modificationDate: long], ofItemAtPath: disk.path)
 
-        let app = launch(["OO1_DISK1": disk.path])
+        let app = launch(["OOE_DISK1": disk.path])
         let terminal = atTheMonitor(app)
         writeZeros(app, terminal, onHalfTrack: true, seconds: 0.3)
         XCTAssertEqual(modified(disk), long, "written before the power went off (no automatic saves in this run)")
@@ -142,7 +142,7 @@ final class OO1Stage3UITests: XCTestCase {
         let disk = support.appendingPathComponent("data.dsk")
         try image.write(to: disk)
 
-        let app = launch(["OO1_DISK1": disk.path])
+        let app = launch(["OOE_DISK1": disk.path])
         let terminal = atTheMonitor(app)
         // A whole turn of track 0 written over: the disk no longer reads as sectors, so it can't go back as a .dsk.
         writeZeros(app, terminal, onHalfTrack: false, seconds: 1)
@@ -191,7 +191,7 @@ final class OO1Stage3UITests: XCTestCase {
     }
 
     func testThe65816DebuggerHaltsStepsAndRunsTheOO2() {
-        let app = launch(["OO1_MACHINE": "oo2-proof"])
+        let app = launch(["OOE_MACHINE": "oo2-proof"])
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
         openDebugger(app)
         let state = app.staticTexts["dbg-state"]
@@ -245,10 +245,10 @@ final class OO1Stage3UITests: XCTestCase {
     }
 
     /// Not a check: pictures of the OO-2 running and of its debugger, for the record, kept in the result bundle as
-    /// attachments. Run only when OO1_SHOTS is set (TEST_RUNNER_OO1_SHOTS=1); skipped otherwise.
+    /// attachments. Run only when OOE_SHOTS is set (TEST_RUNNER_OOE_SHOTS=1); skipped otherwise.
     func testOO2ScreenshotsForTheRecord() throws {
-        guard let shots = ProcessInfo.processInfo.environment["OO1_SHOTS"], !shots.isEmpty else {
-            throw XCTSkip("OO1_SHOTS isn't set")
+        guard let shots = ProcessInfo.processInfo.environment["OOE_SHOTS"], !shots.isEmpty else {
+            throw XCTSkip("OOE_SHOTS isn't set")
         }
         func keep(_ shot: XCUIScreenshot, _ name: String) {
             let a = XCTAttachment(screenshot: shot)
@@ -256,7 +256,7 @@ final class OO1Stage3UITests: XCTestCase {
             a.lifetime = .keepAlways
             add(a)
         }
-        let app = launch(["OO1_MACHINE": "oo2-proof"])
+        let app = launch(["OOE_MACHINE": "oo2-proof"])
         XCTAssertTrue(eventually { self.screen(app) == "lit" })
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         let main = app.windows.containing(.image, identifier: "screen").firstMatch

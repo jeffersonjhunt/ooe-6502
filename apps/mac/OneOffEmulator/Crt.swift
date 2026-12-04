@@ -21,9 +21,9 @@ import QuartzCore
 enum Crt {
     static let defaultsKey = "crtLook"
 
-    /// Off unless turned on before (or OO1_CRT says, for the UI tests and a measurement: "1" on, "0" off).
+    /// Off unless turned on before (or OOE_CRT says, for the UI tests and a measurement: "1" on, "0" off).
     static var startsOn: Bool {
-        if let v = ProcessInfo.processInfo.environment["OO1_CRT"], !v.isEmpty { return v == "1" }
+        if let v = ProcessInfo.processInfo.environment["OOE_CRT"], !v.isEmpty { return v == "1" }
         return UserDefaults.standard.bool(forKey: defaultsKey)
     }
 
