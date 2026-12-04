@@ -50,7 +50,7 @@ flash  000000-1FFFFF  space=rom  name=flash  ../../test/host/roms/oo2proof.rom
 dma       8000-807F  space=io  name=dma  irq  rev=4            # ID $84; ASPACE, DSPACE, /TOPRAM
 dpvideo   9000-9FFF  space=io  name=video  irq  drq              # ID $93: the device protocol, 8 MB
 aperture  F00000-F7FFFF  name=aperture  video=video              # 512 KB, one wait state on a read
-# dpsound   A000-AFFF  space=io  name=sound  irq  drq            # ID $A3: the device protocol, 8 MB (later)
+dpsound   A000-AFFF  space=io  name=sound  irq  drq              # ID $A3: the device protocol, 8 MB
 sd        7000-707F  space=io  name=sd  irq  drq  rev=2        # ID $72: DATAW and word grants
 serial    6000-607F  space=io  name=serial  irq  drq  wait=0   # ID $61: COM1 (the terminal), COM2, the LPT
 via6522   6040-604F  space=io  name=via  irq                   # the serial card's VIA, in its block

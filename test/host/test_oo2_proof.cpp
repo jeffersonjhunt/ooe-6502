@@ -30,6 +30,7 @@
 #include "test_support.h"
 
 #include "dma_controller.h"
+#include "dp_sound.h"
 #include "dp_video.h"
 #include "flash.h"
 #include "machine.h"
@@ -43,6 +44,7 @@
 #include "ooe/test_api.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -202,7 +204,7 @@ TEST(the_proof_rom_prints_its_banner)
     rig.session().set_switches(0x5A0F12);
     CHECK(rig.cpu() == "w65c816s");
     CHECK(rig.regs816().e); // out of reset in emulation mode
-    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK(rig.wait_for("ready\r\n", ms(600))); // COM1 at 19,200 baud: the lines take most of it
     CHECK_EQ(rig.take_output(), std::string("\r\nOO-2 proof ROM (ooe-6502, M5)\r\n"
                                             "bridge D5: shadow off, vectors in RAM, bank 0 written under the shadow\r\n"
                                             "slot 0: page 1\r\n"
@@ -224,6 +226,7 @@ TEST(the_proof_rom_prints_its_banner)
                                             "the video card's vertical blank IRQ took entry 09\r\n"
                                             "usb B2 in module 0B: DEVICES 07, PADS 01, pad 0 0811, ISR 18\r\n"
                                             "console E2 in module 0E: SWR 5A0F12\r\n"
+                                            "sound A3 in module 0A: DP class 02, device 00A3\r\n"
                                             "ready\r\n"));
     const auto &r = rig.regs816();
     CHECK(!r.e);              // native
@@ -873,6 +876,86 @@ TEST(a_fly_by_from_the_flash_to_the_serial_card)
     CHECK_EQ(sent, line);
 }
 
+TEST(the_sound_cards_beep_reaches_the_sessions_audio)
+{
+    // The OO-2's audio path: the session's sound engine is the sound card's, and its output the session's stream.
+    Rig rig;
+    REQUIRE(rig.load(MACHINE));
+    REQUIRE(rig.session().sound_engine() != nullptr);
+    auto *snd = rig.session().machine().find<DpSound>();
+    REQUIRE(snd != nullptr);
+    CHECK(rig.session().sound_engine() == &snd->engine());
+    rig.session().set_audio_rate(48'000);
+    rig.run_for(ms(300)); // READY, and the ROM done
+    std::vector<float> out(2 * 48'000);
+    rig.session().take_audio(out.data(), 48'000);
+    const auto loudest = [&](size_t n) {
+        float m = 0;
+        for (size_t i = 0; i < 2 * n; ++i)
+            m = std::max(m, std::abs(out[i]));
+        return m;
+    };
+    rig.run_for(ms(50));
+    CHECK(loudest(rig.session().take_audio(out.data(), 48'000)) < 0.01f); // quiet
+    REQUIRE(rig.dp_command(0xA, SoundFw::DP_BEEP, 0x42, {0xE8, 0x03, 100, 0, 0})); // 1 kHz, 100 ms
+    rig.run_for(ms(50));
+    const size_t n = rig.session().take_audio(out.data(), 48'000);
+    CHECK(n >= 2000);
+    CHECK(loudest(n) > 0.05f);
+}
+
+TEST(the_sound_card_takes_its_loads_by_dma_channel_2)
+{
+    // The OO-2's sound card (module $A, ID $A3) on the protocol: a plain handle's bytes by MEM_WRITE and a sample's
+    // by SAMPLE_LOAD, each from RAM by channel 2 on demand, memory to card.
+    Board b;
+    REQUIRE(b.ok());
+    auto *snd = b.m->find<DpSound>();
+    REQUIRE(snd != nullptr);
+    b.idle(300'000); // READY
+    REQUIRE(snd->ready());
+    std::vector<uint8_t> bytes(64);
+    for (size_t i = 0; i < bytes.size(); ++i)
+        bytes[i] = static_cast<uint8_t>(0x80 + 3 * i);
+    b.write_physical_bytes(0x050000, bytes);
+    snd->write(dp::CTRL, dp::CTRL_DRQ);
+    const auto le = [](uint32_t v, unsigned n) {
+        std::vector<uint8_t> out;
+        for (unsigned i = 0; i < n; ++i)
+            out.push_back(static_cast<uint8_t>(v >> (8 * i)));
+        return out;
+    };
+    const auto args = [](std::initializer_list<std::vector<uint8_t>> parts) {
+        std::vector<uint8_t> out;
+        for (const auto &p : parts)
+            out.insert(out.end(), p.begin(), p.end());
+        return out;
+    };
+    const auto by_dma = [&](uint8_t op, const std::vector<uint8_t> &a, uint8_t tag) {
+        REQUIRE(snd->host_command(op, tag, a));
+        auto ev = snd->host_events();
+        REQUIRE(ev.size() == 1u);
+        CHECK_EQ(ev[0].status, 0);
+        b.channel(2, 0x050000, 0, 0, 0, 64, DmaController::DEMAND | DmaController::TO_CARD, 0x0A);
+        b.dma_reg(2 * DmaController::BLOCK_SIZE + DmaController::CTRL, DmaController::ENABLE, 1);
+        b.run_until_tc(0x04);
+        b.idle(1000);
+        ev = snd->host_events();
+        REQUIRE(ev.size() == 1u);
+        CHECK_EQ(ev[0].kind, dp::EV_XFERDONE);
+        CHECK_EQ(ev[0].tag, tag);
+        CHECK_EQ(ev[0].status, 0);
+        CHECK_EQ(ev[0].data[0], 64);
+    };
+    REQUIRE(snd->host_command(dp::MEM_ALLOC, 1, args({le(1, 2), le(256, 4), {0}})));
+    CHECK_EQ(snd->host_events().at(0).status, 0);
+    by_dma(dp::MEM_WRITE, args({le(1, 2), le(0, 4), le(64, 4)}), 2);
+    CHECK(snd->handle_read(1, 0, 64) == bytes);
+    by_dma(SoundFw::DP_SAMPLE_LOAD, args({le(2, 2), le(64, 4), {0, 0}, le(8000, 2), le(0, 4), le(0, 4)}), 3);
+    CHECK(snd->handle_read(2, 0, 64) == bytes);
+    CHECK_EQ(snd->firmware().dp_kind(2), SoundFw::K_SAMPLE);
+}
+
 TEST(the_mirror_on_channel_7_through_the_oo2_bridge)
 {
     // MIRCTL's mirror (revision 4's, carried): each tick asks channel 7 to write MS0-MS3, fly-by from the bridge;
@@ -959,7 +1042,8 @@ TEST(the_proof_rom_with_no_sd_card)
     CHECK(out.find("sd 72: no card\r\nvideo 93 in module 09") != std::string::npos); // M4's lines after it
     CHECK(out.find("vertical blank IRQ took entry 09\r\nusb B2") != std::string::npos); // M5's lines after it
     CHECK(out.find("usb B2 in module 0B: DEVICES 03, PADS 00, pad 0 0000, ISR 00\r\n"
-                   "console E2 in module 0E: SWR 000000\r\nready\r\n") != std::string::npos); // no pad, no switch
+                   "console E2 in module 0E: SWR 000000\r\nsound A3 in module 0A: DP class 02, device 00A3\r\n"
+                   "ready\r\n") != std::string::npos); // no pad, no switch
     CHECK(out.find("dma 84: 256 bytes to the RAM under F00000 and back") != std::string::npos);
 }
 

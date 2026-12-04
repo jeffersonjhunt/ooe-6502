@@ -173,6 +173,10 @@ namespace ooe::emu
                        machine_->find<Disk2Card>(),       machine_->find<SoundCard3>(), machine_->find<SdCard>(),
                        machine_->find<DmaController>(),   machine_->find<JoystickPorts>(),
                        machine_->find<DpVideo>()};
+        if (cards_.sound)
+            cards_.engine = &cards_.sound->engine();
+        else if (DpSound *dps = machine_->find<DpSound>())
+            cards_.engine = &dps->engine();
         row_ = row; // what image 0 and set 0 last had from the row
         rtc_bridge_ = cards_.bridge;
         if (Oo2Bridge *oo2 = machine_->find<Oo2Bridge>(); oo2 && !rtc_bridge_)
@@ -184,7 +188,7 @@ namespace ooe::emu
             rtc_ = b->rtc();
         }
         clock_cpu();
-        if (SoundCard3 *d = cards_.sound)
+        if (SoundEngine *d = cards_.engine)
             d->set_audio_rate(audio_rate_);
         if (UsbCard *u = cards_.usb)
             u->set_audio_rate(audio_rate_);
@@ -393,7 +397,7 @@ namespace ooe::emu
     void Session::set_audio_rate(uint32_t rate)
     {
         audio_rate_ = rate;
-        if (SoundCard3 *d = cards_.sound)
+        if (SoundEngine *d = cards_.engine)
             d->set_audio_rate(rate);
         if (UsbCard *u = cards_.usb)
             u->set_audio_rate(rate);
@@ -403,7 +407,7 @@ namespace ooe::emu
 
     size_t Session::take_audio(float *out, size_t max_frames)
     {
-        SoundCard3 *card = cards_.sound;
+        SoundEngine *card = cards_.engine;
         const bool sound = card != nullptr;
         UsbCard *usb = cards_.usb;
         if (!audio_rate_ || (!sound && !usb))
@@ -448,21 +452,21 @@ namespace ooe::emu
 
     const SoundCard *Session::sound_chips() const
     {
-        if (const SoundCard3 *d = cards_.sound)
+        if (const SoundEngine *d = cards_.engine)
             return &d->chips();
         return nullptr;
     }
 
     bool Session::tune_playing() const
     {
-        if (const SoundCard3 *d = cards_.sound)
+        if (const SoundEngine *d = cards_.engine)
             return d->firmware().tune_playing();
         return false;
     }
 
     bool Session::play_sid(const std::vector<uint8_t> &bytes, unsigned song, std::string &error)
     {
-        if (SoundCard3 *d = cards_.sound)
+        if (SoundEngine *d = cards_.engine)
         {
             // Revision 3: the file to the card's tune player itself, outside the bus (sound_fw.h, host_tune).
             auto file = parse_sid(bytes, error);
@@ -491,7 +495,7 @@ namespace ooe::emu
 
     bool Session::play_song(unsigned song, std::string &error)
     {
-        if (SoundCard3 *d = cards_.sound)
+        if (SoundEngine *d = cards_.engine)
         {
             if (!sid_)
             {
@@ -509,7 +513,7 @@ namespace ooe::emu
 
     void Session::stop_sid()
     {
-        if (SoundCard3 *d = cards_.sound)
+        if (SoundEngine *d = cards_.engine)
             d->firmware().host_stop();
         sid_.reset();
         sid_bytes_.clear();

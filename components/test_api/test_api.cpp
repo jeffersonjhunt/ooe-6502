@@ -10,6 +10,7 @@
 
 #include "dma_controller.h"
 #include "dp_card.h"
+#include "dp_sound.h"
 #include "sd_card.h"
 #include "sd_media.h"
 #include "usb_card.h"
@@ -871,5 +872,16 @@ namespace ooe::test_api
         ooe::emu::SdCard *sd = session_->sd();
         sd->set_dataw_swapped(true);
         return add_hook([sd] { sd->set_dataw_swapped(false); });
+    }
+
+    Rig::FaultId Rig::fault_sound_codec(int32_t ppm)
+    {
+        ooe::emu::DpSound *snd = session_ ? session_->machine().find<ooe::emu::DpSound>() : nullptr;
+        if (!snd)
+            return no_fault("fault_sound_codec: no OO-2 sound card");
+        if (!ppm || ppm < -500'000 || ppm > 500'000)
+            return no_fault("fault_sound_codec: -500,000 to 500,000 ppm, not 0");
+        snd->set_codec_fault(ppm);
+        return add_hook([snd] { snd->set_codec_fault(0); });
     }
 } // namespace ooe::test_api

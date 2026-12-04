@@ -1,6 +1,6 @@
 /**
  * @file test_oo2_faults.cpp
- * @brief The test API's faults for the OO-2's ROM diagnostics (0.8.0): each applied, seen, and cleared.
+ * @brief The test API's faults for the OO-2's ROM diagnostics (0.8.0; the sound card's, 0.9.0): each applied, seen, and cleared.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/design.md, "Fault injection for the diagnostics" (its diag.md's "What is left", item 7): every fault of
@@ -23,6 +23,7 @@
 #include "crc32.h"
 #include "dma_controller.h"
 #include "dp_card.h"
+#include "dp_sound.h"
 #include "flash.h"
 #include "oo2_bridge.h"
 #include "sd_card.h"
@@ -740,6 +741,103 @@ TEST(the_cards_line_dead)
     CHECK(o.rd(VIDEO + dp::ISR) & dp::IRQ_READY); // its registers say it should
     CHECK(o.rig.clear_fault(id));
     CHECK(!(o.rd(NB + Oo2Bridge::IRQH) & 0x02));
+}
+
+// ---- stage 10: the sound card (module $A, on a variant of the kit's machine: the kit has none) -------------------
+
+namespace
+{
+    constexpr uint8_t SOUND_MODULE = 0xA;
+
+    std::string sound_machine()
+    {
+        const std::string video = "dpvideo   9000-9FFF  space=io  name=video  irq  drq";
+        return kit_variant("oo2-sound.machine", video, video + "\ndpsound   A000-AFFF  space=io  name=sound  irq  drq\n#");
+    }
+
+    /// A command to the sound card, run, and its REPLY's status ($FF: none came).
+    uint8_t sound_command(Oo2 &o, uint8_t op, uint8_t tag, const std::vector<uint8_t> &args)
+    {
+        if (!o.rig.dp_command(SOUND_MODULE, op, tag, args))
+            return 0xFF;
+        o.idle_ms(2);
+        for (const auto &e : o.rig.dp_events(SOUND_MODULE))
+            if (e.kind == dp::EV_REPLY && e.tag == tag)
+                return e.status;
+        return 0xFF;
+    }
+
+    /// Stage 10's "a short stream's rate": 4,800 frames of 48 kHz (100 ms) through the stream's commands, its
+    /// bytes through DP_DATA. @return the ms until its STREAM_ENDED (0: none in 400 ms)
+    unsigned stream_ms(Oo2 &o)
+    {
+        DpSound *snd = o.machine().find<DpSound>();
+        if (!snd || sound_command(o, SoundFw::DP_STREAM_OPEN, 1,
+                                  {30, 0, 0, 0x80, 0xBB, 3, 0, 0, 1, 0, 0, 0x40, 0, 0, 0}) != 0)
+            return 0;
+        constexpr unsigned FRAMES = 4800;
+        if (sound_command(o, SoundFw::DP_STREAM_DATA, 2, {30, 0, 0x00, 0x4B, 0, 0}) != 0) // 19,200 bytes
+            return 0;
+        for (unsigned i = 0; i < FRAMES * 4; ++i)
+            snd->write(dp::DATA, static_cast<uint8_t>((i & 0x100) ? 0x30 : 0xD0));
+        o.idle_ms(1);
+        if (sound_command(o, SoundFw::DP_STREAM_END, 3, {30, 0}) != 0)
+            return 0;
+        for (unsigned ms = 0; ms < 400; ++ms)
+        {
+            o.idle_ms(1);
+            for (const auto &e : o.rig.dp_events(SOUND_MODULE))
+                if (e.kind == SoundFw::EV_STREAM_ENDED)
+                    return ms + 1;
+        }
+        return 0;
+    }
+}
+
+TEST(the_sound_cards_protocol_faults_and_its_codec_clock)
+{
+    Oo2 o(sound_machine());
+    REQUIRE(o.ok);
+    o.idle_ms(30);
+    REQUIRE(o.rig.dp_card(SOUND_MODULE) != nullptr);
+    CHECK_EQ(o.rd(0xF8A000 + dp::CLASS), dp::CLASS_SOUND);
+    // The base's faults reach it by its module, as the video card's.
+    const auto self = o.rig.fault_dp_selftest(SOUND_MODULE, 0x4);
+    REQUIRE(self != 0);
+    CHECK(o.rig.dp_command(SOUND_MODULE, dp::SELFTEST, 0x60, {0xFF, 0xFF, 0xFF, 0xFF}));
+    o.idle_ms(5);
+    uint32_t failed = 0xDEAD;
+    for (const auto &e : o.rig.dp_events(SOUND_MODULE))
+        if (e.kind == dp::EV_REPLY && e.tag == 0x60)
+            failed = u32_of(e.data, 4);
+    CHECK_EQ(failed, 0x4u);
+    CHECK(o.rig.clear_fault(self));
+    const auto magic = o.rig.fault_dp_register(SOUND_MODULE, dp::MAGIC, 0xFF, 0x01);
+    REQUIRE(magic != 0);
+    CHECK_EQ(o.rd(0xF8A000 + dp::MAGIC), 0x45);
+    CHECK(o.rig.clear_fault(magic));
+    CHECK_EQ(o.rd(0xF8A000 + dp::MAGIC), 0x44);
+
+    // The codec's clock: a stream of 100 ms takes that, 25% fast about 80.
+    const unsigned right = stream_ms(o);
+    CHECK(right >= 95 && right <= 110);
+    CHECK_EQ(sound_command(o, SoundFw::DP_STREAM_CLOSE, 4, {30, 0}), 0);
+    const auto codec = o.rig.fault_sound_codec(250'000);
+    REQUIRE(codec != 0);
+    const unsigned fast = stream_ms(o);
+    CHECK(fast >= 75 && fast <= 88);
+    CHECK_EQ(sound_command(o, SoundFw::DP_STREAM_CLOSE, 5, {30, 0}), 0);
+    CHECK(o.rig.clear_fault(codec));
+    CHECK_EQ(stream_ms(o), right);
+    CHECK_EQ(o.rig.fault_sound_codec(0), 0u);
+}
+
+TEST(no_sound_card_no_codec_fault)
+{
+    Oo2 o; // the kit's machine: no sound card
+    REQUIRE(o.ok);
+    CHECK_EQ(o.rig.fault_sound_codec(1000), 0u);
+    CHECK(!o.rig.error().empty());
 }
 
 // ---- stages 12-13: storage, USB, serial and the panel -------------------------------------------------------------

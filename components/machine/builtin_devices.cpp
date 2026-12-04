@@ -21,6 +21,7 @@
 #include "device_registry.h"
 #include "disk2_card.h"
 #include "dma_controller.h"
+#include "dp_sound.h"
 #include "dp_video.h"
 #include "flash.h"
 #include "hd44780.h"
@@ -501,6 +502,23 @@ namespace ooe::emu
                     return {};
                 }
                 return device(std::make_unique<DpVideo>());
+            };
+            registry.add(std::move(t));
+        }
+
+        // The OO-2's sound card on the device protocol (dp_sound.h): a module's whole 4 KB block, ID $A3, 8 MB.
+        {
+            DeviceType t;
+            t.keyword = "dpsound";
+            t.unique = true;
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                if (!ctx.machine.find<Oo2Bridge>() || line.space != Space::Io || size_of(line) != dp::BLOCK ||
+                    line.map.first % dp::BLOCK)
+                {
+                    error = "dpsound: want a module's 4 KB block under northbridge oo2 (space=io n000-nFFF)";
+                    return {};
+                }
+                return device(std::make_unique<DpSound>());
             };
             registry.add(std::move(t));
         }

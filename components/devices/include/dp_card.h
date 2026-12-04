@@ -69,7 +69,11 @@
  * The split from sound revision 3 (batch 6's 12): revision 3's front end (sound_card3.h) and firmware
  * (sound_fw.h) work through byte FIFOs with 3-byte records, and the protocol's rings and records differ in every
  * byte, so sharing their record handling would change revision 3; the base is its own code beside them, sharing
- * the CRC-32 (crc32.h). Sound moves onto this base when its model does (after the kickoff's "done").
+ * the CRC-32 (crc32.h). Sound has moved onto it (dp_sound.h): revision 3's inside (sound_engine.h) behind this
+ * base, its firmware speaking the class's dialect; revision 3's own front end stays for the OO-1, unchanged. The
+ * hooks a typed store needs are the class's: what a transfer brought checked (class_transfer_result()), a handle's
+ * object let go as it is freed (class_free()), writes into an object refused (class_write_refused()), and
+ * CHECKSUM's whole object (class_extent()).
  */
 
 #include <array>
@@ -406,6 +410,30 @@ namespace ooe::emu
             (void)h;
             (void)status;
         }
+        /// A class's transfer is ending with `status` (0: every byte came), before class_transfer_done(): the class
+        /// may check what came and fail it (`status` E_DATA), and append its results to XFERDONE's (+4 on).
+        virtual void class_transfer_result(uint8_t op, uint16_t h, uint8_t &status, std::vector<uint8_t> &more)
+        {
+            (void)op;
+            (void)h;
+            (void)status;
+            (void)more;
+        }
+        /// Handle `h` is being freed (MEM_FREE, FREEALL, or the class's release_handle()): what the class made of
+        /// it goes first.
+        virtual void class_free(uint16_t h) { (void)h; }
+        /// MEM_WRITE, MEM_FILL or MEM_COPY would write into handle `h`: 0, or the class's refusal.
+        virtual uint8_t class_write_refused(uint16_t h) const
+        {
+            (void)h;
+            return 0;
+        }
+        /// CHECKSUM's length 0 over handle `h` (`size` bytes): the bytes it covers from +0 (default: all of them).
+        virtual uint32_t class_extent(uint16_t h, uint32_t size) const
+        {
+            (void)h;
+            return size;
+        }
         /// The class's own time: called first by advance_to(), and its next event joins the base's.
         virtual void class_advance(Tick t) { (void)t; }
         virtual Tick class_next_event() const { return NO_EVENT; }
@@ -418,6 +446,10 @@ namespace ooe::emu
         uint8_t allocate(uint16_t h, uint32_t size, uint8_t flags, Handle *&out);
         /// Open a transfer of `spans` (`dir` X_IN or X_OUT) for the command `c`, naming handle `h`.
         void open_transfer(const Command &c, uint8_t dir, std::vector<Span> spans, uint16_t h);
+        /// Free handle `h` for the class (class_free() is called for it too); none: nothing.
+        void release_handle(uint16_t h) { free_handle(h); }
+        /// Card memory free, in bytes (MEM_INFO's).
+        uint32_t memory_free() const { return free_bytes(); }
         /// Move handle `h` (an entry in the map) to card address `to`, its bytes with it.
         void move_handle(Handle &h, uint32_t to);
         bool transfer_open() const { return xfer_.dir != dp::X_NONE; }

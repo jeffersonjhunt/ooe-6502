@@ -856,7 +856,10 @@ namespace ooe::emu
                 break;
             }
             if (!len)
-                len = h->size - off;
+            {
+                const uint32_t whole = std::min(class_extent(c.u16(0), h->size), h->size);
+                len = off < whole ? whole - off : 0;
+            }
             if (!in_range(*h, off, len))
             {
                 r.status = E_RANGE;
@@ -960,6 +963,12 @@ namespace ooe::emu
                 r.status = E_PARAM;
                 break;
             }
+            if (c.op == MEM_WRITE)
+                if (const uint8_t refused = class_write_refused(c.u16(0)))
+                {
+                    r.status = refused;
+                    break;
+                }
             if (!in_range(*h, off, len))
             {
                 r.status = E_RANGE;
@@ -974,6 +983,11 @@ namespace ooe::emu
             if (!s || !d)
             {
                 r.status = E_HANDLE;
+                break;
+            }
+            if (const uint8_t refused = class_write_refused(c.u16(6)))
+            {
+                r.status = refused;
                 break;
             }
             const uint32_t so = c.u32(2), dof = c.u32(8), len = c.u32(12);
@@ -991,6 +1005,11 @@ namespace ooe::emu
             if (!h)
             {
                 r.status = E_HANDLE;
+                break;
+            }
+            if (const uint8_t refused = class_write_refused(c.u16(0)))
+            {
+                r.status = refused;
                 break;
             }
             const uint32_t off = c.u32(2), len = c.u32(6);
@@ -1142,6 +1161,7 @@ namespace ooe::emu
     {
         const Transfer x = xfer_;
         xfer_ = Transfer{};
+        std::vector<uint8_t> more;
         if (x.firmware)
         {
             image_whole_ = st == 0;
@@ -1149,7 +1169,10 @@ namespace ooe::emu
                 image_.clear();
         }
         else if (x.op >= 0x20)
+        {
+            class_transfer_result(x.op, x.handle, st, more);
             class_transfer_done(x.op, x.handle, st);
+        }
         Pending p;
         p.kind = dp::EV_XFERDONE;
         p.tag = x.tag;
@@ -1157,6 +1180,7 @@ namespace ooe::emu
         p.stamp = ms();
         p.data = {static_cast<uint8_t>(x.moved), static_cast<uint8_t>(x.moved >> 8), static_cast<uint8_t>(x.moved >> 16),
                   static_cast<uint8_t>(x.moved >> 24)};
+        p.data.insert(p.data.end(), more.begin(), more.end());
         post(std::move(p));
         pump(); // what waited for it
     }
@@ -1292,12 +1316,21 @@ namespace ooe::emu
         auto it = handles_.find(h);
         if (it == handles_.end())
             return;
+        class_free(h);
+        it = handles_.find(h); // the class may have let go of others
+        if (it == handles_.end())
+            return;
         free_extent(it->second.addr, it->second.size);
         handles_.erase(it);
     }
 
     void DpCard::free_all()
     {
+        std::vector<uint16_t> names;
+        for (const auto &[n, h] : handles_)
+            names.push_back(n);
+        for (const uint16_t n : names)
+            class_free(n);
         for (auto &[n, h] : handles_)
             free_extent(h.addr, h.size);
         handles_.clear();
