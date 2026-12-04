@@ -318,7 +318,6 @@ namespace ooe::emu
         raster::LayerView view(const Layer &l) const;
         /// Apple II mode: line y of the IIe's display, 560x384 centred.
         void draw_apple(unsigned y, uint32_t *out) const;
-        uint8_t apple(uint32_t bank, uint16_t addr) const { return apple_ram_ ? apple_ram_[bank << 16 | addr] : 0; }
         /// The boot splash's line y, from the card's ROM.
         void draw_splash(unsigned y, uint32_t *out) const;
         /// Vertical blank: start, advance or end the splash.

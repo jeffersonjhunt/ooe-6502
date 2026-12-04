@@ -179,7 +179,8 @@ namespace ooe::emu
             cards_.engine = &dps->engine();
         row_ = row; // what image 0 and set 0 last had from the row
         rtc_bridge_ = cards_.bridge;
-        if (Oo2Bridge *oo2 = machine_->find<Oo2Bridge>(); oo2 && !rtc_bridge_)
+        cards_.oo2 = machine_->find<Oo2Bridge>();
+        if (Oo2Bridge *oo2 = cards_.oo2; oo2 && !rtc_bridge_)
             rtc_bridge_ = &oo2->clock(); // the OO-2's DS3231, revision 4's model inside its bridge
         if (BackplaneBridge *b = rtc_bridge_)
         {

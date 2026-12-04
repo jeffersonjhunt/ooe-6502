@@ -254,6 +254,12 @@ target_link_libraries(test_oo2_proof PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_proof PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
 # The OO-2's first kit (oo2/0.1, oo-2's own ROM BIOS): booted to the kickoff's "done" on the test API's Rig.
+# Apple IIe mode on the OO-2 (stage A1): the bridge's IIe map and clock, the Disk II, the video card's Apple modes,
+# a stand-in launcher booting the owner's IIe ROMs (fixtures/apple2e; its IIe cases do nothing without them).
+emu_add_test(test_oo2_apple)
+target_compile_definitions(test_oo2_apple PRIVATE
+        EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
+set_tests_properties(test_oo2_apple PROPERTIES TIMEOUT 600)
 emu_add_test(test_oo2_kit)
 target_link_libraries(test_oo2_kit PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
@@ -579,6 +585,7 @@ set(EMU_TEST_LABELS
     test_harte65816             "emu cpu65816"
     test_cpu65816               "emu cpu65816"
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
+    test_oo2_apple              "oo2 cpu65816 machine apple iie disk2 dma flash dp video usb"
     test_oo2_kit                "oo2 cpu65816 machine serial flash dma sd dp usb console"
     test_oo2_kit_02             "oo2 cpu65816 machine serial flash dma dp video"
     test_oo2_kit_04             "oo2 cpu65816 machine serial flash dma dp video sound usb"

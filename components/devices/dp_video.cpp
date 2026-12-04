@@ -6,6 +6,8 @@
 
 #include "dp_video.h"
 
+#include "oo2_bridge.h"
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -28,7 +30,7 @@ namespace ooe::emu
             i.hwrev = 1;
             i.memsize = 128; // 8 MB
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_APERTURE | dp::F_SELFTEST; // $1F
-            i.features[2] = DpVideo::F_DRAW; // APPLE with Apple IIe mode; SNES reserved
+            i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE; // SNES reserved
             i.name = "OO-2 video";
             i.run_base = 0;
             i.run_size = DpVideo::APERTURE_SIZE;
@@ -235,8 +237,22 @@ namespace ooe::emu
         vsync_wait_ = vsync_go_ = false;
     }
 
+    bool DpVideo::apple_mode() const { return bridge_ && bridge_->apple(); }
+
+    void DpVideo::class_transfer_result(uint8_t op, uint16_t h, uint8_t &status, std::vector<uint8_t> &more)
+    {
+        (void)h;
+        (void)more;
+        if (op == APPLE_CHARS && status == 0)
+            chars_ = chars_in_; // every byte came: the set the card draws from now
+        if (op == APPLE_CHARS)
+            chars_in_.clear();
+    }
+
     void DpVideo::class_empty()
     {
+        chars_.clear(); // FWRESTART, power-on: the character set goes with card memory
+        chars_in_.clear();
         pal_ = sprtab_ = sprimg_ = Latched{};
         map_ = {};
         tile_ = {};
@@ -406,6 +422,12 @@ namespace ooe::emu
     void DpVideo::draw_line(unsigned y)
     {
         uint32_t *out = &back_[static_cast<size_t>(y) * WIDTH];
+        if (apple_mode()) // the IIe's display; the native one isn't drawn
+        {
+            raster::draw_apple(raster::Memory{chars_.data(), chars_.size()}, 0, apple_ram_,
+                               bridge_->apple_switches(), frames_, y, out);
+            return;
+        }
         if (splash_live_)
         {
             const raster::Splash image(memory() + splash_src_.addr, splash_src_.size);
@@ -532,8 +554,10 @@ namespace ooe::emu
             return static_cast<int>(dp::ARGS_MAX); // 15 and up to 237 codes
         case VSYNC:
             return 0;
+        case APPLE_CHARS:
+            return 4;
         default:
-            return -1; // APPLE_CHARS among them: with Apple IIe mode
+            return -1;
         }
     }
 
@@ -548,6 +572,7 @@ namespace ooe::emu
         {
         case SURF_INFO: // asks, and hands nothing back
         case VSYNC:
+        case APPLE_CHARS: // the card's own memory: no handle
             break;
         case COPY:
         case BLIT:
@@ -583,6 +608,18 @@ namespace ooe::emu
             return drawtext(c, r);
         case VSYNC:
             return vsync(r);
+        case APPLE_CHARS:
+        {
+            const uint32_t len = c.u32(0);
+            if (len < APPLE_CHARS_MIN || len > APPLE_CHARS_MAX)
+            {
+                r.status = dp::E_PARAM;
+                return Outcome::Done;
+            }
+            chars_in_.assign(len, 0xFF);
+            open_transfer_into(c, chars_in_);
+            return Outcome::Done;
+        }
         default:
             r.status = dp::E_UNKNOWN;
             return Outcome::Done;

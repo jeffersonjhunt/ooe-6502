@@ -117,22 +117,42 @@ namespace ooe::emu
         }
 
         /**
-         * @brief The owner's Apple IIe ROMs into ROM A (hw/design.md, "ROM A's layout"): image n
-         * (16 KB, or the CD and EF halves) at n x $4000, its character set n (4 or 8 KB) at
-         * $10000 + n x $2000, each slot erased first. Every size is checked before anything is written.
+         * @brief The owner's Apple IIe ROMs into the flash: on the OO-1, ROM A (hw/design.md, "ROM A's layout"):
+         * image n (16 KB, or the CD and EF halves) at n x $4000, its character set n (4 or 8 KB) at $10000 +
+         * n x $2000; on the OO-2 (oo-2's hw/design.md, "The IIe ROM images" and "The kit"), the CPU card's flash
+         * (its `space=rom` line): image n in page 4 (IIE_PAGE) at $40000 + n x $4000, set n in page 5
+         * (IIE_CHARS_PAGE) at $50000 + n x $2000. Each slot is erased first; every size is checked before anything
+         * is written.
          * @return empty, or why not (`origin`'s prefix added where the machine file is at fault)
          */
         std::string load_apple(const Machine &m, const MachineOptions &options, const std::string &origin)
         {
-            constexpr size_t IMAGE = 0x4000, SETS = 0x10000, SET = 0x2000;
+            constexpr size_t IMAGE = 0x4000, SET = 0x2000;
             bool any = !options.apple_chars.empty() || !options.apple_rom.empty();
             for (unsigned n = 0; n < 4; ++n)
                 any = any || !options.apple_roms[n].empty() || !options.apple_charsets[n].empty();
             if (!any)
                 return {};
-            auto *flash = dynamic_cast<Rom *>(m.find("rom_a"));
-            if (!flash || flash->size() < SETS + 4 * SET)
-                return origin + ": an Apple IIe ROM needs ROM A, a 512 KB flash line named rom_a";
+            Rom *flash = nullptr;
+            size_t images_at = 0, sets_at = 0x10000; // where image 0 and set 0 are in the flash
+            const char *where = "ROM A";
+            if (m.find<Oo2Bridge>())
+            {
+                for (const Mapping &map : m.bus().mappings()) // the CPU card's flash: the space=rom line
+                    if (space_of(map.first) == Space::Rom)
+                        flash = dynamic_cast<Rom *>(map.device);
+                images_at = 4 * 0x10000;
+                sets_at = 5 * 0x10000;
+                where = "the flash";
+                if (!flash || flash->size() < sets_at + 4 * SET)
+                    return origin + ": an Apple IIe ROM needs the CPU card's flash, a space=rom line of 2 MB";
+            }
+            else
+            {
+                flash = dynamic_cast<Rom *>(m.find("rom_a"));
+                if (!flash || flash->size() < sets_at + 4 * SET)
+                    return origin + ": an Apple IIe ROM needs ROM A, a 512 KB flash line named rom_a";
+            }
             if (!options.apple_chars.empty() && !options.apple_charsets[0].empty())
                 return "Apple IIe character set 0: given twice";
             for (unsigned n = 0; n < 4; ++n)
@@ -162,26 +182,43 @@ namespace ooe::emu
                 }
                 if (!parts.empty())
                 {
-                    flash->erase(n * IMAGE, IMAGE);
-                    size_t at = n * IMAGE;
+                    flash->erase(images_at + n * IMAGE, IMAGE);
+                    size_t at = images_at + n * IMAGE;
                     for (const std::string &part : parts)
                     {
                         if (!flash->load(part, at))
-                            return part + ": cannot load it into ROM A";
+                            return part + ": cannot load it into " + where;
                         at += *file_size(part);
                     }
                 }
                 if (!chars.empty())
                 {
-                    flash->erase(SETS + n * SET, SET);
-                    if (!flash->load(chars, SETS + n * SET))
-                        return chars + ": cannot load it into ROM A";
+                    flash->erase(sets_at + n * SET, SET);
+                    if (!flash->load(chars, sets_at + n * SET))
+                        return chars + ": cannot load it into " + where;
                 }
             }
             return {};
         }
 
         size_t size_of(const DeviceLine &line) { return line.map.last - line.map.first + 1; }
+
+        /// Banks 0 and 1 (Apple II mode's main and auxiliary memory) as the RAM holds them: the bytes of the
+        /// last mapping over physical 0, if it is one RAM covering both; else nullptr.
+        const uint8_t *low_banks(BuildContext &ctx)
+        {
+            const auto &maps = ctx.bus.mappings();
+            for (auto it = maps.rbegin(); it != maps.rend(); ++it)
+            {
+                if (it->last < bus_address(Space::Memory, 0) || it->first > bus_address(Space::Memory, 0x1FFFF))
+                    continue;
+                if (const auto *low = dynamic_cast<const Ram *>(it->device);
+                    low && it->first <= bus_address(Space::Memory, 0) && it->last >= bus_address(Space::Memory, 0x1FFFF))
+                    return low->data() + (bus_address(Space::Memory, 0) - it->first);
+                return nullptr;
+            }
+            return nullptr;
+        }
 
         /// A device built, as make() returns it.
         Built device(std::unique_ptr<Device> d) { return Built{std::move(d), nullptr}; }
@@ -323,6 +360,10 @@ namespace ooe::emu
             ctx.bus.map(Mapping{bus_address(Space::Io, Oo2Bridge::REGISTERS),
                                 bus_address(Space::Io, Oo2Bridge::REGISTERS + 0x7F), bridge.get(), Oo2Bridge::MODULE,
                                 true}); // ID $D in the poll: the timebase's tick
+            // Apple IIe mode's $C000 page, past the I/O region's blocks: the bridge sends it there only in that mode.
+            ctx.bus.map(Mapping{bus_address(Space::Io, Oo2Bridge::APPLE_PAGE),
+                                bus_address(Space::Io, Oo2Bridge::APPLE_PAGE + 0xFFF), &bridge->apple_io(),
+                                Oo2Bridge::MODULE, false});
             line.name = "northbridge";
             return Built{std::move(bridge), nullptr};
         }
@@ -471,19 +512,8 @@ namespace ooe::emu
             t.unique = true;
             t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
                 auto *bp = ctx.machine.find<BackplaneBridge>();
-                if (!bp)
-                    return {};
-                const auto &maps = ctx.bus.mappings();
-                for (auto it = maps.rbegin(); it != maps.rend(); ++it)
-                {
-                    if (it->last < bus_address(Space::Memory, 0) || it->first > bus_address(Space::Memory, 0x1FFFF))
-                        continue;
-                    if (const auto *low = dynamic_cast<const Ram *>(it->device);
-                        low && it->first <= bus_address(Space::Memory, 0) && it->last >= bus_address(Space::Memory, 0x1FFFF))
-                        static_cast<VideoCard *>(inst.device)
-                            ->attach_apple(low->data() + (bus_address(Space::Memory, 0) - it->first), bp);
-                    break;
-                }
+                if (const uint8_t *banks = bp ? low_banks(ctx) : nullptr)
+                    static_cast<VideoCard *>(inst.device)->attach_apple(banks, bp);
                 return {};
             };
             registry.add(std::move(t));
@@ -502,6 +532,13 @@ namespace ooe::emu
                     return {};
                 }
                 return device(std::make_unique<DpVideo>());
+            };
+            // Apple IIe mode's display: banks $00 and $01 as the RAM card holds them, and the bridge's switches.
+            t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
+                auto *oo2 = ctx.machine.find<Oo2Bridge>();
+                if (const uint8_t *banks = oo2 ? low_banks(ctx) : nullptr)
+                    static_cast<DpVideo *>(inst.device)->attach_apple(banks, oo2);
+                return {};
             };
             registry.add(std::move(t));
         }
@@ -604,6 +641,8 @@ namespace ooe::emu
             t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
                 if (auto *bp = ctx.machine.find<BackplaneBridge>())
                     bp->apple_io().attach(static_cast<UsbCard *>(inst.device));
+                if (auto *oo2 = ctx.machine.find<Oo2Bridge>()) // the OO-2's Apple IIe mode: the same, carried
+                    oo2->apple_io().attach(static_cast<UsbCard *>(inst.device));
                 return {};
             };
             registry.add(std::move(t));
@@ -627,6 +666,14 @@ namespace ooe::emu
                 {
                     bp->apple_io().attach(card);        // slot 6
                     bp->apple_io().clock_changed(bp->apple()); // the CPU's clock, which counts its steps
+                }
+                if (auto *oo2 = ctx.machine.find<Oo2Bridge>())
+                {
+                    // The OO-2's: slot 6 in Apple IIe mode, and its block at $F8C000 in native mode. Its sequencer
+                    // counts its own `disk2` domain in either mode, so Apple IIe mode's long cycle needs no
+                    // approximation (oo-2's hw/design.md, "The Disk II").
+                    oo2->apple_io().attach(card);
+                    card->set_clock(Disk2Card::Clock::Native);
                 }
                 std::string error;
                 if (!card->load_roms(ctx.options.disk2_boot, ctx.options.disk2_sequencer, error))

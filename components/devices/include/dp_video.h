@@ -4,7 +4,7 @@
  * @file dp_video.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's video card (module 9, ID $93) on the device protocol's base, and its 512 KB aperture.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -15,8 +15,8 @@
  * card read card addresses. Milestone M4b builds:
  *
  * - **The identity:** DP_CLASS 1, DP_DEVICE $0093, DP_HWREV 1, DP_MEMSIZE 128 (8 MB), "OO-2 video";
- *   DP_FEATURES byte 0 $1F (FWUPDATE, READ, WIDE, APERTURE, SELFTEST) and byte 2 $01 (DRAW). APPLE is clear:
- *   the Apple II modes and APPLE_CHARS come with Apple IIe mode (APPLE_CHARS answers E_UNKNOWN until then).
+ *   DP_FEATURES byte 0 $1F (FWUPDATE, READ, WIDE, APERTURE, SELFTEST) and byte 2 $03 (DRAW, and APPLE since
+ *   0.2.0: the Apple II modes and APPLE_CHARS, below).
  *   The aperture's run is card memory 0-512 KB (APBASE 0), shown at $F00000.
  * - **Its own registers** (+$00-$7F, revision 2's offsets where revision 2 had them):
  *
@@ -61,7 +61,18 @@
  * vertical blank and its latch at the start of line 480, the line interrupt at the start of LINE. The draw
  * engine's speed isn't modelled: a draw command takes no card time.
  *
- * Not built (later milestones): the Apple II modes (APPLE_CHARS, the snoop), the SNES mode (reserved).
+ * Apple II modes (0.2.0; oo-2's hw/design.md, "Apple II modes", the OO-1's carried): while the north bridge is in
+ * Apple IIe mode (AMODE, Oo2Bridge::apple(); attach_apple()), the card draws the IIe's display instead of its own
+ * (raster::draw_apple(), the OO-1's card's drawing, shared): 40- and 80-column text, lo-res, hi-res, double lo-res,
+ * double hi-res and mixed mode, from banks $00 and $01 as the RAM holds them (the emulator's snoop: the card's copy
+ * of the video pages is the RAM itself, so it survives every /RESET) and the bridge's switches, 560 x 384 centred.
+ * Its registers, protocol and aperture are out of the CPU's sight then (the bridge routes nothing there).
+ *
+ * - **APPLE_CHARS ($70):** +0-3 the length, 2,048-8,192 (else E_PARAM); a transfer to the card opens for the IIe's
+ *   character set, into the card's own memory (not card memory, not a handle: FREEALL leaves it, /RESET keeps it,
+ *   FWRESTART and power-on empty it). Taken when every byte came; an aborted transfer leaves the set it had. The
+ *   card draws text from its first 2 KB: 8 bytes a code, bit 0 the leftmost of 7 dots, a dot lit where its bit is
+ *   0. With no set since power-on, text shows no dots (the card's own font is an open point).
  */
 
 #include <array>
@@ -74,6 +85,8 @@
 
 namespace ooe::emu
 {
+    class Oo2Bridge;
+
     class DpVideo : public DpCard
     {
     public:
@@ -157,6 +170,19 @@ namespace ooe::emu
         uint8_t aperture_peek(uint32_t offset) const;
         void aperture_write(uint32_t offset, uint8_t data);
 
+        // ---- Apple II modes ---------------------------------------------------------------------------------
+        /// Apple IIe mode's display: banks 0 and 1 (main and auxiliary, 128 KB as the RAM holds them), and the
+        /// north bridge whose mode (AMODE) and switches say what to draw. Not owned.
+        void attach_apple(const uint8_t *banks01, const Oo2Bridge *bridge)
+        {
+            apple_ram_ = banks01;
+            bridge_ = bridge;
+        }
+        /// AMODE: the bridge is in Apple IIe mode, and the card draws the IIe's display.
+        bool apple_mode() const;
+        /// The character set APPLE_CHARS last brought (empty: none since power-on or FWRESTART).
+        const std::vector<uint8_t> &apple_chars() const { return chars_; }
+
     protected:
         // DpCard's hooks
         uint8_t own_peek(uint32_t offset) const override;
@@ -165,7 +191,11 @@ namespace ooe::emu
         Outcome class_command(const Command &c, Reply &r) override;
         int class_args(uint8_t op) const override;
         unsigned class_results(uint8_t op) const override;
-        bool class_opens(uint8_t op) const override { return op == RECT_WRITE || op == RECT_READ; }
+        bool class_opens(uint8_t op) const override
+        {
+            return op == RECT_WRITE || op == RECT_READ || op == APPLE_CHARS;
+        }
+        void class_transfer_result(uint8_t op, uint16_t h, uint8_t &status, std::vector<uint8_t> &more) override;
         void class_names(const Command &c, std::vector<uint16_t> &out) const override;
         void class_reset() override;
         void class_stop() override;
@@ -252,6 +282,12 @@ namespace ooe::emu
         unsigned x_{0}, y_{0};
         uint64_t frames_{0};
         std::vector<uint32_t> front_, back_;
+        // Apple II modes
+        const uint8_t *apple_ram_{nullptr};
+        const Oo2Bridge *bridge_{nullptr};
+        std::vector<uint8_t> chars_;    ///< the IIe's character set, the card's own memory
+        std::vector<uint8_t> chars_in_; ///< APPLE_CHARS's transfer, taken into chars_ when every byte came
+        static constexpr uint32_t APPLE_CHARS_MIN = 0x800, APPLE_CHARS_MAX = 0x2000;
     };
 
     /**

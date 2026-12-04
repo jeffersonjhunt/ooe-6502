@@ -111,17 +111,50 @@ TEST(the_identity_and_features)
     CHECK_EQ(c.peek(dp::MEMSIZE), 128);
     CHECK_EQ(c.peek(dp::FEATURES), 0x1F);
     CHECK_EQ(c.peek(dp::FEATURES + 1), 0);
-    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW); // APPLE with Apple IIe mode
+    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE); // APPLE since Apple IIe mode (0.2.0)
     CHECK_EQ(c.peek(V::APBASE) | c.peek(V::APBASE + 1), 0);
     up(c);
     const auto id = call(c, dp::IDENTIFY);
     CHECK_EQ(id.status, 0);
     REQUIRE(id.data.size() == dp::IDENT_LEN);
     CHECK_EQ(std::string(reinterpret_cast<const char *>(&id.data[32])), std::string("OO-2 video"));
-    CHECK_EQ(call(c, V::APPLE_CHARS, le32(2048)).status, dp::E_UNKNOWN);
     CHECK_EQ(call(c, 0x22).status, dp::E_UNKNOWN); // a kept number
     const auto st = call(c, dp::SELFTEST, le32(0xFF));
     CHECK_EQ(st.status, 0);
+}
+
+TEST(apple_chars_takes_a_character_set_into_the_cards_own_memory)
+{
+    Card k;
+    CHECK(k.c.apple_chars().empty());
+    CHECK_EQ(call(k.c, V::APPLE_CHARS, le32(2047)).status, dp::E_PARAM);
+    CHECK_EQ(call(k.c, V::APPLE_CHARS, le32(8193)).status, dp::E_PARAM);
+    CHECK_EQ(call(k.c, V::APPLE_CHARS, le32(2048), 5).status, 0);
+    CHECK_EQ(k.c.read(dp::XDIR), dp::X_IN);
+    for (unsigned i = 0; i < 2048; ++i)
+        k.c.write(dp::DATA, uint8_t(i * 7));
+    CHECK_EQ(k.c.read(dp::XDIR), dp::X_NONE);
+    const auto done = k.c.host_events();
+    REQUIRE(done.size() == 1u);
+    CHECK_EQ(done[0].kind, dp::EV_XFERDONE);
+    CHECK_EQ(done[0].status, 0);
+    REQUIRE(k.c.apple_chars().size() == 2048u);
+    CHECK_EQ(k.c.apple_chars()[100], uint8_t(700));
+    // Not card memory and no handle: FREEALL leaves it.
+    CHECK_EQ(call(k.c, dp::FREEALL).status, 0);
+    CHECK_EQ(k.c.apple_chars().size(), 2048u);
+    // An aborted transfer leaves the set it had.
+    CHECK_EQ(call(k.c, V::APPLE_CHARS, le32(4096)).status, 0);
+    k.c.write(dp::DATA, 0x55);
+    k.c.write(dp::CTRL, dp::CTRL_XABORT);
+    k.c.host_events();
+    CHECK_EQ(k.c.read(dp::XDIR), dp::X_NONE);
+    CHECK_EQ(k.c.apple_chars().size(), 2048u);
+    CHECK_EQ(k.c.apple_chars()[0], 0);
+    // FWRESTART empties it, as it does card memory.
+    k.c.write(dp::CTRL, dp::CTRL_FWRESTART);
+    up(k.c);
+    CHECK(k.c.apple_chars().empty());
 }
 
 TEST(the_registers_take_16_bits_at_the_high_byte_and_reset_to_0)

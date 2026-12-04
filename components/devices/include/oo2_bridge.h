@@ -4,8 +4,8 @@
  * @file oo2_bridge.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
- *        vectored IRQs, EMUCTL, the timebase, the real-time clock and the random source.
- * @version 0.5.0
+ *        vectored IRQs, EMUCTL, the timebase, the real-time clock, the random source and Apple IIe mode.
+ * @version 0.6.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -66,7 +66,8 @@
  *   $03 EMUCTL   bit 7 IOVIEW, bit 6 SYSRO, bit 5 ABORT; bits 4-0 read 0; $00 at every reset
  *   $04 BOOTCTL  bit 0 SHADOW: 1 at every reset (0 with `bootsel`); a write of 0 turns it off from the next
  *                cycle, a write of 1 is ignored; bits 7-1 read 0
- *   $05 MODE     reads $00: native only (APPLE and Apple IIe mode's map are later); writes ignored
+ *   $05 MODE     bit 0 APPLE: a 1 written enters Apple IIe mode (below); only a hard reset clears it. Bit 2
+ *                SNES (reserved) and the rest read 0 and ignore a 1
  *   $06 STATUS   bit 0 BOOTSEL, bit 1 POWERON (the last reset was the power-on one), bits 7-4 the revision, 5
  *   $07 RTCCTL   \
  *   $10-$18      | the real-time clock, the random source and the timebase: revision 4's model (below)
@@ -90,7 +91,8 @@
  * clock it counts by: the machine's `osc` for the tick and the `cpu` domain's cycles for TBSUB, which at the
  * OO-2's 28 ticks are 10.23 MHz cycles, 0-10,227 since the tick. Its interrupt (MSF with MSIE) is ID $D's, this
  * bridge's own, in the poll. The rest of revision 4 (its windows, VEC, MAP, HOLE, the window shadow, WAIT0-WAIT3,
- * MODE, the Apple II map) is never reached.
+ * its MODE and Apple II map) is never reached: Apple IIe mode is this bridge's own, below, with the IIe's switches
+ * (AppleIo) held here.
  *
  * The E pin and VDA/VPA come with every access (the 65816's status, Bus::read_cycle()); an internal cycle never
  * reaches route_long() at all.
@@ -111,6 +113,31 @@
  * Channel 7's millisecond mirror (MIRCTL, carried from revision 4) reaches the controller through this bridge:
  * it is the MirrorSource on module D, passing the request and the fly-by's bytes through to the timebase it holds.
  *
+ * Apple IIe mode (0.6.0; oo-2's hw/design.md, "Apple IIe Mode", "Apple IIe mode's memory", "Mode switching" and,
+ * under the north bridge, "Apple II mode"). MODE's APPLE written 1 switches the map to the IIe's at once, fixes the
+ * CPU's clock at the `apple` domain (clock_hz(): the decoder retimes the CPU there, about 1.0205 MHz, 65 cycles a
+ * line, 17,030 a frame) and asks for a /RESET pulse (take_reset(), which the run loop makes after the
+ * instruction): the CPU starts again in emulation mode from the IIe image's reset vector, every card hears the
+ * /RESET (the protocol cards go idle, the DMA controller's master enable goes off and its block is out of sight),
+ * and AMODE is apple() (the video card's Apple II modes follow it). APPLE survives that pulse and every later
+ * one (Ctrl-Reset: reset_pulse(), which resets the IIe's switches, the bridge's registers and the timebase's
+ * flags, leaves the boot shadow off and the millisecond counter running); only a hard reset (reset(): the reset
+ * button, START, the power) clears it, back to native mode and the ROM. In the mode, route_long():
+ *
+ *   A0-A15 pass through, the CPU's bank byte ignored, A16-A23 from the IIe's switches (AppleIo::place(), the
+ *   OO-1's map, unchanged): main memory bank $00, auxiliary $01, the language cards' RAM $02 and $03 with their
+ *   second $D000 banks at $04 and $05, the ROM image ($0EC000-$0EFFFF, APPLE_ROM) read-only
+ *   $C000-$CFFF the IIe's I/O page and slot ROMs: AppleIo (apple_io.h, the OO-1's soft switches, carried), mapped
+ *   in Space::Io at APPLE_PAGE, past the 64 KB of blocks; it answers by the USB card for the keyboard, the
+ *   speaker and the game port, the Disk II for slot 6 ($C0E0-$C0EF, its boot ROM at $C600), and its own
+ *   switches, and counts $C019's vertical blank in the CPU's cycles (65 a line, the mode's own). page_lines()
+ *   gives what each address's cycle carries: A0-A23 $00C0xx and the answering card's ID on PS0-PS3 (hw/design.md's
+ *   table), or for an internal slot ROM read the RAM card's bank $0E
+ *
+ * No wait state in the mode: a 1 MHz cycle needs none, and the Disk II's cycle-counted loops count their I/O
+ * accesses as one cycle each, as on a IIe. The bridge's registers, the I/O region, the top megabyte and the RAM
+ * above bank $0E are out of the CPU's sight (no address reaches them); the boot shadow and EMUCTL never act there.
+ *
  * The diagnostics' faults (0.5.0; oo-2's hw/design.md, "Fault injection for the diagnostics", stages 1, 2, 3 and
  * 7): test-only hooks, compiled into the testhooks variant alone (EMU_FAULT_HOOKS, cmake/variants.cmake), each one
  * a real bridge's: set_faults() with a Faults record, all off by default. They outlast a reset (a stuck bit stays
@@ -120,6 +147,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "backplane_bridge.h"
@@ -164,6 +192,13 @@ namespace ooe::emu
         static constexpr uint8_t ID_V5 = 0xD5;
         static constexpr uint8_t BOOT_SHADOW = 0x01, STATUS_BOOTSEL = 0x01, STATUS_POWERON = 0x02, ROM_FLWE = 0x01;
         static constexpr uint8_t EMU_IOVIEW = 0x80, EMU_SYSRO = 0x40, EMU_ABORT = 0x20;
+        static constexpr uint8_t MODE_APPLE = 0x01; ///< MODE's APPLE; bit 2, SNES, is reserved
+        /// Apple IIe mode's $C000 page in Space::Io: past the 64 KB of 4 KB blocks (AppleIo, $C000-$CFFF).
+        static constexpr uint32_t APPLE_PAGE = IO_SIZE;
+        static constexpr uint32_t APPLE_ROM = 0x0EC000; ///< the IIe ROM image, $C000-$FFFF of bank $0E
+        /// The `apple` domain: 64 cycles of 280 master ticks and a 65th of 320, a line of 65 cycles in 18,240.
+        static constexpr uint64_t APPLE_LINE_TICKS = 18'240;
+        static constexpr uint8_t USB_MODULE = 0xB, DISK2_MODULE = 0xC, NO_CARD = 0xF; ///< PS0-PS3 in the mode
         static constexpr uint8_t IRQWHO_NONE = 0x80;
         static constexpr uint8_t IV_ENTRY = 4;     ///< bytes a vector table entry: a JML
         static constexpr uint8_t IV_SPURIOUS = 15; ///< the entry no card has
@@ -193,6 +228,7 @@ namespace ooe::emu
         {
             decoder_ = decoder;
             clock_.attach_time(&decoder->timeline(), this);
+            apple_io_.attach(decoder); // $C019's cycles, the ROM image's bytes
         }
 
         // Device: its 128 bytes of registers, and the timebase's time.
@@ -213,7 +249,27 @@ namespace ooe::emu
         }
         Route route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const override;
         void vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write) override;
+        /// A hard reset: APPLE cleared, everything at its reset value.
         void reset() override;
+        /// A /RESET pulse: in Apple IIe mode (entering it, Ctrl-Reset) APPLE kept, the IIe's switches reset, the
+        /// shadow left off, the timebase's counter running; in native mode a hard reset's, as before.
+        void reset_pulse() override;
+        /// MODE's APPLE was just set: the pulse it makes. Taken once.
+        bool take_reset() override
+        {
+            const bool r = reset_wanted_;
+            reset_wanted_ = false;
+            return r;
+        }
+        /// The CPU's clock in Apple IIe mode, whole Hz (the `apple` domain's: 1,020,484); 0 in native mode.
+        uint32_t clock_hz() const override
+        {
+            return apple() ? static_cast<uint32_t>(timebase::MASTER_HZ.num * 65 /
+                                                   (timebase::MASTER_HZ.den * APPLE_LINE_TICKS))
+                           : 0;
+        }
+        /// Apple IIe mode's $C000 page's lines: `offset` from $C000.
+        std::pair<uint32_t, uint8_t> page_lines(uint32_t offset, bool write) const override;
         uint8_t memory_select(Master master) const override
         {
             return master == Master::Cpu ? MODULE : master == Master::Dma ? DMA_MODULE : EXTERNAL_MODULE;
@@ -234,6 +290,12 @@ namespace ooe::emu
 
         /// The boot shadow is on (BOOTCTL's SHADOW).
         bool shadow() const { return shadow_; }
+        /// Apple IIe mode: MODE's APPLE, which AMODE follows.
+        bool apple() const { return (mode_ & MODE_APPLE) != 0; }
+        /// The IIe's $C000 page and soft switches, which the machine maps at APPLE_PAGE and wires to the USB card
+        /// and the Disk II.
+        AppleIo &apple_io() { return apple_io_; }
+        const AppleSwitches &apple_switches() const { return apple_io_.switches(); }
         /// The flash page slot `n` (0-2) shows.
         uint8_t page(unsigned n) const { return rompg_[n % SLOTS]; }
         /// ROMCTL's FLWE.
@@ -309,6 +371,9 @@ namespace ooe::emu
         uint8_t romctl_{0};
         uint16_t ivbase_{IVBASE_RESET};
         uint8_t emuctl_{0};
+        uint8_t mode_{0};            ///< MODE: APPLE
+        bool reset_wanted_{false};   ///< APPLE just set: the pulse not yet made
+        AppleIo apple_io_;           ///< Apple IIe mode's $C000 page and switches
         uint16_t vector_{IVBASE_RESET + IV_SPURIOUS * IV_ENTRY}; ///< the IRQ vector the last poll gave
         Decoder *decoder_{nullptr};
         BackplaneBridge clock_; ///< revision 4's timebase, RTC and random source

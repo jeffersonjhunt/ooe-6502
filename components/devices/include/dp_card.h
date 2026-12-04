@@ -4,7 +4,7 @@
  * @file dp_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's device protocol, once: the base every protocol card's model is built on.
- * @version 0.2.0
+ * @version 0.3.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -446,6 +446,10 @@ namespace ooe::emu
         uint8_t allocate(uint16_t h, uint32_t size, uint8_t flags, Handle *&out);
         /// Open a transfer of `spans` (`dir` X_IN or X_OUT) for the command `c`, naming handle `h`.
         void open_transfer(const Command &c, uint8_t dir, std::vector<Span> spans, uint16_t h);
+        /// Open a transfer to the card (X_IN) of `into.size()` bytes for the command `c` into memory of the class's
+        /// own, outside card memory and its handles (video's APPLE_CHARS: the IIe's character set). `into` must
+        /// outlive the transfer; the class sees its end as any class transfer's (class_transfer_result()).
+        void open_transfer_into(const Command &c, std::vector<uint8_t> &into);
         /// Free handle `h` for the class (class_free() is called for it too); none: nothing.
         void release_handle(uint16_t h) { free_handle(h); }
         /// Card memory free, in bytes (MEM_INFO's).
@@ -484,6 +488,7 @@ namespace ooe::emu
             size_t span{0};
             uint32_t at{0}; ///< into spans[span]
             bool firmware{false};
+            std::vector<uint8_t> *into{nullptr}; ///< a class's own memory, not card memory (open_transfer_into())
         };
 
         // the registers

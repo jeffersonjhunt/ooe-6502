@@ -60,12 +60,7 @@ namespace ooe::emu
     uint8_t AppleIo::rom(uint32_t offset) const
     {
         const uint32_t addr = 0xC000 + offset;
-        bool internal = s_.intcxrom;
-        if (!internal && addr >= 0xC300 && addr < 0xC400)
-            internal = !s_.slotc3rom;
-        else if (!internal && addr >= 0xC800)
-            internal = s_.intc8rom;
-        if (!internal)
+        if (!internal_rom(addr))
             return disk_ && addr >= 0xC600 && addr < 0xC700 ? disk_->slot_rom(static_cast<uint8_t>(addr)) : FLOATING;
         return decoder_ ? decoder_->peek_physical(ROM_BASE | addr) : FLOATING;
     }

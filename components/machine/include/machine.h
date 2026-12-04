@@ -219,6 +219,7 @@ namespace ooe::emu
         static constexpr std::array<const char *, 3> CPU_TYPES{"nmos6502", "w65c02s", "w65c816s"};
 
         Decoder &bus() { return bus_; }
+        const Decoder &bus() const { return bus_; }
         const std::string &cpu() const { return cpu_; }
 
         /// The first device (or peripheral) of type T, in the file's order, or nullptr: `find<VideoCard>()`. A

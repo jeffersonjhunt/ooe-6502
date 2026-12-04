@@ -4,7 +4,7 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.5.0
+ * @version 0.6.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -73,6 +73,7 @@
 #include "dp_video.h"
 #include "joystick_ports.h"
 #include "machine.h"
+#include "oo2_bridge.h"
 #include "sd_card.h"
 #include "sid_file.h"
 #include "sound_card3.h"
@@ -370,15 +371,20 @@ namespace ooe::emu
         /// The machine's own CPU rate, whole Hz (Machine::own_cpu_hz(): its file's `clock cpu`), whatever the caller
         /// set: native mode's clock, as the page offers it.
         uint32_t own_cpu_hz() const { return machine_->own_cpu_hz(); }
-        /// In Apple II mode (the north bridge's MODE).
+        /// In Apple II mode (the north bridge's MODE): the OO-1's, or the OO-2's Apple IIe mode.
         bool apple_mode() const
         {
+            if (const Oo2Bridge *o = cards_.oo2)
+                return o->apple();
             const BackplaneBridge *b = cards_.bridge;
             return b && b->apple();
         }
-        /// Apple II mode's soft switches (as they stand, in either mode), or nullptr without the backplane's bridge.
+        /// Apple II mode's soft switches (as they stand, in either mode), or nullptr without a bridge that has them
+        /// (the backplane's, or the OO-2's).
         const AppleSwitches *apple_switches() const
         {
+            if (const Oo2Bridge *o = cards_.oo2)
+                return &o->apple_switches();
             const BackplaneBridge *b = cards_.bridge;
             return b ? &b->apple_switches() : nullptr;
         }
@@ -443,6 +449,7 @@ namespace ooe::emu
             JoystickPorts *joysticks{nullptr};
             DpVideo *dp_video{nullptr};
             SoundEngine *engine{nullptr}; ///< the OO-1's sound card's inside, or the OO-2's
+            Oo2Bridge *oo2{nullptr};      ///< the OO-2's north bridge (its Apple IIe mode)
         } cards_;
         std::unique_ptr<Recorder> recorder_;
         CycleTee observers_;
