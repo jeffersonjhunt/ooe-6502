@@ -183,6 +183,9 @@ oo2/0.2/                                        test_oo2_kit_02
 # oo2/0.3 (BIOS 0.3: the diagnostics in pages 6-7) is its suite's, its slow share (label oo2diagslow) too.
 oo2/0.3/LICENSE*                                none
 oo2/0.3/                                        test_oo2_diag oo2diagslow
+# oo2/0.4 (BIOS 0.4: the sound card's splash sound, bell, BEEP and STOP, and stage 10) is its two suites'.
+oo2/0.4/LICENSE*                                none
+oo2/0.4/                                        test_oo2_kit_04 test_oo2_diag_04
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac

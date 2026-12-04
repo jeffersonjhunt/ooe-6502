@@ -1,0 +1,51 @@
+# The OO-2 (hw/design.md): a W65C816S at 10.23 MHz, its north bridge revision 5 with the 2 MB banked flash,
+# 16 MB of RAM, the DMA controller revision 4, and the cards. Addresses in space=io are offsets into the
+# I/O region at $F80000: module n's 4 KB block is n000-nFFF.
+#
+# The kit's machine file (hw/design.md, "`oo-2.machine`" and "The kit"): tools/make_kit.py copies it into ooe-6502's
+# oo2/<version>/ beside bios.rom (backplane/bios), and the emulator runs it:
+#
+#   emulator --machine oo2/0.1/oo-2.machine
+#
+# It is the spec's text with one line left as a comment until the emulator has what it needs: the Disk II (Apple IIe
+# mode's, hw/design.md's order of work, item 7). The sound card's (`dpsound`) is in since BIOS 0.4 (kit oo2/0.4),
+# which plays the splash's sound on it.
+
+cpu          w65c816s
+northbridge  oo2  rng_chip=locked              # ID $D5 at $F8D000; add `bootsel` to start from RAM
+
+clock  master  hz=6300000000/22         # the emulator's master tick: 20 x OSC
+clock  osc     ticks=20                 # 14.31818 MHz: the north bridge's timebase counts it
+clock  cpu     ticks=28                 # native mode's PHI2: 10,227,272 Hz (7 OSC clocks in 5 cycles)
+clock  apple   ticks=280  long=320/65   # Apple IIe mode: 64 cycles of 280 and the 65th of 320, 18,240 ticks
+clock  disk2   ticks=140                # the Disk II's sequencer: OSC / 7
+# clock  snes  ticks=13  long=14/3      # reserved: the SNES's 21.477 MHz master, 13, 13 and 14 ticks
+# clock  spc   hz=24576000              # reserved: the SNES sound chip's own crystal
+
+# The RAM card: eight 1M x 16 parts, 2 MB each. `topram`: the part answers /TOPRAM, so DMA reaches the top
+# megabyte's RAM under the aperture, the I/O and the ROM.
+ram    000000-1FFFFF  name=ram0
+ram    200000-3FFFFF  name=ram1
+ram    400000-5FFFFF  name=ram2
+ram    600000-7FFFFF  name=ram3
+ram    800000-9FFFFF  name=ram4
+ram    A00000-BFFFFF  name=ram5
+ram    C00000-DFFFFF  name=ram6
+ram    E00000-FFFFFF  name=ram7  topram
+
+# The CPU card's flash: 32 pages of 64 KB in a space of its own; the bridge shows page 0 at $FF0000 and
+# ROMPG0-ROMPG2's pages at $FC0000-$FEFFFF, and DMA reads it by ASPACE's FLASH.
+flash  000000-1FFFFF  space=rom  name=flash  bios.rom
+
+dma       8000-807F  space=io  name=dma  irq  rev=4            # ID $84; ASPACE, DSPACE, /TOPRAM
+dpvideo   9000-9FFF  space=io  name=video  irq  drq            # ID $93: the device protocol, 8 MB
+aperture  F00000-F7FFFF  name=aperture  video=video            # 512 KB, one wait state on a read
+dpsound   A000-AFFF  space=io  name=sound  irq  drq            # ID $A3: the device protocol, 8 MB
+sd        7000-707F  space=io  name=sd  irq  drq  rev=2        # ID $72: DATAW and word grants
+serial    6000-607F  space=io  name=serial  irq  drq  wait=0   # ID $61: COM1 (the terminal), COM2, the LPT
+via6522   6040-604F  space=io  name=via  irq                   # the serial card's VIA, in its block
+joyports  name=joysticks  via=via                              # on PA0-4 and PB0-4
+usb       B000-B07F  space=io  name=usb  irq  rev=2            # ID $B2: four gamepads
+# disk2     C000-C07F  space=io  name=disk2                    # slot 6 in Apple IIe mode (with Apple IIe mode: later)
+console   E000-E07F  space=io  name=console  irq  rev=2        # ID $E2: 24-bit, TOPRAM, the grant
+# ooap    5000-5FFF  space=io  name=ooap  irq  drq             # ID $51, when its model is built
