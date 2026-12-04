@@ -456,8 +456,8 @@ TEST(the_bridges_registers_in_m2)
     b.bus().reset();   // the reset button: not the power-on one
     b.read_cycles(NB + Oo2Bridge::STATUS, &v);
     CHECK_EQ(v, 0x50);
-    // MODE is native only: it reads 0 and keeps nothing.
-    b.write_cycles(NB + Oo2Bridge::MODE, 0x05);
+    // MODE keeps only APPLE (test_oo2_apple's, Apple IIe mode); SNES's bit and the rest read 0 and keep nothing.
+    b.write_cycles(NB + Oo2Bridge::MODE, 0xFE);
     b.read_cycles(NB + Oo2Bridge::MODE, &v);
     CHECK_EQ(v, 0x00);
     // M2's registers answer at reset: IVBASE $FF80, IRQWHO "none", EMUCTL 0, IRQL/H all high, the bridge's ID.
