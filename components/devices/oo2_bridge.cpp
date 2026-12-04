@@ -1,6 +1,6 @@
 /**
  * @file oo2_bridge.cpp
- * @brief The OO-2's north bridge, revision 5: its decode, the vectored IRQs, EMUCTL and its registers.
+ * @brief The OO-2's north bridge, revision 5: its decode, the vectored IRQs, EMUCTL, Apple IIe mode and its registers.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  */
 
@@ -18,7 +18,57 @@ namespace ooe::emu
         ivbase_ = IVBASE_RESET;
         emuctl_ = 0; // at every reset: the ROM never runs under IOVIEW, SYSRO or ABORT
         vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
+        mode_ = 0; // a hard reset is the one way out of Apple IIe mode
+        reset_wanted_ = false;
+        apple_io_.reset();
         clock_.reset(); // the timebase, the RTC and the random source as revision 4's: its first is power-on's
+    }
+
+    void Oo2Bridge::reset_pulse()
+    {
+        if (!apple())
+        {
+            reset(); // native mode's /RESET pulse (Ctrl-Reset): as a hard reset, as before Apple IIe mode
+            return;
+        }
+        // Entering Apple IIe mode, or Ctrl-Reset in it: APPLE survives, the shadow stays off, the rest as a reset.
+        shadow_ = false;
+        rompg_ = {1, 2, 3};
+        romctl_ = 0;
+        ivbase_ = IVBASE_RESET;
+        emuctl_ = 0;
+        vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
+        reset_wanted_ = false;
+        apple_io_.reset(); // the IIe's switches as its MMU and IOU reset them, and the Disk II's latch
+        clock_.reset_pulse(); // MSF, OVR, MSIE, MIRCTL and TBDIV as any reset leaves them; the counter runs on
+    }
+
+    std::pair<uint32_t, uint8_t> Oo2Bridge::page_lines(uint32_t offset, bool write) const
+    {
+        const uint32_t a = 0xC000 + (offset & 0xFFF);
+        if (a >= 0xC100) // the slots' ROMs: the image's, a memory read of bank $0E, or the Disk II's at $C600
+        {
+            if (apple_io_.internal_rom(a))
+                return {APPLE_ROM - 0xC000 + a, MODULE};
+            return {a, a >= 0xC600 && a < 0xC700 ? DISK2_MODULE : NO_CARD};
+        }
+        switch ((a >> 4) & 0xF)
+        {
+        case 0x0: // the keyboard read; the memory and display switches written
+            return {a, write ? MODULE : USB_MODULE};
+        case 0x1: // the strobe, and the states: bit 7 the bridge's as the byte passes, the rest the USB card's
+        case 0x3: // the speaker
+        case 0x6: // the buttons and the paddles' timers
+        case 0x7: // the paddles' trigger
+            return {a, USB_MODULE};
+        case 0x5: // the display switches
+        case 0x8: // the language card
+            return {a, MODULE};
+        case 0xE: // slot 6
+            return {a, DISK2_MODULE};
+        default: // the cassette, the utility strobe, the empty slots: no card
+            return {a, NO_CARD};
+        }
     }
 
     Route Oo2Bridge::route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const
@@ -28,6 +78,14 @@ namespace ooe::emu
         const uint32_t bank = ((cpu_addr >> 16) & faults_.bank_and) | faults_.bank_or;
         cpu_addr = (cpu_addr & 0xFFFFu) | (bank & 0xFFu) << 16;
 #endif
+        if (mode_ & MODE_APPLE) // Apple IIe mode: A0-A15 alone, the bank from the IIe's switches; no wait state
+        {
+            const uint32_t a = cpu_addr & (BANK - 1);
+            if (a >= 0xC000 && a < 0xD000)
+                return Route{bus_address(Space::Io, APPLE_PAGE + a - 0xC000), true, 0};
+            const AppleIo::Place p = AppleIo::place(apple_io_.switches(), a, write);
+            return Route{bus_address(Space::Memory, p.physical), p.writable, 0};
+        }
         const uint32_t a = cpu_addr & (PHYSICAL_SPACE - 1);
         if (a < BANK)
         {
@@ -224,7 +282,7 @@ namespace ooe::emu
         case BOOTCTL:
             return shadow_ ? BOOT_SHADOW : 0;
         case MODE:
-            return 0x00; // native: APPLE is later, SNES reserved
+            return mode_; // APPLE; SNES reserved, reads 0
         case STATUS:
             return static_cast<uint8_t>(REVISION << 4 | (poweron_ ? STATUS_POWERON : 0) |
                                         (bootsel_ ? STATUS_BOOTSEL : 0));
@@ -283,8 +341,15 @@ namespace ooe::emu
         case ROMCTL:
             romctl_ = static_cast<uint8_t>(data & ROM_FLWE);
             break;
+        case MODE:
+            if ((data & MODE_APPLE) && !apple())
+            {
+                mode_ |= MODE_APPLE; // the IIe's map from the next cycle, its clock, AMODE
+                reset_wanted_ = true; // and the /RESET pulse the switch makes
+            }
+            break; // a 0 never clears APPLE; SNES's bit 2 is ignored
         default:
-            break; // MODE (native only), the read-only registers, and the free offsets
+            break; // the read-only registers, and the free offsets
         }
     }
 } // namespace ooe::emu

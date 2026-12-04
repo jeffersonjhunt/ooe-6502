@@ -7,7 +7,9 @@
 # carried; M2 the bridge's interrupts and time; M3 the DMA controller's revision 4 (ASPACE, DSPACE, /TOPRAM and the
 # flash by DMA) and the SD card's revision 2 (DATAW and word grants); M4 the video card on the device protocol and
 # its 512 KB aperture; M5 the USB card's revision 2 (four gamepads) and the Console card's revision 2 (24 bits,
-# TOPRAM, EXAM and DEP by the CPU card's external grant). The cards whose models come later are here as comments.
+# TOPRAM, EXAM and DEP by the CPU card's external grant). Apple IIe mode (A1) the north bridge's IIe map and clock,
+# and the Disk II in slot 6 (its block at $F8C000 in native mode). The cards whose models come later are here as
+# comments.
 #
 # The ROM (test/host/roms/oo2proof.s, committed built as oo2proof.rom: the flash's pages 0-10, the rest erased)
 # comes out of reset through the boot shadow, goes native, jumps long into ROM_FIXED, copies the vectors into bank
@@ -57,6 +59,6 @@ serial    6000-607F  space=io  name=serial  irq  drq  wait=0   # ID $61: COM1 (t
 via6522   6040-604F  space=io  name=via  irq                   # the serial card's VIA, in its block
 joyports  name=joysticks  via=via                              # on PA0-4 and PB0-4
 usb       B000-B07F  space=io  name=usb  irq  rev=2            # ID $B2: four gamepads
-# disk2     C000-C07F  space=io  name=disk2                      # slot 6 in Apple IIe mode (later)
+disk2     C000-C07F  space=io  name=disk2                      # ID $C1; slot 6 in Apple IIe mode
 console   E000-E07F  space=io  name=console  irq  rev=2        # ID $E2: 24-bit, TOPRAM, the grant
 # ooap    5000-5FFF  space=io  name=ooap  irq  drq             # ID $51, when its model is built
