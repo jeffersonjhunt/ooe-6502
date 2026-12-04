@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.22.0
+ * @version 0.23.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -87,6 +87,10 @@
  * - physical_long() and module_at_long(): what A0-A23 and PS0-PS3 carry for
  *   a 65816's address now, as access_long() puts them on the backplane (the
  *   OO-2's 4 KB I/O blocks, its ROM and idle cycles), for the debugger.
+ * - Apple IIe mode's $C000 page (the OO-2's, 0.23.0): its bridge maps it in
+ *   Space::Io past the 64 KB of blocks, and gives the lines each address's
+ *   cycle carries (NorthBridge::page_lines(): $00C0xx and the card that
+ *   answers it, the USB card's, the Disk II's or the bridge's own).
  *
  * Mappings in one space may overlap; the later one wins, which is how a
  * 4-byte PIA sits inside a 32 KB ROM image on the Apple-1 without splitting
@@ -383,6 +387,15 @@ namespace ooe::emu
         }
         /// The I/O space's geometry. Default: the OO-1's hole, 2 KB of 128-byte blocks at CPU $C000.
         virtual IoSpace io_space() const { return IoSpace{0xC000, 0x800, 0x80}; }
+        /// What A0-A23 and PS0-PS3 carry for a 65816's cycle the bridge routed to Space::Io at `offset` past the
+        /// I/O space's size (io_space()): the OO-2's Apple IIe mode's $C000 page, which its bridge maps there and
+        /// sends to the card that answers each address (oo2_bridge.h). `write`: RWB low. Default: the offset, and
+        /// no card (an OO-1's bridge routes nothing there for a 65816).
+        virtual std::pair<uint32_t, uint8_t> page_lines(uint32_t offset, bool write) const
+        {
+            (void)write;
+            return {offset, NO_MODULE};
+        }
         /// Whether the bridge reaches a `space=rom` flash (Space::Rom). Default: no.
         virtual bool rom_space() const { return false; }
         /// A bus master's side's space (DMA revision 4's ASPACE and DSPACE, their bits): the top megabyte's RAM by
@@ -747,8 +760,9 @@ namespace ooe::emu
         /// access() for a 65816's cycle: routed by NorthBridge::route_long(), the bridge's built-in wait states
         /// added; bank 0's vector fetch told to the bridge as access() tells it.
         const Mapping *access_long(uint32_t addr, Route &r, bool write);
-        /// The backplane's lines for a 65816's cycle to `addr` routed to `r` (mapping `m`): access_long()'s record.
-        Access lines_long(uint32_t addr, const Route &r, const Mapping *m) const;
+        /// The backplane's lines for a 65816's cycle to `addr` routed to `r` (mapping `m`; `write` RWB low):
+        /// access_long()'s record.
+        Access lines_long(uint32_t addr, const Route &r, const Mapping *m, bool write = false) const;
         /// The same for a read of `addr` routed now, with the CPU's last pins.
         Access lines_long(uint32_t addr) const;
         /// Count one bus master cycle to memory at `where` (a bus address, redirected), stretched by

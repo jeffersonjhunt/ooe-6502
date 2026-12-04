@@ -4,8 +4,8 @@
  * @file apple_io.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Apple II mode's $C000-$CFFF: the IIe's soft switches, I/O and slot ROM space.
- * @version 0.1.0
- * @date 2026-10-24
+ * @version 0.2.0
+ * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -34,6 +34,10 @@
  *   $C090-$C0FF  slot I/O; $C100-$CFFF slot ROMs or the internal ROM, as
  *                INTCXROM, SLOTC3ROM and INTC8ROM say (a $C3xx access with
  *                the internal C3 ROM sets INTC8ROM, $CFFF clears it)
+ *
+ * place() is the IIe's memory map outside this page, which a bridge routes
+ * by: the OO-1's backplane bridge (backplane_bridge.h) and the OO-2's
+ * (oo2_bridge.h, 0.2.0), which keeps the same banks.
  *
  * The internal ROM is the IIe ROM image in bank E ($EC000-$EFFFF). Slot 6
  * is the Disk II card's (disk2_card.h), when the machine has one: its
@@ -75,6 +79,33 @@ namespace ooe::emu
         static constexpr uint32_t ROM_BASE = 0xE0000; ///< bank E: the IIe ROM image at $EC000-$EFFFF
         static constexpr uint8_t FLOATING = 0xFF;
 
+        /// Where the IIe's map sends a CPU address: memory at `physical` (A0-A15 and the bank the switches choose),
+        /// `writable` false for the ROM image.
+        struct Place
+        {
+            uint32_t physical{0};
+            bool writable{true};
+        };
+        /// The IIe's map for a CPU address outside $C000-$CFFF (the I/O page is the bridge's to send here), by
+        /// switches `s` (hw/design.md, "Apple II mode"): the OO-1's bridge and the OO-2's both route by it.
+        static Place place(const AppleSwitches &s, uint32_t a, bool write)
+        {
+            uint32_t bank = 0;
+            if (a < 0x0200)
+                bank = s.altzp;
+            else if (a < 0xC000)
+            {
+                bank = write ? s.ramwrt : s.ramrd;
+                if (s.store80 && ((a >= 0x0400 && a < 0x0800) || (s.hires && a >= 0x2000 && a < 0x4000)))
+                    bank = s.page2;
+            }
+            else if (!(write ? s.lc_write : s.lc_read))
+                return Place{ROM_BASE | a, false}; // the ROM image
+            else
+                bank = (a < 0xE000 && !s.lc_bank2 ? 4u : 2u) + s.altzp;
+            return Place{bank << 16 | a, true};
+        }
+
         void attach(Decoder *decoder) { decoder_ = decoder; }
         void attach(UsbCard *usb) { usb_ = usb; }
         void attach(Disk2Card *disk) { disk_ = disk; }
@@ -85,6 +116,16 @@ namespace ooe::emu
         const AppleSwitches &switches() const { return s_; }
         /// The Apple's vertical blank (lines 192-261), from the cycle count.
         bool vbl() const;
+        /// A read of `addr` ($C100-$CFFF) comes from the internal ROM (the image in bank E), as INTCXROM,
+        /// SLOTC3ROM and INTC8ROM say, not a slot's.
+        bool internal_rom(uint32_t addr) const
+        {
+            if (s_.intcxrom)
+                return true;
+            if (addr >= 0xC300 && addr < 0xC400)
+                return !s_.slotc3rom;
+            return addr >= 0xC800 && s_.intc8rom;
+        }
 
         size_t size() const override { return 0x1000; }
         uint8_t read(uint32_t offset) override { return access(offset, false, 0, true); }

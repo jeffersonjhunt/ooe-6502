@@ -30,7 +30,7 @@ namespace ooe::emu
         constexpr uint8_t IDLE_MODULE = 0xF; ///< PS0-PS3's pull-ups: no card selected (the OO-2's ROM and idle cycles)
     } // namespace
 
-    Access Decoder::lines_long(uint32_t addr, const Route &r, const Mapping *m) const
+    Access Decoder::lines_long(uint32_t addr, const Route &r, const Mapping *m, bool write) const
     {
         const Space space = space_of(r.where);
         if (r.driven()) // the bridge's own answer (the interrupt poll): its ID on PS0-PS3
@@ -39,6 +39,11 @@ namespace ooe::emu
             return Access{offset_of(r.where), select(NorthBridge::Master::Cpu, m)};
         if (space == Space::Io && io_.block == 0x80) // the OO-1's hole: its lines, as decoder.cpp's
             return Access{hole_lines(r.where), m ? m->module : NO_MODULE};
+        if (space == Space::Io && offset_of(r.where) >= io_.size) // past the blocks: Apple IIe mode's $C000 page
+        {
+            const auto [physical, module] = bridge_->page_lines(offset_of(r.where) - io_.size, write);
+            return Access{physical, module};
+        }
         if (space == Space::Io) // the OO-2's: A0-A23 the CPU's, PS0-PS3 A12-A15
             return Access{io_.base + offset_of(r.where), static_cast<uint8_t>(offset_of(r.where) / io_.block)};
         // the CPU card's flash, or nothing: the backplane idles with the CPU's address on it
@@ -68,7 +73,7 @@ namespace ooe::emu
         now_ += 1 + waits;
         last_wait_ = stolen + waits;
         last_stolen_ = stolen;
-        last_ = lines_long(addr, r, m);
+        last_ = lines_long(addr, r, m, write);
         return m;
     }
 

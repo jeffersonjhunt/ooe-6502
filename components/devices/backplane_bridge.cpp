@@ -143,24 +143,11 @@ namespace ooe::emu
     {
         if (apple())
         {
-            const AppleSwitches &s = apple_io_.switches();
             const uint32_t a = cpu_addr;
             if (a >= 0xC000 && a < 0xD000)
                 return Route{bus_address(Space::Io, APPLE_IO + a - 0xC000), true};
-            uint32_t bank = 0;
-            if (a < 0x0200)
-                bank = s.altzp;
-            else if (a < 0xC000)
-            {
-                bank = write ? s.ramwrt : s.ramrd;
-                if (s.store80 && ((a >= 0x0400 && a < 0x0800) || (s.hires && a >= 0x2000 && a < 0x4000)))
-                    bank = s.page2;
-            }
-            else if (!(write ? s.lc_write : s.lc_read))
-                return Route{bus_address(Space::Memory, AppleIo::ROM_BASE | a), false}; // the ROM image
-            else
-                bank = (a < 0xE000 && !s.lc_bank2 ? 4u : 2u) + s.altzp;
-            return Route{bus_address(Space::Memory, bank << 16 | a), true};
+            const AppleIo::Place p = AppleIo::place(apple_io_.switches(), a, write);
+            return Route{bus_address(Space::Memory, p.physical), p.writable};
         }
         if (cpu_addr >= IO_HOLE && cpu_addr < IO_HOLE + IO_SIZE)
             return Route{bus_address(Space::Io, cpu_addr - IO_HOLE), true};
