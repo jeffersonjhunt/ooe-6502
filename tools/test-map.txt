@@ -144,11 +144,12 @@ test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
 test/host/oo2_diag.h                            test_oo2_diag oo2diagslow
-# test_oo2_kit_04's cases run on oo2/0.5, oo2/0.6 and oo2/0.7 too, and test_oo2_kit_05's and _06's on the later kits,
+# test_oo2_kit_04's cases run on oo2/0.5 to oo2/0.8 too, and test_oo2_kit_05's, _06's and _07's on the later kits,
 # by the later suites, which include them.
-test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried test_oo2_kit_06_carried test_oo2_kit_07_carried
-test/host/test_oo2_kit_05.cpp                   test_oo2_kit_05 test_oo2_kit_06 test_oo2_kit_07
-test/host/test_oo2_kit_06.cpp                   test_oo2_kit_06 test_oo2_kit_07
+test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried test_oo2_kit_06_carried test_oo2_kit_07_carried test_oo2_kit_08_carried
+test/host/test_oo2_kit_05.cpp                   test_oo2_kit_05 test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08
+test/host/test_oo2_kit_06.cpp                   test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08
+test/host/test_oo2_kit_07.cpp                   test_oo2_kit_07 test_oo2_kit_08
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session
 test/host/perf_ledger.h                         test_bios_diag test_session
 # The perf ledger (docs/testing.md, "The perf ledger"): figures compared, never asserted, so a change to them or
@@ -198,10 +199,13 @@ oo2/0.5/                                        test_oo2_kit_05 test_oo2_kit_05_
 # oo2/0.6 (BIOS 0.6: EMUCTL gone, NB4 retired) is its suites'.
 oo2/0.6/LICENSE*                                none
 oo2/0.6/                                        test_oo2_kit_06 test_oo2_kit_06_carried
-# oo2/0.7 (BIOS 0.7: the OS boot, BOOT.BIN and the boot record) is its suites', the diagnostics' with their slow share
-# (oo2diagslow): they run on the latest kit.
+# oo2/0.7 (BIOS 0.7: the OS boot, BOOT.BIN and the boot record) is its suites'.
 oo2/0.7/LICENSE*                                none
-oo2/0.7/                                        test_oo2_kit_07 test_oo2_kit_07_carried test_oo2_diag oo2diagslow
+oo2/0.7/                                        test_oo2_kit_07 test_oo2_kit_07_carried
+# oo2/0.8 (BIOS 0.8: BIOS_MONITOR and BIOS_APPLE safe after a take-over) is its suites', the diagnostics' with their
+# slow share (oo2diagslow): they run on the latest kit.
+oo2/0.8/LICENSE*                                none
+oo2/0.8/                                        test_oo2_kit_08 test_oo2_kit_08_carried test_oo2_diag oo2diagslow
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac
