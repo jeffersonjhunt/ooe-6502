@@ -176,7 +176,7 @@ final class OOEStage3UITests: XCTestCase {
         XCTAssertTrue(eventually { self.screen(app) == "lit" })
         menu(app, "File", "OO-2 Proof Machine")
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        XCTAssertTrue(eventually(10) { main.title.hasPrefix("OO-2 proof") }, main.title)
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 proof") }, main.title)
         _ = openTerminal(app)
         XCTAssertTrue(eventually { self.terminalText(app).contains("OO-2 proof ROM") }, terminalText(app))
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
