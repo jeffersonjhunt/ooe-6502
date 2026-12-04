@@ -19,21 +19,29 @@
  * (the kit's pages 4-5 erased, no fixtures needed): I and the jump table's BIOS_APPLE say so and stay in the monitor.
  * Apple's ROMs and disks are never in the repo, and nothing of them is printed.
  *
+ * The flash through a power cycle (no fixtures): the Session keeps the CPU card's whole 2 MB flash (oo-2's hw/design.md,
+ * "The device models"), whatever a flash update wrote in it, pages 4 and 5 as the IIe options last wrote them without
+ * reading their files again; a changed option rewrites image 0 and set 0, the same bytes keep them; a new machine
+ * starts from the kit's files.
+ *
  * BIOS 0.4's own behaviour on this kit (the splash, its sound, the bell, BEEP and STOP; the diagnostics) is
  * test_oo2_kit_05_carried's and test_oo2_diag_05's: test_oo2_kit_04's and test_oo2_diag_04's cases on oo2/0.5.
  */
 
 #include "harness.h"
+#include "scratch.h"
 #include "test_support.h"
 
 #include "console_card.h"
 #include "dp_video.h"
+#include "flash.h"
 #include "oo2_bridge.h"
 #include "ooe/test_api.h"
 #include "session.h"
 #include "usb_card.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -352,6 +360,157 @@ TEST(with_no_image_bios_apple_returns_carry_set)
     CHECK(said.find("no IIe ROM in flash images 0-3") != std::string::npos);
     CHECK_EQ(k.rig.peek_physical(RESULT) & 1, 1); // carry set
     CHECK(!k.apple());
+}
+
+// ---- the flash through a power cycle: the Session keeps all 2 MB (no fixtures) --------------------------------------
+
+namespace
+{
+    constexpr uint32_t IMAGE0 = 0x40000, SET0 = 0x50000, IMAGE2 = 0x48000, PAGE20 = 0x140000;
+
+    /// @return the path of `name` in the suite's scratch directory (scratch.h)
+    std::string tmp(const std::string &name)
+    {
+        static const ScratchDir dir("test_oo2_kit_05");
+        return dir.file(name);
+    }
+
+    /// The kit booted to the monitor, its system flash (the CPU card's, Machine::system_flash()) reached as a
+    /// program's flash update reaches it: through the flash model's command decoder.
+    struct Flashed
+    {
+        Kit k{false};
+        Flash *flash() { return dynamic_cast<Flash *>(k.rig.session().machine().system_flash().rom); }
+        uint8_t at(uint32_t offset) { return flash()->Rom::peek(offset); } // the array
+        /// One byte programmed (the unlock pair, $A0, the byte), as the BIOS's W does. @return whether it took
+        bool program(uint32_t offset, uint8_t data)
+        {
+            Flash *f = flash();
+            const uint32_t odd = offset & 1; // the chip's own command addresses: even bytes or odd
+            f->write(Flash::COMMAND_1 * 2u + odd, 0xAA);
+            f->write(Flash::COMMAND_2 * 2u + odd, 0x55);
+            f->write(Flash::COMMAND_1 * 2u + odd, 0xA0);
+            f->write(offset, data);
+            k.rig.run_for(ms(1)); // 14 us, well within it
+            return !f->busy(odd) && at(offset) == data;
+        }
+        /// A power cycle, booted to the monitor again. @return whether it came up
+        bool power_cycle()
+        {
+            std::string error;
+            k.rig.take_output(); // the last boot's prompt is not this one's
+            if (!k.rig.session().power_cycle(error))
+                std::printf("  %s\n", error.c_str());
+            return error.empty() && k.rig.wait_for(READY, ms(3000));
+        }
+        /// Session::set_cartridge() (a power cycle too), booted to the monitor again. @return whether it came up
+        bool cartridge(const std::vector<std::string> &rom, const std::string &chars)
+        {
+            std::string error;
+            k.rig.take_output();
+            if (!k.rig.session().set_cartridge(rom, chars, error))
+                std::printf("  %s\n", error.c_str());
+            return error.empty() && k.rig.wait_for(READY, ms(3000));
+        }
+    };
+
+    void write_file(const std::string &path, const std::string &bytes)
+    {
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << bytes;
+    }
+} // namespace
+
+TEST(a_power_cycle_keeps_the_whole_flash_and_pages_4_and_5_as_the_iie_options_wrote_them)
+{
+    Flashed f;
+    REQUIRE(f.k.ok);
+    REQUIRE(f.flash() != nullptr);
+    REQUIRE(f.flash()->size() == 0x200000);
+    std::string image(0x4000, '\xFF');
+    image[0x3BB3] = 0x06;
+    write_file(tmp("iie.rom"), image);
+    write_file(tmp("iie.chr"), std::string(0x2000, '\x11'));
+    REQUIRE(f.cartridge({tmp("iie.rom")}, tmp("iie.chr")));
+    CHECK_EQ(f.at(IMAGE0 + 0x3BB3), 0x06); // the options' image 0 in page 4, set 0 in page 5
+    CHECK_EQ(f.at(SET0 + 0x1FFF), 0x11);
+    const uint8_t bios = f.at(0x0000);     // page 0: the BIOS, the kit's file's
+
+    // A flash update's bytes: in image 0 (over the options' own), image 2, and page 20 (erased in the kit).
+    REQUIRE(f.at(IMAGE0 + 0x0100) == 0xFF);
+    REQUIRE(f.at(IMAGE2 + 0x0101) == 0xFF);
+    REQUIRE(f.at(PAGE20 + 0x0100) == 0xFF);
+    REQUIRE(f.program(IMAGE0 + 0x0100, 0x5A));
+    REQUIRE(f.program(IMAGE2 + 0x0101, 0xA5));
+    REQUIRE(f.program(PAGE20 + 0x0100, 0x3C));
+
+    // The options' files gone: a power cycle reads neither again, and the flash holds everything it held.
+    std::remove(tmp("iie.rom").c_str());
+    std::remove(tmp("iie.chr").c_str());
+    REQUIRE(f.power_cycle());
+    CHECK_EQ(f.at(IMAGE0 + 0x0100), 0x5A);
+    CHECK_EQ(f.at(IMAGE0 + 0x3BB3), 0x06);
+    CHECK_EQ(f.at(SET0 + 0x1FFF), 0x11);
+    CHECK_EQ(f.at(IMAGE2 + 0x0101), 0xA5);
+    CHECK_EQ(f.at(PAGE20 + 0x0100), 0x3C);
+    CHECK_EQ(f.at(0x0000), bios);
+    REQUIRE(f.power_cycle());                  // and so through the next
+    CHECK_EQ(f.at(IMAGE0 + 0x0100), 0x5A);
+    CHECK_EQ(f.at(PAGE20 + 0x0100), 0x3C);
+    CHECK(!f.k.command("I\r", ASK).empty());    // the BIOS's launcher finds image 0 in the kept page 4
+
+    // A new machine (ooe_open(), the WebUI's open()): the kit's files again.
+    Kit fresh(false);
+    REQUIRE(fresh.ok);
+    Flash *const again = dynamic_cast<Flash *>(fresh.rig.session().machine().system_flash().rom);
+    REQUIRE(again != nullptr);
+    CHECK_EQ(again->Rom::peek(PAGE20 + 0x0100), 0xFF);
+    CHECK_EQ(again->Rom::peek(IMAGE0 + 0x3BB3), 0xFF);
+}
+
+TEST(a_changed_iie_option_rewrites_image_0_and_set_0_and_the_same_bytes_keep_them)
+{
+    Flashed f;
+    REQUIRE(f.k.ok);
+    REQUIRE(f.flash() != nullptr);
+    std::string image(0x4000, '\xFF');
+    image[0x3BB3] = 0x06;
+    write_file(tmp("row.rom"), image);
+    write_file(tmp("row2.rom"), image); // the same bytes, another file
+    write_file(tmp("row.chr"), std::string(0x2000, '\x11'));
+    write_file(tmp("row2.chr"), std::string(0x2000, '\x22'));
+    REQUIRE(f.cartridge({tmp("row.rom")}, tmp("row.chr")));
+    REQUIRE(f.program(IMAGE0 + 0x0100, 0x5A)); // a flash update's, over the options' image 0 and set 0
+    REQUIRE(f.program(SET0 + 0x0101, 0x01));
+    REQUIRE(f.program(PAGE20 + 0x0100, 0x3C));
+
+    // The same bytes again: pages 4 and 5 keep the update's.
+    REQUIRE(f.cartridge({tmp("row2.rom")}, tmp("row.chr")));
+    CHECK_EQ(f.at(IMAGE0 + 0x0100), 0x5A);
+    CHECK_EQ(f.at(SET0 + 0x0101), 0x01);
+    REQUIRE(f.power_cycle());
+    CHECK_EQ(f.at(IMAGE0 + 0x0100), 0x5A);
+    CHECK_EQ(f.at(SET0 + 0x0101), 0x01);
+
+    // New characters: image 0 and set 0 from the options' files again; the rest of the flash kept.
+    REQUIRE(f.cartridge({tmp("row2.rom")}, tmp("row2.chr")));
+    CHECK_EQ(f.at(IMAGE0 + 0x0100), 0xFF);
+    CHECK_EQ(f.at(IMAGE0 + 0x3BB3), 0x06);
+    CHECK_EQ(f.at(SET0 + 0x0101), 0x22);
+    CHECK_EQ(f.at(PAGE20 + 0x0100), 0x3C);
+    REQUIRE(f.power_cycle());
+    CHECK_EQ(f.at(SET0 + 0x0101), 0x22);
+    CHECK_EQ(f.at(PAGE20 + 0x0100), 0x3C);
+
+    // Taken out: image 0 and set 0 erased, and so they stay.
+    REQUIRE(f.cartridge({}, ""));
+    CHECK_EQ(f.at(IMAGE0 + 0x3BB3), 0xFF);
+    CHECK_EQ(f.at(SET0 + 0x0101), 0xFF);
+    CHECK_EQ(f.at(PAGE20 + 0x0100), 0x3C);
+    REQUIRE(f.power_cycle());
+    CHECK_EQ(f.at(IMAGE0 + 0x3BB3), 0xFF);
+    CHECK_EQ(f.at(PAGE20 + 0x0100), 0x3C);
+    for (const char *name : {"row.rom", "row2.rom", "row.chr", "row2.chr"})
+        std::remove(tmp(name).c_str());
 }
 
 int main()

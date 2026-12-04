@@ -200,7 +200,10 @@ const char *ooe_error(const ooe_machine *m);
 int ooe_run(ooe_machine *m, uint64_t budget);
 /** The cycles the last ooe_run() ran. */
 uint64_t ooe_last_cycles(const ooe_machine *m);
-/** Power off and on: a cold start. @return false, with ooe_error() */
+/**
+ * Power off and on: a cold start. The system flash keeps what it holds (Session::power_cycle()): the OO-1's ROM A's
+ * blocks 0-5, the OO-2's whole flash; ooe_open() starts it from the files again. @return false, with ooe_error()
+ */
 bool ooe_power_cycle(ooe_machine *m);
 
 /* --- the Console card (the front panel) -------------------------------------------------------------- */
@@ -390,7 +393,8 @@ size_t ooe_random(const ooe_machine *m, uint8_t *out);
 /* --- Apple II mode ----------------------------------------------------------------------------------- */
 
 /**
- * The owner's IIe ROM (16 KB) and character ROM (4 or 8 KB) into ROM A's image 0 and set 0, and the Disk II
+ * The owner's IIe ROM (16 KB) and character ROM (4 or 8 KB) into the system flash's image 0 and set 0 (ROM A's on the
+ * OO-1, in pages 4 and 5 on the OO-2; written only when their bytes change, Session::set_cartridge()), and the Disk II
  * card's PROMs, as files; NULL or "" for one leaves it out (all of them: taken out). A power cycle.
  * @return false, with ooe_error(); the old ones and the flash stay
  */

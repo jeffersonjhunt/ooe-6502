@@ -133,26 +133,14 @@ namespace ooe::emu
                 any = any || !options.apple_roms[n].empty() || !options.apple_charsets[n].empty();
             if (!any)
                 return {};
-            Rom *flash = nullptr;
-            size_t images_at = 0, sets_at = 0x10000; // where image 0 and set 0 are in the flash
-            const char *where = "ROM A";
-            if (m.find<Oo2Bridge>())
-            {
-                for (const Mapping &map : m.bus().mappings()) // the CPU card's flash: the space=rom line
-                    if (space_of(map.first) == Space::Rom)
-                        flash = dynamic_cast<Rom *>(map.device);
-                images_at = 4 * 0x10000;
-                sets_at = 5 * 0x10000;
-                where = "the flash";
-                if (!flash || flash->size() < sets_at + 4 * SET)
-                    return origin + ": an Apple IIe ROM needs the CPU card's flash, a space=rom line of 2 MB";
-            }
-            else
-            {
-                flash = dynamic_cast<Rom *>(m.find("rom_a"));
-                if (!flash || flash->size() < sets_at + 4 * SET)
-                    return origin + ": an Apple IIe ROM needs ROM A, a 512 KB flash line named rom_a";
-            }
+            const SystemFlash system = m.system_flash(); // where image 0 and set 0 are in it
+            Rom *const flash = system.rom;
+            const size_t images_at = system.images_at, sets_at = system.sets_at;
+            const char *const where = system.where;
+            if (!flash || flash->size() < sets_at + 4 * SET)
+                return origin + (m.find<Oo2Bridge>()
+                                     ? ": an Apple IIe ROM needs the CPU card's flash, a space=rom line of 2 MB"
+                                     : ": an Apple IIe ROM needs ROM A, a 512 KB flash line named rom_a");
             if (!options.apple_chars.empty() && !options.apple_charsets[0].empty())
                 return "Apple IIe character set 0: given twice";
             for (unsigned n = 0; n < 4; ++n)
@@ -872,20 +860,21 @@ namespace ooe::emu
                 return ctx.origin + ": Disk II PROMs, but no disk2 line for the card";
             return {};
         });
-        // What the flash kept through a power cycle, then the owner's Apple IIe ROMs over it.
+        // What the system flash kept through a power cycle (Machine::system_flash()), then the owner's Apple IIe
+        // ROMs over it.
         registry.add_finisher([](BuildContext &ctx) -> std::string {
-            const MachineOptions &options = ctx.options;
-            if (options.flash_user.empty())
+            const std::vector<uint8_t> &kept = ctx.options.kept_flash;
+            if (kept.empty())
                 return {};
-            auto *rom_a = dynamic_cast<Rom *>(ctx.machine.find("rom_a"));
-            if (!rom_a || rom_a->size() < options.flash_user.size())
-                return ctx.origin + ": the kept flash needs ROM A, a flash line named rom_a of at least " +
-                       std::to_string(options.flash_user.size()) + " bytes";
-            for (size_t i = 0; i < options.flash_user.size(); ++i)
-                rom_a->poke(static_cast<uint32_t>(i), options.flash_user[i]);
+            const SystemFlash system = ctx.machine.system_flash();
+            if (!system.rom || system.rom->size() < kept.size())
+                return ctx.origin + ": the kept flash needs " + system.where + " of at least " +
+                       std::to_string(kept.size()) + " bytes";
+            for (size_t i = 0; i < kept.size(); ++i)
+                system.rom->poke(static_cast<uint32_t>(i), kept[i]);
             return {};
         });
-        // The owner's Apple IIe ROMs, in ROM A's images and sets.
+        // The owner's Apple IIe ROMs, in the system flash's images and sets.
         registry.add_finisher(
             [](BuildContext &ctx) -> std::string { return load_apple(ctx.machine, ctx.options, ctx.origin); });
     }
