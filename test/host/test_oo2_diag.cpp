@@ -1,6 +1,6 @@
 /**
  * @file test_oo2_diag.cpp
- * @brief The OO-2's ROM diagnostics (kit oo2/0.7, BIOS 0.7): a clean machine passes, and each fault is named.
+ * @brief The OO-2's ROM diagnostics (kit oo2/0.8, BIOS 0.8): a clean machine passes, and each fault is named.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/diag.md, its stages 0-15, run from flash pages 6 and 7. A clean machine (with a card in the SD slot)
@@ -27,7 +27,9 @@
  * it run NB4, which their bridge no longer answers, so this suite moved to oo2/0.6 and the 0.4 and 0.5 suites went
  * (the owner's rule: no tests for what a pre-1.0 build replaced). It runs on the latest kit: oo2/0.7 since BIOS 0.7,
  * whose pages 6-7 are 0.6's but for page 7's table of the flash's sums, and whose BIOS_COLD at the run's end boots
- * through the OS boot (no BOOT.BIN on this card: said, then the monitor).
+ * through the OS boot (no BOOT.BIN on this card: said, then the monitor); oo2/0.8 since BIOS 0.8, whose pages 6-7
+ * are 0.7's but for the sums again, and whose BIOS_COLD shares its set-up with BIOS_MONITOR and BIOS_APPLE (it turns
+ * off the interrupt sources a /RESET has already turned off).
  *
  * A whole quick run is about 45 s of the machine's time, about 12 s of the host's, so most fault cases are the slow
  * share (CMakeLists.txt, label oo2diagslow); the clean run, the monitor's T and the faults of stages 1-4

@@ -24,10 +24,16 @@
  * BIOS 0.7 shares with the boot, still dumps the card's LBA 0.
  *
  * test_oo2_kit_06's cases (test_oo2_kit_05's, the launcher, and NB + $03) run here on oo2/0.7, with its banner;
- * test_oo2_kit_07_carried runs test_oo2_kit_04's (the splash, its sound, the bell, BEEP and STOP).
+ * test_oo2_kit_07_carried runs test_oo2_kit_04's (the splash, its sound, the bell, BEEP and STOP). test_oo2_kit_08
+ * runs them all on oo2/0.8, its EMU_OO2_BANNER and EMU_OO2_MINOR the later BIOS's.
  */
 
+#ifndef EMU_OO2_BANNER
 #define EMU_OO2_BANNER "OO-2 BIOS 0.7"
+#endif
+#ifndef EMU_OO2_MINOR
+#define EMU_OO2_MINOR 7 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
+#endif
 #include "test_oo2_kit_06.cpp"
 
 #include "sd_images.h"
@@ -172,8 +178,8 @@ TEST(boot_bin_is_called_with_the_record_and_the_record_is_the_machines)
     REQUIRE(r.size() >= 0x20);
     CHECK_EQ(size_t{word(r, 0x00)}, r.size()); // its length, as long as what came
     CHECK_EQ(word(r, 0x02), 1u);       // version 1
-    CHECK_EQ(r[0x04], 0);              // BIOS 0.7
-    CHECK_EQ(r[0x05], 7);
+    CHECK_EQ(r[0x04], 0);              // BIOS 0.7 (or the including suite's)
+    CHECK_EQ(r[0x05], EMU_OO2_MINOR);
     CHECK_EQ(r[0x06], 0x07);           // the screen up, the Console card, the sound card up
     CHECK_EQ(r[0x07], 0);
     CHECK_EQ(dword(r, 0x08), 0xF00000u); // the CPU's RAM: 15 MB of the 16
