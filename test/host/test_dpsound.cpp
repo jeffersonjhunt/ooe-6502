@@ -71,7 +71,7 @@ namespace
                     seen.erase(it);
                     return e;
                 }
-            CHECK(!"no reply");
+            CHECK(false); // no reply came
             return {};
         }
         uint8_t status(uint8_t op, const std::vector<uint8_t> &args = {}, uint8_t tag = 7) { return call(op, args, tag).status; }

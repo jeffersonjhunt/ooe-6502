@@ -44,6 +44,7 @@
 #include "ooe/test_api.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -873,6 +874,34 @@ TEST(a_fly_by_from_the_flash_to_the_serial_card)
     CHECK_EQ(b.run_until_tc(0x10), 2u + 2u * line.size());
     b.idle(200'000); // the line's time on the wire
     CHECK_EQ(sent, line);
+}
+
+TEST(the_sound_cards_beep_reaches_the_sessions_audio)
+{
+    // The OO-2's audio path: the session's sound engine is the sound card's, and its output the session's stream.
+    Rig rig;
+    REQUIRE(rig.load(MACHINE));
+    REQUIRE(rig.session().sound_engine() != nullptr);
+    auto *snd = rig.session().machine().find<DpSound>();
+    REQUIRE(snd != nullptr);
+    CHECK(rig.session().sound_engine() == &snd->engine());
+    rig.session().set_audio_rate(48'000);
+    rig.run_for(ms(300)); // READY, and the ROM done
+    std::vector<float> out(2 * 48'000);
+    rig.session().take_audio(out.data(), 48'000);
+    const auto loudest = [&](size_t n) {
+        float m = 0;
+        for (size_t i = 0; i < 2 * n; ++i)
+            m = std::max(m, std::abs(out[i]));
+        return m;
+    };
+    rig.run_for(ms(50));
+    CHECK(loudest(rig.session().take_audio(out.data(), 48'000)) < 0.01f); // quiet
+    REQUIRE(rig.dp_command(0xA, SoundFw::DP_BEEP, 0x42, {0xE8, 0x03, 100, 0, 0})); // 1 kHz, 100 ms
+    rig.run_for(ms(50));
+    const size_t n = rig.session().take_audio(out.data(), 48'000);
+    CHECK(n >= 2000);
+    CHECK(loudest(n) > 0.05f);
 }
 
 TEST(the_sound_card_takes_its_loads_by_dma_channel_2)

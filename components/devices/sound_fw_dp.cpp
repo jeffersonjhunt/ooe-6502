@@ -484,7 +484,7 @@ namespace ooe::emu
             dp_xfer_.clear();
             finish_transfer();
             status = dp_xfer_.size() > 1 ? dp_xfer_[1] : uint8_t{OK};
-            more.assign(dp_xfer_.begin() + std::min<size_t>(2, dp_xfer_.size()), dp_xfer_.end());
+            more.assign(dp_xfer_.begin() + std::min<std::ptrdiff_t>(2, static_cast<std::ptrdiff_t>(dp_xfer_.size())), dp_xfer_.end());
             return;
         }
         const auto it = dp_objs_.find(h);
