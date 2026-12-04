@@ -63,8 +63,8 @@ namespace ooe::emu
 #ifdef EMU_FAULT_HOOKS
         /// Test-only (the diagnostics' stage 10, "a short stream's rate"): the codec's clock off by `ppm` parts
         /// per million (positive: fast), so a stream plays its frames that much early or late, as a card whose
-        /// crystal is wrong would. 0: none.
-        void set_codec_fault(int32_t ppm) { codec_ppm_ = ppm; }
+        /// crystal is wrong would, from the card's last advance on (what it played before stays played). 0: none.
+        void set_codec_fault(int32_t ppm);
 #endif
 
     protected:
@@ -109,6 +109,9 @@ namespace ooe::emu
         const Command *running_{nullptr}; ///< the class command running (dp_receive()'s)
 #ifdef EMU_FAULT_HOOKS
         int32_t codec_ppm_{0};
+        Tick codec_last_{0};                       ///< the last time class_advance() was given
+        Tick codec_at_{0}, codec_card_at_{0};      ///< the machine's time and the codec's when the fault last changed
+        Tick codec_time(Tick t) const;             ///< the codec's time at the machine's `t`
 #endif
     };
 } // namespace ooe::emu

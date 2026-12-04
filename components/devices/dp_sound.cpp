@@ -31,13 +31,30 @@ namespace ooe::emu
 
     DpSound::~DpSound() = default;
 
+#ifdef EMU_FAULT_HOOKS
+    DpSound::Tick DpSound::codec_time(Tick t) const
+    {
+        // The codec's crystal off: its time runs (1 + ppm / 1e6) as fast as the machine's from the last change on.
+        const Tick since = t > codec_at_ ? t - codec_at_ : 0;
+        const timebase::Wide w = timebase::Wide(since) * static_cast<timebase::Wide>(1'000'000 + codec_ppm_) / 1'000'000;
+        return codec_card_at_ + static_cast<Tick>(w);
+    }
+
+    void DpSound::set_codec_fault(int32_t ppm)
+    {
+        codec_card_at_ = codec_time(codec_last_);
+        codec_at_ = codec_last_;
+        codec_ppm_ = ppm;
+    }
+#endif
+
     void DpSound::class_advance(Tick t)
     {
 #ifdef EMU_FAULT_HOOKS
-        if (codec_ppm_) // the codec's crystal off: its samples that much early or late
+        codec_last_ = t;
+        if (codec_ppm_ || codec_card_at_ != codec_at_)
         {
-            const timebase::Wide w = timebase::Wide(t) * static_cast<timebase::Wide>(1'000'000 + codec_ppm_) / 1'000'000;
-            engine_.advance_to(static_cast<Tick>(w));
+            engine_.advance_to(codec_time(t));
             return;
         }
 #endif

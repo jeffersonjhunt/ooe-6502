@@ -4,7 +4,7 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.8.0
+ * @version 0.9.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -35,7 +35,9 @@
  * left", item 7): each applied to the loaded machine by a call (fault_*(), at the end of the class) and cleared by
  * clear_fault() or clear_faults(), the overlays moved here from test/host (ooe/fault_devices.h) and the models'
  * hooks (Oo2Bridge, DmaController, DpCard and SdCard's set_faults() and the rest), and power_cycle(); the rest of
- * the OO-2's list (the flash's pages) comes with the milestones that need it.
+ * the OO-2's list (the flash's pages) comes with the milestones that need it. 0.9.0 (additive) the OO-2's sound card
+ * (dp_sound.h): the protocol's faults reach it by its module as any protocol card's, and fault_sound_codec(), its
+ * codec's clock wrong (the diagnostics' stage 10, "a short stream's rate").
  */
 
 #include "ooe/test_time.h"
@@ -348,6 +350,10 @@ namespace ooe::test_api
         FaultId fault_sd_read(uint64_t lba);
         /// Stage 12 (an SD card hook): DATAW's bytes swapped, and a word grant's lanes.
         FaultId fault_sd_dataw_swapped();
+        /// (0.9.0) Stage 10 (a sound card hook, DpSound::set_codec_fault()): the OO-2 sound card's codec clock off
+        /// by `ppm` parts per million (-500,000 to 500,000, not 0; positive fast), so a stream plays its frames that
+        /// much early or late: "a short stream's rate".
+        FaultId fault_sound_codec(int32_t ppm);
         /// Take fault `id` off. @return false, with error(), for an id that isn't applied
         bool clear_fault(FaultId id);
         /// Take every fault off.
