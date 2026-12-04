@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -47,6 +48,7 @@
 #include "crc32.h"
 #include "sid_plan.h"
 #include "sound_dsp.h"
+#include "sound_mod.h"
 
 namespace ooe::emu
 {
@@ -96,6 +98,28 @@ namespace ooe::emu
         /// The ES5503's output frame, by source: out[0] and out[1] the effects' and the boot sound's (left and right:
         /// every channel but 2 and 3, by its evenness), out[2] and out[3] music's (channels 2 and 3).
         virtual void doc_frame(int16_t out[4]) = 0;
+    };
+
+    /// The OO-2's front end, the device protocol's base (dp_sound.h), as the firmware's dialect for it needs it: the
+    /// card's memory and its handles, the transfer a load opens, and the protocol's event records. A handle is
+    /// the host's (1-65,535); the base keeps the allocator, the firmware which handles are its typed objects.
+    class SoundFwHost
+    {
+    public:
+        virtual ~SoundFwHost() = default;
+        /// A class event (kind $20-$EF): its tag, status and payload, stamped and masked by the base.
+        virtual void dp_post(uint8_t kind, uint8_t tag, uint8_t status, const std::vector<uint8_t> &payload) = 0;
+        /// A new handle `h` of `len` bytes of card memory. @return 0 and `addr`, E_HANDLE (in use) or E_MEMORY
+        virtual uint8_t dp_alloc(uint16_t h, uint32_t len, uint32_t &addr) = 0;
+        /// Handle `h` freed (its object already let go by the firmware).
+        virtual void dp_release(uint16_t h) = 0;
+        /// Handle `h` exists, of any kind (a plain MEM_ALLOC handle too).
+        virtual bool dp_exists(uint16_t h) const = 0;
+        /// The command running opens a transfer from the host into card memory: `spans` (address, length), in
+        /// order, naming handle `h` (0: none).
+        virtual void dp_receive(uint16_t h, const std::vector<std::pair<uint32_t, uint32_t>> &spans) = 0;
+        /// Card memory free, in bytes (MEM_INFO's).
+        virtual uint32_t dp_free_bytes() const = 0;
     };
 
     class SoundFw
@@ -212,8 +236,82 @@ namespace ooe::emu
                                  FEAT_MP3 = 0x10, FEAT_EQ = 0x20, FEAT_VIS = 0x40, FEAT_MORE = 0x80;
         static constexpr uint8_t FEAT2_TONE = 0x01, FEAT2_SID_MODEL = 0x02, FEAT2_UPDATE = 0x04;
 
+        /// The OO-2's dialect, on the device protocol (oo-2's hw/design.md, "Sound"): revision 3's command and
+        /// event numbers kept in the class's ranges, its objects named by handles in card memory, MOD playback
+        /// added. Its commands (the protocol's own, $00-$1F, are the base's):
+        enum DpCommand : uint8_t
+        {
+            DP_TUNE_LOAD = 0x20,
+            DP_TUNE_PLAY = 0x21,
+            DP_TUNE_STOP = 0x22,
+            DP_TUNE_PAUSE = 0x23,
+            DP_TUNE_RESUME = 0x24,
+            DP_TUNE_STATUS = 0x25,
+            DP_TUNE_INFO = 0x26,
+            DP_SAMPLE_LOAD = 0x30,
+            DP_EFFECT_DEF = 0x31,
+            DP_EFFECT_LOAD = 0x32,
+            DP_PLAY = 0x33,
+            DP_VOICE_STOP = 0x34,
+            DP_BANK_FREE = 0x35,
+            DP_MUSIC_LOAD = 0x40,
+            DP_MUSIC_PLAY = 0x41,
+            DP_MUSIC_STOP = 0x42,
+            DP_MUSIC_PAUSE = 0x43,
+            DP_MUSIC_RESUME = 0x44,
+            DP_MUSIC_STATUS = 0x45,
+            DP_MUSIC_THRESH = 0x46,
+            DP_STREAM_OPEN = 0x50,
+            DP_STREAM_DATA = 0x51,
+            DP_STREAM_END = 0x52,
+            DP_STREAM_NEXT = 0x53,
+            DP_STREAM_PAUSE = 0x54,
+            DP_STREAM_RESUME = 0x55,
+            DP_STREAM_FLUSH = 0x56,
+            DP_STREAM_STATUS = 0x57,
+            DP_STREAM_CLOSE = 0x58,
+            DP_BEEP = 0x60,
+            DP_BELL = 0x61,
+            DP_BOOTSOUND = 0x62,
+            DP_VOLUME = 0x70,
+            DP_MIX = 0x71,
+            DP_EQ = 0x72,
+            DP_EQ_ALL = 0x73,
+            DP_EQ_ON = 0x74,
+            DP_VIS = 0x75,
+            DP_SIDREGS = 0x76,
+            DP_LEVELS = 0x77,
+            DP_MOD_LOAD = 0x80,
+            DP_MOD_PLAY = 0x81,
+            DP_MOD_STOP = 0x82,
+            DP_MOD_PAUSE = 0x83,
+            DP_MOD_RESUME = 0x84,
+            DP_MOD_STATUS = 0x85,
+            DP_MOD_INFO = 0x86,
+            DP_INFO = 0xA0,
+        };
+        /// Its events beside revision 3's kinds (which keep their numbers): MOD's.
+        static constexpr uint8_t EV_MOD_POSITION = 0x80, EV_MOD_ENDED = 0x81;
+        /// Its errors: the protocol's 1-16 (revision 3's 1-9 and 11, E_SLOT the protocol's E_HANDLE), and the
+        /// class's own.
+        static constexpr uint8_t DP_E_HANDLE = 3, DP_E_JAM = 0x40, DP_E_KIND = 0x41;
+        /// MOD_PLAY's flags.
+        static constexpr uint8_t MOD_LOOP = 0x01, MOD_NTSC = 0x02, MOD_SMOOTH = 0x04;
+        /// DP_FEATURES byte 3 (revision 3's FEATURES2 and the OO-2's): MOD playback, the SNES core (reserved, 0).
+        static constexpr uint8_t FEAT2_MOD = 0x08, FEAT2_SNES = 0x10;
+        /// The firmware's tables of typed objects on the OO-2 (each a handle the host chose): more than 8 MB of
+        /// objects of a useful size would need, so a load is refused for want of memory, almost never of a table
+        /// (E_MEMORY when one is full). The tunes' last slot is the session's (host_tune()), not a handle's.
+        static constexpr unsigned DP_TUNES = 255, DP_SAMPLES = 4096, DP_MUSIC = 1024, DP_MODS = 256;
+        /// EFFECT_LOAD's table on the OO-2: received into the card's own memory at the top of card memory (it has
+        /// no handle), at most this long: 256 definitions of the longest kind fit.
+        static constexpr uint32_t DP_EFFECT_TABLE = 0x10000;
+
         /// `memsize_units`: the store in 64 KB units (32, 64 or 128: 2, 4 or 8 MB). Powered on.
         explicit SoundFw(SoundFwPort &port, unsigned memsize_units = 128);
+        /// The OO-2's: the store is the protocol's card memory (`store`, `size` bytes), its objects handles, its
+        /// records the protocol's through `host`. Powered on.
+        SoundFw(SoundFwPort &port, uint8_t *store, size_t size, SoundFwHost &host);
         ~SoundFw();
         SoundFw(const SoundFw &) = delete;
         SoundFw &operator=(const SoundFw &) = delete;
@@ -275,13 +373,13 @@ namespace ooe::emu
         /// The flash's image slot running (0 A, 1 B), and the one marked to boot next.
         uint8_t running_slot() const { return running_; }
         uint8_t boot_slot() const { return boot_slot_; }
-        /// Tests: the parts (SELFTEST's bits: 0 the store, 1 wave RAM, 2 the SIDs, 3 the codec's loop) that a
+        /// Revision 3's: the parts (SELFTEST's bits: 0 the store, 1 wave RAM, 2 the SIDs, 3 the codec's loop) that a
         /// self-test finds failing, as a card with those faults would.
         void set_faults(uint8_t parts) { faults_ = parts & 0x0F; }
         static constexpr uint32_t FLASH_MS = 50; ///< an image checked and written into its slot
 
         // --- for tests and the debugger -----------------------------------------------------------------
-        size_t store_bytes() const { return store_.size(); }
+        size_t store_bytes() const { return store_size_; }
         /// The SIDs a tune holds: bit 0 SID A, bit 1 SID B.
         uint8_t tune_chips() const { return tune_.chips; }
         enum TuneState : uint8_t
@@ -305,11 +403,15 @@ namespace ooe::emu
             SRC_EFFECTS = 2,
             SRC_STREAMS = 3,
             SRC_BEEP = 4,
-            SOURCES = 5,
+            SOURCES = 5,     ///< revision 3's sources (MIX's)
+            SRC_MOD = 5,     ///< the OO-2's MOD player (its MIX's 5)
+            MIX_SOURCES = 6, ///< the OO-2's sources
         };
+        /// set_tap()'s source for the card's output.
+        static constexpr uint8_t TAP_OUT = 0xFF;
         /// Tests: the card's output (after the EQ and the volumes), signed 16-bit frames at 48 kHz, kept until
-        /// taken; with `source` below SOURCES, that source alone before the mix instead.
-        void set_tap(bool on, uint8_t source = SOURCES)
+        /// taken; with `source` a source (below MIX_SOURCES), that source alone before the mix instead.
+        void set_tap(bool on, uint8_t source = TAP_OUT)
         {
             tap_on_ = on;
             tap_source_ = source;
@@ -405,7 +507,8 @@ namespace ooe::emu
         bool music_tone_on() const { return mtone_.on; }
         /// The emulator's session (Play .sid in the WebUI), outside the bus and its records: a `.sid` file into
         /// tune slot 3 and its song played (0: the file's start song), as TUNE_LOAD and TUNE_PLAY would, with no
-        /// reply; a song of it again; stopped. @return OK, or an error with `why` in words.
+        /// reply; a song of it again; stopped. @return OK, or an error with `why` in words. On the OO-2 the tune
+        /// is the firmware's own, not a handle (TUNE_STATUS says tune 0), and takes no card memory.
         uint8_t host_tune(const std::vector<uint8_t> &file, unsigned song, std::string &why);
         uint8_t host_song(unsigned song, std::string &why);
         void host_stop();
@@ -469,7 +572,7 @@ namespace ooe::emu
         // events
         void reply(uint8_t tag, uint8_t status, const std::vector<uint8_t> &results = {});
         /// An event of `kind` for `object` with `payload`, stamped; lost (counted) without room or when masked.
-        void event(uint8_t kind, uint8_t object, const std::vector<uint8_t> &payload = {});
+        void event(uint8_t kind, uint16_t object, const std::vector<uint8_t> &payload = {});
         size_t evt_room() const { return EVT_BYTES - evt_.size(); }
 
         // the store
@@ -491,7 +594,9 @@ namespace ooe::emu
 
         SoundFwPort &port_;
         unsigned memsize_units_;
-        std::vector<uint8_t> store_;
+        std::vector<uint8_t> own_store_; ///< revision 3's store, the firmware's own
+        uint8_t *store_{nullptr};        ///< the store: own_store_'s, or the OO-2's card memory
+        size_t store_size_{0};
         uint64_t now_{0};
         bool ready_{false};
         uint64_t ready_at_{0};
@@ -507,13 +612,15 @@ namespace ooe::emu
         uint64_t underruns_total_{0}; ///< underruns_total()'s
         uint8_t mask_{0xFF};
         Transfer xfer_;
-        std::array<Object, TUNE_SLOTS> tunes_{};
-        std::array<Object, SAMPLE_SLOTS> samples_{};
-        std::array<Object, MUSIC_SLOTS> music_{};
+        // The typed objects' tables, by slot: revision 3's sizes (TUNE_SLOTS, SAMPLE_SLOTS, MUSIC_SLOTS), or the
+        // OO-2's (DP_TUNES, DP_SAMPLES, DP_MUSIC), whose slots the handles name (dp_objs_).
+        std::vector<Object> tunes_;
+        std::vector<Object> samples_;
+        std::vector<Object> music_;
         Object effects_{};
         std::array<Object, STREAMS> chunks_{}; ///< each stream's last chunk, for CHECKSUM
         Object image_{};                       ///< a firmware image received
-        std::array<std::optional<SidFile>, TUNE_SLOTS> files_{}; ///< each tune slot's header, once checked
+        std::vector<std::optional<SidFile>> files_; ///< each tune slot's header, once checked
 
         struct Tune
         {
@@ -586,7 +693,7 @@ namespace ooe::emu
         uint64_t adc_phase_{0};       ///< in 1/48,000ths of an ADC sample
         float adc_now_[2]{0, 0}, adc_prev_[2]{0, 0};
         float hp_in_[2]{0, 0}, hp_out_[2]{0, 0};
-        std::array<uint8_t, SOURCES> mix_{255, 255, 255, 255, 255};
+        std::array<uint8_t, MIX_SOURCES> mix_{255, 255, 255, 255, 255, 255};
         uint8_t vol_l_{255}, vol_r_{255};
         std::array<int8_t, 11> eq_gain_{};
         bool eq_on_{false};
@@ -594,7 +701,7 @@ namespace ooe::emu
         BusVis vis_;
         std::array<uint8_t, BusVis::PAGE> vis_page_{};
         bool tap_on_{false};
-        uint8_t tap_source_{SOURCES};
+        uint8_t tap_source_{TAP_OUT};
         std::vector<int16_t> tap_;
         std::deque<int16_t> out_;
         void reset_path(); ///< volumes 255, the EQ off and flat, the tone stopped
@@ -635,7 +742,7 @@ namespace ooe::emu
             uint32_t release_ms{0};
             bool looped{false};
         };
-        std::array<Sample, SAMPLE_SLOTS> sample_info_{};
+        std::vector<Sample> sample_info_;
         std::array<EffectDef, EFFECTS> effects_def_{};
         std::array<Voice, VOICES> voices_{};
         uint64_t voice_order_{0}, cache_clock_{0};
@@ -679,7 +786,7 @@ namespace ooe::emu
             std::vector<Entry> entries;
             std::array<uint32_t, 8> notes{}; ///< note, frequency and rest entries a voice
         };
-        std::array<std::optional<Block>, MUSIC_SLOTS> blocks_{};
+        std::vector<std::optional<Block>> blocks_;
         struct MusicVoice
         {
             int phys{-1};               ///< its voice in voices_ (a SID's or the ES5503's), or -1 the tone voice
@@ -699,7 +806,7 @@ namespace ooe::emu
             uint8_t state{M_STOPPED};
             int slot{-1};
             bool free_when_done{false};
-            std::deque<std::pair<uint8_t, bool>> queue; ///< blocks waiting: slot, free when done
+            std::deque<std::pair<uint16_t, bool>> queue; ///< blocks waiting: slot, free when done
             std::array<MusicVoice, 8> v{};
             uint64_t paused_at{0};
             uint64_t played_us{0}, started_us{0};
@@ -715,7 +822,7 @@ namespace ooe::emu
         MusicTone mtone_;
         uint64_t now_us() const { return now_ * 125 / 6; } ///< the card's clock in µs (48 kHz samples: 20.83 µs)
         uint8_t parse_block(unsigned slot);
-        uint8_t start_block(uint8_t slot, bool free_when_done);
+        uint8_t start_block(uint16_t slot, bool free_when_done);
         void stop_music();
         void music_tick();
         void music_entry(unsigned lv, const Entry &e, uint64_t at);
@@ -760,5 +867,101 @@ namespace ooe::emu
         void stop_tune(uint8_t state);
         uint8_t play_tune(const uint8_t *p);
         static constexpr uint32_t STALL_MS = 2000, FIRST_CALL_MS = 10000;
+
+    public:
+        // --- the OO-2's dialect (sound_fw_dp.cpp): called by its front end, dp_sound.h ----------------------
+        /// On the device protocol (the second constructor's).
+        bool dp() const { return host_ != nullptr; }
+        /// A class command ($20-$EF) as the base took it, now: its status and its results.
+        uint8_t dp_command(uint8_t op, const uint8_t *args, uint8_t len, uint8_t tag, std::vector<uint8_t> &results);
+        /// The longest arguments a class command takes (-1: not one); its results; whether it opens a transfer.
+        static int dp_args(uint8_t op);
+        static unsigned dp_results(uint8_t op);
+        static bool dp_opens(uint8_t op);
+        /// The handles a class command names (the base waits for a transfer into one).
+        void dp_names(uint8_t op, const uint8_t *args, std::vector<uint16_t> &out) const;
+        /// A load's transfer ended with `status`: what came checked (E_DATA if it isn't one), XFERDONE's
+        /// results after its count appended; a load that failed leaves its handle free.
+        void dp_loaded(uint8_t op, uint16_t h, uint8_t &status, std::vector<uint8_t> &more);
+        /// Handle `h` is being freed: the object it was let go of, stopped first if it plays.
+        void dp_freed(uint16_t h);
+        /// The object kind handle `h` is (0: none, a plain handle or no handle).
+        uint8_t dp_kind(uint16_t h) const;
+        /// CHECKSUM's whole object: the bytes its load took (0: not an object).
+        uint32_t dp_extent(uint16_t h) const;
+        /// /RESET, CTRL's RESET, FWRESTART: every sound stopped, the volumes 255, the EQ off, the event mask
+        /// the base's; a load under way dropped (its handle freed).
+        void dp_reset();
+        /// The protocol's STOP: every sound stopped.
+        void dp_stop() { stop_all(); stop_mod(false); }
+        /// Card memory emptied (FWRESTART, power-on): every object gone.
+        void dp_empty();
+        /// The MOD player (tests).
+        const ModPlayer &mod_player() const { return mod_; }
+        /// The objects' kinds (dp_kind()).
+        enum DpKind : uint8_t
+        {
+            K_NONE = 0,
+            K_TUNE = 1,
+            K_SAMPLE = 2,
+            K_MUSIC = 3,
+            K_STREAM = 4,
+            K_MOD = 5,
+            K_EFFECTS = 6, ///< EFFECT_LOAD's table, under no handle
+        };
+
+    private:
+        struct DpObj
+        {
+            uint8_t kind{K_NONE};
+            uint16_t slot{0};
+            uint32_t at{0};  ///< its card address
+            uint32_t len{0}; ///< the bytes its load took
+            bool loading{false};
+        };
+        void size_tables(unsigned tunes, unsigned samples, unsigned music);
+        void dp_event(uint8_t kind, uint16_t object, const std::vector<uint8_t> &payload);
+        uint16_t dp_handle_of(uint8_t kind, unsigned slot) const;
+        int dp_free_slot(uint8_t kind) const;
+        uint8_t dp_load(uint8_t op, uint16_t h, uint32_t len, uint8_t kind, int slot);
+        uint8_t dp_play_tune(const uint8_t *a, uint8_t tag);
+        uint8_t dp_stream(uint8_t op, const uint8_t *a, uint8_t tag, std::vector<uint8_t> &results);
+        uint8_t dp_music_play(const uint8_t *a, uint8_t tag);
+        uint8_t dp_mod_play(const uint8_t *a, uint8_t tag);
+        void dp_release(uint16_t h);
+        void dp_drop(uint16_t h); ///< the object under `h` let go, its handle left to the caller
+        bool dp_parse_effect(uint8_t effect, uint8_t kind, const uint8_t *def, size_t n);
+        /// An effect's sample slot (rev3: its definition's +0; the OO-2: its handle's), or -1.
+        int effect_sample(uint8_t effect) const;
+        /// A music instrument's sample slot, note and loop byte (the OO-2's has a handle where rev3's slot was).
+        int inst_sample(const Instrument &in) const;
+        uint8_t inst_note(const Instrument &in) const { return host_ ? in.b[3] : in.b[2]; }
+        uint8_t inst_loop(const Instrument &in) const { return host_ ? in.b[4] : in.b[3]; }
+        /// A sample's byte `i` as the ES5503 wants it (the OO-2 keeps the bytes as they came, so converts here).
+        uint8_t wave_byte(const Sample &s, size_t at) const;
+        void stop_mod(bool ended);
+        void mod_frame(float out[2]);
+        uint8_t execute_captured(uint8_t cmd, const std::vector<uint8_t> &params, uint8_t tag, std::vector<uint8_t> &results);
+
+        SoundFwHost *host_{nullptr};
+        std::map<uint16_t, DpObj> dp_objs_;            ///< the handles that are objects
+        std::vector<uint16_t> tune_h_, sample_h_, music_h_; ///< each slot's handle (0: none)
+        std::array<uint16_t, STREAMS> stream_h_{};
+        std::vector<uint8_t> music_tag_;               ///< each block's MUSIC_PLAY's tag
+        std::array<uint16_t, EFFECTS> effect_h_{};     ///< each sample effect's sample handle
+        std::map<uint16_t, ModSong> mods_;             ///< the MODs loaded, by handle
+        uint8_t tune_tag_{0}, thresh_tag_{0}, beep_tag_{0}, mod_tag_{0};
+        std::array<uint8_t, STREAMS> stream_tag_{}, next_tag_{};
+        std::array<uint8_t, 256> voice_tag_{};         ///< each voice's PLAY's tag
+        bool capture_{false};                          ///< reply() into dp_status_ and dp_results_
+        uint8_t dp_status_{0};
+        std::vector<uint8_t> dp_results_;
+        std::vector<uint8_t> dp_xfer_; ///< finish_transfer()'s XFERDONE payload, taken by dp_loaded()
+        uint8_t effect_first_{0};      ///< EFFECT_LOAD's first effect
+        // the MOD player
+        ModPlayer mod_;
+        uint16_t mod_h_{0};
+        uint32_t mod_frames_{0};                       ///< played, paused time out
+        uint32_t mod_len_ms_{0}, mod_fade_ms_{0};
     };
 } // namespace ooe::emu

@@ -1,4 +1,4 @@
-set(EMU_DEVICES_SOURCES acia6551.cpp apple_io.cpp atecc608.cpp backplane_bridge.cpp console_card.cpp ds3231.cpp disk2_card.cpp es5503.cpp disk_image.cpp fat_volume.cpp dma_controller.cpp dp_card.cpp dp_video.cpp flash.cpp hd44780.cpp joystick_ports.cpp memory_devices.cpp oo2_bridge.cpp pia6821.cpp ps2_keyboard.cpp serial_card.cpp sid.cpp sid_file.cpp sid_plan.cpp sd_card.cpp sd_media.cpp sound_card.cpp sound_card3.cpp sound_dsp.cpp sound_fw.cpp tl16c552a.cpp usb_card.cpp via6522.cpp video_card.cpp video_raster.cpp)
+set(EMU_DEVICES_SOURCES acia6551.cpp apple_io.cpp atecc608.cpp backplane_bridge.cpp console_card.cpp ds3231.cpp disk2_card.cpp es5503.cpp disk_image.cpp fat_volume.cpp dma_controller.cpp dp_card.cpp dp_video.cpp dp_sound.cpp flash.cpp hd44780.cpp joystick_ports.cpp memory_devices.cpp oo2_bridge.cpp pia6821.cpp ps2_keyboard.cpp serial_card.cpp sid.cpp sid_file.cpp sid_plan.cpp sd_card.cpp sd_media.cpp sound_card.cpp sound_card3.cpp sound_dsp.cpp sound_engine.cpp sound_fw.cpp sound_fw_dp.cpp sound_mod.cpp tl16c552a.cpp usb_card.cpp via6522.cpp video_card.cpp video_raster.cpp)
 # Built once a variant (cmake/variants.cmake): emu_devices, plain, and with the tests emu_devices_testhooks, whose
 # test-only fault hooks (hw/diag.md, answer 8: SoundCard::set_ram_fault, D2; the flash's) its generated
 # emu_build_config.h turns on. Never in the WebUI's build (Emscripten builds its own tests, which don't use them)
@@ -14,7 +14,7 @@ endforeach()
 # clang within expressions, and WebAssembly and -O0 never do (so the native and WebAssembly builds make the same bits). That
 # holds given the same libm (std::pow, std::sin, std::exp): glibc and Emscripten's agree today; another may not.
 # sound_dsp.cpp (the EQ and the vis page) uses no libm but floor, fabs and ldexp, which are exact.
-set_source_files_properties(sid.cpp sound_card.cpp sound_card3.cpp sound_dsp.cpp sound_fw.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+set_source_files_properties(sid.cpp sound_card.cpp sound_card3.cpp sound_dsp.cpp sound_engine.cpp sound_fw.cpp sound_fw_dp.cpp sound_mod.cpp dp_sound.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 
 # minimp3 (third_party/minimp3, CC0), the sound card's MP3 codec: built as it comes, with the house flags but
 # not -Wconversion, whose int-to-byte narrowings in its own code are its authors' to answer for. Clang's

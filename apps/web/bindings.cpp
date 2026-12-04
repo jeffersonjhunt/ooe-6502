@@ -571,7 +571,7 @@ namespace
         /// SIDs' six then the ES5503's sixteen ('.' free, 'E' an effect's, 'M' music's).
         SoundDevice sound_device() const
         {
-            const SoundCard3 *d = session_->sound_device();
+            const SoundEngine *d = session_->sound_engine();
             if (!d)
                 return SoundDevice{};
             const SoundFw &f = d->firmware();

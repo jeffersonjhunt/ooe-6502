@@ -595,7 +595,7 @@ int ooe_sound_voice(const ooe_machine *m, unsigned chip, unsigned voice)
 
 ooe_sound_device ooe_sound_device_state(ooe_machine *m)
 {
-    const SoundCard3 *d = open(m) ? open(m)->sound_device() : nullptr;
+    const SoundEngine *d = open(m) ? open(m)->sound_engine() : nullptr;
     if (!d)
         return ooe_sound_device{};
     const SoundFw &f = d->firmware();

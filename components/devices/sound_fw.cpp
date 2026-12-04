@@ -117,10 +117,23 @@ namespace ooe::emu
         }
     } // namespace
 
-    SoundFw::SoundFw(SoundFwPort &port, unsigned memsize_units)
-        : port_(port), memsize_units_(memsize_units), store_(static_cast<size_t>(memsize_units) * 0x10000u)
+    SoundFw::SoundFw(SoundFwPort &port, unsigned memsize_units) : port_(port), memsize_units_(memsize_units)
     {
+        own_store_.assign(static_cast<size_t>(memsize_units) * 0x10000u, 0);
+        store_ = own_store_.data();
+        store_size_ = own_store_.size();
+        size_tables(TUNE_SLOTS, SAMPLE_SLOTS, MUSIC_SLOTS);
         power_on();
+    }
+
+    void SoundFw::size_tables(unsigned tunes, unsigned samples, unsigned music)
+    {
+        tunes_.assign(tunes, Object{});
+        files_.assign(tunes, std::nullopt);
+        samples_.assign(samples, Object{});
+        sample_info_.assign(samples, Sample{});
+        music_.assign(music, Object{});
+        blocks_.assign(music, std::nullopt);
     }
 
     SoundFw::~SoundFw() = default;
@@ -136,7 +149,8 @@ namespace ooe::emu
     {
         reset();
         free_all();
-        std::fill(store_.begin(), store_.end(), 0);
+        if (!host_) // the OO-2's store is the protocol's card memory, which its base empties
+            std::fill(store_, store_ + store_size_, 0);
         ready_ = false;
         came_up_ = false;
         ready_at_ = now_ + static_cast<uint64_t>(startup_ms_) * SAMPLES_PER_MS;
@@ -290,7 +304,7 @@ namespace ooe::emu
 
     void SoundFw::mix_frame()
     {
-        float src[SOURCES][2] = {};
+        float src[MIX_SOURCES][2] = {};
         // The SIDs, from the ADC: its samples resampled to the path's rate (linear, two of the ADC's behind,
         // so the one needed has always come), each chip's DC taken off as the input's coupling does.
         if (const uint32_t rate = port_.adc_hz())
@@ -392,8 +406,10 @@ namespace ooe::emu
             src[SRC_MUSIC][0] += s;
             src[SRC_MUSIC][1] += s;
         }
+        if (mod_.state() == ModPlayer::PLAYING) // the OO-2's MOD player
+            mod_frame(src[SRC_MOD]);
         float l = 0, r = 0;
-        for (unsigned s = 0; s < SOURCES; ++s)
+        for (unsigned s = 0; s < MIX_SOURCES; ++s)
             l += src[s][0], r += src[s][1];
         int16_t L = to16(l), R = to16(r);
         if (!eq_.idle())
@@ -403,7 +419,7 @@ namespace ooe::emu
         R = scaled(R, vol_r_);
         if (tap_on_)
         {
-            if (tap_source_ < SOURCES)
+            if (tap_source_ < MIX_SOURCES)
             {
                 tap_.push_back(to16(src[tap_source_][0]));
                 tap_.push_back(to16(src[tap_source_][1]));
@@ -801,10 +817,12 @@ namespace ooe::emu
                 std::vector<uint8_t> table(256u << size, 0);
                 if (s.loop_end)
                     for (size_t i = 0; i < table.size(); ++i)
-                        table[i] = store_[o.at + s.loop_start + i % region];
+                        table[i] = wave_byte(s, o.at + s.loop_start + i % region);
+                else if (!host_)
+                    std::copy(store_ + o.at, store_ + o.at + std::min<size_t>(o.len, table.size()), table.begin());
                 else
-                    std::copy(store_.begin() + static_cast<std::ptrdiff_t>(o.at),
-                              store_.begin() + static_cast<std::ptrdiff_t>(o.at + std::min<size_t>(o.len, table.size())), table.begin());
+                    for (size_t i = 0; i < std::min<size_t>(o.len, table.size()); ++i)
+                        table[i] = wave_byte(s, o.at + i);
                 port_.doc_ram(at * 256u, table.data(), table.size());
                 return true;
             }
@@ -884,15 +902,18 @@ namespace ooe::emu
         const bool sid = d.kind == 0;
         if ((sid && chip == 2) || (!sid && chip == 1))
             return E_PARAM;
+        const int smp_slot = sid ? -1 : effect_sample(effect);
         if (!sid)
         {
-            const unsigned slot = d.def[0];
+            if (smp_slot < 0)
+                return host_ ? DP_E_KIND : uint8_t{E_SLOT}; // the OO-2: its handle isn't a sample
+            const unsigned slot = static_cast<unsigned>(smp_slot);
             if (!samples_[slot].used || samples_[slot].loading || !sample_info_[slot].ready)
                 return E_SLOT;
             if (boot_.active)
                 return E_BUSY; // the ES5503 is the boot sound's while it plays
         }
-        if (!sid && !cache_sample(d.def[0]))
+        if (!sid && !cache_sample(static_cast<unsigned>(smp_slot)))
             return E_BUSY; // wave RAM all in use by voices playing: refused before any voice is stolen
         uint8_t sh = 0, se = 0;
         const int v = give_voice(sid, prio, sh, se);
@@ -928,14 +949,15 @@ namespace ooe::emu
         else
         {
             const uint8_t *s = d.def.data();
-            x.sample = s[0];
-            const Sample &smp = sample_info_[s[0]];
+            x.sample = smp_slot;
+            const Sample &smp = sample_info_[static_cast<unsigned>(smp_slot)];
             const uint32_t rate = get16(s + 1) ? get16(s + 1) : smp.rate;
             x.looped = s[3] == 1;
             x.attack = get16(s + 4);
             x.hold = get16(s + 6);
             x.release = get16(s + 8);
-            doc_voice_start(static_cast<unsigned>(v), s[0], static_cast<uint32_t>(rate * std::pow(2.0, cents / 1200.0)));
+            doc_voice_start(static_cast<unsigned>(v), static_cast<unsigned>(smp_slot),
+                            static_cast<uint32_t>(rate * std::pow(2.0, cents / 1200.0)));
         }
         return OK;
     }
@@ -1007,7 +1029,7 @@ namespace ooe::emu
 
     uint8_t SoundFw::host_tune(const std::vector<uint8_t> &file, unsigned song, std::string &why)
     {
-        constexpr uint8_t SLOT = TUNE_SLOTS - 1;
+        const uint8_t SLOT = host_ ? uint8_t{DP_TUNES} : uint8_t{TUNE_SLOTS - 1}; // the OO-2's: its own, no handle's
         auto parsed = parse_sid(file, why);
         if (!parsed)
             return E_DATA;
@@ -1017,13 +1039,20 @@ namespace ooe::emu
             abort_transfer();
         free_object(tunes_[SLOT]);
         files_[SLOT].reset();
+        if (host_) // the OO-2's: the file kept by the firmware, outside card memory
+        {
+            tunes_[SLOT].used = true;
+            tunes_[SLOT].len = file.size();
+            files_[SLOT] = std::move(parsed);
+            return host_song(song, why);
+        }
         const auto at = allocate(file.size());
         if (!at)
         {
             why = "the card's store is full";
             return E_MEMORY;
         }
-        std::copy(file.begin(), file.end(), store_.begin() + static_cast<std::ptrdiff_t>(*at));
+        std::copy(file.begin(), file.end(), store_ + *at);
         tunes_[SLOT].used = true;
         tunes_[SLOT].at = *at;
         tunes_[SLOT].len = file.size();
@@ -1034,7 +1063,7 @@ namespace ooe::emu
 
     uint8_t SoundFw::host_song(unsigned song, std::string &why)
     {
-        constexpr uint8_t SLOT = TUNE_SLOTS - 1;
+        const uint8_t SLOT = host_ ? uint8_t{DP_TUNES} : uint8_t{TUNE_SLOTS - 1}; // the OO-2's: its own, no handle's
         if (!files_[SLOT])
         {
             why = "no tune";
@@ -1170,7 +1199,7 @@ namespace ooe::emu
         return n;
     }
 
-    uint8_t SoundFw::start_block(uint8_t slot, bool free_when_done)
+    uint8_t SoundFw::start_block(uint16_t slot, bool free_when_done)
     {
         // The voices the block names: SID voices of chips no tune holds, the ES5503's, the tone generator's one.
         // All of them free, or E_BUSY: music is never stolen and doesn't steal.
@@ -1249,8 +1278,13 @@ namespace ooe::emu
         mtone_ = MusicTone{};
         if (seq_.free_when_done && seq_.slot >= 0)
         {
-            free_object(music_[static_cast<size_t>(seq_.slot)]);
-            blocks_[static_cast<size_t>(seq_.slot)].reset();
+            if (host_) // the OO-2's: its handle freed with it
+                dp_release(music_h_[static_cast<size_t>(seq_.slot)]);
+            else
+            {
+                free_object(music_[static_cast<size_t>(seq_.slot)]);
+                blocks_[static_cast<size_t>(seq_.slot)].reset();
+            }
         }
         const uint32_t thresh = seq_.thresh;
         seq_ = Music{};
@@ -1326,15 +1360,16 @@ namespace ooe::emu
             else
             {
                 // The sample at the note's pitch: its rate x 2^((note - its root) / 12), as the Hz say.
-                const unsigned slot = mv.inst.b[1];
-                if (samples_[slot].used && sample_info_[slot].ready && cache_sample(slot))
+                const int sl = inst_sample(mv.inst);
+                const unsigned slot = sl < 0 ? 0u : static_cast<unsigned>(sl);
+                if (sl >= 0 && samples_[slot].used && sample_info_[slot].ready && cache_sample(slot))
                 {
-                    const double root = 440.0 * 16.0 * std::pow(2.0, (static_cast<int>(mv.inst.b[2]) - 69) / 12.0);
+                    const double root = 440.0 * 16.0 * std::pow(2.0, (static_cast<int>(inst_note(mv.inst)) - 69) / 12.0);
                     Voice &x = voices_[static_cast<size_t>(mv.phys)];
                     x.sample = static_cast<int>(slot);
                     x.vol = mv.vol;
                     x.pan = mv.inst.b[7];
-                    x.looped = mv.inst.b[3] == 1;
+                    x.looped = inst_loop(mv.inst) == 1;
                     doc_voice_start(static_cast<unsigned>(mv.phys), slot,
                                     static_cast<uint32_t>(sample_info_[slot].rate * (e.freq16 / root)));
                 }
@@ -1402,10 +1437,10 @@ namespace ooe::emu
         if (!all_done)
             return;
         // The block has finished: the next queued, or MUSIC_DONE, once, for the last.
-        const uint8_t last = static_cast<uint8_t>(seq_.slot);
+        const uint16_t last = static_cast<uint16_t>(seq_.slot);
         const uint64_t started = seq_.started_us;
         const uint32_t thresh = seq_.thresh;
-        std::deque<std::pair<uint8_t, bool>> queue = seq_.queue;
+        std::deque<std::pair<uint16_t, bool>> queue = seq_.queue;
         stop_music();
         seq_.thresh = thresh;
         while (!queue.empty())
@@ -1493,7 +1528,7 @@ namespace ooe::emu
     uint8_t SoundFw::play_tune(const uint8_t *p)
     {
         const uint8_t slot = p[0], flags = p[2];
-        if (slot >= TUNE_SLOTS || (flags & 3) == 3 || (flags & ~3u))
+        if (slot >= tunes_.size() || (flags & 3) == 3 || (flags & ~3u))
             return E_PARAM;
         if (!tunes_[slot].used || !files_[slot])
             return E_SLOT;
@@ -1598,6 +1633,8 @@ namespace ooe::emu
 
     size_t SoundFw::store_free() const
     {
+        if (host_) // the OO-2's: card memory's, the protocol's allocator
+            return host_->dp_free_bytes();
         size_t used = 0;
         auto add = [&](const Object &o) { used += o.used ? o.len : 0; };
         for (const auto &o : tunes_)
@@ -1610,7 +1647,7 @@ namespace ooe::emu
             add(o);
         add(effects_);
         add(image_);
-        return store_.size() - used;
+        return store_size_ - used;
     }
 
     // --- commands -----------------------------------------------------------------------------------------
@@ -1779,7 +1816,7 @@ namespace ooe::emu
             r.push_back(features());
             r.push_back(FEAT2_TONE | FEAT2_SID_MODEL | FEAT2_UPDATE);
             put32(r, static_cast<uint32_t>(store_free()));
-            put32(r, static_cast<uint32_t>(store_.size()));
+            put32(r, static_cast<uint32_t>(store_size_));
             r.push_back(TUNE_SLOTS);
             r.push_back(MUSIC_SLOTS);
             r.push_back(STREAMS);
@@ -2302,7 +2339,7 @@ namespace ooe::emu
             {
                 for (unsigned s = 0; s < SAMPLE_SLOTS; ++s)
                     free_object(samples_[s]);
-                sample_info_.fill(Sample{});
+                std::fill(sample_info_.begin(), sample_info_.end(), Sample{});
                 wave_pages_.fill(false);
             }
             reply(tag, OK);
@@ -2407,6 +2444,12 @@ namespace ooe::emu
 
     void SoundFw::reply(uint8_t tag, uint8_t status, const std::vector<uint8_t> &results)
     {
+        if (capture_) // the OO-2's dialect ran a revision 3 command: its reply is the protocol's
+        {
+            dp_status_ = status;
+            dp_results_ = results;
+            return;
+        }
         const size_t size = 4 + results.size();
         if (evt_room() < size) // never, as run_one() waits for the room and keeps it; a reply is never lost
             return;
@@ -2429,8 +2472,13 @@ namespace ooe::emu
     }
 #endif
 
-    void SoundFw::event(uint8_t kind, uint8_t object, const std::vector<uint8_t> &payload)
+    void SoundFw::event(uint8_t kind, uint16_t object, const std::vector<uint8_t> &payload)
     {
+        if (host_)
+        {
+            dp_event(kind, object, payload); // the OO-2's records
+            return;
+        }
         if (!(mask_ & (1u << (kind >> 4))))
             return; // not wanted: not sent, not lost
         const size_t size = 7 + payload.size();
@@ -2445,7 +2493,7 @@ namespace ooe::emu
         }
         evt_.push_back(kind);
         evt_.push_back(static_cast<uint8_t>(5 + payload.size()));
-        evt_.push_back(object);
+        evt_.push_back(static_cast<uint8_t>(object));
         const uint32_t t = ms();
         for (int i = 0; i < 4; ++i)
             evt_.push_back(static_cast<uint8_t>(t >> (8 * i)));
@@ -2479,7 +2527,7 @@ namespace ooe::emu
                 return at;
             at = std::max(at, a + l);
         }
-        if (store_.size() - at >= len)
+        if (store_size_ - at >= len)
             return at;
         return std::nullopt;
     }
@@ -2527,7 +2575,7 @@ namespace ooe::emu
         free_object(image_);
         for (auto &f : files_)
             f.reset();
-        sample_info_.fill(Sample{});
+        std::fill(sample_info_.begin(), sample_info_.end(), Sample{});
         effects_def_.fill(EffectDef{});
         wave_pages_.fill(false);
         for (auto &b : blocks_)
@@ -2593,8 +2641,7 @@ namespace ooe::emu
         {
             // The header checked: a .sid, or E_DATA and the slot emptied.
             std::string error;
-            const std::vector<uint8_t> bytes(store_.begin() + static_cast<std::ptrdiff_t>(o.at),
-                                             store_.begin() + static_cast<std::ptrdiff_t>(o.at + o.len));
+            const std::vector<uint8_t> bytes(store_ + o.at, store_ + o.at + o.len);
             files_[slot] = parse_sid(bytes, error);
             if (!files_[slot])
             {
@@ -2616,7 +2663,7 @@ namespace ooe::emu
             // As the ES5503 wants it: unsigned (bit 0: it came signed), and $00 made $01 (the chip's stop) unless
             // bit 1 keeps it as one.
             Sample &s = sample_info_[slot];
-            for (size_t i = 0; i < o.len; ++i)
+            for (size_t i = 0; i < o.len && !host_; ++i) // the OO-2 keeps them as they came (wave_byte())
             {
                 uint8_t &b = store_[o.at + i];
                 if (s.flags & 1)
@@ -2649,7 +2696,8 @@ namespace ooe::emu
             {
                 const size_t n = store_[o.at + at];
                 if (e >= EFFECTS || n < 1 || at + 1 + n > o.len ||
-                    !parse_effect(static_cast<uint8_t>(e), store_[o.at + at + 1], &store_[o.at + at + 2], n - 1))
+                    !(host_ ? dp_parse_effect(static_cast<uint8_t>(e), store_[o.at + at + 1], &store_[o.at + at + 2], n - 1)
+                            : parse_effect(static_cast<uint8_t>(e), store_[o.at + at + 1], &store_[o.at + at + 2], n - 1)))
                 {
                     payload[1] = E_DATA;
                     break;

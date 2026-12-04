@@ -80,6 +80,7 @@ components/devices/*oo2_bridge*                 oo2 web
 # The device protocol's base (M4): every protocol card's model is built on it; its CRC-32 is sound revision 3's too.
 components/devices/*dp_card*                    dp web
 components/devices/*dp_video*                   dp oo2 web
+components/devices/*dp_sound*                   dp oo2 sound web
 components/devices/include/crc32.h              dp sound backplane web
 components/devices/*atecc608*                   rng bridge backplane web
 components/devices/*console_card*               console backplane web
@@ -104,7 +105,10 @@ components/devices/*sid_plan*                   sid sound backplane web
 components/devices/*sid.*                       sid sound backplane web
 components/devices/*sound_card*                 sound backplane web
 components/devices/*sound_dsp*                  sound backplane web
+components/devices/*sound_engine*               sound backplane web
 components/devices/*sound_fw*                   sound backplane web
+# The MOD player is the OO-2 sound card's alone (its suite, test_dpsound, carries `sound` and `oo2`).
+components/devices/*sound_mod*                  sound oo2 web
 components/devices/*usb_card*                   usb backplane web
 components/devices/*via6522*                    via backplane web
 components/devices/*video_card*                 video backplane web

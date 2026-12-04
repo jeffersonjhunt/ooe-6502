@@ -121,7 +121,7 @@ endfunction()
 
 if(EMSCRIPTEN)
     foreach(name test_cpu_smoke test_pia test_via test_acia test_decoder test_machine test_loader test_debugger
-                 test_backplane test_flash test_dma test_console_card test_video_rev2 test_usb test_sound test_es5503 test_sound_fw test_sound_device test_sound_stream3 test_sound_dsp test_sound_bank test_sound_music test_sid test_sid_audio test_sid_file test_apple test_bios test_session
+                 test_backplane test_flash test_dma test_console_card test_video_rev2 test_usb test_sound test_es5503 test_sound_fw test_sound_device test_sound_stream3 test_sound_dsp test_sound_bank test_sound_music test_dpsound test_sid test_sid_audio test_sid_file test_apple test_bios test_session
                  test_disk_image test_disk2 test_sd test_sd_fat test_bios_sd test_oodos_card test_ds3231 test_rtc test_joyports)
         emu_add_test(${name})
         # The tests put 64 KB buses on the stack; Emscripten's default stack is 64 KB in all.
@@ -298,6 +298,7 @@ set_tests_properties(test_bios PROPERTIES TIMEOUT 600) # about 290 s alone under
 emu_add_test(test_dma)
 emu_add_test(test_console_card)
 emu_add_test(test_dp_base) # the OO-2's device protocol's base (dp_card.h): rings, replies, transfers, handles, firmware
+emu_add_test(test_dpsound) # the OO-2's sound card on the protocol (dp_sound.h): handles, players, MOD, its line
 emu_add_test(test_dpvideo) # the OO-2's video card on the protocol (dp_video.h), its aperture, lines and frames
 target_link_libraries(test_dpvideo PRIVATE emu_test_api)
 target_compile_definitions(test_dpvideo PRIVATE
@@ -594,6 +595,7 @@ set(EMU_TEST_LABELS
     test_dma                    "emu dma bridge"
     test_console_card           "emu console dma bridge"
     test_dp_base                "emu dp"
+    test_dpsound                "emu dp oo2 sound machine"
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sd serial via console usb"

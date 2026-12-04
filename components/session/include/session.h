@@ -69,6 +69,7 @@
 #include "cpu65816.h"
 #include "disk2_card.h"
 #include "dma_controller.h"
+#include "dp_sound.h"
 #include "dp_video.h"
 #include "joystick_ports.h"
 #include "machine.h"
@@ -185,8 +186,11 @@ namespace ooe::emu
         SdCard *sd() const { return cards_.sd; }
         /// The DMA controller, or nullptr: its channels by DmaController::peek_channel().
         DmaController *dma() const { return cards_.dma; }
-        /// The sound card, the device (sound_card3.h), or nullptr.
+        /// The OO-1's sound card, the device (sound_card3.h), or nullptr.
         SoundCard3 *sound_device() const { return cards_.sound; }
+        /// The sound card's inside (sound_engine.h), the OO-1's or the OO-2's (dp_sound.h), or nullptr: its
+        /// firmware, its chips and its sound for the host.
+        SoundEngine *sound_engine() const { return cards_.engine; }
         /// The sound card's chips (its 6510 and SIDs, as a debugger sees them); null with no card.
         const SoundCard *sound_chips() const;
         /// A tune plays: the card's tune is starting, playing or stalled.
@@ -438,6 +442,7 @@ namespace ooe::emu
             DmaController *dma{nullptr};
             JoystickPorts *joysticks{nullptr};
             DpVideo *dp_video{nullptr};
+            SoundEngine *engine{nullptr}; ///< the OO-1's sound card's inside, or the OO-2's
         } cards_;
         std::unique_ptr<Recorder> recorder_;
         CycleTee observers_;
