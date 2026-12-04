@@ -11,10 +11,13 @@
  * These are test_oo2_kit_05's cases (Apple IIe mode's launcher, which stays: the monitor's I, switch 20, BIOS_APPLE,
  * the IIe and DOS 3.3 with the owner's fixtures, the flash kept through a power cycle) on oo2/0.6, with its banner;
  * test_oo2_kit_06_carried runs test_oo2_kit_04's (the splash, its sound, the bell, BEEP and STOP). And one case of
- * its own: NB + $03 reads $FF to the CPU, and a write there is dropped, as the monitor sees it.
+ * its own: NB + $03 reads $FF to the CPU, and a write there is dropped, as the monitor sees it. test_oo2_kit_07 runs
+ * them all on oo2/0.7, its EMU_OO2_BANNER the later banner.
  */
 
+#ifndef EMU_OO2_BANNER
 #define EMU_OO2_BANNER "OO-2 BIOS 0.6"
+#endif
 #include "test_oo2_kit_05.cpp"
 
 TEST(nb_03_emuctls_old_offset_is_free_to_the_cpu)
