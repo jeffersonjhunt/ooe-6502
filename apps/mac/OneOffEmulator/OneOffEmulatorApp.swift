@@ -1,4 +1,4 @@
-// OO1App.swift — the OO-1 on a Mac: a window running the OO-1 1.0 kit (or the OO-2 proof machine, or a machine
+// OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-1 1.0 kit (or the OO-2 proof machine, or a machine
 // file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
 // to it), power, reset and the page's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
 // too), the disk catalog and the CRT look; and two more windows, the serial terminal on COM1 and the debugger,
@@ -35,11 +35,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct OO1App: App {
+struct OneOffEmulatorApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("OO-1", id: "oo1") {
+        Window("One Off Emulator", id: "main") {
             ContentView(emulator: delegate.emulator)
         }
         .defaultSize(width: 960, height: 720)
@@ -200,7 +200,7 @@ struct ContentView: View {
                         .help("The debugger: registers, the disassembly, memory, breakpoints and the bus trace")
                 }
             }
-            .navigationTitle(emulator.choice?.title ?? "OO-1")
+            .navigationTitle("One Off Emulator — " + (emulator.choice?.title ?? "OO-1"))
             .navigationSubtitle(subtitle)
             .fileImporter(isPresented: $emulator.choosingCard, allowedContentTypes: [.data]) { result in
                 if case .success(let url) = result {
@@ -234,7 +234,7 @@ struct ContentView: View {
             .sheet(item: $emulator.catalog) { request in
                 CatalogSheet(emulator: emulator, request: request)
             }
-            .alert("OO-1", isPresented: Binding(get: { emulator.failure != nil }, set: { if !$0 { emulator.dismissFailure() } })) {
+            .alert("One Off Emulator", isPresented: Binding(get: { emulator.failure != nil }, set: { if !$0 { emulator.dismissFailure() } })) {
                 Button("OK") { emulator.dismissFailure() }
             } message: {
                 Text(emulator.failure ?? "")

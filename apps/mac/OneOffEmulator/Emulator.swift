@@ -149,8 +149,8 @@ final class Emulator: ObservableObject {
         }
         open(start)
         speaker.start(machine: machine)
-        // A card from the start (the UI tests', or a script's): OO1_SD_IMAGE names its file.
-        if machine.isOpen, let path = ProcessInfo.processInfo.environment["OO1_SD_IMAGE"], !path.isEmpty {
+        // A card from the start (the UI tests', or a script's): OOE_SD_IMAGE names its file.
+        if machine.isOpen, let path = ProcessInfo.processInfo.environment["OOE_SD_IMAGE"], !path.isEmpty {
             insertSd(from: URL(fileURLWithPath: path))
         }
     }
@@ -379,9 +379,9 @@ final class Emulator: ObservableObject {
 
     // MARK: the SD card
 
-    /// Seconds a changed card waits, quiet, before it is written back: 2, or OO1_SD_AUTOSAVE's (0: only on eject,
+    /// Seconds a changed card waits, quiet, before it is written back: 2, or OOE_SD_AUTOSAVE's (0: only on eject,
     /// power off, quit and Save SD Card; the UI tests' way to see eject write it).
-    static let autosaveQuiet = ProcessInfo.processInfo.environment["OO1_SD_AUTOSAVE"].flatMap(Double.init) ?? 2
+    static let autosaveQuiet = ProcessInfo.processInfo.environment["OOE_SD_AUTOSAVE"].flatMap(Double.init) ?? 2
 
     /// Put the card image at `url` in the slot, the card there first written back (if that fails, it stays).
     func insertSd(from url: URL) {

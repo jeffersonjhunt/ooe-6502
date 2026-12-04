@@ -39,7 +39,7 @@ func writeZeros(_ m: Machine, onHalfTrack: Bool, frames: Int) {
 
 /// A file in a folder of its own.
 func scratchFile(_ name: String, _ data: Data) throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oo1-disk-\(UUID().uuidString)")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-disk-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let url = dir.appendingPathComponent(name)
     try data.write(to: url)

@@ -29,7 +29,7 @@ func atTheMonitor(_ m: Machine) -> String {
 
 /// A blank card of 64 sectors in a folder of its own.
 func blankCard() throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oo1-sd-\(UUID().uuidString)")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-sd-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let url = dir.appendingPathComponent("blank.img")
     try Data(count: 64 * 512).write(to: url)

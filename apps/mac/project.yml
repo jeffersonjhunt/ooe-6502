@@ -5,8 +5,8 @@
 # The emulator's core is the Swift package at the top of the repository (Package.swift): OOEKit, Swift over
 # the C API (components/capi), which compiles the core's C++. The app carries the OO-1 1.0 kit (oo1/1.0) in
 # its bundle, as the folder 1.0, and opens backplane.machine from it, the BIOS beside it; and the OO-2 proof
-# machine, its ROM and labels. OO1UITests drives the built app (XCUITest, Tests/OO1UITests).
-name: OO1
+# machine, its ROM and labels. OOEUITests drives the built app (XCUITest, Tests/OOEUITests).
+name: OneOffEmulator
 options:
   bundleIdPrefix: com.oneoffendeavors
   deploymentTarget:
@@ -21,11 +21,11 @@ packages:
   OOE:
     path: ../..
 targets:
-  OO1:
+  OneOffEmulator:
     type: application
     supportedDestinations: [macOS]
     sources:
-      - path: OO1
+      - path: OneOffEmulator
       - path: ../../oo1/1.0
         type: folder
         buildPhase: resources
@@ -42,30 +42,30 @@ targets:
         product: OOEKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.oo1
-        PRODUCT_NAME: OO1
+        PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.ooe6502
+        PRODUCT_NAME: OOE6502
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: OO-1
+        INFOPLIST_KEY_CFBundleDisplayName: One Off Emulator
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         ENABLE_PREVIEWS: NO
-  OO1UITests:
+  OOEUITests:
     type: bundle.ui-testing
     supportedDestinations: [macOS]
     sources:
-      - path: Tests/OO1UITests
+      - path: Tests/OOEUITests
     dependencies:
-      - target: OO1
+      - target: OneOffEmulator
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.oo1.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.ooe6502.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: OO1
+        TEST_TARGET_NAME: OneOffEmulator
 schemes:
-  OO1:
+  OneOffEmulator:
     build:
       targets:
-        OO1: all
+        OneOffEmulator: all
     test:
       targets:
         - package: OOE/OOEKitTests
-        - OO1UITests
+        - OOEUITests

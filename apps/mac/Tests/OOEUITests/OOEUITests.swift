@@ -1,7 +1,7 @@
-// OO1UITests.swift — the app driven as a person drives it (XCUITest, macOS): it starts to a lit screen, the power
+// OOEUITests.swift — the app driven as a person drives it (XCUITest, macOS): it starts to a lit screen, the power
 // goes off and on, the serial terminal shows the BIOS's greeting and takes typing and closes with the machine's
 // window, and an SD card's file gets the machine's writes when the card is ejected. (Stage 2b's pieces are in
-// OO1Stage2bUITests.swift.)
+// OOEStage2bUITests.swift.)
 //
 // The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
 // unknown launch argument would be a file to open); and -ApplePersistenceIgnoreState YES, so a run that ended
@@ -13,7 +13,7 @@ import AppKit
 import XCTest
 
 @MainActor
-final class OO1UITests: XCTestCase {
+final class OOEUITests: XCTestCase {
     private func launch(environment: [String: String] = [:]) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -91,14 +91,14 @@ final class OO1UITests: XCTestCase {
     }
 
     func testAnSdCardsFileGetsTheMachinesWritesWhenEjected() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oo1-ui-\(UUID().uuidString)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let card = dir.appendingPathComponent("blank.img")
         try Data(count: 64 * 512).write(to: card)
 
-        // No writing back while it runs (OO1_SD_AUTOSAVE 0): the file changes when the card comes out.
-        let app = launch(environment: ["OO1_SD_IMAGE": card.path, "OO1_SD_AUTOSAVE": "0"])
+        // No writing back while it runs (OOE_SD_AUTOSAVE 0): the file changes when the card comes out.
+        let app = launch(environment: ["OOE_SD_IMAGE": card.path, "OOE_SD_AUTOSAVE": "0"])
         let terminal = openTerminal(app)
         // The greeting, what the BIOS says of the card (a blank one has nothing to boot), and the monitor's prompt.
         XCTAssertTrue(eventually {

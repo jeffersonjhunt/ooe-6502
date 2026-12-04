@@ -1,21 +1,21 @@
-// OO1Stage2bUITests.swift — stage 2b's pieces driven as a person drives them: the debugger halts, steps and runs
+// OOEStage2bUITests.swift — stage 2b's pieces driven as a person drives them: the debugger halts, steps and runs
 // the machine and a breakpoint stops it; the CRT look turns on and off with the screen still lit; Apple II mode's
 // ROMs and a disk show in the Apple II menu; the catalog's sheet lists what the site offers.
 //
-// The skill's macOS rules hold as in OO1UITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState).
-// Each run gets its own support folder (OO1_SUPPORT_DIR) so a kept cartridge never leaks between runs, and the CRT
-// look is off (OO1_CRT 0) unless a test turns it on. The catalog's test reads the site's public index and
+// The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState).
+// Each run gets its own support folder (OOE_SUPPORT_DIR) so a kept cartridge never leaks between runs, and the CRT
+// look is off (OOE_CRT 0) unless a test turns it on. The catalog's test reads the site's public index and
 // downloads nothing.
 
 import AppKit
 import XCTest
 
 @MainActor
-final class OO1Stage2bUITests: XCTestCase {
+final class OOEStage2bUITests: XCTestCase {
     private var support: URL!
 
     override func setUp() async throws {
-        support = FileManager.default.temporaryDirectory.appendingPathComponent("oo1-ui-\(UUID().uuidString)")
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
     }
 
@@ -27,7 +27,7 @@ final class OO1Stage2bUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
-        app.launchEnvironment = ["OO1_SUPPORT_DIR": support.path, "OO1_CRT": "0"].merging(environment) { $1 }
+        app.launchEnvironment = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0"].merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
@@ -132,7 +132,7 @@ final class OO1Stage2bUITests: XCTestCase {
         let disk = support.appendingPathComponent("blank.dsk")
         try Data(count: 143_360).write(to: disk)
 
-        let app = launch(["OO1_APPLE_ROMS": romFile.path, "OO1_DISK1": disk.path])
+        let app = launch(["OOE_APPLE_ROMS": romFile.path, "OOE_DISK1": disk.path])
         XCTAssertTrue(eventually { (app.images["screen"].value as? String) == "lit" })
         let apple = app.menuBars.menuBarItems["Apple II"]
         apple.click()
@@ -145,11 +145,11 @@ final class OO1Stage2bUITests: XCTestCase {
     }
 
     /// Not a check: pictures of the app's own windows for the record (the CRT look on; the debugger open), kept in
-    /// the result bundle as attachments (xcresulttool export attachments). Run only when OO1_SHOTS is set
-    /// (TEST_RUNNER_OO1_SHOTS=1 to xcodebuild); skipped otherwise.
+    /// the result bundle as attachments (xcresulttool export attachments). Run only when OOE_SHOTS is set
+    /// (TEST_RUNNER_OOE_SHOTS=1 to xcodebuild); skipped otherwise.
     func testScreenshotsForTheRecord() throws {
-        guard let shots = ProcessInfo.processInfo.environment["OO1_SHOTS"], !shots.isEmpty else {
-            throw XCTSkip("OO1_SHOTS isn't set")
+        guard let shots = ProcessInfo.processInfo.environment["OOE_SHOTS"], !shots.isEmpty else {
+            throw XCTSkip("OOE_SHOTS isn't set")
         }
         func keep(_ shot: XCUIScreenshot, _ name: String) {
             let a = XCTAttachment(screenshot: shot)
@@ -157,7 +157,7 @@ final class OO1Stage2bUITests: XCTestCase {
             a.lifetime = .keepAlways
             add(a)
         }
-        let app = launch(["OO1_CRT": "1"])
+        let app = launch(["OOE_CRT": "1"])
         let screen = app.images["screen"]
         XCTAssertTrue(eventually { (screen.value as? String) == "lit" })
         RunLoop.current.run(until: Date().addingTimeInterval(3)) // the BIOS's screen settled

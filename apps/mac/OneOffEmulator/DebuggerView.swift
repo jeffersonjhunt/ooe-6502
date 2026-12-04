@@ -26,10 +26,10 @@ import OOEKit
 import SwiftUI
 
 /// The breakpoints' list, kept between runs (UserDefaults, as the page keeps them in its storage); not kept in a
-/// run with its own support folder (OO1_SUPPORT_DIR: the UI tests'), so tests leave nothing behind.
+/// run with its own support folder (OOE_SUPPORT_DIR: the UI tests'), so tests leave nothing behind.
 enum BreakpointStore {
     static let key = "breakpoints"
-    static let kept = (ProcessInfo.processInfo.environment["OO1_SUPPORT_DIR"] ?? "").isEmpty
+    static let kept = (ProcessInfo.processInfo.environment["OOE_SUPPORT_DIR"] ?? "").isEmpty
 
     static func load() -> [Breakpoint] {
         guard kept, let data = UserDefaults.standard.data(forKey: key) else { return [] }

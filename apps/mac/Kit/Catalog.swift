@@ -78,7 +78,7 @@ public enum Catalog {
     /// The site's catalogs, as the website builds the page (ooe-site's vendor-emulator.sh).
     public static let base = URL(string: "https://assets.oneoffendeavors.com/oo-1/catalogs/")!
     /// Who asks: a generic name, nothing of the person's.
-    public static let userAgent = "OO1-Mac-Catalog/1"
+    public static let userAgent = "OOE-Mac-Catalog/1"
 
     public static func indexURL(_ folder: CatalogFolder, base: URL = base) -> URL {
         base.appendingPathComponent(folder.rawValue).appendingPathComponent("index.json")

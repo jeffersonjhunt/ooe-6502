@@ -8,7 +8,7 @@
 //
 // Opening another machine is a new Session through the C API's ooe_open(): what was in the slot and the drives
 // comes out first, written back to its files (and asked about where it can't be, as eject asks), and the terminal
-// starts afresh. The window's title says which machine runs. For the UI tests, OO1_MACHINE picks the one to start
+// starts afresh. The window's title says which machine runs. For the UI tests, OOE_MACHINE picks the one to start
 // with: "oo2-proof", or a machine file's path.
 
 import AppKit
@@ -44,9 +44,9 @@ struct MachineChoice: Equatable {
                              symbols: FileManager.default.fileExists(atPath: lbl.path) ? lbl : nil)
     }
 
-    /// The one to start with: OO1_MACHINE's, else the kit.
+    /// The one to start with: OOE_MACHINE's, else the kit.
     static var starting: MachineChoice? {
-        switch ProcessInfo.processInfo.environment["OO1_MACHINE"] ?? "" {
+        switch ProcessInfo.processInfo.environment["OOE_MACHINE"] ?? "" {
         case "": return oo1
         case "oo2-proof": return oo2Proof
         case let path: return file(URL(fileURLWithPath: path))
