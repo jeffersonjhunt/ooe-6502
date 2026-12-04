@@ -254,12 +254,11 @@ target_link_libraries(test_oo2_proof PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_proof PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
 # The OO-2's first kit (oo2/0.1, oo-2's own ROM BIOS): booted to the kickoff's "done" on the test API's Rig.
-# Apple IIe mode on the OO-2 (stage A1): the bridge's IIe map and clock, the Disk II, the video card's Apple modes,
-# a stand-in launcher booting the owner's IIe ROMs (fixtures/apple2e; its IIe cases do nothing without them).
+# Apple IIe mode on the OO-2 (stage A1): the bridge's IIe map and clock, the $C000 page, $C019, the Disk II, the
+# controller held idle, on the proof machine's bus by hand. The IIe booted by the ROM's launcher is test_oo2_kit_05's.
 emu_add_test(test_oo2_apple)
 target_compile_definitions(test_oo2_apple PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
-set_tests_properties(test_oo2_apple PROPERTIES TIMEOUT 600)
 emu_add_test(test_oo2_kit)
 target_link_libraries(test_oo2_kit PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
@@ -272,6 +271,16 @@ target_compile_definitions(test_oo2_kit_02 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE
 emu_add_test(test_oo2_kit_04)
 target_link_libraries(test_oo2_kit_04 PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_04 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.4")
+# Its fifth (oo2/0.5, BIOS 0.5, oo-2's stage A2): the ROM's launcher entering Apple IIe mode (the monitor's I, switch 20,
+# BIOS_APPLE) with the owner's IIe ROMs (fixtures/apple2e; its IIe cases do nothing without them), the Disk II in
+# slot 6, START; and with no image, the monitor kept. test_oo2_kit_05_carried is test_oo2_kit_04's cases on it.
+emu_add_test(test_oo2_kit_05)
+target_link_libraries(test_oo2_kit_05 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_05 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.5")
+set_tests_properties(test_oo2_kit_05 PROPERTIES TIMEOUT 600)
+emu_add_test(test_oo2_kit_05_carried)
+target_link_libraries(test_oo2_kit_05_carried PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_05_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.5")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -367,6 +376,11 @@ set(EMU_SPLIT_test_oo2_diag_04 6)
 emu_add_test(test_oo2_diag_04)
 target_link_libraries(test_oo2_diag_04 PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_diag_04 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.4")
+# The same cases on oo2/0.5 (BIOS 0.5 keeps the diagnostics' pages; its machine file fits the Disk II).
+set(EMU_SPLIT_test_oo2_diag_05 6)
+emu_add_test(test_oo2_diag_05)
+target_link_libraries(test_oo2_diag_05 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_diag_05 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.5")
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -585,10 +599,12 @@ set(EMU_TEST_LABELS
     test_harte65816             "emu cpu65816"
     test_cpu65816               "emu cpu65816"
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
-    test_oo2_apple              "oo2 cpu65816 machine apple iie disk2 dma flash dp video usb"
+    test_oo2_apple              "oo2 cpu65816 machine iie disk2 dma dp video usb"
     test_oo2_kit                "oo2 cpu65816 machine serial flash dma sd dp usb console"
     test_oo2_kit_02             "oo2 cpu65816 machine serial flash dma dp video"
     test_oo2_kit_04             "oo2 cpu65816 machine serial flash dma dp video sound usb"
+    test_oo2_kit_05             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console"
+    test_oo2_kit_05_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
@@ -621,6 +637,7 @@ set(EMU_TEST_LABELS
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sd serial via console usb"
     test_oo2_diag_04            "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb"
+    test_oo2_diag_05            "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"
     test_sound                  "emu sound dma bridge"

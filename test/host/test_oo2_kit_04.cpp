@@ -16,7 +16,8 @@
  * - BEL through the jump table's BIOS_PUTC rings the card's bell; with no card it does nothing;
  * - the jump table's BEEP ($FF0024) and STOP ($FF0028): a beep heard, then stopped; carry set with no card.
  *
- * The diagnostics' stage 10 on this kit is test_oo2_diag_04's.
+ * The diagnostics' stage 10 on this kit is test_oo2_diag_04's. test_oo2_kit_05_carried runs these cases on oo2/0.5, its
+ * EMU_OO2_BANNER the later banner.
  */
 
 #include "harness.h"
@@ -44,6 +45,10 @@ using ooe::test_api::Rig;
 namespace
 {
     const std::string KIT = EMU_OO2_KIT;
+#ifndef EMU_OO2_BANNER
+#define EMU_OO2_BANNER "OO-2 BIOS 0.4"
+#endif
+    const std::string BANNER = "\r\n" EMU_OO2_BANNER "\r\n"; // the BIOS's banner, on a line of its own
     const std::string READY = "? for its commands\r\n*"; // the monitor's first prompt
     ScratchDir scratch("test_oo2_kit_04");
 
@@ -167,7 +172,7 @@ TEST(the_splash_plays_its_sound_from_the_blank_its_first_frame_begins_at)
     // The boot carried on behind it: the banner, and the monitor answering.
     REQUIRE(rig.wait_for(READY, ms(100)));
     const std::string out = rig.take_output();
-    CHECK(out.find("\r\nOO-2 BIOS 0.4\r\n") != std::string::npos);
+    CHECK(out.find(BANNER) != std::string::npos);
     CHECK(out.find("sound:") == std::string::npos);
     rig.take_output();
     rig.type("1000: 5A\r");
@@ -219,7 +224,7 @@ TEST(with_no_sound_card_the_splash_is_silent_and_the_boot_goes_on)
     REQUIRE(sound(rig) == nullptr);
     REQUIRE(rig.wait_for(READY, ms(3000)));
     const std::string out = rig.take_output();
-    CHECK(out.find("\r\nOO-2 BIOS 0.4\r\n") != std::string::npos);
+    CHECK(out.find(BANNER) != std::string::npos);
     CHECK(out.find("sound:") == std::string::npos); // no card is no fault
     CHECK_EQ(rig.peek_cpu(SPLASH) & 1, 1);           // the picture plays
     // BEL does nothing but the terminal's own; BEEP and STOP return carry set.
