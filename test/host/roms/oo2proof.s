@@ -58,6 +58,8 @@
 ;  25. finds the USB card by its ID ($B2), probing the modules, and reads DEVICES, PADS, pad 0's 16 bits (its low
 ;      byte latching the high) and ISR (the pads' plugging and change, which it clears),
 ;  26. finds the Console card by its ID ($E2) and reads its 24 switches (SWR),
+;  26a. finds the sound card by its ID ($A3) and DP_MAGIC ("DP"), and prints its class and device (oo-2's order of
+;      work, item 7: the sound card on the device protocol; on COM1 alone),
 ;  27. prints "ready", then idles, watching a byte of RAM (POKE): a byte the Console card deposits there while it
 ;      runs (test_oo2_proof's DEP by the external grant) is printed, and the byte cleared.
 ;
@@ -233,6 +235,7 @@ USB_ID_V2       = $B2
 CONSOLE         = IO_BASE + $E000      ; $F8E000
 CONSOLE_SWR     = CONSOLE + $00
 CONSOLE_ID_V2   = $E2
+SOUND_ID_V3     = $A3                  ; the sound card on the device protocol (oo-2's item 7)
 
 ; COM1 as the ROM leaves it (backplane.inc's SERSET): 19,200 8-N-1, the FIFOs on, DTR, RTS and OUT2, no
 ; interrupts. Long stores, an 8-bit A: no RAM and no stack needed.
@@ -582,6 +585,7 @@ native: cld
 @done:  jsr     m3
         jsr     m4
         jsr     m5
+        jsr     m6
         lda     #0
         sta     f:POKE
         PUTS    s_ready
@@ -1013,6 +1017,49 @@ m5:     lda     tptr + 2               ; the text layer's rows too, if M4 made o
         jsr     puthex
         PUTS    s_eol
 @done:  stz     mirror
+        rts
+
+; 26a. The sound card on the device protocol: found by its ID and DP_MAGIC, its class and device printed.
+m6:     lda     #SOUND_ID_V3
+        jsr     find_id
+        cpx     #$FF
+        bne     @card
+        PUTS    s_nosound
+        rts
+@card:  stx     module
+        lda     #<DP_MAGIC             ; dptr's page is the module's: its protocol registers
+        sta     dptr
+        lda     [dptr]
+        cmp     #'D'
+        bne     @nodp
+        ldy     #1
+        lda     [dptr],y
+        cmp     #'P'
+        bne     @nodp
+        PUTS    s_sound
+        lda     #SOUND_ID_V3
+        jsr     puthex
+        PUTS    s_module
+        lda     module
+        jsr     puthex
+        PUTS    s_class
+        stz     dptr
+        ldy     #<DP_CLASS
+        lda     [dptr],y
+        jsr     puthex
+        PUTS    s_device
+        ldy     #<(DP_DEVICE + 1)
+        lda     [dptr],y
+        jsr     puthex
+        ldy     #<DP_DEVICE
+        lda     [dptr],y
+        jsr     puthex
+        PUTS    s_eol
+        rts
+@nodp:  PUTS    s_sound
+        lda     #SOUND_ID_V3
+        jsr     puthex
+        PUTS    s_nodp
         rts
 
 ; M5: the module whose ID byte (+$7F) is A, probing modules 0-$E but DMA's and the bridge's: X the module ($FF:
@@ -1474,6 +1521,9 @@ s_console: .byte   "console ", 0
 s_nocon:   .byte   "console: NO CARD", $0D, $0A, 0
 s_swr:     .byte   ": SWR ", 0
 s_poked:   .byte   "deposited ", 0
+s_sound:   .byte   "sound ", 0
+s_nosound: .byte   "sound: NO CARD", $0D, $0A, 0
+s_nodp:    .byte   ": NO DP_MAGIC", $0D, $0A, 0
 
 ; M4: the palette's first entries, RGB444 words: black, white, blue, red, green, a brighter blue, yellow.
 palette:   .word   $0000, $0FFF, $000A, $0F00, $00F0, $000F, $0FF0
