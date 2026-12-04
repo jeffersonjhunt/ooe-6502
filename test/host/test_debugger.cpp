@@ -19,7 +19,6 @@
 #include "debugger.h"
 #include "debugger816.h"
 #include "machine.h"
-#include "oo2_bridge.h"
 #include "memory_devices.h"
 #include "pia6821.h"
 
@@ -452,11 +451,10 @@ TEST(the_65816_debugger_steps_lists_and_breaks_at_24_bit_addresses)
     CHECK(contains(dbg.command("x Q=1"), "bad register"));
     dbg.command("x E=1");
     CHECK(cpu.emulation());
-    // A store into the guarded system area from emulation mode is dropped, and aborts no instruction later.
+    // A store into the system area from emulation mode lands (the bridge has no guard), and aborts nothing.
     bus.write_physical(0x00F900, 0x11);
-    bus.write_cycle(0xF8D000 + Oo2Bridge::EMUCTL, 0x60, BusCycle::STATUS_VDA);
     dbg.command("st 00F900 22");
-    CHECK_EQ(bus.peek_physical(0x00F900), 0x11);
+    CHECK_EQ(bus.peek_physical(0x00F900), 0x22);
     CHECK(!bus.take_abort());
     CHECK(contains(dbg.command("b nowhere"), "bad arguments"));
     CHECK(contains(dbg.command("h"), "24 bits"));

@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.9.0
- * @date 2026-12-03
+ * @version 0.10.0
+ * @date 2026-12-04
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -37,7 +37,9 @@
  * hooks (Oo2Bridge, DmaController, DpCard and SdCard's set_faults() and the rest), and power_cycle(); the rest of
  * the OO-2's list (the flash's pages) comes with the milestones that need it. 0.9.0 (additive) the OO-2's sound card
  * (dp_sound.h): the protocol's faults reach it by its module as any protocol card's, and fault_sound_codec(), its
- * codec's clock wrong (the diagnostics' stage 10, "a short stream's rate").
+ * codec's clock wrong (the diagnostics' stage 10, "a short stream's rate"). 0.10.0 (a removal, before the API's
+ * 1.0) drops fault_sysro_dead() and fault_abort_dead(): the OO-2's north bridge has no EMUCTL now (oo-2's spec,
+ * 2026-12-04: the OO-2 runs no OO-1 software), so there is no guard for them to break.
  */
 
 #include "ooe/test_time.h"
@@ -307,10 +309,6 @@ namespace ooe::test_api
         FaultId fault_poll_low(uint8_t id);
         /// Stage 7 (a bridge hook): IRQWHO reads (v AND and_mask) OR or_mask.
         FaultId fault_irqwho(uint8_t and_mask, uint8_t or_mask);
-        /// Stage 7 (a bridge hook): EMUCTL's SYSRO not dropping a write to the system area.
-        FaultId fault_sysro_dead();
-        /// Stage 7 (a bridge hook): EMUCTL's ABORT not pulled (SYSRO still drops the write).
-        FaultId fault_abort_dead();
         /// Stage 7 (a bridge hook): RTCCTL's BUSY stuck at 1.
         FaultId fault_rtc_busy();
         /// Stage 7 (a bridge hook): the timebase's, carried from the OO-1's: MSF never set, MSF not cleared by a 1,

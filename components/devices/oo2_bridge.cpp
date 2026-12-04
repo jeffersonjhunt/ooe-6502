@@ -1,6 +1,6 @@
 /**
  * @file oo2_bridge.cpp
- * @brief The OO-2's north bridge, revision 5: its decode, the vectored IRQs, EMUCTL, Apple IIe mode and its registers.
+ * @brief The OO-2's north bridge, revision 5: its decode, the vectored IRQs, Apple IIe mode and its registers.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  */
 
@@ -16,7 +16,6 @@ namespace ooe::emu
         rompg_ = {1, 2, 3};
         romctl_ = 0;
         ivbase_ = IVBASE_RESET;
-        emuctl_ = 0; // at every reset: the ROM never runs under IOVIEW, SYSRO or ABORT
         vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
         mode_ = 0; // a hard reset is the one way out of Apple IIe mode
         reset_wanted_ = false;
@@ -36,7 +35,6 @@ namespace ooe::emu
         rompg_ = {1, 2, 3};
         romctl_ = 0;
         ivbase_ = IVBASE_RESET;
-        emuctl_ = 0;
         vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
         reset_wanted_ = false;
         apple_io_.reset(); // the IIe's switches as its MMU and IOU reset them, and the Disk II's latch
@@ -99,30 +97,6 @@ namespace ooe::emu
                     r.data = static_cast<uint8_t>(a == IRQ_VECTOR ? vector_ : vector_ >> 8);
                     return r;
                 }
-            }
-            else if (emuctl_)
-            {
-                // EMUCTL, with the E pin high: the OO-1's I/O view, then the system area's guard.
-                if ((emuctl_ & EMU_IOVIEW) && a >= OO1_IO && a < OO1_IO + OO1_IO_SIZE)
-                {
-                    const uint32_t n = (a - OO1_IO) / OO1_IO_BLOCK;
-                    return Route{bus_address(Space::Io, n * IO_BLOCK + (a & (OO1_IO_BLOCK - 1))), true, IO_WAIT};
-                }
-#ifdef EMU_FAULT_HOOKS
-                if (write && (emuctl_ & EMU_SYSRO) && a >= BANK0_SYS && !faults_.sysro_dead)
-                {
-                    Route r{bus_address(Space::Memory, a), false, 0};
-                    r.flags = (emuctl_ & EMU_ABORT) && !faults_.abort_dead ? Route::ABORT : uint8_t{0};
-                    return r;
-                }
-#else
-                if (write && (emuctl_ & EMU_SYSRO) && a >= BANK0_SYS)
-                {
-                    Route r{bus_address(Space::Memory, a), false, 0};
-                    r.flags = (emuctl_ & EMU_ABORT) ? Route::ABORT : uint8_t{0};
-                    return r;
-                }
-#endif
             }
             if (shadow_ && !write) // the boot shadow: bank 0's reads from the fixed page
                 return Route{bus_address(Space::Rom, a), true, ROM_READ_WAIT};
@@ -277,8 +251,6 @@ namespace ooe::emu
             return v;
 #endif
         }
-        case EMUCTL:
-            return emuctl_;
         case BOOTCTL:
             return shadow_ ? BOOT_SHADOW : 0;
         case MODE:
@@ -321,9 +293,6 @@ namespace ooe::emu
             break;
         case IVBASEH:
             ivbase_ = static_cast<uint16_t>((ivbase_ & 0x00FF) | data << 8);
-            break;
-        case EMUCTL:
-            emuctl_ = static_cast<uint8_t>(data & (EMU_IOVIEW | EMU_SYSRO | EMU_ABORT));
             break;
         case BOOTCTL:
 #ifdef EMU_FAULT_HOOKS

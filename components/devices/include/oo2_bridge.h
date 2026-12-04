@@ -4,9 +4,9 @@
  * @file oo2_bridge.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
- *        vectored IRQs, EMUCTL, the timebase, the real-time clock, the random source and Apple IIe mode.
- * @version 0.6.0
- * @date 2026-12-03
+ *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode.
+ * @version 0.7.0
+ * @date 2026-12-04
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -14,15 +14,15 @@
  * "Boot", "Interrupts" and "Emulator"; its register map is backplane/bios/backplane.inc's OO-2 part. Milestone
  * M1 built the decode, the boot shadow, BOOTCTL, ROMPG0-ROMPG2, ROMCTL, MODE (native only), STATUS and the ID
  * byte, and the I/O and ROM wait states; M2 ("The order of work") adds the vectored IRQs with IVBASE, IRQWHO and
- * the poll (IRQL, IRQH), EMUCTL with the E pin and ABORTB, and the timebase, the RTC and the random source,
- * carried from revision 4. A machine file names it as `northbridge oo2 [bootsel] [rng_chip=...]`, behind a
+ * the poll (IRQL, IRQH), and the timebase, the RTC and the random source, carried from revision 4. 0.7.0 removes
+ * EMUCTL (IOVIEW, SYSRO and ABORT, with its use of the E pin and ABORTB), as oo-2's spec did on 2026-12-04 (the
+ * owner: the OO-2 runs no OO-1 software); its offset, $03, is free. A machine file names it as `northbridge oo2 [bootsel] [rng_chip=...]`, behind a
  * `cpu w65c816s`.
  *
  * The decode (route_long(), every bank of a 65816's 24-bit address, VDA or VPA set; "Module decode"):
  *
  *   $000000-$00FFFF  bank 0: RAM; with the boot shadow on, a read comes from the flash's page 0 (ROM_FIXED's
- *                    bytes, one wait state, opcode fetches and vector pulls included) and a write goes to RAM;
- *                    in emulation mode EMUCTL's IOVIEW and SYSRO first (below)
+ *                    bytes, one wait state, opcode fetches and vector pulls included) and a write goes to RAM
  *   $000000-$EFFFFF  RAM, no wait state
  *   $F00000-$F7FFFF  the video card's aperture (its `aperture` line, dp_video.h's DpAperture): one wait state on a
  *                    read, none on a write (hw/design.md, "The aperture"; batch 2's 13); with no card a read $FF
@@ -41,21 +41,7 @@
  * wait state: the poll is an I/O cycle) and the high byte in the next (none). No card interrupting (one let go
  * between /IRQ and the fetch) gives entry 15, the spurious one. The bridge has no mask: each card's IEN masks
  * its own, and the CPU's I flag all. In emulation mode the fetch at $00FFFE is IRQ's and BRK's alike, so the
- * bridge leaves it to memory; emulation-mode entry code reads IRQWHO instead.
- *
- * EMUCTL ("Emulation mode: the OO-1's I/O view and the system area's guard"), acting on the CPU's cycles with
- * the E pin high only, and 0 at every reset:
- *
- *   IOVIEW  $00C000-$00C7FF is the OO-1's I/O hole: $00C000 + n x $80 + r reaches module n's block at
- *           $F80000 + n x $1000 + r, an I/O cycle with its wait state. Ahead of the boot shadow, as the OO-1's
- *           hole was decoded ahead of its windows.
- *   SYSRO   a write to $00F800-$00FFFF (BANK0_SYS) is dropped.
- *   ABORT   a write SYSRO drops also pulls ABORTB in that cycle (Route::abort): the 65816 finishes the
- *           instruction, puts its registers back and takes the ABORT vector, the instruction's own address
- *           pushed (cpu65816.h, "ABORT").
- *
- * In native mode none of them acts: $00C000 stays RAM and the system area is written freely. DMA never meets
- * them (they are the CPU's decode).
+ * bridge leaves it to memory; code that wants the poll reads IRQWHO instead. The bridge never pulls ABORTB.
  *
  * Its registers, the 128 bytes at $F8D000 (module D, its block's first 128 bytes; the rest of the block reads
  * $FF), as backplane.inc names them:
@@ -63,7 +49,7 @@
  *   $00 IVBASEL  the vector table's address in bank 0, low byte: bits 5-0 read 0 (64-byte aligned); reset $80
  *   $01 IVBASEH  its high byte; reset $FF: the table at $00FF80
  *   $02 IRQWHO   runs the poll: bits 3-0 the ID it would vector to; bit 7 NONE (bits 3-0 then $F)
- *   $03 EMUCTL   bit 7 IOVIEW, bit 6 SYSRO, bit 5 ABORT; bits 4-0 read 0; $00 at every reset
+ *   $03          free (EMUCTL until 0.7.0): reads $FF, drops writes
  *   $04 BOOTCTL  bit 0 SHADOW: 1 at every reset (0 with `bootsel`); a write of 0 turns it off from the next
  *                cycle, a write of 1 is ignored; bits 7-1 read 0
  *   $05 MODE     bit 0 APPLE: a 1 written enters Apple IIe mode (below); only a hard reset clears it. Bit 2
@@ -136,7 +122,7 @@
  *
  * No wait state in the mode: a 1 MHz cycle needs none, and the Disk II's cycle-counted loops count their I/O
  * accesses as one cycle each, as on a IIe. The bridge's registers, the I/O region, the top megabyte and the RAM
- * above bank $0E are out of the CPU's sight (no address reaches them); the boot shadow and EMUCTL never act there.
+ * above bank $0E are out of the CPU's sight (no address reaches them); the boot shadow never acts there.
  *
  * The diagnostics' faults (0.5.0; oo-2's hw/design.md, "Fault injection for the diagnostics", stages 1, 2, 3 and
  * 7): test-only hooks, compiled into the testhooks variant alone (EMU_FAULT_HOOKS, cmake/variants.cmake), each one
@@ -175,15 +161,12 @@ namespace ooe::emu
         static constexpr unsigned FLASH_PAGES = FLASH_SIZE / FLASH_PAGE_SIZE;
         static constexpr unsigned SLOTS = 3;
         static constexpr uint32_t BANK0_SYS = 0x00F800; ///< bank 0's system area, $00F800-$00FFFF
-        static constexpr uint32_t OO1_IO = 0x00C000;    ///< IOVIEW's window: the OO-1's I/O hole
-        static constexpr uint32_t OO1_IO_SIZE = 0x800;
-        static constexpr uint32_t OO1_IO_BLOCK = 0x80;
         static constexpr uint16_t IRQ_VECTOR = 0xFFEE; ///< native mode's IRQ vector: the fetch the bridge answers
 
         // Its block: module D, at IO_BASE + $D000.
         static constexpr uint8_t MODULE = 0xD;
         static constexpr uint32_t REGISTERS = MODULE * IO_BLOCK; ///< in Space::Io
-        static constexpr uint32_t IVBASEL = 0x00, IVBASEH = 0x01, IRQWHO = 0x02, EMUCTL = 0x03, BOOTCTL = 0x04,
+        static constexpr uint32_t IVBASEL = 0x00, IVBASEH = 0x01, IRQWHO = 0x02, BOOTCTL = 0x04,
                                   MODE = 0x05, STATUS = 0x06, RTCCTL = 0x07, IRQL = 0x08, IRQH = 0x09,
                                   ROMPG0 = 0x0A, ROMCTL = 0x0D, SEC = 0x10, RTCREG = 0x17, RTCDATA = 0x18,
                                   RNGST = 0x19, RNGCNT = 0x1A, RNGDATA = 0x1B, MSSL = 0x1C, MSSH = 0x1D,
@@ -191,7 +174,6 @@ namespace ooe::emu
                                   TBDIVL = 0x30, TBDIVH = 0x31, ID = 0x7F;
         static constexpr uint8_t ID_V5 = 0xD5;
         static constexpr uint8_t BOOT_SHADOW = 0x01, STATUS_BOOTSEL = 0x01, STATUS_POWERON = 0x02, ROM_FLWE = 0x01;
-        static constexpr uint8_t EMU_IOVIEW = 0x80, EMU_SYSRO = 0x40, EMU_ABORT = 0x20;
         static constexpr uint8_t MODE_APPLE = 0x01; ///< MODE's APPLE; bit 2, SNES, is reserved
         /// Apple IIe mode's $C000 page in Space::Io: past the 64 KB of 4 KB blocks (AppleIo, $C000-$CFFF).
         static constexpr uint32_t APPLE_PAGE = IO_SIZE;
@@ -302,8 +284,6 @@ namespace ooe::emu
         bool flash_writable() const { return (romctl_ & ROM_FLWE) != 0; }
         /// IVBASE: where the vector table is in bank 0.
         uint16_t ivbase() const { return ivbase_; }
-        /// EMUCTL.
-        uint8_t emuctl() const { return emuctl_; }
         /// The interrupt poll as IRQL (bits 0-7) and IRQH (8-15) read it: bit n 0 while ID n interrupts. Taken
         /// from the cards as they were last caught up.
         uint16_t poll() const;
@@ -339,10 +319,6 @@ namespace ooe::emu
             uint16_t poll_low{0};
             /// Stage 7: IRQWHO reads (its value AND irqwho_and) OR irqwho_or; the vector stays the poll's.
             uint8_t irqwho_and{0xFF}, irqwho_or{0};
-            /// Stage 7: EMUCTL's SYSRO drops nothing (the system area takes the write), and so pulls no ABORT.
-            bool sysro_dead{false};
-            /// Stage 7: EMUCTL's ABORT never pulls ABORTB (SYSRO still drops the write).
-            bool abort_dead{false};
             /// Stage 7: RTCCTL's BUSY stuck at 1.
             bool rtc_busy{false};
             /// Stage 7: the timebase's.
@@ -370,7 +346,6 @@ namespace ooe::emu
         std::array<uint8_t, SLOTS> rompg_{1, 2, 3};
         uint8_t romctl_{0};
         uint16_t ivbase_{IVBASE_RESET};
-        uint8_t emuctl_{0};
         uint8_t mode_{0};            ///< MODE: APPLE
         bool reset_wanted_{false};   ///< APPLE just set: the pulse not yet made
         AppleIo apple_io_;           ///< Apple IIe mode's $C000 page and switches

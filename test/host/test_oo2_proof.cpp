@@ -213,7 +213,7 @@ TEST(the_proof_rom_prints_its_banner)
                                             "the tick's IRQ took entry 0D\r\n"
                                             "timebase: 5 ms counted\r\n"
                                             "rtc: BUSY clear, SEC in BCD; rng: RNGST E0, RNGCNT 20\r\n"
-                                            "guard: ABORT from F805, the store run again\r\n"
+                                            "emulation mode: the store at F900 kept; NB+03 reads FF\r\n"
                                             "dma 84: 256 bytes to the RAM under F00000 and back; the CPU reads "
                                             "the aperture there\r\n"
                                             "flash: page 3 by DMA, as slot 1 shows it\r\n"
@@ -460,21 +460,20 @@ TEST(the_bridges_registers_in_m2)
     b.write_cycles(NB + Oo2Bridge::MODE, 0xFE);
     b.read_cycles(NB + Oo2Bridge::MODE, &v);
     CHECK_EQ(v, 0x00);
-    // M2's registers answer at reset: IVBASE $FF80, IRQWHO "none", EMUCTL 0, IRQL/H all high, the bridge's ID.
+    // M2's registers answer at reset: IVBASE $FF80, IRQWHO "none", IRQL/H all high, the bridge's ID.
     b.read_cycles(NB + Oo2Bridge::IVBASEL, &v);
     CHECK_EQ(v, 0x80);
     b.read_cycles(NB + Oo2Bridge::IVBASEH, &v);
     CHECK_EQ(v, 0xFF);
     b.read_cycles(NB + Oo2Bridge::IRQWHO, &v);
     CHECK_EQ(v, 0x8F);
-    b.read_cycles(NB + Oo2Bridge::EMUCTL, &v);
-    CHECK_EQ(v, 0x00);
     b.read_cycles(NB + Oo2Bridge::IRQL, &v);
     CHECK_EQ(v, 0xFF);
     b.read_cycles(NB + Oo2Bridge::IRQH, &v);
     CHECK_EQ(v, 0xFF);
-    // The free offsets still read $FF, and so does the block past its 128 bytes.
-    for (const uint32_t off : {0x40u, 0x4Fu, 0x7Eu, 0x80u, 0xFFFu})
+    // The free offsets still read $FF ($03 among them: EMUCTL's until oo-2 removed it), and so does the block past
+    // its 128 bytes.
+    for (const uint32_t off : {0x03u, 0x40u, 0x4Fu, 0x7Eu, 0x80u, 0xFFFu})
     {
         b.read_cycles(NB + off, &v);
         CHECK_EQ(v, 0xFF);
@@ -605,63 +604,41 @@ TEST(the_rtc_and_the_random_source)
     CHECK(v > 0 && v <= 32);
 }
 
-TEST(emuctl_iovew_sysro_and_abort)
+TEST(nb_03_is_free_and_emulation_mode_has_no_io_view_or_guard)
 {
+    // oo-2 removed EMUCTL (2026-12-04: the OO-2 runs no OO-1 software): $03 is a free offset, and emulation mode's
+    // cycles in bank 0 go where native mode's do.
     Board b;
     REQUIRE(b.ok());
     uint8_t v = 0;
     constexpr uint8_t E = BusCycle::STATUS_VDA | BusCycle::STATUS_E;
     b.write_cycles(NB + Oo2Bridge::BOOTCTL, 0);
-    b.write_cycles(NB + Oo2Bridge::EMUCTL, 0xFF);
-    b.read_cycles(NB + Oo2Bridge::EMUCTL, &v);
-    CHECK_EQ(v, 0xE0); // IOVIEW SYSRO ABORT; the rest read 0
-    // IOVIEW: $00C000 + n x $80 is module n's first 128 bytes, with the I/O wait, in emulation mode only.
-    b.bus().write_cycle(0x00C000 + 6 * 0x80 + 7, 0x5A, E);
-    b.read_cycles(COM1_SCR, &v);
-    CHECK_EQ(v, 0x5A);
+    b.write_cycles(NB + 0x03, 0xE0); // EMUCTL's old bits: dropped
+    b.read_cycles(NB + 0x03, &v);
+    CHECK_EQ(v, 0xFF);
+    // No OO-1 I/O view: $00C307 is bank 0's RAM in emulation mode too, with no wait state.
+    b.write_cycles(COM1_SCR, 0x5A);
     uint64_t t0 = b.bus().now();
-    CHECK_EQ(b.bus().read_cycle(0x00C307, E), 0x5A);
-    CHECK_EQ(b.bus().now() - t0, 2u);
-    b.write_cycles(0x00C307, 0x11); // native: bank 0's RAM
+    b.bus().write_cycle(0x00C307, 0x11, E);
+    CHECK_EQ(b.bus().now() - t0, 1u);
+    b.read_cycles(0x00C307, &v);
+    CHECK_EQ(v, 0x11);
     b.read_cycles(COM1_SCR, &v);
     CHECK_EQ(v, 0x5A);
-    // SYSRO and ABORT: emulation mode's store to $00F800-$00FFFF dropped, ABORTB pulled once.
-    b.write_cycles(0x00F900, 0x01);
-    CHECK(!b.bus().take_abort());
+    // No guard: emulation mode's store to the system area lands and pulls no ABORTB.
     b.bus().write_cycle(0x00F900, 0x02, E);
-    CHECK(b.bus().take_abort());
     CHECK(!b.bus().take_abort());
     b.read_cycles(0x00F900, &v);
-    CHECK_EQ(v, 0x01);
-    b.bus().write_cycle(0x00F7FF, 0x03, E); // below the system area: lands
-    CHECK(!b.bus().take_abort());
-    b.read_cycles(0x00F7FF, &v);
-    CHECK_EQ(v, 0x03);
-    // SYSRO alone drops it without ABORT.
-    b.write_cycles(NB + Oo2Bridge::EMUCTL, 0x40);
-    b.bus().write_cycle(0x00F900, 0x04, E);
-    CHECK(!b.bus().take_abort());
-    b.read_cycles(0x00F900, &v);
-    CHECK_EQ(v, 0x01);
-    // Native mode is never guarded.
-    b.write_cycles(NB + Oo2Bridge::EMUCTL, 0x60);
-    b.write_cycles(0x00F900, 0x05);
-    CHECK(!b.bus().take_abort());
-    b.read_cycles(0x00F900, &v);
-    CHECK_EQ(v, 0x05);
-    // Every reset clears EMUCTL.
-    b.bus().reset();
-    b.read_cycles(NB + Oo2Bridge::EMUCTL, &v);
-    CHECK_EQ(v, 0x00);
+    CHECK_EQ(v, 0x02);
 }
 
-TEST(the_guard_aborts_the_cpus_store_and_its_handler_returns_to_it)
+TEST(the_proof_roms_emulation_mode_store_lands)
 {
     Rig rig;
     REQUIRE(rig.load(MACHINE));
     CHECK(rig.wait_for("ready\r\n", ms(600)));
     const std::string out = rig.take_output();
-    CHECK(out.find("guard: ABORT from F805, the store run again") != std::string::npos);
+    CHECK(out.find("emulation mode: the store at F900 kept; NB+03 reads FF") != std::string::npos);
     CHECK_EQ(rig.peek_cpu(0x00F900), 0xA5);
 }
 
@@ -669,32 +646,31 @@ TEST(break_at_long_and_label_long)
 {
     Rig rig;
     REQUIRE(rig.load(MACHINE));
-    // 24-bit labels from an ld65 -Ln file: the guarded store in bank 0's copy, and the ROM's reset in bank $FF.
+    // 24-bit labels from an ld65 -Ln file: emulation mode's store in bank 0's copy, and the ROM's reset in bank $FF.
     const uint32_t reset = 0xFF0000u | rig.regs816().pc;
     const auto path = std::filesystem::temp_directory_path() / ("oo2proof-" + std::to_string(::getpid()) + ".lbl");
     {
         std::ofstream f(path);
         char line[64];
-        std::snprintf(line, sizeof line, "al %06X .reset\nal 00F805 .guarded\n", reset);
+        std::snprintf(line, sizeof line, "al %06X .reset\nal 00F805 .emu_store\n", reset);
         f << line;
     }
     REQUIRE(rig.add_labels(path.string()));
     std::filesystem::remove(path);
     CHECK_EQ(rig.label_long("reset").value_or(0), reset);
-    CHECK_EQ(rig.label_long("guarded").value_or(0), 0x00F805u);
+    CHECK_EQ(rig.label_long("emu_store").value_or(0), 0x00F805u);
     CHECK(!rig.label("reset")); // past $FFFF: no 16-bit label
     CHECK(!rig.label_long("no_such_label"));
     CHECK(!rig.break_at_long("no_such_label", ms(1)));
-    // The guarded store: reached in emulation mode with the guard on, first by the CPU's run, then again after
-    // the ABORT handler's RTI (when it stops a second time, the guard is off).
-    CHECK(rig.break_at_long("guarded", ms(200)));
+    // Emulation mode's store in bank 0's copy, reached by the CPU's run; one instruction on, it has landed.
+    CHECK(rig.break_at_long("emu_store", ms(200)));
     CHECK(rig.regs816().e);
     CHECK_EQ(rig.regs816().pbr, 0x00);
-    CHECK_EQ(rig.peek_cpu(0xF8D003), 0x60);
-    rig.session().run(1); // the store: refused, ABORT taken
-    CHECK(rig.regs816().pc != 0xF805);
-    CHECK(rig.break_at_long(0x00F805, ms(10)));
-    CHECK_EQ(rig.peek_cpu(0xF8D003), 0x00);
+    CHECK_EQ(rig.peek_cpu(0xF8D003), 0xFF); // EMUCTL's offset, free
+    CHECK_EQ(rig.peek_cpu(0x00F900), 0x00);
+    rig.session().run(1); // the store
+    CHECK_EQ(rig.regs816().pc, 0xF808);
+    CHECK_EQ(rig.peek_cpu(0x00F900), 0xA5);
     // A break where the CPU never goes runs out its limit.
     CHECK(!rig.break_at_long(0x123456, ms(1)));
 }
