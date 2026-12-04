@@ -7,6 +7,7 @@
 #include "sound_fw.h"
 
 #include "es5503.h"
+#include "bootsound_image.h"
 #include "sound_flash.h"
 
 #include "minimp3.h"
@@ -294,6 +295,7 @@ namespace ooe::emu
     {
         if (tone_.left)
             event(EV_BEEP_DONE, 0); // a second replaces the first
+        beep_tag_ = beep_next_tag_; // the OO-2: the new one's events carry its own tag
         tone_.phase = 0;
         tone_.step = static_cast<double>(hz) / RATE;
         tone_.amp = static_cast<float>(volume ? volume : TONE_VOLUME) / 255.0f * 0.25f;
@@ -406,7 +408,7 @@ namespace ooe::emu
             src[SRC_MUSIC][0] += s;
             src[SRC_MUSIC][1] += s;
         }
-        if (mod_.state() == ModPlayer::PLAYING) // the OO-2's MOD player
+        if (mod_.state() == ModPlayer::PLAYING || mod_.end_pending()) // the OO-2's MOD player (an end to report too)
             mod_frame(src[SRC_MOD]);
         float l = 0, r = 0;
         for (unsigned s = 0; s < MIX_SOURCES; ++s)
@@ -440,7 +442,6 @@ namespace ooe::emu
 
     namespace
     {
-        namespace fl = sound_flash;
         constexpr uint8_t D_FREQLO = 0x00, D_FREQHI = 0x20, D_VOL = 0x40, D_PTR = 0x80, D_CTRL = 0xA0, D_TABLE = 0xC0,
                           D_ENABLE = 0xE1;
         constexpr uint8_t HALT = 0x01, ONESHOT = 0x02, RIGHTCH = 0x10;
@@ -454,49 +455,118 @@ namespace ooe::emu
                 return static_cast<uint8_t>(HALT | (o & 1 ? RIGHTCH : 0));
             return static_cast<uint8_t>(HALT | ONESHOT | (o & 1 ? RIGHTCH : 0));
         }
-        uint8_t init_table(unsigned o) { return static_cast<uint8_t>(o < 18 ? fl::T_ENGINE : o < 20 ? fl::T_WIND : o < 22 ? fl::T_CRACK : fl::T_PUSH); }
-        uint8_t init_ptr(unsigned o) { return static_cast<uint8_t>(o < 18 ? fl::P_ENGINE : o < 20 ? fl::P_WIND : o < 22 ? fl::P_CRACK : fl::P_PUSH); }
+        uint8_t init_table(const BootSeq &s, unsigned o)
+        {
+            return o < 18 ? s.t_engine : o < 20 ? s.t_wind : o < 22 ? s.t_crack : s.t_push;
+        }
+        uint8_t init_ptr(const BootSeq &s, unsigned o)
+        {
+            return o < 18 ? s.p_engine : o < 20 ? s.p_wind : o < 22 ? s.p_crack : s.p_push;
+        }
         /// A 16-bit signed difference shifted right twice, as the player's CMP #$80, ROR pairs do.
         uint16_t quarter(uint16_t diff) { return static_cast<uint16_t>(static_cast<int16_t>(diff) >> 2); }
+        uint16_t le16(const uint8_t *p) { return static_cast<uint16_t>(p[0] | p[1] << 8); }
+        uint32_t le32(const uint8_t *p) { return le16(p) | static_cast<uint32_t>(le16(p + 2)) << 16; }
     } // namespace
 
-    void SoundFw::boot_start()
+    bool BootSeq::parse(const uint8_t *p, size_t n, BootSeq &out, bool crc)
     {
+        if (n < HEADER + SEQ_FIXED || p[0] != 'O' || p[1] != 'O' || p[2] != 'B' || p[3] != 'S' || p[4] != VERSION ||
+            p[5] != HEADER)
+            return false;
+        const uint32_t seq = le16(p + 6), wave = le32(p + 8);
+        if (wave == 0 || wave > WAVE_MOST || n != size_t{HEADER} + seq + wave)
+            return false;
+        const uint8_t *q = p + HEADER;
+        BootSeq b;
+        b.frames = le16(q);
+        b.len = q[2];
+        if (q[3] != VOICES || q[4] != OSCS || b.len == 0 || seq != SEQ_FIXED + 5u * VOICES + 4u * b.len)
+            return false;
+        if (crc && Crc32::of(q, seq + size_t{wave}) != le32(p + 12))
+            return false;
+        b.impact = q[5], b.whoosh = q[6], b.shift = q[7];
+        b.f_crack = le16(q + 8), b.f_push = le16(q + 10), b.f_thunk = le16(q + 12);
+        b.crack_vl = q[14], b.crack_vr = q[15];
+        b.t_engine = q[16], b.t_wind = q[17], b.t_crack = q[18], b.t_push = q[19], b.t_thunk_l = q[20], b.t_thunk_r = q[21];
+        b.p_engine = q[22], b.p_wind = q[23], b.p_crack = q[24], b.p_push = q[25], b.p_thunk_l = q[26], b.p_thunk_r = q[27];
+        const uint8_t *v = q + SEQ_FIXED;
+        for (auto *row : {&b.t0, &b.i0, &b.fl, &b.dlo, &b.dhi})
+        {
+            std::copy(v, v + VOICES, row->begin());
+            v += VOICES;
+        }
+        for (auto *row : {&b.pitch_lo, &b.pitch_hi, &b.vol_l, &b.vol_r})
+        {
+            std::copy(v, v + b.len, row->begin());
+            v += b.len;
+        }
+        b.wave_at = HEADER + seq;
+        b.wave_len = wave;
+        out = b;
+        return true;
+    }
+
+    const BootSeq &SoundFw::flash_boot()
+    {
+        static const BootSeq seq = [] {
+            BootSeq b;
+            const bool ok = BootSeq::parse(bootsound::IMAGE, bootsound::SIZE, b);
+            (void)ok; // the image is mkbootsound.py's, checked by its --check: always one
+            return b;
+        }();
+        return seq;
+    }
+
+    void SoundFw::boot_start(const BootSeq &s, const uint8_t *object)
+    {
+        boot_seq_ = s;
+        const BootSeq &q = boot_seq_;
         for (unsigned v = SID_VOICES; v < VOICES; ++v) // the ES5503 is the boot sound's while it plays
             if (voices_[v].use != V_FREE)
                 free_voice(v, false);
-        for (Sample &s : sample_info_) // its samples over the cache's lower 80 KB
-            if (s.page >= 0 && s.page < 320)
+        for (Sample &smp : sample_info_) // its samples over the cache's lower 80 KB
+            if (smp.page >= 0 && smp.page < 320)
             {
-                for (unsigned i = 0; i < (1u << s.size); ++i)
-                    wave_pages_[static_cast<size_t>(s.page) + i] = false;
-                s.page = -1;
+                for (unsigned i = 0; i < (1u << smp.size); ++i)
+                    wave_pages_[static_cast<size_t>(smp.page) + i] = false;
+                smp.page = -1;
             }
         doc_all_ = false;
-        port_.doc_ram(0, fl::WAVE, fl::WAVE_SIZE);
+        port_.doc_ram(0, object + q.wave_at, q.wave_len);
         boot_ = BootSound{};
         boot_.active = true;
         boot_.started_ms = ms();
-        port_.doc_write(D_ENABLE, static_cast<uint8_t>((fl::OSCS - 1) << 1));
-        for (unsigned o = 0; o < fl::OSCS; ++o)
+        port_.doc_write(D_ENABLE, static_cast<uint8_t>((BootSeq::OSCS - 1) << 1));
+        for (unsigned o = 0; o < BootSeq::OSCS; ++o)
         {
             port_.doc_write(static_cast<uint8_t>(D_CTRL + o), init_ctl(o));
             port_.doc_write(static_cast<uint8_t>(D_VOL + o), 0);
-            port_.doc_write(static_cast<uint8_t>(D_TABLE + o), init_table(o));
-            port_.doc_write(static_cast<uint8_t>(D_PTR + o), init_ptr(o));
+            port_.doc_write(static_cast<uint8_t>(D_TABLE + o), init_table(q, o));
+            port_.doc_write(static_cast<uint8_t>(D_PTR + o), init_ptr(q, o));
         }
         for (const unsigned o : {20u, 21u})
         {
-            port_.doc_write(static_cast<uint8_t>(D_FREQLO + o), static_cast<uint8_t>(fl::F_CRACK));
-            port_.doc_write(static_cast<uint8_t>(D_FREQHI + o), static_cast<uint8_t>(fl::F_CRACK >> 8));
+            port_.doc_write(static_cast<uint8_t>(D_FREQLO + o), static_cast<uint8_t>(q.f_crack));
+            port_.doc_write(static_cast<uint8_t>(D_FREQHI + o), static_cast<uint8_t>(q.f_crack >> 8));
         }
         for (const unsigned o : {22u, 23u})
         {
-            port_.doc_write(static_cast<uint8_t>(D_FREQLO + o), static_cast<uint8_t>(fl::F_PUSH));
-            port_.doc_write(static_cast<uint8_t>(D_FREQHI + o), static_cast<uint8_t>(fl::F_PUSH >> 8));
+            port_.doc_write(static_cast<uint8_t>(D_FREQLO + o), static_cast<uint8_t>(q.f_push));
+            port_.doc_write(static_cast<uint8_t>(D_FREQHI + o), static_cast<uint8_t>(q.f_push >> 8));
         }
         boot_tick(); // tick 0 of frame 0, at once
         boot_.ticks = 1;
+    }
+
+    void SoundFw::boot_halt()
+    {
+        if (!boot_.active)
+            return;
+        for (unsigned o = 0; o < BootSeq::OSCS; ++o) // every oscillator halted
+            port_.doc_write(static_cast<uint8_t>(D_CTRL + o), init_ctl(o));
+        boot_.active = false;
+        doc_all_ = false;
     }
 
     void SoundFw::boot_tick()
@@ -505,7 +575,7 @@ namespace ooe::emu
         if (b.tick == 0)
             boot_frame();
         if (!b.mode)
-            for (unsigned x = 0; x < fl::NVOICES; ++x)
+            for (unsigned x = 0; x < BootSeq::VOICES; ++x)
                 if (b.run & VBIT[x])
                 {
                     b.fc[x] = static_cast<uint16_t>(b.fc[x] + b.fd[x]);
@@ -516,9 +586,9 @@ namespace ooe::emu
         if (++b.tick < 4)
             return;
         b.tick = 0;
-        if (++b.frame == fl::FRAMES)
+        if (++b.frame == boot_seq_.frames)
         {
-            for (unsigned o = 0; o < fl::OSCS; ++o) // over: every oscillator halted
+            for (unsigned o = 0; o < BootSeq::OSCS; ++o) // over: every oscillator halted
                 port_.doc_write(static_cast<uint8_t>(D_CTRL + o), init_ctl(o));
             b.active = false;
             doc_all_ = false; // the bank sets all 32 again when it next plays
@@ -528,12 +598,13 @@ namespace ooe::emu
     void SoundFw::boot_frame()
     {
         BootSound &b = boot_;
+        const BootSeq &q = boot_seq_;
         if (b.frame > 255)
             return; // the thunk plays out by itself
         const uint8_t f = static_cast<uint8_t>(b.frame);
-        if (f > fl::IMPACT)
+        if (f > q.impact)
             return;
-        if (f == fl::IMPACT)
+        if (f == q.impact)
         {
             b.mode = 1;
             b.run = 0;
@@ -541,10 +612,10 @@ namespace ooe::emu
                 port_.doc_write(static_cast<uint8_t>(D_CTRL + o), init_ctl(o));
             for (unsigned o = 0; o < THUNKS; ++o)
             {
-                port_.doc_write(static_cast<uint8_t>(D_TABLE + o), static_cast<uint8_t>(o & 1 ? fl::T_THUNK_R : fl::T_THUNK_L));
-                port_.doc_write(static_cast<uint8_t>(D_PTR + o), static_cast<uint8_t>(o & 1 ? fl::P_THUNK_R : fl::P_THUNK_L));
-                port_.doc_write(static_cast<uint8_t>(D_FREQLO + o), static_cast<uint8_t>(fl::F_THUNK));
-                port_.doc_write(static_cast<uint8_t>(D_FREQHI + o), static_cast<uint8_t>(fl::F_THUNK >> 8));
+                port_.doc_write(static_cast<uint8_t>(D_TABLE + o), o & 1 ? q.t_thunk_r : q.t_thunk_l);
+                port_.doc_write(static_cast<uint8_t>(D_PTR + o), o & 1 ? q.p_thunk_r : q.p_thunk_l);
+                port_.doc_write(static_cast<uint8_t>(D_FREQLO + o), static_cast<uint8_t>(q.f_thunk));
+                port_.doc_write(static_cast<uint8_t>(D_FREQHI + o), static_cast<uint8_t>(q.f_thunk >> 8));
                 port_.doc_write(static_cast<uint8_t>(D_VOL + o), 255);
                 port_.doc_write(static_cast<uint8_t>(D_CTRL + o), static_cast<uint8_t>(HALT | ONESHOT | (o & 1 ? RIGHTCH : 0)));
             }
@@ -552,13 +623,13 @@ namespace ooe::emu
                 port_.doc_write(static_cast<uint8_t>(D_CTRL + o), static_cast<uint8_t>(ONESHOT | (o & 1 ? RIGHTCH : 0)));
             return;
         }
-        for (int x = static_cast<int>(fl::NVOICES) - 1; x >= 0; --x)
+        for (int x = static_cast<int>(BootSeq::VOICES) - 1; x >= 0; --x)
         {
             const unsigned u = static_cast<unsigned>(x);
-            if (f < fl::ent_t0[u])
+            if (f < q.t0[u])
                 continue; // not started
-            const unsigned idx = static_cast<uint8_t>(f - fl::ent_t0[u] + fl::ent_i0[u]);
-            if (idx >= fl::LEN)
+            const unsigned idx = static_cast<uint8_t>(f - q.t0[u] + q.i0[u]);
+            if (idx >= q.len)
             {
                 b.run = static_cast<uint8_t>(b.run & ~VBIT[u]); // past its tables: silent
                 boot_ctl(u, HALT);
@@ -566,7 +637,7 @@ namespace ooe::emu
             else
                 boot_voice(u, static_cast<uint8_t>(idx));
         }
-        if (f == fl::WHOOSH) // the stamp's push of air, from the top
+        if (f == q.whoosh) // the stamp's push of air, from the top
         {
             port_.doc_write(D_VOL + 22, 200);
             port_.doc_write(D_VOL + 23, 200);
@@ -580,18 +651,19 @@ namespace ooe::emu
     void SoundFw::boot_voice(unsigned x, uint8_t idx)
     {
         BootSound &b = boot_;
-        const uint8_t fl_ = fl::ent_fl[x];
-        uint16_t target = static_cast<uint16_t>((fl::pitch_lo[idx] | fl::pitch_hi[idx] << 8) + (fl::ent_dlo[x] | fl::ent_dhi[x] << 8));
-        if (fl_ & fl::BODY)
+        const BootSeq &q = boot_seq_;
+        const uint8_t fl_ = q.fl[x];
+        uint16_t target = static_cast<uint16_t>((q.pitch_lo[idx] | q.pitch_hi[idx] << 8) + (q.dlo[x] | q.dhi[x] << 8));
+        if (fl_ & BootSeq::BODY)
             target = static_cast<uint16_t>(target >> 1); // an octave down
-        if (fl_ & fl::WIND)
+        if (fl_ & BootSeq::WIND)
             target = static_cast<uint16_t>(target >> 1); // the wind's half-rate table, at half
-        uint8_t tvl = fl::vol_l[idx], tvr = fl::vol_r[idx];
-        if (fl_ & fl::RIGHT)
+        uint8_t tvl = q.vol_l[idx], tvr = q.vol_r[idx];
+        if (fl_ & BootSeq::RIGHT)
             std::swap(tvl, tvr);
-        if (fl_ & fl::WIND)
+        if (fl_ & BootSeq::WIND)
             tvl = static_cast<uint8_t>(tvl >> 1), tvr = static_cast<uint8_t>(tvr >> 1);
-        if (idx == fl::ent_i0[x]) // its first frame: straight there
+        if (idx == q.i0[x]) // its first frame: straight there
         {
             b.fc[x] = target;
             b.vl[x] = static_cast<uint16_t>(tvl << 8);
@@ -608,11 +680,11 @@ namespace ooe::emu
             b.dl[x] = quarter(static_cast<uint16_t>((tvl << 8) - b.vl[x]));
             b.dr[x] = quarter(static_cast<uint16_t>((tvr << 8) - b.vr[x]));
         }
-        if ((fl_ & fl::MAIN) && idx == fl::SHIFT) // the quickshifter's crack at the upshift
+        if ((fl_ & BootSeq::MAIN) && idx == q.shift) // the quickshifter's crack at the upshift
         {
-            const bool right = fl_ & fl::RIGHT;
-            port_.doc_write(D_VOL + 20, static_cast<uint8_t>(right ? fl::CRACK_VR : fl::CRACK_VL));
-            port_.doc_write(D_VOL + 21, static_cast<uint8_t>(right ? fl::CRACK_VL : fl::CRACK_VR));
+            const bool right = fl_ & BootSeq::RIGHT;
+            port_.doc_write(D_VOL + 20, right ? q.crack_vr : q.crack_vl);
+            port_.doc_write(D_VOL + 21, right ? q.crack_vl : q.crack_vr);
             port_.doc_write(D_CTRL + 20, HALT | ONESHOT);
             port_.doc_write(D_CTRL + 20, ONESHOT);
             port_.doc_write(D_CTRL + 21, HALT | ONESHOT | RIGHTCH);
@@ -2344,8 +2416,8 @@ namespace ooe::emu
             }
             reply(tag, OK);
             break;
-        case BOOTSOUND:
-            boot_start();
+        case BOOTSOUND: // revision 3's: from the card's own flash
+            boot_start(flash_boot(), bootsound::IMAGE);
             reply(tag, OK);
             break;
         case BEEP:

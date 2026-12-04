@@ -58,7 +58,7 @@ namespace ooe::emu
         switch (op)
         {
         case DP_TUNE_STOP: case DP_TUNE_PAUSE: case DP_TUNE_RESUME: case DP_TUNE_STATUS: case DP_MUSIC_STOP:
-        case DP_MUSIC_PAUSE: case DP_MUSIC_RESUME: case DP_MUSIC_STATUS: case DP_BELL: case DP_BOOTSOUND: case DP_VIS:
+        case DP_MUSIC_PAUSE: case DP_MUSIC_RESUME: case DP_MUSIC_STATUS: case DP_BELL: case DP_VIS:
         case DP_SIDREGS: case DP_LEVELS: case DP_MOD_STOP: case DP_MOD_PAUSE: case DP_MOD_RESUME: case DP_MOD_STATUS:
         case DP_INFO:
             return 0;
@@ -69,11 +69,13 @@ namespace ooe::emu
             return 2;
         case DP_MUSIC_PLAY:
             return 3;
+        case DP_BOOTSOUND:
+            return 2;
         case DP_STREAM_NEXT:
             return 4;
         case DP_EFFECT_LOAD: case DP_BEEP:
             return 5;
-        case DP_TUNE_LOAD: case DP_MUSIC_LOAD: case DP_STREAM_DATA: case DP_MOD_LOAD:
+        case DP_TUNE_LOAD: case DP_MUSIC_LOAD: case DP_STREAM_DATA: case DP_MOD_LOAD: case DP_BOOT_LOAD:
             return 6;
         case DP_PLAY:
             return 7;
@@ -114,7 +116,7 @@ namespace ooe::emu
     bool SoundFw::dp_opens(uint8_t op)
     {
         return op == DP_TUNE_LOAD || op == DP_SAMPLE_LOAD || op == DP_EFFECT_LOAD || op == DP_MUSIC_LOAD ||
-               op == DP_STREAM_DATA || op == DP_MOD_LOAD;
+               op == DP_STREAM_DATA || op == DP_MOD_LOAD || op == DP_BOOT_LOAD;
     }
 
     void SoundFw::dp_names(uint8_t op, const uint8_t *a, std::vector<uint16_t> &out) const
@@ -124,8 +126,12 @@ namespace ooe::emu
         case DP_TUNE_LOAD: case DP_TUNE_PLAY: case DP_TUNE_INFO: case DP_SAMPLE_LOAD: case DP_MUSIC_LOAD:
         case DP_MUSIC_PLAY: case DP_STREAM_OPEN: case DP_STREAM_DATA: case DP_STREAM_END: case DP_STREAM_PAUSE:
         case DP_STREAM_RESUME: case DP_STREAM_FLUSH: case DP_STREAM_STATUS: case DP_STREAM_CLOSE: case DP_MOD_LOAD:
-        case DP_MOD_PLAY: case DP_MOD_INFO:
+        case DP_MOD_PLAY: case DP_MOD_INFO: case DP_BOOT_LOAD:
             out.push_back(get16(a));
+            break;
+        case DP_BOOTSOUND: // its handle, if it names one (0: E_PARAM)
+            if (get16(a))
+                out.push_back(get16(a));
             break;
         case DP_STREAM_NEXT:
             out.push_back(get16(a));
@@ -289,21 +295,33 @@ namespace ooe::emu
         case DP_STREAM_OPEN: case DP_STREAM_DATA: case DP_STREAM_END: case DP_STREAM_NEXT: case DP_STREAM_PAUSE:
         case DP_STREAM_RESUME: case DP_STREAM_FLUSH: case DP_STREAM_STATUS: case DP_STREAM_CLOSE:
             return dp_stream(op, a, tag, results);
-        case DP_BEEP:
-        {
-            const uint8_t st = execute_captured(BEEP, std::vector<uint8_t>(a, a + 5), tag, results);
-            if (st == OK)
-                beep_tag_ = tag; // the one it replaced was answered with its own
-            return st;
-        }
-        case DP_BELL:
-        {
-            const uint8_t st = execute_captured(BELL, {}, tag, results);
-            beep_tag_ = tag;
-            return st;
-        }
+        case DP_BEEP: // tone_start() answers the one it replaces with its own tag, then takes this one's: a BEEP
+        case DP_BELL: // of no length is over at once, with this tag
+            beep_next_tag_ = tag;
+            return op == DP_BELL ? execute_captured(BELL, {}, tag, results)
+                                 : execute_captured(BEEP, std::vector<uint8_t>(a, a + 5), tag, results);
         case DP_BOOTSOUND:
-            return execute_captured(BOOTSOUND, {}, tag, results);
+        {
+            // The boot sound from the handle the ROM loaded (BOOT_LOAD): none named E_PARAM, a free handle
+            // E_HANDLE, another kind's E_KIND. Its object was checked at its load (E_DATA there, the handle freed).
+            if (!h)
+                return E_PARAM;
+            if (const uint8_t st = named(h, K_BOOT, o))
+                return st;
+            const auto b = boots_.find(h);
+            if (b == boots_.end())
+                return E_HANDLE;
+            boot_start(b->second, store_ + o->at);
+            boot_h_ = h;
+            return OK;
+        }
+        case DP_BOOT_LOAD:
+        {
+            const uint32_t n = get32(a + 2);
+            if (n < BootSeq::HEADER + BootSeq::SEQ_FIXED || n > BootSeq::HEADER + 0xFFFFu + BootSeq::WAVE_MOST)
+                return E_PARAM;
+            return dp_load(op, h, n, K_BOOT, boots_.size() < DP_BOOTS ? 0 : -1);
+        }
         case DP_VOLUME:
             return execute_captured(VOLUME, {a[0], a[1]}, tag, results);
         case DP_MIX:
@@ -497,6 +515,18 @@ namespace ooe::emu
             dp_release(h);
             return;
         }
+        if (d.kind == K_BOOT) // the header, the sizes and the CRC-32 checked; else E_DATA, the handle free
+        {
+            BootSeq b;
+            if (!BootSeq::parse(store_ + d.at, d.len, b))
+            {
+                status = E_DATA;
+                dp_release(h);
+                return;
+            }
+            boots_[h] = b;
+            return;
+        }
         if (d.kind == K_MOD)
         {
             const auto song = parse_mod(store_ + d.at, d.len);
@@ -604,6 +634,14 @@ namespace ooe::emu
                 stop_mod(false);
             mods_.erase(h);
             break;
+        case K_BOOT:
+            if (boot_h_ == h)
+            {
+                boot_halt(); // what plays from it stops first
+                boot_h_ = 0;
+            }
+            boots_.erase(h);
+            break;
         default:
             break;
         }
@@ -653,6 +691,8 @@ namespace ooe::emu
         free_all();
         dp_objs_.clear();
         mods_.clear();
+        boots_.clear();
+        boot_h_ = 0;
         std::fill(tune_h_.begin(), tune_h_.end(), uint16_t{0});
         std::fill(sample_h_.begin(), sample_h_.end(), uint16_t{0});
         std::fill(music_h_.begin(), music_h_.end(), uint16_t{0});

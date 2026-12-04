@@ -560,7 +560,8 @@ mutant, on its own case; each mutant is a defect plausible in a real card's logi
 **The suites:** the firmware alone (`test_sound_fw`), the card on the bus (`test_sound_device`), its streams
 (`test_sound_stream3`), its sound bank (`test_sound_bank`), its music (`test_sound_music`), the EQ and the vis page
 alone (`test_sound_dsp`, from the cleanup pass), all labelled `sound`; `test_oodos_sndfw` (SNDFW); the tools'
-`test_mksndflash` and `test_mksndfw`. `test_oodos_sound`, `test_oodos_playsid`, `test_oodos_pb`, `test_oodos_mu`,
+`test_mksndflash` and `test_mksndfw` (and `test_mkbootsound` since 2026-12-03: the boot sound as an object,
+`tools/mkbootsound.py`). `test_oodos_sound`, `test_oodos_playsid`, `test_oodos_pb`, `test_oodos_mu`,
 `test_oodos_sysinfo`, `test_bios`, `test_bios_diag` and `test_gwbasic_sound` were rewritten for revision 3.
 `test_usb`'s speaker cases and `test_iie`'s bell are as they were.
 

@@ -92,6 +92,8 @@ components/devices/*es5503*                     es5503 sound backplane web
 components/devices/*fat_volume*                 sd web
 # (the sound card's flash image, before *flash*, which would take it)
 components/devices/include/sound_flash.h        sound backplane web
+# the boot sound's object (mkbootsound.py): the OO-1 card's flash, the OO-2's proof ROM's pages 9-10
+components/devices/include/bootsound_image.h    sound backplane oo2 web
 components/devices/*flash*                      flash backplane web
 components/devices/*sd_card*                    sd backplane web
 components/devices/*sd_media*                   sd web
@@ -201,6 +203,7 @@ tools/test_coverage.py                          tools
 tools/clock_literals.py                         tools
 tools/atecc_crc.py                              rng
 tools/mksndflash.py                             sound tools
+tools/mkbootsound.py                            sound oo2 tools test_oo2_proof
 tools/mksndfw.py                                sound tools
 # The boot sound's samples and tables: the sound card's firmware plays them from its flash (mksndflash.py).
 tools/sndflash/                                 sound web

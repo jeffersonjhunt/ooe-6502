@@ -17,7 +17,7 @@
 #include "test_support.h"
 
 #include "sid_plan.h"
-#include "sound_flash.h"
+#include "bootsound_image.h"
 #include "sound_card3.h"
 #include "sound_fw.h"
 
@@ -1355,7 +1355,7 @@ TEST(the_mixed_output_is_the_same_bits_natively_and_in_webassembly)
 
 TEST(the_boot_sound_plays_from_the_card_s_flash)
 {
-    namespace fl = sound_flash;
+    namespace fl = bootsound; // the card's flash: the boot sound as an object (mkbootsound.py)
     Dev d;
     d.card.set_tap(true, SoundFw::SRC_EFFECTS);
     CHECK_EQ(d.ask(SoundFw::BOOTSOUND)[1], 0);
