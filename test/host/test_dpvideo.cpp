@@ -689,7 +689,7 @@ TEST(the_session_serves_its_frames_and_keeps_its_firmware_through_a_power_cycle)
     REQUIRE(session.dp_video() != nullptr);
     CHECK(session.video() == nullptr);
     CHECK(session.has_video());
-    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK(rig.wait_for("ready\r\n", ms(600)));
     CHECK(session.video_frames() > 0);
     CHECK(session.video_frame() == session.dp_video()->frame());
     CHECK(rig.dp_card(9) == session.dp_video());
@@ -724,7 +724,7 @@ TEST(the_session_serves_its_frames_and_keeps_its_firmware_through_a_power_cycle)
     CHECK_EQ(after.slots[1].state, DpCard::SLOT_GOOD);
     CHECK_EQ(after.slots[1].major, 2);
     CHECK_EQ(after.slots[1].build, 9);
-    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK(rig.wait_for("ready\r\n", ms(600)));
     CHECK_EQ(session.dp_video()->running_slot(), 1); // the slot marked to boot came up
     CHECK_EQ(session.dp_video()->peek(dp::FWVER), 2);
 }

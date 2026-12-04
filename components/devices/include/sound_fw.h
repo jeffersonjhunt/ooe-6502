@@ -54,6 +54,31 @@ namespace ooe::emu
 {
     // Crc32 (CHECKSUM's and the firmware image's) is crc32.h's, shared with the device protocol's base.
 
+    /// The boot sound as an object (tools/mkbootsound.py's layout, version 1): a 16-byte header ("OOBS", the
+    /// version, the header's length, the sequence's and the samples' lengths, a CRC-32 of what follows), the
+    /// sequence the player steps through (docsnd.s's, as revision 2's 6510 played it) and the samples, wave RAM's
+    /// image from 0. The OO-1's card (revision 3) keeps it in its own flash; on the OO-2 the ROM loads it under a
+    /// handle (BOOT_LOAD) from its flash's pages 9-10 (oo-2's hw/design.md, "The splash's sound").
+    struct BootSeq
+    {
+        static constexpr uint32_t HEADER = 16, SEQ_FIXED = 28;
+        static constexpr uint8_t VERSION = 1;
+        static constexpr unsigned VOICES = 6, OSCS = 24;        ///< the player's: its voices on 24 oscillators
+        static constexpr uint32_t WAVE_MOST = 0x14000;          ///< the ES5503's lower 80 KB, the boot sound's
+        static constexpr uint8_t RIGHT = 1, BODY = 2, WIND = 4, MAIN = 8; ///< a voice's flags
+        uint16_t frames{0};
+        uint8_t len{0}, impact{0}, whoosh{0}, shift{0};
+        uint16_t f_crack{0}, f_push{0}, f_thunk{0};
+        uint8_t crack_vl{0}, crack_vr{0};
+        uint8_t t_engine{0}, t_wind{0}, t_crack{0}, t_push{0}, t_thunk_l{0}, t_thunk_r{0};
+        uint8_t p_engine{0}, p_wind{0}, p_crack{0}, p_push{0}, p_thunk_l{0}, p_thunk_r{0};
+        std::array<uint8_t, VOICES> t0{}, i0{}, fl{}, dlo{}, dhi{};
+        std::array<uint8_t, 255> pitch_lo{}, pitch_hi{}, vol_l{}, vol_r{};
+        uint32_t wave_at{0}, wave_len{0}; ///< the samples' offset in the object, and their length
+        /// `n` bytes at `p` as an object: false if they aren't one (the class's E_DATA). `crc`: its CRC-32 checked.
+        static bool parse(const uint8_t *p, size_t n, BootSeq &out, bool crc = true);
+    };
+
     /// What the firmware needs of the chips. The emulator's front end implements it over its parts; a real
     /// card's would be pins or an FPGA's cores. Every call is at the firmware's current sample.
     class SoundFwPort
@@ -273,6 +298,7 @@ namespace ooe::emu
             DP_BEEP = 0x60,
             DP_BELL = 0x61,
             DP_BOOTSOUND = 0x62,
+            DP_BOOT_LOAD = 0x63, ///< the boot sound's object under a handle (BootSeq): a transfer opens
             DP_VOLUME = 0x70,
             DP_MIX = 0x71,
             DP_EQ = 0x72,
@@ -302,7 +328,7 @@ namespace ooe::emu
         /// The firmware's tables of typed objects on the OO-2 (each a handle the host chose): more than 8 MB of
         /// objects of a useful size would need, so a load is refused for want of memory, almost never of a table
         /// (E_MEMORY when one is full). The tunes' last slot is the session's (host_tune()), not a handle's.
-        static constexpr unsigned DP_TUNES = 255, DP_SAMPLES = 4096, DP_MUSIC = 1024, DP_MODS = 256;
+        static constexpr unsigned DP_TUNES = 255, DP_SAMPLES = 4096, DP_MUSIC = 1024, DP_MODS = 256, DP_BOOTS = 16;
         /// EFFECT_LOAD's table on the OO-2: received into the card's own memory at the top of card memory (it has
         /// no handle), at most this long: 256 definitions of the longest kind fit.
         static constexpr uint32_t DP_EFFECT_TABLE = 0x10000;
@@ -847,7 +873,12 @@ namespace ooe::emu
         uint8_t faults_{0};
         uint8_t check_image(Image &out) const;
 
-        // --- the boot sound (sound_flash.h's, as docsnd.s's ES5503 player played it) --------------------
+        // --- the boot sound (a BootSeq's, as docsnd.s's ES5503 player played it) ------------------------
+        /// Revision 3's: the object in the card's own flash (bootsound_image.h), parsed once. Not the OO-2's:
+        /// its card plays the boot sound only from a handle the ROM loaded.
+        static const BootSeq &flash_boot();
+        BootSeq boot_seq_;   ///< the sequence playing (a copy: freeing its handle can't pull it away)
+        uint16_t boot_h_{0}; ///< the OO-2: the handle it plays from
         struct BootSound
         {
             bool active{false};
@@ -857,7 +888,9 @@ namespace ooe::emu
             std::array<uint16_t, 6> fc{}, fd{}, vl{}, dl{}, vr{}, dr{};
         };
         BootSound boot_;
-        void boot_start();
+        /// The boot sound from the top: `s`'s sequence, its samples at `object` + s.wave_at into wave RAM.
+        void boot_start(const BootSeq &s, const uint8_t *object);
+        void boot_halt(); ///< stopped now: its oscillators halted (MEM_FREE of its handle)
         void boot_tick();
         void boot_frame();
         void boot_voice(unsigned x, uint8_t idx);
@@ -907,6 +940,7 @@ namespace ooe::emu
             K_MUSIC = 3,
             K_STREAM = 4,
             K_MOD = 5,
+            K_BOOT = 7,    ///< the boot sound (BOOT_LOAD's, BootSeq)
             K_EFFECTS = 6, ///< EFFECT_LOAD's table, under no handle
         };
 
@@ -950,7 +984,9 @@ namespace ooe::emu
         std::vector<uint8_t> music_tag_;               ///< each block's MUSIC_PLAY's tag
         std::array<uint16_t, EFFECTS> effect_h_{};     ///< each sample effect's sample handle
         std::map<uint16_t, ModSong> mods_;             ///< the MODs loaded, by handle
+        std::map<uint16_t, BootSeq> boots_;            ///< the boot sounds loaded, by handle
         uint8_t tune_tag_{0}, thresh_tag_{0}, beep_tag_{0}, mod_tag_{0};
+        uint8_t beep_next_tag_{0}; ///< the BEEP or BELL starting: its tag, beep_tag_'s once the one it replaced is answered
         std::array<uint8_t, STREAMS> stream_tag_{}, next_tag_{};
         std::array<uint8_t, 256> voice_tag_{};         ///< each voice's PLAY's tag
         bool capture_{false};                          ///< reply() into dp_status_ and dp_results_

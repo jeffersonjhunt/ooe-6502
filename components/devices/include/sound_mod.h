@@ -109,6 +109,8 @@ namespace ooe::emu
         Report frame(float out[2]);
 
         State state() const { return state_; }
+        /// The song ended and frame() hasn't reported it yet (an end inside start(): F00 on its first row).
+        bool end_pending() const { return report_end_; }
         uint8_t position() const { return pos_; }
         uint8_t pattern() const { return song_.order[pos_ & 127]; }
         uint8_t row() const { return row_; }

@@ -14,6 +14,7 @@
 
 #include "harness.h"
 
+#include "bootsound_image.h"
 #include "dp_sound.h"
 #include "machine.h"
 #include "sound_mod.h"
@@ -646,21 +647,103 @@ TEST(the_mod_players_effects)
 
 // --- the boot sound -------------------------------------------------------------------------------------------
 
-TEST(bootsound_plays_from_the_cards_flash_and_a_reset_stops_it)
+/// The boot sound's object (mkbootsound.py's, as the ROM keeps it in its flash's pages 9-10), loaded under `h`.
+DpCard::Event load_boot(Card &k, uint16_t h, std::vector<uint8_t> bytes = {})
 {
-    Card k;
-    CHECK_EQ(k.status(F::DP_BOOTSOUND), 0);
-    CHECK(k.fw().boot_sound_playing());
-    CHECK(peak(k.tap(F::TAP_OUT, 500), 0) > 500);
-    run_ms(k.c, 4600); // 300 frames of 4 ticks at 240 a second: 5 s
+    if (bytes.empty())
+        bytes.assign(bootsound::IMAGE, bootsound::IMAGE + bootsound::SIZE);
+    return k.load(F::DP_BOOT_LOAD, cat({le16(h), le32(uint32_t(bytes.size()))}), bytes);
+}
 
+TEST(bootsound_plays_the_handle_the_rom_loaded)
+{
+    // The splash's sound (oo-2's hw/design.md, the owner's option A): BOOT_LOAD's object, then BOOTSOUND with its
+    // handle. Sound at once, gone by about 2.4 s (the thunk's tail by 2.6 s), the sequence over at its 300th frame
+    // (5 s) within a frame.
+    Card k;
+    const auto done = load_boot(k, 9);
+    CHECK_EQ(done.status, 0);
+    CHECK_EQ(k.fw().dp_kind(9), F::K_BOOT);
     CHECK(!k.fw().boot_sound_playing());
+    CHECK_EQ(k.status(F::DP_BOOTSOUND, le16(9)), 0);
+    CHECK(k.fw().boot_sound_playing());
+    CHECK(peak(k.tap(F::TAP_OUT, 500), 0) > 500); // the bikes
+    run_ms(k.c, 2200);                            // 2.7 s
+    const auto after = k.tap(F::TAP_OUT, 2200);   // 2.7-4.9 s: the rest of the splash is quiet
+    CHECK(peak(after, 0) < 64 && peak(after, 1) < 64);
+    CHECK(k.fw().boot_sound_playing()); // 4.9 s: its last frames still to come
+    run_ms(k.c, 100 - 17);
+    CHECK(k.fw().boot_sound_playing()); // a frame short of 5 s
+    run_ms(k.c, 2 * 17);
+    CHECK(!k.fw().boot_sound_playing()); // a frame past
     k.take();
     for (const Event &e : k.seen) // its end sends nothing
         CHECK(e.kind < 0x20);
-    CHECK_EQ(k.status(F::DP_BOOTSOUND), 0);
-    k.c.write(dp::CTRL, dp::CTRL_RESET); // the Break key's
+    // A reset (the Break key's) and freeing its handle each stop it; the handle stays loaded across the reset.
+    CHECK_EQ(k.status(F::DP_BOOTSOUND, le16(9)), 0);
+    k.c.write(dp::CTRL, dp::CTRL_RESET);
     CHECK(!k.fw().boot_sound_playing());
+    CHECK_EQ(k.status(F::DP_BOOTSOUND, le16(9)), 0);
+    CHECK_EQ(k.status(dp::MEM_FREE, le16(9)), 0);
+    CHECK(!k.fw().boot_sound_playing());
+    CHECK_EQ(k.fw().dp_kind(9), F::K_NONE);
+}
+
+TEST(bootsound_refuses_no_handle_another_kind_and_a_bad_object)
+{
+    Card k;
+    CHECK_EQ(k.status(F::DP_BOOTSOUND), F::E_PARAM);          // no handle named: the OO-1's form
+    CHECK_EQ(k.status(F::DP_BOOTSOUND, le16(4)), F::DP_E_HANDLE); // a free handle
+    CHECK_EQ(k.status(dp::MEM_ALLOC, cat({le16(4), le32(256), {0}})), 0);
+    CHECK_EQ(k.status(F::DP_BOOTSOUND, le16(4)), F::DP_E_KIND); // a plain handle
+    const auto wave = square(64, 8);
+    CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(5), le32(64), {0, 0}, le16(8000), le32(0), le32(0)}), wave).status, 0);
+    CHECK_EQ(k.status(F::DP_BOOTSOUND, le16(5)), F::DP_E_KIND); // a sample
+    CHECK(!k.fw().boot_sound_playing());
+    // A bad object is refused at its load's end (E_DATA, the handle left free): a byte of its samples changed
+    // (the CRC-32), and its magic.
+    std::vector<uint8_t> bad(bootsound::IMAGE, bootsound::IMAGE + bootsound::SIZE);
+    bad[bootsound::WAVE_AT + 1000] ^= 0x40;
+    CHECK_EQ(load_boot(k, 6, bad).status, F::E_DATA);
+    CHECK_EQ(k.fw().dp_kind(6), F::K_NONE);
+    CHECK_EQ(k.status(F::DP_BOOTSOUND, le16(6)), F::DP_E_HANDLE);
+    bad.assign(bootsound::IMAGE, bootsound::IMAGE + bootsound::SIZE);
+    bad[0] = 'X';
+    CHECK_EQ(load_boot(k, 6, bad).status, F::E_DATA);
+    CHECK_EQ(load_boot(k, 6).status, 0); // the handle free for a good one
+    CHECK_EQ(k.status(F::DP_BOOT_LOAD, cat({le16(7), le32(10)})), F::E_PARAM); // shorter than a header
+    CHECK(!k.fw().boot_sound_playing());
+}
+
+// --- the beep's and MOD's ends -----------------------------------------------------------------------------
+
+TEST(a_beep_of_no_length_answers_with_its_own_tag)
+{
+    // A BEEP replaced by one of no length: each BEEP_DONE carries its own BEEP's tag.
+    Card k;
+    CHECK_EQ(k.status(F::DP_BEEP, cat({le16(1000), le16(100), {0}}), 0x21), 0);
+    CHECK_EQ(k.status(F::DP_BEEP, cat({le16(1000), le16(0), {0}}), 0x22), 0);
+    run_ms(k.c, 5);
+    k.take();
+    std::vector<uint8_t> tags;
+    for (const Event &e : k.seen)
+        if (e.kind == F::EV_BEEP_DONE)
+            tags.push_back(e.tag);
+    CHECK(tags == std::vector<uint8_t>({0x21, 0x22}));
+}
+
+TEST(a_mod_that_ends_on_its_first_row_says_so)
+{
+    // F00 on the first row: the song is over inside MOD_PLAY's start, and MOD_ENDED still comes.
+    Card k;
+    const auto file = mod({{{0, 0, 428, 1, 0xF, 0}}}, {0});
+    CHECK_EQ(k.load(F::DP_MOD_LOAD, cat({le16(51), le32(uint32_t(file.size()))}), file).status, 0);
+    CHECK_EQ(k.status(F::DP_MOD_PLAY, mod_play_args(51, 0, 0), 0x83), 0);
+    run_ms(k.c, 20);
+    CHECK_EQ(k.count(F::EV_MOD_ENDED), 1u);
+    CHECK_EQ(k.first(F::EV_MOD_ENDED).tag, 0x83);
+    CHECK_EQ(u16(k.first(F::EV_MOD_ENDED).data, 0), 51u);
+    CHECK_EQ(k.call(F::DP_MOD_STATUS).data[0], 3); // ended
 }
 
 // --- on the machine ----------------------------------------------------------------------------------------

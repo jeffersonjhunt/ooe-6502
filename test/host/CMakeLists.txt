@@ -521,8 +521,10 @@ if(Python3_FOUND)
     add_test(NAME test_trace_diff
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_trace_diff.py"
                      "${PROJECT_SOURCE_DIR}/tools/trace_diff.py")
-    add_test(NAME test_mksndflash # the firmware's flash header made from the boot sound's sources, checked
+    add_test(NAME test_mksndflash # the sound card's flash header (the bell), checked
              COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/tools/mksndflash.py" --check)
+    add_test(NAME test_mkbootsound # the boot sound's object made from its sources, its header checked
+             COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/tools/mkbootsound.py" --check)
     add_test(NAME test_mksndfw # tools/mksndfw.py's firmware images for the sound card, revision 3
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_mksndfw.py"
                      "${PROJECT_SOURCE_DIR}/tools/mksndfw.py")
@@ -637,6 +639,7 @@ set(EMU_TEST_LABELS
     test_trace_diff             "debug"
     test_mksndfw                "sound tools"
     test_mksndflash             "sound tools"
+    test_mkbootsound            "sound tools"
     test_test_map               "tools"
     test_clock_literals         "tools")
 

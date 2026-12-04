@@ -15,6 +15,9 @@
  * SIDs, the ES5503, the firmware and the codec's 48 kHz), its firmware speaking the class's dialect (sound_fw.h's
  * dp_command(), sound_fw_dp.cpp): revision 3's commands at their class numbers ($20-$A0), its typed objects under
  * handles in card memory, and the MOD player (sound_mod.h).
+ * The boot sound is no longer the card's flash's: the ROM loads it under a handle (BOOT_LOAD, $63, sound_fw.h's
+ * BootSeq: tools/mkbootsound.py's object, from the system flash's pages 9-10) and plays it with BOOTSOUND ($62) and
+ * that handle (oo-2's hw/design.md, "The splash's sound", the owner's option A of 2026-12-03).
  *
  * The class's own registers (+$000-$07E) are none: they read $FF; +$07F is the ID. DP_FEATURES: byte 0 FWUPDATE,
  * WIDE and SELFTEST (READ and APERTURE clear: data goes in, never out, and there is no aperture); byte 2 revision
