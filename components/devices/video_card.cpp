@@ -21,7 +21,6 @@ namespace ooe::emu
     {
         constexpr uint32_t BLACK = raster::BLACK;
         constexpr uint16_t SCROLL_MASK = 0x3FF;
-        constexpr unsigned BLINK_FRAMES = raster::BLINK_FRAMES; ///< Apple II mode's flashing characters
 
         uint8_t lo(uint16_t v) { return static_cast<uint8_t>(v); }
         uint8_t hi(uint16_t v) { return static_cast<uint8_t>(v >> 8); }
