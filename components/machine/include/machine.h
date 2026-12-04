@@ -191,13 +191,27 @@ namespace ooe::emu
         /// WebUI's from the host (std::random_device); empty, the fixed stream (Atecc608::splitmix(1)), so a
         /// test sees known bytes.
         std::function<uint8_t()> rng_source;
-        /// ROM A's first bytes kept from another machine (a power cycle): the flash held them
-        /// through the power-off. Written into the flash line named `rom_a` from its start, after
-        /// the line's image loads and before the IIe images above, so a slot given there still
-        /// replaces its part. The Session keeps blocks 0-5 (FLASH_USER_BYTES); empty: none.
-        std::vector<uint8_t> flash_user;
+        /// The system flash's first bytes kept from another machine (a power cycle): the flash held
+        /// them through the power-off. Written into Machine::system_flash() from its start, after the
+        /// line's image loads and before the IIe images above, so a slot given there still replaces its
+        /// part. The Session keeps SystemFlash::kept bytes; empty: none.
+        std::vector<uint8_t> kept_flash;
         /// ROM A's blocks 0-5: the IIe images 0-3 and their character sets (hw/design.md, "ROM A's layout").
         static constexpr size_t FLASH_USER_BYTES = 6 * 0x4000;
+    };
+
+    /// The flash a Session keeps through a power cycle, and where the owner's IIe images go in it: on the OO-1, ROM A
+    /// (the flash line named `rom_a`), its blocks 0-5 kept, image n at n x $4000 and set n at $10000 + n x $2000
+    /// (hw/design.md, "ROM A's layout"); on the OO-2, the CPU card's flash (its `space=rom` line), all of it kept
+    /// (oo-2's hw/design.md, "The device models": a flash update may write any page), image n in page 4 at $40000 +
+    /// n x $4000 and set n in page 5 at $50000 + n x $2000.
+    struct SystemFlash
+    {
+        Rom *rom{nullptr};       ///< nullptr: the machine has none
+        size_t kept{0};          ///< the bytes from its start a power cycle keeps (at most its size)
+        size_t images_at{0};     ///< image 0
+        size_t sets_at{0x10000}; ///< set 0
+        const char *where{"ROM A"}; ///< its name, for a message
     };
 
     class Machine
@@ -290,6 +304,10 @@ namespace ooe::emu
 
         /// The device given `name=` in the description, or nullptr.
         Device *find(const std::string &name) const;
+
+        /// The machine's system flash (SystemFlash): the OO-2's CPU card's, else ROM A; `rom` nullptr if it has
+        /// neither.
+        SystemFlash system_flash() const;
 
         template <typename T>
         T *find_as(const std::string &name) const

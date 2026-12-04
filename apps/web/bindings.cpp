@@ -66,7 +66,7 @@
  * last ones written (the PROMs alone, or the same bytes, keep what they
  * hold: Session::set_cartridge). ROM A's blocks 0-5 then keep
  * what they hold through power cycles, as flash does (Session), until the
- * page goes. The bytes go to the module's own memory file system and no
+ * page goes (on an OO-2, the whole flash, its IIe pages 4 and 5 included). The bytes go to the module's own memory file system and no
  * further, a new file for each, so one that is refused leaves the files
  * the PROMs load from (at the next power cycle) as they were, and the
  * flash as it was. appleMode() is the north bridge's MODE; appleSwitches() packs

@@ -91,7 +91,7 @@ namespace ooe::emu
             std::string machine;  ///< machine description file
             std::string rom;      ///< replaces the first rom line's image; empty keeps it
             std::string symbols;  ///< an ld65 -Ln label file, or empty
-            /// The owner's Apple IIe ROM for ROM A's image 0 (MachineOptions::apple_rom), or none:
+            /// The owner's Apple IIe ROM for the system flash's image 0 (MachineOptions::apple_rom), or none:
             /// read at the first build and by set_cartridge(); a power cycle keeps the flash instead.
             std::vector<std::string> apple_rom{};
             std::string apple_chars{}; ///< and its character ROM, set 0, or empty
@@ -141,17 +141,20 @@ namespace ooe::emu
         RunResult run(uint64_t budget);
 
         /// The keyswitch from OFF to RUN: a new machine from the same files
-        /// (RAM forgets), the panel's switches as they were, a cold start. ROM A's
-        /// blocks 0-5 (the IIe images and sets) are flash and keep what they held,
-        /// whoever wrote it (the row, or a program's flash update), until the Session
-        /// goes; nothing goes back to a file. The rest of the flash is the files' again.
+        /// (RAM forgets), the panel's switches as they were, a cold start. The system
+        /// flash keeps what it held, whoever wrote it (the row, or a program's flash
+        /// update), until the Session goes; nothing goes back to a file, and the row's
+        /// files are not read again: on the OO-1, ROM A's blocks 0-5 (the IIe images and
+        /// sets), the rest of ROM A the files' again; on the OO-2, the CPU card's whole
+        /// 2 MB flash, its pages 4-5 (the IIe images and sets) included, so its BIOS's
+        /// image too stays as a flash update left it (Machine::system_flash()).
         /// The device protocol's cards keep their firmware slots too (their own flash: which image
         /// is marked to boot, and each one's state), card by card in the file's order.
         /// @return false, with `error`, if the files no longer build; the old machine stays
         bool power_cycle(std::string &error);
-        /// Write the owner's Apple IIe ROM into ROM A's image 0 and set 0 (Config::apple_rom
-        /// and apple_chars; both empty: take it out, erasing both), as with the power off: a
-        /// power cycle. Images 1-3 and sets 1-3 keep what they held. Image 0 and set 0 are
+        /// Write the owner's Apple IIe ROM into the system flash's image 0 and set 0 (ROM A's
+        /// on the OO-1, in pages 4 and 5 on the OO-2) (Config::apple_rom and apple_chars; both
+        /// empty: take it out, erasing both), as with the power off: a power cycle. Images 1-3 and sets 1-3 keep what they held. Image 0 and set 0 are
         /// erased and written only when the ROM's or the characters' bytes differ from the ones
         /// the row last wrote (whatever the files are called): a change to the PROMs alone, or
         /// the same bytes again, keeps what they hold, a program's flash update's included.
@@ -414,13 +417,14 @@ namespace ooe::emu
         /// The run loop, over either core.
         template <typename Cpu>
         RunResult run_core(Cpu &cpu, uint64_t budget);
-        /// Build everything from config_, with ROM A's blocks 0-5 as the running machine has them;
+        /// Build everything from config_, with the system flash's kept bytes as the running machine has them;
         /// `new_cartridge`: but image 0 and set 0 from config_'s files (none: erased), as a first
         /// build does too; either records their bytes in row_.
         /// @return false with `error`, the running machine untouched
         bool build(std::string &error, bool new_cartridge = false);
-        /// ROM A's blocks 0-5 from the running machine into `out`. @return false (`out` empty) without ROM A
-        bool keep_flash(std::vector<uint8_t> &out) const;
+        /// The running machine's system flash's kept bytes (Machine::system_flash(): the OO-1's ROM A's blocks 0-5,
+        /// the OO-2's whole flash) into `out`. @return its layout; `rom` nullptr (`out` empty) without one
+        SystemFlash keep_flash(std::vector<uint8_t> &out) const;
         void reset();
         /// The caller's speed on the bus again (a machine built, a reset): the mode's fixed clock the bus takes itself.
         void clock_cpu();

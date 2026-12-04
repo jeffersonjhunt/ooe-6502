@@ -59,7 +59,9 @@ ROM's bytes differ from the ones the row last wrote: a call that changes the
 Disk II PROMs alone, or passes the same bytes again, keeps what they hold. ROM A's
 blocks 0-5 keep what they hold through power cycles, as flash does, whoever
 wrote them (the row or a program's flash update), until the page goes; they
-are never written back to a file. `WasmPort` writes the files into the
+are never written back to a file. (The core's Session does the same for an
+OO-2's whole 2 MB flash, its IIe pages 4 and 5 included; the page runs the
+OO-1.) `WasmPort` writes the files into the
 module's own memory file system and no further; the page keeps them in the
 browser's localStorage for next time (ui/cartridge.ts), and Eject forgets them. Disks are the same: the page keeps
 the last one in IndexedDB (ui/disk-store.ts), with what was written to it,

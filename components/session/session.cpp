@@ -119,13 +119,14 @@ namespace ooe::emu
     {
         MachineOptions options;
         options.rom_override = config_.rom;
-        // ROM A's blocks 0-5 are flash: what the running machine's hold (the row's image 0 and set
-        // 0, or a program's flash update) comes through the power-off. Copied, so a build that
-        // fails leaves the running machine's, which stays, as they were.
-        if (keep_flash(options.flash_user) && new_cartridge)
-            for (const auto &[at, count] : {std::pair<size_t, size_t>{0, 0x4000}, {0x10000, 0x2000}})
-                std::fill_n(options.flash_user.begin() + static_cast<std::ptrdiff_t>(at), count, uint8_t{0xFF});
-        const bool from_row = options.flash_user.empty() || new_cartridge;
+        // The system flash (Machine::system_flash(): the OO-1's ROM A's blocks 0-5, the OO-2's whole 2 MB) comes
+        // through the power-off with what the running machine's holds (the row's image 0 and set 0, or a program's
+        // flash update). Copied, so a build that fails leaves the running machine's, which stays, as it was.
+        if (const SystemFlash kept = keep_flash(options.kept_flash); kept.rom && new_cartridge)
+            for (const auto &[at, count] :
+                 {std::pair<size_t, size_t>{kept.images_at, 0x4000}, {kept.sets_at, 0x2000}})
+                std::fill_n(options.kept_flash.begin() + static_cast<std::ptrdiff_t>(at), count, uint8_t{0xFF});
+        const bool from_row = options.kept_flash.empty() || new_cartridge;
         if (from_row) // the row's slot, from its files: a new cartridge, or a first build
         {
             options.apple_rom = config_.apple_rom;
@@ -250,16 +251,16 @@ namespace ooe::emu
         next_service_ = cycles() + SERVICE_CYCLES;
     }
 
-    bool Session::keep_flash(std::vector<uint8_t> &out) const
+    SystemFlash Session::keep_flash(std::vector<uint8_t> &out) const
     {
         out.clear();
-        const auto *rom_a = machine_ ? dynamic_cast<const Rom *>(machine_->find("rom_a")) : nullptr;
-        if (!rom_a || rom_a->size() < MachineOptions::FLASH_USER_BYTES)
-            return false;
-        out.resize(MachineOptions::FLASH_USER_BYTES);
+        const SystemFlash flash = machine_ ? machine_->system_flash() : SystemFlash{};
+        if (!flash.rom || !flash.kept || flash.kept < flash.sets_at + 0x2000)
+            return SystemFlash{};
+        out.resize(flash.kept);
         for (size_t i = 0; i < out.size(); ++i)
-            out[i] = rom_a->Rom::peek(static_cast<uint32_t>(i)); // the array, not a busy chip's status
-        return true;
+            out[i] = flash.rom->Rom::peek(static_cast<uint32_t>(i)); // the array, not a busy chip's status
+        return flash;
     }
 
     std::optional<Session::RowBytes> Session::row_bytes(const std::vector<std::string> &apple_rom,

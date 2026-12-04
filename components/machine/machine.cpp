@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include "emu_log.h"
+#include "oo2_bridge.h"
 
 /// The clock proof's switch, test-only (the owner's, 2026-12-01: run once, never a tier): master ticks for the
 /// `cpu` domain of every backplane machine (one with `northbridge backplane`), in place of its file's; the Apple-1's,
@@ -458,5 +459,24 @@ namespace ooe::emu
     {
         const auto it = named_.find(name);
         return it == named_.end() ? nullptr : it->second;
+    }
+
+    SystemFlash Machine::system_flash() const
+    {
+        SystemFlash f;
+        if (find<Oo2Bridge>())
+        {
+            for (const Mapping &map : bus_.mappings()) // the CPU card's flash: the space=rom line
+                if (space_of(map.first) == Space::Rom)
+                    f.rom = dynamic_cast<Rom *>(map.device);
+            f.kept = f.rom ? f.rom->size() : 0;
+            f.images_at = 4 * 0x10000;
+            f.sets_at = 5 * 0x10000;
+            f.where = "the flash";
+            return f;
+        }
+        f.rom = dynamic_cast<Rom *>(find("rom_a"));
+        f.kept = f.rom && f.rom->size() >= MachineOptions::FLASH_USER_BYTES ? MachineOptions::FLASH_USER_BYTES : 0;
+        return f;
     }
 } // namespace ooe::emu
