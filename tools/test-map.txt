@@ -143,7 +143,10 @@ test/host/sid_known_failures.txt                test_sid_corpus
 test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
-test/host/oo2_diag.h                            test_oo2_diag oo2diagslow test_oo2_diag_04
+test/host/oo2_diag.h                            test_oo2_diag oo2diagslow test_oo2_diag_04 test_oo2_diag_05
+# test_oo2_kit_04's and test_oo2_diag_04's cases run on oo2/0.5 too, by their _05 suites, which include them.
+test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried
+test/host/test_oo2_diag_04.cpp                  test_oo2_diag_04 test_oo2_diag_05
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session
 test/host/perf_ledger.h                         test_bios_diag test_session
 # The perf ledger (docs/testing.md, "The perf ledger"): figures compared, never asserted, so a change to them or
@@ -187,6 +190,9 @@ oo2/0.3/                                        test_oo2_diag oo2diagslow
 # oo2/0.4 (BIOS 0.4: the sound card's splash sound, bell, BEEP and STOP, and stage 10) is its two suites'.
 oo2/0.4/LICENSE*                                none
 oo2/0.4/                                        test_oo2_kit_04 test_oo2_diag_04
+# oo2/0.5 (BIOS 0.5: Apple IIe mode's launcher, the Disk II fitted) is its suite's, and BIOS 0.4's cases run on it.
+oo2/0.5/LICENSE*                                none
+oo2/0.5/                                        test_oo2_kit_05 test_oo2_kit_05_carried test_oo2_diag_05
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac
