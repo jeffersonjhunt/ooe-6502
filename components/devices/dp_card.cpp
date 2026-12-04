@@ -1108,12 +1108,25 @@ namespace ooe::emu
             close_transfer(0);
     }
 
+    void DpCard::open_transfer_into(const Command &c, std::vector<uint8_t> &into)
+    {
+        Transfer &x = xfer_;
+        x = Transfer{};
+        x.dir = dp::X_IN;
+        x.tag = c.tag;
+        x.op = c.op;
+        x.into = &into;
+        x.left = static_cast<uint32_t>(into.size());
+        if (!x.left)
+            close_transfer(0);
+    }
+
     void DpCard::transfer_byte_done()
     {
         Transfer &x = xfer_;
         --x.left;
         ++x.moved;
-        if (!x.firmware)
+        if (!x.firmware && !x.into)
         {
             ++x.at;
             while (x.span < x.spans.size() && x.at >= x.spans[x.span].len)
@@ -1136,6 +1149,8 @@ namespace ooe::emu
             return; // dropped
         if (x.firmware)
             image_[x.moved] = b;
+        else if (x.into)
+            (*x.into)[x.moved] = b;
         else
         {
             const uint32_t a = x.spans[x.span].addr + x.at;

@@ -3,8 +3,9 @@
 /**
  * @file video_raster.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The video cards' drawing: the layers, the sprites, the compositor and the boot splash's renderer.
- * @version 0.1.0
+ * @brief The video cards' drawing: the layers, the sprites, the compositor, the boot splash's renderer and Apple II
+ *        mode's display.
+ * @version 0.2.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -20,6 +21,9 @@
  * A layer's line is int16_t a pixel: UNCOVERED (-1) where the layer doesn't reach (the border shows), 0
  * transparent, 1-255 a palette entry, DIRECT | 12 bits a direct 640 colour.
  *
+ * Apple II mode's display (draw_apple()) is the OO-1's card's, moved here unchanged (0.2.0) so that the OO-2's card
+ * draws the IIe as the OO-1's does (oo-2's hw/design.md, "Apple II modes": the OO-1's rules carried).
+ *
  * The splash (Splash) is the OO-1's renderer over an image in splashgen.py's version 3 layout, wherever the image
  * is: the OO-1's card's own ROM (splash_rom.h), or the OO-2's handle, its image loaded from the system flash.
  */
@@ -27,6 +31,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+
+namespace ooe::emu
+{
+    struct AppleSwitches; // apple_io.h
+} // namespace ooe::emu
 
 namespace ooe::emu::raster
 {
@@ -107,6 +116,17 @@ namespace ooe::emu::raster
     void compose_line(const Memory &vram, const Scene &s, unsigned y, uint64_t frames, uint8_t &coll, uint32_t *out);
     /// The palette at card address `at` (256 entries of 2 bytes, `$0RGB`), as compose_line() takes it.
     void read_palette(const Memory &vram, uint32_t at, std::array<uint32_t, 256> &pal);
+
+    /// Apple II mode's picture: 560 x 384 centred in 640 x 480 (each Apple dot 2 x 2, or 1 x 2 in the
+    /// 560-dot modes).
+    constexpr unsigned APPLE_LEFT = (WIDTH - 560) / 2, APPLE_TOP = (HEIGHT - 384) / 2;
+    /// Line `y` of Apple II mode's display: the IIe's (an enhanced IIe's with the extended 80-column card) as
+    /// switches `s` say, from banks 0 and 1 (`ram01`: main memory, then auxiliary, 128 KB; nullptr reads 0), its
+    /// text from the character set at card address `chars` (8 bytes a code, 256 codes, bit 0 the leftmost of 7
+    /// dots, lit where 0), flashing characters by `frames`. 40- and 80-column text, lo-res, hi-res, the double
+    /// modes and mixed mode, colour by the OO-1's simple NTSC rules (video_card.h says them).
+    void draw_apple(const Memory &vram, uint32_t chars, const uint8_t *ram01, const AppleSwitches &s,
+                    uint64_t frames, unsigned y, uint32_t *out);
 
     /**
      * @brief The boot splash's image (splashgen.py's version 3: 'OOES', its header, palette, parts, curves and
