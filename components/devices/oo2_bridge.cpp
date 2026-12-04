@@ -21,6 +21,9 @@ namespace ooe::emu
         reset_wanted_ = false;
         apple_io_.reset();
         clock_.reset(); // the timebase, the RTC and the random source as revision 4's: its first is power-on's
+#ifdef EMU_FAULT_HOOKS
+        raised_ = NOT_RAISED; // /RESET: a raised IRQ's card lets go
+#endif
     }
 
     void Oo2Bridge::reset_pulse()
@@ -37,6 +40,9 @@ namespace ooe::emu
         ivbase_ = IVBASE_RESET;
         vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
         reset_wanted_ = false;
+#ifdef EMU_FAULT_HOOKS
+        raised_ = NOT_RAISED;
+#endif
         apple_io_.reset(); // the IIe's switches as its MMU and IOU reset them, and the Disk II's latch
         clock_.reset_pulse(); // MSF, OVR, MSIE, MIRCTL and TBDIV as any reset leaves them; the counter runs on
     }
@@ -160,11 +166,18 @@ namespace ooe::emu
     void Oo2Bridge::vector_fetch_long(uint32_t addr, uint8_t status, uint8_t last_write)
     {
         (void)last_write;
-        if ((status & BusCycle::STATUS_E) || static_cast<uint16_t>(addr) != IRQ_VECTOR)
-            return; // emulation mode's $FFFE is BRK's too: memory's, as stored; the high byte uses this poll
-        if (decoder_)
-            decoder_->sync(); // the poll cycle: every card as of now
-        vector_ = static_cast<uint16_t>(ivbase_ + poll_id() * IV_ENTRY);
+        const bool native = !(status & BusCycle::STATUS_E);
+        const auto a = static_cast<uint16_t>(addr);
+        if (native && a == IRQ_VECTOR)
+        {
+            if (decoder_)
+                decoder_->sync(); // the poll cycle: every card as of now
+            vector_ = static_cast<uint16_t>(ivbase_ + poll_id() * IV_ENTRY);
+        } // emulation mode's $FFFE is BRK's too: memory's, as stored; the high byte uses this poll
+#ifdef EMU_FAULT_HOOKS
+        if (a == (native ? IRQ_VECTOR : EMU_IRQ_VECTOR))
+            raised_ = NOT_RAISED; // the CPU took it: a raised IRQ lets go, after the poll saw it (or didn't)
+#endif
     }
 
     uint16_t Oo2Bridge::poll() const
@@ -173,10 +186,12 @@ namespace ooe::emu
         if (!decoder_)
             return v;
         for (const Mapping &m : decoder_->mappings())
-            if (m.irq_wired && m.module < MODULE_IDS && m.device->irq())
-                v = static_cast<uint16_t>(v & ~(1u << m.module)); // D(ID) pulled low
+            if (m.irq_wired && m.module < MODULE_IDS && (m.device == this ? clock_.irq() : m.device->irq()))
+                v = static_cast<uint16_t>(v & ~(1u << m.module)); // D(ID) pulled low (the bridge's: its tick's)
 #ifdef EMU_FAULT_HOOKS
         v = static_cast<uint16_t>(v & ~faults_.poll_low); // a line stuck low
+        if (raised_ < IV_SPURIOUS)
+            v = static_cast<uint16_t>(v & ~(1u << raised_)); // a raised IRQ's ID; a spurious one's none
 #endif
         return v;
     }

@@ -5,7 +5,7 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode.
- * @version 0.7.0
+ * @version 0.8.0
  * @date 2026-12-04
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -16,8 +16,8 @@
  * byte, and the I/O and ROM wait states; M2 ("The order of work") adds the vectored IRQs with IVBASE, IRQWHO and
  * the poll (IRQL, IRQH), and the timebase, the RTC and the random source, carried from revision 4. 0.7.0 removes
  * EMUCTL (IOVIEW, SYSRO and ABORT, with its use of the E pin and ABORTB), as oo-2's spec did on 2026-12-04 (the
- * owner: the OO-2 runs no OO-1 software); its offset, $03, is free. A machine file names it as `northbridge oo2 [bootsel] [rng_chip=...]`, behind a
- * `cpu w65c816s`.
+ * owner: the OO-2 runs no OO-1 software); its offset, $03, is free. 0.8.0 adds a test hook, raise_irq() (below).
+ * A machine file names it as `northbridge oo2 [bootsel] [rng_chip=...]`, behind a `cpu w65c816s`.
  *
  * The decode (route_long(), every bank of a 65816's 24-bit address, VDA or VPA set; "Module decode"):
  *
@@ -128,6 +128,13 @@
  * 7): test-only hooks, compiled into the testhooks variant alone (EMU_FAULT_HOOKS, cmake/variants.cmake), each one
  * a real bridge's: set_faults() with a Faults record, all off by default. They outlast a reset (a stuck bit stays
  * stuck) and go with the machine.
+ *
+ * A raised IRQ (0.8.0, the same variant; the test API's spurious_irq() and module_irq()): raise_irq() pulls /IRQ
+ * once, as a card would, and says what the poll sees: no card (IV_SPURIOUS: a card that let go between /IRQ and
+ * the fetch, so the vector is entry 15's), or ID n's line low (IRQL, IRQH and IRQWHO show it too, and the vector is
+ * entry n's, though the card's own registers say nothing). It is held, whatever the I flag, until the CPU fetches an
+ * IRQ vector, native mode's $00FFEE after its poll or emulation mode's $00FFFE (BRK's too: the bridge can't tell them
+ * apart), or a reset; then it is gone. The bridge's own line in the poll, ID $D's, stays the timebase's.
  */
 
 #include <array>
@@ -162,6 +169,7 @@ namespace ooe::emu
         static constexpr unsigned SLOTS = 3;
         static constexpr uint32_t BANK0_SYS = 0x00F800; ///< bank 0's system area, $00F800-$00FFFF
         static constexpr uint16_t IRQ_VECTOR = 0xFFEE; ///< native mode's IRQ vector: the fetch the bridge answers
+        static constexpr uint16_t EMU_IRQ_VECTOR = 0xFFFE; ///< emulation mode's, IRQ's and BRK's: memory's
 
         // Its block: module D, at IO_BASE + $D000.
         static constexpr uint8_t MODULE = 0xD;
@@ -218,7 +226,15 @@ namespace ooe::emu
         uint8_t read(uint32_t offset) override;
         uint8_t peek(uint32_t offset) const override;
         void write(uint32_t offset, uint8_t data) override;
-        bool irq() const override { return clock_.irq(); } ///< ID $D: the timebase's tick (MSF with MSIE)
+        /// ID $D: the timebase's tick (MSF with MSIE); and, in the testhooks variant, a raised IRQ (raise_irq()).
+        bool irq() const override
+        {
+#ifdef EMU_FAULT_HOOKS
+            if (raised_ != NOT_RAISED)
+                return true;
+#endif
+            return clock_.irq();
+        }
         bool timed() const override { return true; }
         bool scheduled() const override { return true; }
         void advance_to(timebase::Tick t) override { clock_.advance_to(t); }
@@ -326,6 +342,13 @@ namespace ooe::emu
         };
         void set_faults(const Faults &f) { faults_ = f; }
         const Faults &faults() const { return faults_; }
+
+        /// Test-only (0.8.0): /IRQ pulled once, the poll seeing ID `id` (0-$E) interrupting, or no card for
+        /// IV_SPURIOUS (or any ID above it); held until the CPU's next IRQ vector fetch, or a reset. One at a time: a
+        /// second replaces the first.
+        void raise_irq(uint8_t id) { raised_ = id < IV_SPURIOUS ? id : IV_SPURIOUS; }
+        /// A raised IRQ still held: not yet fetched.
+        bool irq_raised() const { return raised_ != NOT_RAISED; }
 #endif
 
     private:
@@ -363,6 +386,8 @@ namespace ooe::emu
         uint8_t clock_fault(uint32_t offset, uint8_t v) const;
         Faults faults_;
         uint16_t mss_{0}; ///< MssNotRestarted's MSS, latched by SEC
+        static constexpr uint8_t NOT_RAISED = 0xFF;
+        uint8_t raised_{NOT_RAISED}; ///< raise_irq()'s ID (IV_SPURIOUS: no card's), until the vector fetch
 #else
         uint8_t slot_page(uint32_t slot) const { return rompg_[slot]; }
 #endif

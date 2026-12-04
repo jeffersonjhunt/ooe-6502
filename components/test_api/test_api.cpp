@@ -255,6 +255,55 @@ namespace ooe::test_api
         return true;
     }
 
+    // ---- the OO-2's interrupts (0.11.0) ----------------------------------------------------------------------------
+
+    namespace
+    {
+        /// The loaded machine's OO-2 north bridge, or nullptr.
+        ooe::emu::Oo2Bridge *oo2_bridge_of(ooe::emu::Session *s)
+        {
+            return s ? s->machine().find<ooe::emu::Oo2Bridge>() : nullptr;
+        }
+    } // namespace
+
+    bool Rig::spurious_irq()
+    {
+        ooe::emu::Oo2Bridge *b = oo2_bridge_of(session_.get());
+        if (!b)
+            return fail(session_ ? "spurious_irq: no OO-2 north bridge" : "no machine loaded");
+        if (b->irq_raised())
+            return fail("spurious_irq: one raised IRQ is still held");
+        b->raise_irq(ooe::emu::Oo2Bridge::IV_SPURIOUS);
+        error_.clear();
+        return true;
+    }
+
+    bool Rig::module_irq(uint8_t module)
+    {
+        ooe::emu::Oo2Bridge *b = oo2_bridge_of(session_.get());
+        if (!b)
+            return fail(session_ ? "module_irq: no OO-2 north bridge" : "no machine loaded");
+        if (module >= ooe::emu::Oo2Bridge::IV_SPURIOUS)
+            return fail("module_irq: modules 0-$E (ID $F's entry is the spurious one: spurious_irq())");
+        bool wired = false;
+        for (const ooe::emu::Mapping &m : session_->machine().bus().mappings())
+            wired = wired || (m.irq_wired && m.module == module);
+        if (!wired)
+            return fail("module_irq: no card in module $" + std::string(1, "0123456789ABCDEF"[module]) +
+                        " with its IRQ wired");
+        if (b->irq_raised())
+            return fail("module_irq: one raised IRQ is still held");
+        b->raise_irq(module);
+        error_.clear();
+        return true;
+    }
+
+    bool Rig::irq_held() const
+    {
+        const ooe::emu::Oo2Bridge *b = oo2_bridge_of(session_.get());
+        return b && b->irq_raised();
+    }
+
     bool Rig::type_usb(const std::string &text)
     {
         if (!session_->usb())
