@@ -227,6 +227,7 @@ TEST(the_proof_rom_prints_its_banner)
                                             "usb B2 in module 0B: DEVICES 07, PADS 01, pad 0 0811, ISR 18\r\n"
                                             "console E2 in module 0E: SWR 5A0F12\r\n"
                                             "sound A3 in module 0A: DP class 02, device 00A3\r\n"
+                                            "sound: BOOT_LOAD 00, flash page 9 by DMA 00, BOOTSOUND 00\r\n"
                                             "ready\r\n"));
     const auto &r = rig.regs816();
     CHECK(!r.e);              // native
@@ -283,7 +284,7 @@ TEST(the_session_runs_the_proof_machine_at_its_clock)
     std::string error;
     REQUIRE(rig.session().power_cycle(error));
     CHECK(rig.regs816().e);
-    CHECK(rig.wait_for("ready\r\n", ms(500))); // M3's lines too: about 300 ms of COM1 at 19,200
+    CHECK(rig.wait_for("ready\r\n", ms(600))); // M3's lines too: about 300 ms of COM1 at 19,200
 }
 
 TEST(the_boot_shadow_reads_the_fixed_page_and_writes_ram)
@@ -658,7 +659,7 @@ TEST(the_guard_aborts_the_cpus_store_and_its_handler_returns_to_it)
 {
     Rig rig;
     REQUIRE(rig.load(MACHINE));
-    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK(rig.wait_for("ready\r\n", ms(600)));
     const std::string out = rig.take_output();
     CHECK(out.find("guard: ABORT from F805, the store run again") != std::string::npos);
     CHECK_EQ(rig.peek_cpu(0x00F900), 0xA5);
@@ -885,8 +886,10 @@ TEST(the_sound_cards_beep_reaches_the_sessions_audio)
     auto *snd = rig.session().machine().find<DpSound>();
     REQUIRE(snd != nullptr);
     CHECK(rig.session().sound_engine() == &snd->engine());
+    CHECK(rig.wait_for("ready\r\n", ms(600))); // the ROM done: its boot sound playing
     rig.session().set_audio_rate(48'000);
-    rig.run_for(ms(300)); // READY, and the ROM done
+    REQUIRE(rig.dp_command(0xA, dp::STOP, 0x41, {})); // stopped, as Break stops it
+    rig.run_for(ms(50));
     std::vector<float> out(2 * 48'000);
     rig.session().take_audio(out.data(), 48'000);
     const auto loudest = [&](size_t n) {
@@ -902,6 +905,39 @@ TEST(the_sound_cards_beep_reaches_the_sessions_audio)
     const size_t n = rig.session().take_audio(out.data(), 48'000);
     CHECK(n >= 2000);
     CHECK(loudest(n) > 0.05f);
+}
+
+TEST(the_proof_rom_loads_the_boot_sound_from_flash_by_dma)
+{
+    // 26b, the OO-2's ROM's path (oo-2's hw/design.md, "The splash's sound"): BOOT_LOAD, the object by DMA channel 2
+    // straight from flash pages 9-10 (two runs), XFERDONE, BOOTSOUND with the handle; the card plays it.
+    Rig rig;
+    REQUIRE(rig.load(MACHINE));
+    CHECK(rig.wait_for("ready\r\n", ms(600)));
+    rig.session().set_audio_rate(48'000);
+    CHECK(rig.take_output().find("sound: BOOT_LOAD 00, flash page 9 by DMA 00, BOOTSOUND 00\r\n") != std::string::npos);
+    auto *snd = rig.session().machine().find<DpSound>();
+    REQUIRE(snd != nullptr);
+    CHECK_EQ(snd->firmware().dp_kind(1), SoundFw::K_BOOT);
+    const auto *flash = rig.session().machine().find_as<Flash>("flash");
+    REQUIRE(flash != nullptr);
+    std::vector<uint8_t> page9;
+    for (uint32_t i = 0; i < 64; ++i)
+        page9.push_back(flash->Rom::peek(0x090000 + i));
+    CHECK(snd->handle_read(1, 0, 64) == page9); // the object as the flash holds it
+    std::vector<uint8_t> flash_last;
+    for (uint32_t i = 0; i < 64; ++i)
+        flash_last.push_back(flash->Rom::peek(0x090000 + 82'426 - 64 + i));
+    CHECK(snd->handle_read(1, 82'426 - 64, 64) == flash_last); // and its end, the second run's
+    CHECK(snd->firmware().boot_sound_playing());
+    std::vector<float> out(2 * 48'000);
+    rig.run_for(ms(200));
+    const size_t n = rig.session().take_audio(out.data(), 48'000);
+    CHECK(n >= 9000);
+    float m = 0;
+    for (size_t i = 0; i < 2 * n; ++i)
+        m = std::max(m, std::abs(out[i]));
+    CHECK(m > 0.05f); // heard
 }
 
 TEST(the_sound_card_takes_its_loads_by_dma_channel_2)
@@ -1037,13 +1073,14 @@ TEST(the_proof_rom_with_no_sd_card)
 {
     Rig rig;
     REQUIRE(rig.load(MACHINE));
-    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK(rig.wait_for("ready\r\n", ms(600)));
     const std::string out = rig.take_output();
     CHECK(out.find("sd 72: no card\r\nvideo 93 in module 09") != std::string::npos); // M4's lines after it
     CHECK(out.find("vertical blank IRQ took entry 09\r\nusb B2") != std::string::npos); // M5's lines after it
     CHECK(out.find("usb B2 in module 0B: DEVICES 03, PADS 00, pad 0 0000, ISR 00\r\n"
                    "console E2 in module 0E: SWR 000000\r\nsound A3 in module 0A: DP class 02, device 00A3\r\n"
-                   "ready\r\n") != std::string::npos); // no pad, no switch
+                   "sound: BOOT_LOAD 00, flash page 9 by DMA 00, BOOTSOUND 00\r\nready\r\n") !=
+          std::string::npos); // no pad, no switch
     CHECK(out.find("dma 84: 256 bytes to the RAM under F00000 and back") != std::string::npos);
 }
 
@@ -1075,7 +1112,7 @@ TEST(the_console_examines_and_deposits_while_the_rom_runs)
     // trace shows the grant, the take, the access and the idle cycle. The ROM's idle loop sees the deposited byte.
     Rig rig;
     REQUIRE(rig.load(MACHINE));
-    CHECK(rig.wait_for("ready\r\n", ms(500)));
+    CHECK(rig.wait_for("ready\r\n", ms(600)));
     rig.take_output();
     rig.session().set_trace(true, 64);
     const uint64_t c0 = rig.cycles();

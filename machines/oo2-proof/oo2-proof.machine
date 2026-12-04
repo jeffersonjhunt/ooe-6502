@@ -9,12 +9,13 @@
 # its 512 KB aperture; M5 the USB card's revision 2 (four gamepads) and the Console card's revision 2 (24 bits,
 # TOPRAM, EXAM and DEP by the CPU card's external grant). The cards whose models come later are here as comments.
 #
-# The ROM (test/host/roms/oo2proof.s, committed built as oo2proof.rom: the flash's pages 0-3, the rest erased)
+# The ROM (test/host/roms/oo2proof.s, committed built as oo2proof.rom: the flash's pages 0-10, the rest erased)
 # comes out of reset through the boot shadow, goes native, jumps long into ROM_FIXED, copies the vectors into bank
 # 0, turns the shadow off, shows slot 0's page before and after setting ROMPG0, and prints its banner on COM1; then
 # M2's, M3's, M4's and M5's checks, a line each (M4's: the video card found, a surface drawn and shown, its banner on
 # the screen; M5's: the USB card and the Console card found by their IDs, a gamepad's state and the switches read,
-# shown on COM1 and the screen). test_oo2_proof boots it on the test API's Rig (with an SD card it builds).
+# shown on COM1 and the screen; the sound card found, and the splash's sound loaded from flash page 9 by DMA and
+# played by BOOTSOUND). test_oo2_proof boots it on the test API's Rig (with an SD card it builds).
 #
 #   emulator --machine machines/oo2-proof/oo2-proof.machine --clock 0
 #
@@ -44,7 +45,7 @@ ram    C00000-DFFFFF  name=ram6
 ram    E00000-FFFFFF  name=ram7  topram
 
 # The CPU card's flash: 32 pages of 64 KB in a space of its own; the bridge shows page 0 at $FF0000 and
-# ROMPG0-ROMPG2's pages at $FC0000-$FEFFFF, and DMA reads it by ASPACE's FLASH. The image is pages 0-3.
+# ROMPG0-ROMPG2's pages at $FC0000-$FEFFFF, and DMA reads it by ASPACE's FLASH. The image is pages 0-10 (9-10 the boot sound).
 flash  000000-1FFFFF  space=rom  name=flash  ../../test/host/roms/oo2proof.rom
 
 dma       8000-807F  space=io  name=dma  irq  rev=4            # ID $84; ASPACE, DSPACE, /TOPRAM

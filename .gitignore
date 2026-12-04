@@ -5,6 +5,8 @@ build/
 !test/host/gwbasic/*.out
 !test/host/gwbasic_demos/*.out
 **/*.o
+# the proof ROM's boot sound object, made by tools/mkbootsound.py when the ROM is built (test/host/roms/Makefile)
+test/host/roms/bootsound.bin
 src/hexarray.h
 .sdlc-state.json
 __pycache__/

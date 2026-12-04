@@ -60,14 +60,20 @@
 ;  26. finds the Console card by its ID ($E2) and reads its 24 switches (SWR),
 ;  26a. finds the sound card by its ID ($A3) and DP_MAGIC ("DP"), and prints its class and device (oo-2's order of
 ;      work, item 7: the sound card on the device protocol; on COM1 alone),
+;  26b. loads the splash's sound as the OO-2's ROM does (oo-2's hw/design.md, "The splash's sound", the owner's
+;      option A): READY waited for, BOOT_LOAD with a handle and the object's length, the object (tools/mkbootsound.py's,
+;      at flash page 9 here as in the OO-2's layout) by DMA channel 2 straight from the flash (ASPACE's FLASH, WIDE;
+;      two runs, as a channel's COUNT is 64 KB at most), its XFERDONE, then BOOTSOUND with the handle, and prints
+;      the three statuses (the card plays it on its own clock, about 2.4 s of sound),
 ;  27. prints "ready", then idles, watching a byte of RAM (POKE): a byte the Console card deposits there while it
 ;      runs (test_oo2_proof's DEP by the external grant) is printed, and the byte cleared.
 ;
 ; Commands go into the card's ring one at a time, each one's REPLY waited for (dp_call); the ROM sends far less
 ; than the ring holds, but dp_send wraps as the protocol says all the same.
 ;
-; The image is the flash's first four pages (oo2proof.cfg): page 0 this code, pages 1 and 2 a line each, page 3
-; M3's line for the flash's DMA and its fly-by, and M4's font and image.
+; The image is the flash's first eleven pages (oo2proof.cfg): page 0 this code, pages 1 and 2 a line each, page 3
+; M3's line for the flash's DMA and its fly-by, and M4's font and image; pages 4-8 erased; pages 9-10 the boot
+; sound's object (bootsound.bin, made by tools/mkbootsound.py when the ROM is built: the Makefile).
 ;
 ; The equates are a port of oo-2's backplane/bios/backplane.inc (main 22ef0ca; M3's from main ee9ad0d, M4's from
 ; main c4a231a, M5's from main 44efe0c), the OO-2's part, copied rather than included: ooe-6502 builds nothing from
@@ -143,6 +149,7 @@ DMA_B0          = $00
 DMA_B3          = $30
 DMA_B4          = $40
 DMA_B1          = $10
+DMA_B2          = $20
 DMA_SP_RAM      = $01
 DMA_SP_FLASH    = $02
 DMA_DEMAND_IN   = $01
@@ -155,6 +162,7 @@ DMA_CH0         = $01
 DMA_CH3         = $08
 DMA_CH4         = $10
 DMA_CH1         = $02
+DMA_CH2         = $04
 DMA_NONE        = $08
 DMA_WIDE        = $10
 DMA_MOD_SD      = $07
@@ -236,6 +244,10 @@ CONSOLE         = IO_BASE + $E000      ; $F8E000
 CONSOLE_SWR     = CONSOLE + $00
 CONSOLE_ID_V2   = $E2
 SOUND_ID_V3     = $A3                  ; the sound card on the device protocol (oo-2's item 7)
+SOUND           = IO_BASE + $A000      ; $F8A000: where the machine puts it (module $A)
+SOUND_MODULE    = $0A
+SOUND_BOOTSOUND = $62                  ; +0-1 the boot sound's handle (ooe-6502's, raised as an open point in oo-2)
+SOUND_BOOT_LOAD = $63                  ; +0-1 a handle, +2-5 the object's length; a transfer opens
 
 ; COM1 as the ROM leaves it (backplane.inc's SERSET): 19,200 8-N-1, the FIFOs on, DTR, RTS and OUT2, no
 ; interrupts. Long stores, an 8-bit A: no RAM and no stack needed.
@@ -280,6 +292,8 @@ EVBUF           = $000400              ; M4: the last event read from the video 
 VIDEO_MODULE    = 9                    ; M4: where the machine puts the video card (the probe checks)
 FONT_FLASH      = FLASH_PAGE3 + $1000  ; M4: the font, 256 glyphs of 16 bytes, as DMA's FLASH space addresses it
 IMAGE_FLASH     = FLASH_PAGE3 + $2000  ; M4: a 16 x 16 I8 image
+FLASH_PAGE9     = $090000              ; 26b: the boot sound's object, as DMA's FLASH space addresses it
+H_BOOT          = 1                    ; 26b: its handle, the ROM's choice
 .define TITLE   "OO-2 proof ROM (ooe-6502, M5)"
 
 ; M4: handles, the ROM's choice
@@ -309,6 +323,42 @@ POKE            = $002000              ; M5: the byte the idle loop watches for 
                 lda     #^(rec)
                 sta     cptr + 2
                 jsr     dp_call
+.endmacro
+
+; 26b: the same for the sound card (snd_call).
+.macro SCALL rec
+                lda     #<(rec)
+                sta     cptr
+                lda     #>(rec)
+                sta     cptr + 1
+                lda     #^(rec)
+                sta     cptr + 2
+                jsr     snd_call
+.endmacro
+
+; 26b: channel 2 feeds the sound card's open transfer `count` bytes (1-65,536) from the flash at `src` (a flash
+; offset), WIDE, on the card's demand; the CPU waits for its terminal count.
+.macro SDMA src, count
+                lda     #<(src)
+                sta     f:DMA_ADDR + DMA_B2
+                lda     #>(src)
+                sta     f:DMA_ADDR + DMA_B2 + 1
+                lda     #^(src)
+                sta     f:DMA_ADDR + DMA_B2 + 2
+                lda     #DMA_SP_FLASH
+                sta     f:DMA_ASPACE + DMA_B2
+                lda     #<(count)
+                sta     f:DMA_COUNT + DMA_B2
+                lda     #>(count)
+                sta     f:DMA_COUNT + DMA_B2 + 1
+                lda     #SOUND_MODULE | DMA_WIDE
+                sta     f:DMA_CARD + DMA_B2
+                lda     #DMA_DEMAND_OUT
+                sta     f:DMA_MODE + DMA_B2
+                lda     #DMA_ENABLE
+                sta     f:DMA_CTRL + DMA_B2
+                lda     #DMA_CH2
+                jsr     dma_wait
 .endmacro
 
 ; M3: channel 3 copies `count` bytes from `src` in `sspace` to `dst` in `dspace`, WIDE, memory to memory, and the
@@ -385,6 +435,8 @@ sptr:   .res    3                      ; M4: the surface's aperture address, MEM
 tptr:   .res    3                      ; M5: the text layer's cells' aperture address (bank 0: no video card)
 tcur:   .res    3                      ; M5: where putc's mirror puts its next character
 mirror: .res    1                      ; M5: bit 7, putc mirrors printable characters into the text layer
+shead:  .res    2                      ; 26b: the sound card's DP_CMDHEAD as the ROM last wrote it
+stail:  .res    2                      ; 26b: its DP_EVTTAIL
 
         .code
         .a8
@@ -1055,11 +1107,152 @@ m6:     lda     #SOUND_ID_V3
         lda     [dptr],y
         jsr     puthex
         PUTS    s_eol
-        rts
+        lda     module
+        cmp     #SOUND_MODULE          ; 26b uses its block by name: the machine's place for it
+        bne     :+
+        jmp     boot_sound
+:       rts
 @nodp:  PUTS    s_sound
         lda     #SOUND_ID_V3
         jsr     puthex
         PUTS    s_nodp
+        rts
+
+;  26b. The splash's sound: the boot sound's object loaded from flash page 9 by DMA, then BOOTSOUND with its handle.
+boot_sound:
+@ready: lda     f:SOUND + DP_STATUS
+        and     #DP_ST_READY
+        beq     @ready
+        stz     shead
+        stz     shead + 1
+        stz     stail
+        stz     stail + 1
+        PUTS    s_bload
+        SCALL   c_bload
+        jsr     puthex
+        PUTS    s_bdma
+        lda     #DP_CTRL_DRQ           ; the card's /DREQ while the transfer wants bytes
+        sta     f:SOUND + DP_CTRL
+        SDMA    FLASH_PAGE9, $10000    ; the first 64 KB (COUNT 0)
+        SDMA    FLASH_PAGE9 + $10000, BOOT_SIZE - $10000
+        lda     #0
+        sta     f:SOUND + DP_CTRL
+        jsr     snd_event
+        cmp     #DP_EV_XFERDONE
+        beq     :+
+        lda     #$FF
+        bra     @st
+:       lda     f:EVBUF + DP_ER_STATUS
+@st:    jsr     puthex
+        PUTS    s_bplay
+        SCALL   c_bplay
+        jsr     puthex
+        PUTS    s_eol
+        rts
+
+; 26b: send the record at [cptr] to the sound card and wait for its REPLY: A its status, $FF if none came. The ROM
+; sends two short records into a 1 KB ring from its start, so no wrap marker is ever needed here.
+snd_call:
+        ldy     #1
+        lda     [cptr],y               ; LEN
+        clc
+        adc     #4 + 3
+        and     #$FC
+        sta     rec
+        rep     #$20
+        .a16
+        lda     shead
+        clc
+        adc     #.loword(SOUND + DP_CMDRING)
+        sta     dptr
+        sep     #$20
+        .a8
+        lda     #^SOUND
+        sta     dptr + 2
+        ldy     #1
+        lda     [cptr],y
+        clc
+        adc     #4                     ; the header and the arguments
+        tax
+        ldy     #0
+@copy:  lda     [cptr],y
+        sta     [dptr],y
+        iny
+        dex
+        bne     @copy
+        lda     shead
+        clc
+        adc     rec
+        sta     shead
+        lda     shead + 1
+        adc     #0
+        sta     shead + 1
+        lda     shead
+        sta     f:SOUND + DP_CMDHEAD
+        lda     shead + 1
+        sta     f:SOUND + DP_CMDHEAD + 1 ; the doorbell
+        jsr     snd_event
+        cmp     #DP_EV_REPLY
+        bne     @none
+        lda     f:EVBUF + DP_ER_STATUS
+        rts
+@none:  lda     #$FF
+        rts
+
+; 26b: the sound card's next event into EVBUF, DP_EVTTAIL moved past it: A its kind, 0 if none came in 65,536 tries.
+; Three events into a 2 KB ring from its start: no wrap marker here either.
+snd_event:
+        ldx     #0
+        ldy     #0
+@poll:  lda     f:SOUND + DP_EVTHEAD   ; latches the high byte
+        cmp     stail
+        bne     @got
+        lda     f:SOUND + DP_EVTHEAD + 1
+        cmp     stail + 1
+        bne     @got
+        dex
+        bne     @poll
+        dey
+        bne     @poll
+        lda     #0
+        rts
+@got:   rep     #$20
+        .a16
+        lda     stail
+        clc
+        adc     #.loword(SOUND + DP_EVTRING)
+        sta     dptr
+        sep     #$20
+        .a8
+        lda     #^SOUND
+        sta     dptr + 2
+        ldy     #1
+        lda     [dptr],y               ; LEN
+        clc
+        adc     #8
+        sta     rec
+        ldy     #0
+@copy:  tyx
+        lda     [dptr],y
+        sta     f:EVBUF,x
+        iny
+        cpy     rec
+        bne     @copy
+        lda     rec
+        clc
+        adc     #3
+        and     #$FC
+        clc
+        adc     stail
+        sta     stail
+        lda     stail + 1
+        adc     #0
+        sta     stail + 1
+        lda     stail
+        sta     f:SOUND + DP_EVTTAIL
+        lda     stail + 1
+        sta     f:SOUND + DP_EVTTAIL + 1 ; the room given back
+        lda     f:EVBUF                ; the kind
         rts
 
 ; M5: the module whose ID byte (+$7F) is A, probing modules 0-$E but DMA's and the bridge's: X the module ($FF:
@@ -1524,6 +1717,9 @@ s_poked:   .byte   "deposited ", 0
 s_sound:   .byte   "sound ", 0
 s_nosound: .byte   "sound: NO CARD", $0D, $0A, 0
 s_nodp:    .byte   ": NO DP_MAGIC", $0D, $0A, 0
+s_bload:   .byte   "sound: BOOT_LOAD ", 0
+s_bdma:    .byte   ", flash page 9 by DMA ", 0
+s_bplay:   .byte   ", BOOTSOUND ", 0
 
 ; M4: the palette's first entries, RGB444 words: black, white, blue, red, green, a brighter blue, yellow.
 palette:   .word   $0000, $0FFF, $000A, $0F00, $00F0, $000F, $0FF0
@@ -1535,6 +1731,13 @@ c_pal:     CMD     VIDEO_SURF_ALLOC, 1, 8
            .byte   VIDEO_FMT_RGB444, DP_MA_MAPPABLE | DP_MA_CLEAR
 c_palhost: CMD     DP_MEM_HOST, 2, 2
            .word   H_PAL
+; 26b: the sound card's.
+c_bload:   CMD     SOUND_BOOT_LOAD, $21, 6
+           .word   H_BOOT
+           .dword  BOOT_SIZE
+c_bplay:   CMD     SOUND_BOOTSOUND, $22, 2
+           .word   H_BOOT
+
 c_font:    CMD     DP_MEM_ALLOC, 3, 8
            .word   H_FONT
            .dword  4096
@@ -1666,3 +1869,10 @@ font:
         .byte   3 + (((xx / 4) .bitxor (yy / 4)) & 3)
         .endrepeat
         .endrepeat
+
+; 26b: pages 9-10, the boot sound's object (tools/mkbootsound.py's, built beside this file by the Makefile), as
+; DMA's FLASH space reads it from $090000; linked where slot 2 would show page 9.
+        .segment "BOOTSND"
+boot_obj:
+        .incbin "bootsound.bin"
+BOOT_SIZE = * - boot_obj
