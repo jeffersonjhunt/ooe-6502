@@ -281,6 +281,15 @@ set_tests_properties(test_oo2_kit_05 PROPERTIES TIMEOUT 600)
 emu_add_test(test_oo2_kit_05_carried)
 target_link_libraries(test_oo2_kit_05_carried PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_05_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.5")
+# Its sixth (oo2/0.6, BIOS 0.6: EMUCTL gone, oo-2's spec of 2026-12-04): test_oo2_kit_05's cases and NB + $03 free;
+# test_oo2_kit_06_carried is test_oo2_kit_04's cases on it. Its diagnostics are test_oo2_diag's.
+emu_add_test(test_oo2_kit_06)
+target_link_libraries(test_oo2_kit_06 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_06 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.6")
+set_tests_properties(test_oo2_kit_06 PROPERTIES TIMEOUT 600)
+emu_add_test(test_oo2_kit_06_carried)
+target_link_libraries(test_oo2_kit_06_carried PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_06_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.6")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -328,23 +337,22 @@ target_compile_definitions(test_dpvideo PRIVATE
 emu_add_test(test_oo2_faults)
 target_link_libraries(test_oo2_faults PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
-# The OO-2's ROM diagnostics (kit oo2/0.3, BIOS 0.3: oo-2's hw/diag.md), a clean machine and each fault the test
-# API applies, named by the stage that should. Each case is a whole quick run (about 45 s of the machine's, 12 s of
-# the host's) unless the fault stops it at the memory stages. Its slow share (test_bios_diag's form): the 29 cases
-# of a whole run past stage 6, a fault each, about 350 s in all; the two shares every gate runs keep the clean run,
-# the monitor's T and the faults of stages 1-4. The slow share runs when the kit or the suite changes
+# The OO-2's ROM diagnostics (kit oo2/0.6, BIOS 0.6: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
+# the sound card's stage 10 from the retired test_oo2_diag_04 and _05), a clean machine and each fault the test API
+# applies, named by the stage that should. Each case is a whole quick run (about 45 s of the machine's, 12 s of the
+# host's) unless the fault stops it at the memory stages. Its slow share (test_bios_diag's form): 31 cases of a whole
+# run (the interactive tests, no sound card, and a fault each, of stage 4's last and stages 6-13); the two shares every
+# gate runs keep the clean run, the monitor's T and the faults of stages 1-4. The slow share runs when the kit or the suite changes
 # (tools/test-map.txt) and in quick and full.
 set(EMU_SPLIT_test_oo2_diag 2)
 set(EMU_SLOW_SPLIT_test_oo2_diag 8)
 set(EMU_SLOW_LABEL_test_oo2_diag oo2diagslow)
 set(EMU_SLOW_test_oo2_diag
-        asked_for_the_interactive_tests_take_a_key_an_answer_and_cont_at_the_breakpoint
+        asked_for_the_interactive_tests_take_a_key_the_sound_cards_tones_and_cont_at_the_breakpoint
         stage_4_a_part_not_answering_is_named
         stage_6_a_stuck_bit_the_march_finds
         stage_7_a_poll_line_stuck_low
         stage_7_irqwho_wrong
-        stage_7_sysro_not_dropping
-        stage_7_abort_not_pulled
         stage_7_the_rtcs_busy_stuck
         stage_7_msf_never_set
         stage_7_msf_not_cleared_by_a_1
@@ -362,6 +370,10 @@ set(EMU_SLOW_test_oo2_diag
         stage_9_selftest_failing
         stage_9_a_bad_card_memory_cell
         stage_9_the_cards_line_dead
+        with_no_sound_card_stage_10_is_skip
+        stage_10_dp_magic_wrong
+        stage_10_selftest_failing_the_codecs_loop
+        stage_10_the_codec_25_percent_fast
         stage_12_an_sd_read_error
         stage_12_dataw_swapped
         stage_13_com2s_loopback_broken
@@ -369,18 +381,7 @@ set(EMU_SLOW_test_oo2_diag
         stage_13_an_id_byte_read_twice_disagreeing_is_no_card)
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.3")
-# BIOS 0.4's stage 10 (the sound card's, oo2/0.4): a clean run, no card, its three faults, and stage 14's tones. Each
-# case is a whole run, so each its own share.
-set(EMU_SPLIT_test_oo2_diag_04 6)
-emu_add_test(test_oo2_diag_04)
-target_link_libraries(test_oo2_diag_04 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_diag_04 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.4")
-# The same cases on oo2/0.5 (BIOS 0.5 keeps the diagnostics' pages; its machine file fits the Disk II).
-set(EMU_SPLIT_test_oo2_diag_05 6)
-emu_add_test(test_oo2_diag_05)
-target_link_libraries(test_oo2_diag_05 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_diag_05 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.5")
+target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.6")
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -605,6 +606,8 @@ set(EMU_TEST_LABELS
     test_oo2_kit_04             "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_oo2_kit_05             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console"
     test_oo2_kit_05_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
+    test_oo2_kit_06             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console"
+    test_oo2_kit_06_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
@@ -635,9 +638,7 @@ set(EMU_TEST_LABELS
     test_dpsound                "emu dp oo2 sound machine"
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
-    test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sd serial via console usb"
-    test_oo2_diag_04            "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb"
-    test_oo2_diag_05            "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
+    test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"
     test_sound                  "emu sound dma bridge"

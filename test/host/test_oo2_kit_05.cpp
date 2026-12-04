@@ -24,8 +24,8 @@
  * reading their files again; a changed option rewrites image 0 and set 0, the same bytes keep them; a new machine
  * starts from the kit's files.
  *
- * BIOS 0.4's own behaviour on this kit (the splash, its sound, the bell, BEEP and STOP; the diagnostics) is
- * test_oo2_kit_05_carried's and test_oo2_diag_05's: test_oo2_kit_04's and test_oo2_diag_04's cases on oo2/0.5.
+ * BIOS 0.4's own behaviour on this kit (the splash, its sound, the bell, BEEP and STOP) is test_oo2_kit_05_carried's:
+ * test_oo2_kit_04's cases on oo2/0.5. test_oo2_kit_06 runs these cases on oo2/0.6, its EMU_OO2_BANNER the later banner.
  */
 
 #include "harness.h"
@@ -55,6 +55,10 @@ using ooe::test_api::Rig;
 namespace
 {
     const std::string KIT = EMU_OO2_KIT;
+#ifndef EMU_OO2_BANNER
+#define EMU_OO2_BANNER "OO-2 BIOS 0.5"
+#endif
+    const std::string BANNER = "\r\n" EMU_OO2_BANNER "\r\n"; // the BIOS's banner, on a line of its own
     const std::string READY = "? for its commands\r\n*"; // the monitor's first prompt
     const std::string ASK = "Enter it? (Y/N) ";
     const std::string ROMS = EMU_FIXTURE_DIR "/apple2e/";
@@ -300,7 +304,7 @@ TEST(ctrl_reset_keeps_the_mode_and_start_comes_back_to_the_bios)
     k.rig.run(100);
     CHECK(!k.apple());
     REQUIRE(k.rig.wait_for(READY, ms(3000)));
-    CHECK(k.rig.take_output().find("\r\nOO-2 BIOS 0.5\r\n") != std::string::npos);
+    CHECK(k.rig.take_output().find(BANNER) != std::string::npos);
     k.rig.type("1000: 5A\r"); // the monitor working, in native mode
     CHECK(k.rig.wait_for("\r\n*", ms(2000)));
     CHECK_EQ(k.rig.peek_physical(0x001000), 0x5A);

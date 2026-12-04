@@ -1,6 +1,7 @@
 /**
  * @file test_oo2_faults.cpp
- * @brief The test API's faults for the OO-2's ROM diagnostics (0.8.0; the sound card's, 0.9.0): each applied, seen, and cleared.
+ * @brief The test API's faults for the OO-2's ROM diagnostics (0.8.0; the sound card's, 0.9.0; EMUCTL's two gone,
+ *        0.10.0): each applied, seen, and cleared.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/design.md, "Fault injection for the diagnostics" (its diag.md's "What is left", item 7): every fault of
@@ -472,32 +473,6 @@ TEST(the_poll_line_stuck_low_and_irqwho_wrong)
     CHECK(o.rig.clear_fault(who));
     CHECK_EQ(o.rd(NB + Oo2Bridge::IRQWHO), Oo2Bridge::IRQWHO_NONE | Oo2Bridge::IV_SPURIOUS);
     CHECK_EQ(o.rig.fault_poll_low(16), 0u);
-}
-
-TEST(sysro_not_dropping_and_abort_not_pulled)
-{
-    Oo2 o;
-    REQUIRE(o.ok);
-    o.shadow_off();
-    o.wr(NB + Oo2Bridge::EMUCTL, Oo2Bridge::EMU_SYSRO | Oo2Bridge::EMU_ABORT);
-    const auto store = [&o](uint8_t v) { // an emulation-mode write to the system area: written? aborted?
-        o.wr(0x00F900, v, true);
-        const bool aborted = o.bus().take_abort();
-        return std::make_pair(o.rig.peek_physical(0x00F900) == v, aborted);
-    };
-    CHECK(store(0x11) == std::make_pair(false, true)); // as the bridge should: dropped, ABORT
-    const auto sysro = o.rig.fault_sysro_dead();
-    REQUIRE(sysro != 0);
-    CHECK(store(0x22) == std::make_pair(true, false)); // written, nothing pulled
-    CHECK(o.rig.clear_fault(sysro));
-    const auto abort = o.rig.fault_abort_dead();
-    REQUIRE(abort != 0);
-    CHECK(store(0x33) == std::make_pair(false, false)); // dropped, ABORT not pulled
-    CHECK(o.rig.clear_fault(abort));
-    CHECK(store(0x44) == std::make_pair(false, true));
-    o.wr(0x00F900, 0x55); // native mode: none of it acts
-    CHECK(!o.bus().take_abort());
-    CHECK_EQ(o.rig.peek_physical(0x00F900), 0x55);
 }
 
 TEST(the_rtcs_busy_stuck)

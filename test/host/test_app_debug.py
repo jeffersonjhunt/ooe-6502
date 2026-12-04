@@ -373,7 +373,7 @@ def main():
         check(failures, "ctrl-c in a step: exit", rc == 0 and not lost, f"rc={rc} lost={lost} {text(s.log)}")
 
         # The OO-2's 65816 (Debugger816): --halt at reset, --break at a 24-bit address in the copied system
-        # area (the proof ROM's guarded store, in emulation mode), its 24-bit status and listing; a bad 24-bit
+        # area (the proof ROM's store in emulation mode), its 24-bit status and listing; a bad 24-bit
         # --break stops the app before the terminal is touched.
         oo2 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "machines", "oo2-proof",
                            "oo2-proof.machine")
@@ -386,7 +386,7 @@ def main():
         check(failures, "65816 --break 00F805: not hit",
               b"PC=00:F805" in out and b"00:F805  8D 00 F9     sta $F900" in out, text(out))
         out = s.send(b"f F8D003 1\n")
-        check(failures, "65816 fetch: EMUCTL's guard", b"00:F8D003" not in out and b"F8:D003  60" in out, text(out))
+        check(failures, "65816 fetch: NB+$03, free", b"00:F8D003" not in out and b"F8:D003  FF" in out, text(out))
         os.write(s.master, b"q\n")
         rc, lost = s.close()
         check(failures, "65816 q: exit", rc == 0 and not lost, f"rc={rc} lost={lost}")

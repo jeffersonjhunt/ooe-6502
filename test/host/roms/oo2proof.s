@@ -21,8 +21,9 @@
 ;   9. turns the timebase's tick interrupt on and takes it through entry $D,
 ;  10. counts 5 ms on the timebase (MS0, its latch of TBSUB in 0-10,227), and reads the clock's BUSY, SEC and the
 ;      random source's RNGST and RNGCNT,
-;  11. sets EMUCTL's SYSRO and ABORT and, in emulation mode, stores into the system area: the bridge drops the
-;      store and pulls ABORTB, the ABORT handler turns the guard off and returns, and the store runs again,
+;  11. in emulation mode, from bank 0's copy of the system area, stores into the system area: the store is kept (the
+;      bridge has no guard since oo-2 removed EMUCTL, 2026-12-04), and NB + $03, EMUCTL's offset until then, reads
+;      $FF as a free offset does,
 ;  12. and prints a line for each;
 ;
 ; then M3's ("The order of work": DMA and storage), on the DMA controller's revision 4 and the SD card's revision 2:
@@ -91,7 +92,7 @@ NB              = IO_BASE + $D000      ; $F8D000
 NB_IVBASEL      = NB + $00
 NB_IVBASEH      = NB + $01
 NB_IRQWHO       = NB + $02
-NB_EMUCTL       = NB + $03
+NB_FREE03       = NB + $03             ; free since oo-2 b02bf01 (EMUCTL removed): reads $FF
 NB_BOOTCTL      = NB + $04
 NB_RTCCTL       = NB + $07
 NB_ROMPG0       = NB + $0A
@@ -105,8 +106,6 @@ NB_TBSUBL       = NB + $2D
 NB_ID           = NB + $7F
 NB_ID_V5        = $D5
 NB_BOOT_SHADOW  = $01
-NB_EMU_SYSRO    = $40
-NB_EMU_ABORT    = $20
 NB_RTC_BUSY     = $01
 NB_TB_MSF       = $80
 NB_TB_OVR       = $40
@@ -279,8 +278,8 @@ BANK0_ENTRY     = $00F800              ; the system area's entry code (SYSTEM be
 MARK            = $001000              ; a byte of bank 0 written under the shadow
 MARK_VALUE      = $5A
 IVBASE          = BANK0_SYS + $40      ; M2: the IRQ vector table, in the copied system area ($00F840)
-GUARDED         = $00F900              ; M2: the store the system area's guard refuses once
-GUARD_VALUE     = $A5
+EMU_STORE_AT    = $00F900              ; M2: the system area's byte emulation mode's store writes
+EMU_VALUE       = $A5
 TB_COUNT        = 5                    ; M2: the milliseconds the timebase counts
 TBSUB_TOP       = 10227                ; TBSUB's top, in native cycles since the tick
 BUF_A           = $010000              ; M3: a 256-byte pattern in bank 1
@@ -420,8 +419,6 @@ irq_id: .res    1                      ; M2: the entry the last vectored IRQ too
 who:    .res    1                      ; M2: IRQWHO as read before it
 t0:     .res    1                      ; M2: MS0 at the count's start
 bad:    .res    1                      ; M2: a TBSUB out of range
-aborts: .res    1                      ; M2: ABORTs taken
-abort_pc: .res  2                      ; M2: the address the ABORT pushed
 tmp:    .res    1                      ; M3: dma_wait's channels
 cpu_saw: .res   1                      ; M3: the CPU's read of TOPRAM_BUF
 cptr:   .res    3                      ; M4: the command record dp_send sends
@@ -607,33 +604,19 @@ native: cld
         jsr     puthex
         PUTS    s_eol
 
-        ; 11. The system area's guard: SYSRO and ABORT, a store from emulation mode, ABORT, and the store again.
-        stz     aborts
+        ; 11. Emulation mode in bank 0's system area: the store kept; NB + $03 free.
         lda     #0
-        sta     f:GUARDED
-        lda     #NB_EMU_SYSRO | NB_EMU_ABORT
-        sta     f:NB_EMUCTL
-        jsl     .loword(guard_test)    ; its copy in bank 0: emulation mode's interrupts return to bank 0
-        PUTS    s_guard
-        lda     abort_pc + 1
-        jsr     puthex
-        lda     abort_pc
-        jsr     puthex
-        lda     aborts
-        cmp     #1
-        bne     @gbad
-        lda     abort_pc               ; the store's own address pushed
-        cmp     #<guarded
-        bne     @gbad
-        lda     abort_pc + 1
-        cmp     #>guarded
-        bne     @gbad
-        lda     f:GUARDED
-        cmp     #GUARD_VALUE
-        bne     @gbad
-        PUTS    s_again
+        sta     f:EMU_STORE_AT
+        jsl     .loword(emu_test)      ; its copy in bank 0
+        lda     f:EMU_STORE_AT
+        cmp     #EMU_VALUE
+        bne     @ebad
+        lda     f:NB_FREE03
+        cmp     #$FF
+        bne     @ebad
+        PUTS    s_emu
         bra     @done
-@gbad:  PUTS    s_gbad
+@ebad:  PUTS    s_ebad
 @done:  jsr     m3
         jsr     m4
         jsr     m5
@@ -1677,9 +1660,8 @@ s_bcd:     .byte   "SEC in BCD", 0
 s_notbcd:  .byte   "SEC NOT BCD", 0
 s_rng:     .byte   "; rng: RNGST ", 0
 s_rngcnt:  .byte   ", RNGCNT ", 0
-s_guard:   .byte   "guard: ABORT from ", 0
-s_again:   .byte   ", the store run again", $0D, $0A, 0
-s_gbad:    .byte   ", guard BAD", $0D, $0A, 0
+s_emu:     .byte   "emulation mode: the store at F900 kept; NB+03 reads FF", $0D, $0A, 0
+s_ebad:    .byte   "emulation mode: BAD", $0D, $0A, 0
 s_dma:     .byte   "dma ", 0
 s_topram:  .byte   ": 256 bytes to the RAM under F00000 and back", 0
 s_toplost: .byte   ": the RAM under F00000 LOST THEM", $0D, $0A, 0
@@ -1767,34 +1749,20 @@ c_rect:    CMD     VIDEO_RECT_WRITE, 11, 10
            .word   H_SURF, IMAGE_X, IMAGE_Y, 16, 16
 
 ; The system area's code, copied to BANK0_ENTRY ($00F800): the entry code, where every interrupt but those below
-; returns at once; M2's guard test and its ABORT handler, which run in bank 0 because emulation mode's interrupts
-; return to bank 0; and the IRQ vector table at IVBASE ($00F840).
+; returns at once; M2's emulation-mode store, which runs in bank 0 because emulation mode's interrupts return to
+; bank 0; and the IRQ vector table at IVBASE ($00F840).
         .segment "SYSTEM"
 entry:  rti
-; Called by JSL from native mode with EMUCTL's SYSRO and ABORT set: the store, in emulation mode, is refused and
-; aborted; abort_e turns the guard off, and RTI runs the store again.
-guard_test:
+; Called by JSL from native mode: a store into the system area in emulation mode, which the bridge keeps.
+emu_test:
         sec
         xce                            ; emulation mode (PBR 0: this is bank 0's copy)
-        lda     #GUARD_VALUE
-guarded:
-        sta     a:.loword(GUARDED)     ; refused once: ABORT
+        lda     #EMU_VALUE
+emu_store:
+        sta     a:.loword(EMU_STORE_AT)
         clc
         xce                            ; native again
         rtl
-; Emulation mode's ABORT: P, PCL and PCH on the stack above A.
-abort_e:
-        pha
-        lda     #0
-        sta     f:NB_EMUCTL            ; the guard off, so the store lands when it runs again
-        tsx
-        lda     $0103,x
-        sta     abort_pc
-        lda     $0104,x
-        sta     abort_pc + 1
-        inc     aborts
-        pla
-        rti
         .res    $40 - (* - entry), $FF ; the vector table at $F840, 64-byte aligned
 ivtable:
         .repeat 16, n
@@ -1816,7 +1784,7 @@ SYSTEM_SIZE = * - entry
         .word   $FFFF, $FFFF, .loword(BANK0_ENTRY), .loword(BANK0_ENTRY)
         .word   .loword(BANK0_ENTRY), .loword(BANK0_ENTRY), $FFFF, .loword(BANK0_ENTRY)
         .word   $FFFF, $FFFF, .loword(BANK0_ENTRY), $FFFF
-        .word   .loword(abort_e), .loword(BANK0_ENTRY), .loword(reset), .loword(BANK0_ENTRY)
+        .word   .loword(BANK0_ENTRY), .loword(BANK0_ENTRY), .loword(reset), .loword(BANK0_ENTRY)
 
 ; The pages slot 0 shows: a line each.
         .segment "PAGE1"

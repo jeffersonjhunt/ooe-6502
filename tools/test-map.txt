@@ -143,10 +143,11 @@ test/host/sid_known_failures.txt                test_sid_corpus
 test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
-test/host/oo2_diag.h                            test_oo2_diag oo2diagslow test_oo2_diag_04 test_oo2_diag_05
-# test_oo2_kit_04's and test_oo2_diag_04's cases run on oo2/0.5 too, by their _05 suites, which include them.
-test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried
-test/host/test_oo2_diag_04.cpp                  test_oo2_diag_04 test_oo2_diag_05
+test/host/oo2_diag.h                            test_oo2_diag oo2diagslow
+# test_oo2_kit_04's cases run on oo2/0.5 and oo2/0.6 too, and test_oo2_kit_05's on oo2/0.6, by the later suites,
+# which include them.
+test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried test_oo2_kit_06_carried
+test/host/test_oo2_kit_05.cpp                   test_oo2_kit_05 test_oo2_kit_06
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session
 test/host/perf_ledger.h                         test_bios_diag test_session
 # The perf ledger (docs/testing.md, "The perf ledger"): figures compared, never asserted, so a change to them or
@@ -184,15 +185,18 @@ oo2/0.1/                                        test_oo2_kit
 # oo2/0.2 (BIOS 0.2: the splash and the flash update) is its own suite's.
 oo2/0.2/LICENSE*                                none
 oo2/0.2/                                        test_oo2_kit_02
-# oo2/0.3 (BIOS 0.3: the diagnostics in pages 6-7) is its suite's, its slow share (label oo2diagslow) too.
-oo2/0.3/LICENSE*                                none
-oo2/0.3/                                        test_oo2_diag oo2diagslow
-# oo2/0.4 (BIOS 0.4: the sound card's splash sound, bell, BEEP and STOP, and stage 10) is its two suites'.
+# oo2/0.3 (BIOS 0.3: the diagnostics in pages 6-7): frozen, held by tools/check_kit.py alone. Its diagnostics run
+# NB4, which the bridge no longer answers since BIOS 0.6 removed EMUCTL, so test_oo2_diag moved to oo2/0.6.
+oo2/0.3/                                        none
+# oo2/0.4 (BIOS 0.4: the sound card's splash sound, bell, BEEP and STOP, and stage 10) is its suite's.
 oo2/0.4/LICENSE*                                none
-oo2/0.4/                                        test_oo2_kit_04 test_oo2_diag_04
+oo2/0.4/                                        test_oo2_kit_04
 # oo2/0.5 (BIOS 0.5: Apple IIe mode's launcher, the Disk II fitted) is its suite's, and BIOS 0.4's cases run on it.
 oo2/0.5/LICENSE*                                none
-oo2/0.5/                                        test_oo2_kit_05 test_oo2_kit_05_carried test_oo2_diag_05
+oo2/0.5/                                        test_oo2_kit_05 test_oo2_kit_05_carried
+# oo2/0.6 (BIOS 0.6: EMUCTL gone, NB4 retired) is its suites', the diagnostics' with their slow share (oo2diagslow).
+oo2/0.6/LICENSE*                                none
+oo2/0.6/                                        test_oo2_kit_06 test_oo2_kit_06_carried test_oo2_diag oo2diagslow
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac

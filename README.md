@@ -296,7 +296,7 @@ components/
   bus/         Bus (read/write for the CPU, poke for devices); Device; Decoder + NorthBridge
   cpu6502/     Cpu6502: NMOS 6502 / W65C02S, bus-cycle accurate
   cpu65816/    Cpu65816: the W65C816S (the OO-2's CPU), native and emulation modes, bus-cycle accurate
-  devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the OO-2's Oo2Bridge (M2: vectored IRQs, EMUCTL, revision 4's timebase, RTC and random source), the cards (M3: the DmaController's revision 4 with ASPACE, DSPACE and /TOPRAM, the SdCard's revision 2 with DATAW; M5: the UsbCard's revision 2 with four gamepads, the ConsoleCard's revision 2 with 24-bit EXAM and DEP by the external grant); Hd44780 and Ps2Keyboard on a 6522's pins
+  devices/     Ram, Rom, Pia6821, Via6522, Acia6551 (W65C51N, Eater's), Tl16c552a and the SerialCard, BackplaneBridge and its Ds3231, the OO-2's Oo2Bridge (M2: vectored IRQs, revision 4's timebase, RTC and random source), the cards (M3: the DmaController's revision 4 with ASPACE, DSPACE and /TOPRAM, the SdCard's revision 2 with DATAW; M5: the UsbCard's revision 2 with four gamepads, the ConsoleCard's revision 2 with 24-bit EXAM and DEP by the external grant); Hd44780 and Ps2Keyboard on a 6522's pins
   machine/     Machine (built from a description), the device registry, Console, apple1::Io, load_image, load_hex
   debug/       Debugger and Debugger816 (the 65816's), disassembler (6502, 65C02, 65816), ld65 symbols (24-bit), BusTrace
   session/     Session: a machine run a budget of cycles at a time (the web app's core)

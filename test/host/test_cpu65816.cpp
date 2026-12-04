@@ -205,8 +205,8 @@ TEST(nmi_and_abort_take_their_vectors_in_each_mode)
 namespace
 {
     /// A bus whose guard refuses the first write into [first, last] and pulls ABORTB in that cycle, as the OO-2's
-    /// north bridge does for EMUCTL's SYSRO and ABORT; then it lets writes by, so the ABORT sequence's pushes and
-    /// a rerun after RTI land.
+    /// north bridge did for EMUCTL's SYSRO and ABORT until oo-2 removed them (2026-12-04; the core keeps the chip's
+    /// ABORT); then it lets writes by, so the ABORT sequence's pushes and a rerun after RTI land.
     class GuardBus : public LongBus
     {
     public:

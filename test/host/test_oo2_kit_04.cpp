@@ -16,7 +16,8 @@
  * - BEL through the jump table's BIOS_PUTC rings the card's bell; with no card it does nothing;
  * - the jump table's BEEP ($FF0024) and STOP ($FF0028): a beep heard, then stopped; carry set with no card.
  *
- * The diagnostics' stage 10 on this kit is test_oo2_diag_04's. test_oo2_kit_05_carried runs these cases on oo2/0.5, its
+ * The diagnostics' stage 10 is test_oo2_diag's (on oo2/0.6 since BIOS 0.6, which retired the 0.4 and 0.5 kits' diagnostic
+ * suites). test_oo2_kit_05_carried and test_oo2_kit_06_carried run these cases on oo2/0.5 and oo2/0.6, each with its
  * EMU_OO2_BANNER the later banner.
  */
 

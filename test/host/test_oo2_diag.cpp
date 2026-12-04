@@ -1,13 +1,14 @@
 /**
  * @file test_oo2_diag.cpp
- * @brief The OO-2's ROM diagnostics (kit oo2/0.3, BIOS 0.3): a clean machine passes, and each fault is named.
+ * @brief The OO-2's ROM diagnostics (kit oo2/0.6, BIOS 0.6): a clean machine passes, and each fault is named.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/diag.md, its stages 0-15, run from flash pages 6 and 7. A clean machine (with a card in the SD slot)
- * passes every stage but sound's and the OO-AP's, which aren't fitted and SKIP. Then one case for each fault the
- * test API applies (test_oo2_faults shows each one's effect on the bus): the fault applied to the loaded machine,
- * a quick run started by the spec's switch 19 at the reset (so a fault that would stop the BIOS's own boot doesn't
- * stop the run), and the stage that should catch it named: the first stage whose line ends FAIL, and its test.
+ * passes every stage but the OO-AP's, which isn't fitted and SKIPs; the kit's machine has the sound card (stage 10)
+ * and the Disk II (stage 12, by its ID). Then one case for each fault the test API applies (test_oo2_faults shows
+ * each one's effect on the bus): the fault applied to the loaded machine, a quick run started by the spec's switch 19
+ * at the reset (so a fault that would stop the BIOS's own boot doesn't stop the run), and the stage that should catch
+ * it named: the first stage whose line ends FAIL, and its test.
  *
  * Two of design.md's faults aren't here, as the ROM can't catch them: a DISPLAY bit stuck (DISPLAY is write only,
  * so nothing reads it back), and the bank latch's own bit stuck (fault_bank_latch(): it moves every CPU cycle's
@@ -16,8 +17,15 @@
  * cycles only by stage 8 (the CPU makes no word cycles), channel 3 stalled first by stage 7 (NB3 borrows its
  * terminal count), and an ID byte read twice disagreeing as no card (SKIP: a floating bus is an empty slot).
  *
- * The run's helpers (oo2_diag.h) are test_oo2_diag_04's too, which runs BIOS 0.4's diagnostics (stage 10, the sound
- * card's) on oo2/0.4; this suite stays on oo2/0.3, where the sound card isn't fitted.
+ * Stage 10, the sound card's (BIOS 0.4's, until BIOS 0.6 test_oo2_diag_04's and test_oo2_diag_05's): the protocol's
+ * common checks (P1-P7) on module $A, SELFTEST's four parts named, and S1, a short stream (200 ms of 48 kHz) timed
+ * against the timebase; stage 14's I4 plays three tones and asks. With the card taken out, stage 10 is SKIP. Its
+ * faults: DP_MAGIC wrong (P1), SELFTEST failing the codec's loop (P5, the part by name), the codec's clock 25% fast
+ * (S1, the stream ending early).
+ *
+ * BIOS 0.6 retired NB4 (EMUCTL, removed from the OO-2 by its owner, 2026-12-04) and its two faults; the kits before
+ * it run NB4, which their bridge no longer answers, so this suite moved to oo2/0.6 and the 0.4 and 0.5 suites went
+ * (the owner's rule: no tests for what a pre-1.0 build replaced).
  *
  * A whole quick run is about 45 s of the machine's time, about 12 s of the host's, so most fault cases are the slow
  * share (CMakeLists.txt, label oo2diagslow); the clean run, the monitor's T and the faults of stages 1-4
@@ -34,8 +42,10 @@
 #include "oo2_bridge.h"
 #include "ooe/test_api.h"
 
-#include "oo2_diag.h" // the Diag rig, kit_variant() and expect(), shared with test_oo2_diag_04
+#include "oo2_diag.h" // the Diag rig, kit_variant() and expect()
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -52,6 +62,7 @@ using namespace oo2diag;
 namespace
 {
     constexpr uint8_t VIDEO_MODULE = 0x9;
+    constexpr uint8_t SOUND_MODULE = 0xA;
 
     /// The card address of the video card's first allocation after FREEALL (P4's), found by making one.
     uint32_t video_first_block(Rig &rig)
@@ -72,17 +83,19 @@ namespace
 
 // ---- a clean machine ---------------------------------------------------------------------------------------------
 
-TEST(a_clean_machine_passes_every_stage_sound_and_the_oo_ap_skipped)
+TEST(a_clean_machine_passes_every_stage_the_oo_ap_skipped)
 {
     Diag d;
     REQUIRE(d.ok);
     REQUIRE(d.run_by_switch());
     for (int n = 1; n <= 13; ++n)
-        if (n != 10 && n != 11)
+        if (n != 11)
             CHECK_EQ(d.stage(n), std::string("PASS"));
-    CHECK_EQ(d.stage(10), std::string("SKIP"));
     CHECK_EQ(d.stage(11), std::string("SKIP"));
     CHECK_EQ(d.stage(14), std::string("SKIP")); // not asked for
+    CHECK(d.ends("P5 SELFTEST", "PASS"));
+    CHECK(d.ends("S1 A STREAM: 200 MS AT 48 KHZ, AGAINST THE TIMEBASE", "PASS"));
+    CHECK(d.out.find("NB4") == std::string::npos); // retired, its number left unused
     CHECK(d.line("RESULT: ").find("ALL PASSED") != std::string::npos);
     if (d.line("RESULT: ").find("ALL PASSED") == std::string::npos)
         std::printf("%s\n", d.out.c_str());
@@ -115,15 +128,32 @@ TEST(the_monitors_t_asks_then_runs_and_a_key_starts_the_bios_afresh)
         std::printf("  after the key:\n%s\n", d.rig.take_output().c_str());
 }
 
-TEST(asked_for_the_interactive_tests_take_a_key_an_answer_and_cont_at_the_breakpoint)
+TEST(asked_for_the_interactive_tests_take_a_key_the_sound_cards_tones_and_cont_at_the_breakpoint)
 {
     Diag d;
     REQUIRE(d.ok);
     d.rig.session().machine().find<ConsoleCard>()->set_switches(SWITCH19 | 1u << 16); // and switch 16: ask
+    d.rig.session().set_audio_rate(48'000);
     REQUIRE(d.rig.wait_for(ASK, ms(3000)));
     d.rig.type("Y");
     REQUIRE(d.done(d.rig.wait_for("PRESS A KEY ON THE USB KEYBOARD", ms(240000))));
     REQUIRE(d.rig.type_usb("a"));
+    REQUIRE(d.done(d.rig.wait_for("Y OR N? ", ms(5000))));
+    d.rig.type("Y");
+    REQUIRE(d.done(d.rig.wait_for("LISTEN", ms(5000))));
+    std::vector<float> buf(2 * 48'000);
+    while (d.rig.session().take_audio(buf.data(), 48'000) == 48'000)
+    {
+    }
+    float loud = 0;
+    for (int i = 0; i < 6; ++i) // 0.6 s: the first tones
+    {
+        d.rig.run_for(ms(100));
+        const size_t n = d.rig.session().take_audio(buf.data(), 48'000);
+        for (size_t k = 0; k < 2 * n; ++k)
+            loud = std::max(loud, std::abs(buf[k]));
+    }
+    CHECK(loud > 0.05f);
     REQUIRE(d.done(d.rig.wait_for("Y OR N? ", ms(5000))));
     d.rig.type("Y");
     REQUIRE(d.done(d.rig.wait_for("WHEN THE CPU HALTS", ms(5000))));
@@ -131,7 +161,8 @@ TEST(asked_for_the_interactive_tests_take_a_key_an_answer_and_cont_at_the_breakp
     d.rig.session().machine().find<ConsoleCard>()->press(ConsoleCard::CONT);
     REQUIRE(d.done(d.rig.wait_for(END, ms(10000))));
     CHECK(d.ends("I1 A KEY ON THE USB KEYBOARD", "PASS"));
-    CHECK(d.ends("      Y OR N?", "PASS"));
+    CHECK(d.out.find("I4 THE SOUND CARD: 500 HZ, 1 KHZ, 2 KHZ, 0.3 S EACH") != std::string::npos);
+    CHECK(!d.failed("      Y OR N?")); // both answers Y
     CHECK(d.ends("I3 THE BREAKPOINT: HIT, LADDR, LDATA", "PASS"));
     CHECK_EQ(d.stage(14), std::string("PASS"));
 }
@@ -256,22 +287,6 @@ TEST(stage_7_irqwho_wrong)
     REQUIRE(d.ok);
     REQUIRE(d.rig.fault_irqwho(0x7F, 0x00) != 0);
     expect(d, 7, "NB3");
-}
-
-TEST(stage_7_sysro_not_dropping)
-{
-    Diag d;
-    REQUIRE(d.ok);
-    REQUIRE(d.rig.fault_sysro_dead() != 0);
-    expect(d, 7, "NB4");
-}
-
-TEST(stage_7_abort_not_pulled)
-{
-    Diag d;
-    REQUIRE(d.ok);
-    REQUIRE(d.rig.fault_abort_dead() != 0);
-    expect(d, 7, "NB4");
 }
 
 TEST(stage_7_the_rtcs_busy_stuck)
@@ -417,6 +432,43 @@ TEST(stage_9_the_cards_line_dead)
     REQUIRE(d.ok);
     REQUIRE(d.rig.fault_dp_irq_dead(VIDEO_MODULE) != 0);
     expect(d, 9, "P6");
+}
+
+// ---- stage 10: the sound card ------------------------------------------------------------------------------------
+
+TEST(with_no_sound_card_stage_10_is_skip)
+{
+    Diag d(kit_variant("oo2-nosound.machine", "\ndpsound ", "\n# dpsound "));
+    REQUIRE(d.ok);
+    REQUIRE(d.run_by_switch());
+    CHECK_EQ(d.stage(10), std::string("SKIP"));
+    CHECK(d.line("RESULT: ").find("ALL PASSED") != std::string::npos);
+}
+
+TEST(stage_10_dp_magic_wrong)
+{
+    Diag d;
+    REQUIRE(d.ok);
+    REQUIRE(d.rig.fault_dp_register(SOUND_MODULE, dp::MAGIC, 0xFF, 0x01) != 0);
+    expect(d, 10, "P1");
+}
+
+TEST(stage_10_selftest_failing_the_codecs_loop)
+{
+    Diag d;
+    REQUIRE(d.ok);
+    REQUIRE(d.rig.fault_dp_selftest(SOUND_MODULE, 0x8) != 0);
+    expect(d, 10, "P5");
+    CHECK(d.out.find("PART SOUND_T_CODEC (THE CODEC'S LOOP)") != std::string::npos);
+}
+
+TEST(stage_10_the_codec_25_percent_fast)
+{
+    Diag d;
+    REQUIRE(d.ok);
+    REQUIRE(d.rig.fault_sound_codec(250'000) != 0);
+    expect(d, 10, "S1");
+    CHECK(d.out.find("(THE CODEC'S CLOCK)") != std::string::npos);
 }
 
 // ---- stages 12 and 13 --------------------------------------------------------------------------------------------

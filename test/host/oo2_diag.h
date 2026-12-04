@@ -2,7 +2,7 @@
 
 /**
  * @file oo2_diag.h
- * @brief The OO-2's ROM diagnostics on a kit, as test_oo2_diag (oo2/0.3) and test_oo2_diag_04 (oo2/0.4) run them.
+ * @brief The OO-2's ROM diagnostics on a kit, as test_oo2_diag (oo2/0.6) runs them.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/diag.md: a quick run started by the spec's switch 19 at the reset (so a fault that would stop the BIOS's

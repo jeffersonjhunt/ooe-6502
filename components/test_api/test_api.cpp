@@ -710,16 +710,6 @@ namespace ooe::test_api
                          (f.irqwho_and = 0xFF, f.irqwho_or = 0));
     }
 
-    Rig::FaultId Rig::fault_sysro_dead()
-    {
-        OOE_BRIDGE_FAULT("fault_sysro_dead", f.sysro_dead = true, f.sysro_dead = false);
-    }
-
-    Rig::FaultId Rig::fault_abort_dead()
-    {
-        OOE_BRIDGE_FAULT("fault_abort_dead", f.abort_dead = true, f.abort_dead = false);
-    }
-
     Rig::FaultId Rig::fault_rtc_busy()
     {
         OOE_BRIDGE_FAULT("fault_rtc_busy", f.rtc_busy = true, f.rtc_busy = false);
