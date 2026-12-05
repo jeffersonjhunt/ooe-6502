@@ -491,8 +491,8 @@ namespace ooe::emu
             return leds_;
         case REPEAT:
             return repeat_;
-        case KBCFG: // revision 3: bit 6 Caps Lock, the card's own state
-            return kbcfg_caps() && caps_ ? static_cast<uint8_t>(kbcfg_ | KB_CAPS) : kbcfg_;
+        case KBCFG:
+            return kbcfg_;
         case LOCKS: // firmware 1.1: Caps Lock; else no register
             return fw_caps() ? static_cast<uint8_t>(caps_ ? LK_CAPS : 0) : uint8_t{0xFF};
         case FWMAJ:
@@ -544,7 +544,7 @@ namespace ooe::emu
         case DEVICES: // a keyboard and a mouse; revision 2's gamepads
             return static_cast<uint8_t>(DEV_KEYBOARD | DEV_MOUSE | (pads_in_ ? DEV_PAD : 0));
         case ID_REG:
-            return rev_ == 3 ? ID_V3 : rev_ == 2 ? ID_V2 : ID;
+            return rev_ == 2 ? ID_V2 : ID;
         default:
             break;
         }
@@ -565,7 +565,7 @@ namespace ooe::emu
         case KEYCLR:
             key_ &= static_cast<uint8_t>(~STROBE);
             break;
-        case LEDS: // kept as written; revision 3 and FW_CAPS ignore bit 1 for the light, which is Caps Lock's (leds())
+        case LEDS: // kept as written; FW_CAPS ignores bit 1 for the light, which is Caps Lock's (leds())
             leds_ = data & 0x07;
             break;
         case REPEAT:
@@ -573,8 +573,6 @@ namespace ooe::emu
             break;
         case KBCFG:
             kbcfg_ = data & 0x8F;
-            if (kbcfg_caps()) // revision 3: bit 6 sets Caps Lock, and so its light
-                caps_ = (data & KB_CAPS) != 0;
             break;
         case LOCKS: // firmware 1.1: bit 0 sets Caps Lock, and so its light; else dropped
             if (fw_caps())

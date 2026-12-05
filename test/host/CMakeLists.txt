@@ -323,17 +323,6 @@ set_tests_properties(test_oo2_kit_09 PROPERTIES TIMEOUT 600)
 emu_add_test(test_oo2_kit_09_carried)
 target_link_libraries(test_oo2_kit_09_carried PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_09_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.9")
-# Its tenth (oo2/0.10, BIOS 0.10: the USB card's revision 3, its own Caps Lock, KBCFG written read-modify-write): Caps
-# Lock on and lit from power-up through the boot, KBCFG's bit 6 kept; off kept off through START; and
-# test_oo2_kit_09's cases. test_oo2_kit_10_carried is test_oo2_kit_04's cases on it.
-emu_add_test(test_oo2_kit_10)
-target_link_libraries(test_oo2_kit_10 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_10 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.10"
-        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
-set_tests_properties(test_oo2_kit_10 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_10_carried)
-target_link_libraries(test_oo2_kit_10_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_10_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.10")
 # Its eleventh (oo2/0.11, BIOS 0.11: the USB card back at $B2, its Caps Lock firmware 1.1's, in LOCKS; every card taken
 # at its revision or later): Caps Lock on and lit from power-up through the boot, LOCKS untouched by the ROM; set off
 # through LOCKS, kept off through START; and test_oo2_kit_09's cases. test_oo2_kit_11_carried is test_oo2_kit_04's
@@ -678,8 +667,6 @@ set(EMU_TEST_LABELS
     test_oo2_kit_08_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_oo2_kit_09             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
     test_oo2_kit_09_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
-    test_oo2_kit_10             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_10_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_oo2_kit_11             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
     test_oo2_kit_11_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_pia                    "emu pia"

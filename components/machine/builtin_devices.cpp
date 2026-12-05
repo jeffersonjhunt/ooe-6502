@@ -284,8 +284,8 @@ namespace ooe::emu
         }
 
         /// What a line that takes no `rev=` is told.
-        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, an sd or console line, 1 or 2, or "
-                                    "a usb line, 1 to 3, chooses a revision)";
+        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, or an sd, usb or console line, 1 "
+                                    "or 2, chooses a revision)";
 
         /// A line's `rev=`: one of `allowed`, the first the default. @return false, with `error`
         bool revision(const DeviceLine &line, std::initializer_list<unsigned> allowed, unsigned &rev,
@@ -620,8 +620,8 @@ namespace ooe::emu
 
         // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port. `rev=2` the OO-2's
         // (four gamepads), with `fw=1.1` (its firmware's Caps Lock, LOCKS; from kit oo2/0.11) or `fw=1.0`, none the
-        // unversioned card of the kits before; `rev=3` kit oo2/0.10's alone (Caps Lock in KBCFG, withdrawn); else
-        // revision 1, the OO-1's.
+        // unversioned card of the kits before; else revision 1, the OO-1's. (`rev=3`, kit oo2/0.10's Caps Lock in
+        // KBCFG, was retired with that kit.)
         {
             DeviceType t;
             t.keyword = "usb";
@@ -629,7 +629,7 @@ namespace ooe::emu
             t.options = {{"rev", REV_WHY}, {"fw", FW_WHY}};
             t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
                 unsigned rev = 1;
-                if (!revision(line, {1, 2, 3}, rev, error))
+                if (!revision(line, {1, 2}, rev, error))
                     return {};
                 unsigned fw = UsbCard::FW_NONE;
                 for (const auto &[key, value] : line.options)
