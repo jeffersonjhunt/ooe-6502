@@ -4,7 +4,8 @@
 #   tools/web_build.sh            # configure, build, ctest --preset web
 #   tools/web_build.sh build      # configure and build only
 #
-# Output: build/web/apps/web/oo1.mjs and oo1.wasm.
+# Output: build/web/apps/web/oo1.mjs and oo1.wasm (the OO-1), oo2.mjs and oo2.wasm
+# (the OO-2): every target the preset builds.
 #
 # The checkout is bind-mounted, so the build is incremental. Bind mounts
 # resolve on the Docker daemon's host, not here: from inside a container,
