@@ -14,6 +14,7 @@
  */
 
 import { CLOCKS_HZ, mhz, type Clock, type FrameState, type MachinePort } from "../port/machine-port";
+import { MACHINE } from "../machine";
 import { h, prefs, segmented } from "./dom";
 import { icon } from "./icons";
 import type { PanelState } from "./panel-state";
@@ -40,9 +41,9 @@ function toggle(name: "settings" | "debugger", text: string, title: string) {
 
 export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHooks) {
   const back = hooks.home
-    ? h("a", { class: "home", href: hooks.home, "aria-label": "Back to the project page", title: "The OO-1 project page", "data-testid": "tb-home" }, icon("back"))
+    ? h("a", { class: "home", href: hooks.home, "aria-label": "Back to the project page", title: `The ${MACHINE.name} project page`, "data-testid": "tb-home" }, icon("back"))
     : null;
-  const ttl = h("div", { class: "ttl" }, "OO-1", h("span", {}, "One Off One"));
+  const ttl = h("div", { class: "ttl" }, MACHINE.name, h("span", {}, MACHINE.longName));
   const run = h("button", { class: "tbtn", type: "button", title: "Run: HALT to ENABLE, then CONT", "data-testid": "tb-run" }, icon("run"), "Run");
   const halt = h("button", { class: "tbtn", type: "button", title: "Halt: the HALT switch", "data-testid": "tb-halt" }, icon("halt"), "Halt");
   const stepInst = h("button", { class: "tbtn", type: "button", title: "Step one instruction (S INST, CONT)", "data-testid": "tb-step" }, "Step inst");
@@ -98,7 +99,7 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
   showCaps();
   hooks.caps(capsOn);
 
-  const settings = toggle("settings", "Settings", "Settings: ROMs, disks, the SD card, sound, display");
+  const settings = toggle("settings", "Settings", MACHINE.rows.disk ? "Settings: ROMs, disks, the SD card, sound, display" : "Settings: the SD card, sound, joysticks, display");
   const debug = toggle("debugger", "Debugger", "Show or hide the debugger");
 
   // More, on a phone: a disclosure holding the rest of the row.

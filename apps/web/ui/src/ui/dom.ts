@@ -1,3 +1,5 @@
+import { MACHINE } from "../machine";
+
 /** A small element builder: h("button", { class: "tbtn", title: "Run" }, "Run"). */
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -37,30 +39,38 @@ export function segmented<T extends string>(
   return { element: group, select };
 }
 
-/** localStorage that never throws (private windows, blocked storage). */
-export const prefs = {
-  get(key: string): string | null {
-    try {
-      return localStorage.getItem(`oo1.${key}`);
-    } catch {
-      return null;
-    }
-  },
-  set(key: string, value: string): void {
-    try {
-      localStorage.setItem(`oo1.${key}`, value);
-    } catch {
-      /* not remembered: fine */
-    }
-  },
-  remove(key: string): void {
-    try {
-      localStorage.removeItem(`oo1.${key}`);
-    } catch {
-      /* nothing kept: fine */
-    }
-  },
-};
+/**
+ * localStorage that never throws (private windows, blocked storage), its keys under `prefix.` (the machine's
+ * storage prefix: the OO-1's and the OO-2's pages share an origin, and nothing kept is shared between them).
+ */
+export function prefsFor(prefix: string) {
+  return {
+    get(key: string): string | null {
+      try {
+        return localStorage.getItem(`${prefix}.${key}`);
+      } catch {
+        return null;
+      }
+    },
+    set(key: string, value: string): void {
+      try {
+        localStorage.setItem(`${prefix}.${key}`, value);
+      } catch {
+        /* not remembered: fine */
+      }
+    },
+    remove(key: string): void {
+      try {
+        localStorage.removeItem(`${prefix}.${key}`);
+      } catch {
+        /* nothing kept: fine */
+      }
+    },
+  };
+}
+
+/** This build's machine's: `oo1.` on the OO-1, `oo2.` on the OO-2. */
+export const prefs = prefsFor(MACHINE.storage);
 
 /** A button hid (`from`, picked or pressed): focus its counterpart, if focus was on it or has dropped to the page. */
 export function passFocus(from: HTMLElement, to: HTMLElement): void {

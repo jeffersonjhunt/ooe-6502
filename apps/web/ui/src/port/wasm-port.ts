@@ -32,6 +32,11 @@
  * into the module: it goes into the module's file system (and no further)
  * and the machine opens on it, with no labels (the built-in ones are for
  * the built-in ROM). A new BIOS is a new machine, so the page restarts.
+ *
+ * Which machine (the page's profile, src/machine.ts): the core's files (`core`), the machine file in it, and the
+ * address widths. The OO-1's are the defaults. On the OO-2 (`cpuBits` 24) a "cpu" read is peekLong's, 24 bits;
+ * "io" covers `ioSize` bytes ($0000-$FFFF there, the OO-2's $F80000 up); the lights carry A20-A23 (36, not 32);
+ * and CTRL and SPLASH are read by videoCtrl() and videoSplash(), whichever video card it has.
  */
 
 import type {
@@ -76,6 +81,8 @@ export interface CoreMachine {
   send(bytes: string): void;
   takeOutput(): string;
   regs(): Registers;
+  /** A 24-bit read as the CPU would make it now, with no bus cycle (W1's: either CPU). */
+  peekLong(addr: number): number;
   cycles(): number;
   halted(): boolean;
   stopped(): boolean;
@@ -88,6 +95,9 @@ export interface CoreMachine {
   hasVideo(): boolean;
   videoFrames(): number;
   videoFrame(): Uint8Array;
+  /** The video card's CTRL and SPLASH, either card's (the OO-1's or the OO-2's protocol card); 0 without one. */
+  videoCtrl(): number;
+  videoSplash(): number;
   vramSize(): number;
   vramPeek(addr: number): number;
   vramPoke(addr: number, value: number): void;
@@ -164,8 +174,16 @@ export interface Scheduler {
 }
 
 export interface WasmPortOptions {
-  /** Default: import core/oo1.mjs next to the page. */
+  /** Default: import core/<core>.mjs next to the page. */
   load?: () => Promise<CoreModule>;
+  /** The core's name beside the page, core/<core>.mjs and .wasm: "oo1" (the default) or "oo2". */
+  core?: string;
+  /** The CPU's address width: 16 (the default: a 6502) or 24 (a 65C816: "cpu" reads by peekLong, A0-A23 lit). */
+  cpuBits?: 16 | 24;
+  /** I/O space's size for "io" reads: $1000 (the default, the OO-1's) or $10000 (the OO-2's $F80000-$F8FFFF). */
+  ioSize?: number;
+  /** What this machine's page has that the defaults say otherwise: no cartridge or Disk II on the OO-2. */
+  caps?: Partial<Pick<PortCaps, "cartridge" | "disk">>;
   scheduler?: Scheduler;
   /** The files built into the module. */
   machine?: string;
@@ -220,12 +238,14 @@ export function coreUrl(file: string, base: string, version: string | undefined)
   return url.href;
 }
 
-async function loadFromPage(): Promise<CoreModule> {
-  const version = import.meta.env.VITE_CORE_VERSION as string | undefined;
-  const at = (file: string) => coreUrl(file, document.baseURI, version);
-  type Factory = (options: { locateFile: (file: string) => string }) => Promise<CoreModule>;
-  const mod = (await import(/* @vite-ignore */ at("oo1.mjs"))) as { default: Factory };
-  return mod.default({ locateFile: at }); // oo1.wasm too, not just the script
+function loadFromPage(core: string): () => Promise<CoreModule> {
+  return async () => {
+    const version = import.meta.env.VITE_CORE_VERSION as string | undefined;
+    const at = (file: string) => coreUrl(file, document.baseURI, version);
+    type Factory = (options: { locateFile: (file: string) => string }) => Promise<CoreModule>;
+    const mod = (await import(/* @vite-ignore */ at(`${core}.mjs`))) as { default: Factory };
+    return mod.default({ locateFile: at }); // the .wasm too, not just the script
+  };
 }
 
 /** Latin-1: one char per byte, as the module's strings are. */
@@ -253,6 +273,8 @@ export class WasmPort implements MachinePort {
   private readonly scheduler: Scheduler;
   private readonly files: { machine: string; rom: string; symbols: string };
   private readonly bios: Uint8Array | undefined;
+  private readonly wide: boolean;
+  private readonly ioMask: number;
   private m: CoreMachine | null = null;
   private handle: number | null = null;
   private last = 0;
@@ -278,8 +300,11 @@ export class WasmPort implements MachinePort {
   private sdCommands = 0;
 
   constructor(options: WasmPortOptions = {}) {
-    this.load = options.load ?? loadFromPage;
+    this.load = options.load ?? loadFromPage(options.core ?? "oo1");
     this.scheduler = options.scheduler ?? browserScheduler;
+    this.wide = options.cpuBits === 24;
+    this.ioMask = (options.ioSize ?? 0x1000) - 1;
+    Object.assign(this.caps, options.caps);
     this.files = {
       machine: options.machine ?? "/machines/backplane.machine",
       rom: options.rom ?? "/roms/bios.rom",
@@ -419,9 +444,10 @@ export class WasmPort implements MachinePort {
     return state;
   }
 
-  /** CTRL ($C480) and SPLASH ($C489), read with no bus cycle. */
+  /** CTRL ($C480) and SPLASH ($C489), read with no bus cycle; on the OO-2, its protocol card's, by the core. */
   private readVideoRegs(m: CoreMachine): VideoRegs | null {
     if (!m.hasVideo()) return null;
+    if (this.wide) return { ctrl: m.videoCtrl(), splash: m.videoSplash() };
     return { ctrl: m.peekIo(0x480), splash: m.peekIo(0x489) };
   }
 
@@ -469,7 +495,9 @@ export class WasmPort implements MachinePort {
 
   private readLights(m: CoreMachine): Lights {
     const v = m.lights().slice(); // a view into the module's memory: copy before it moves
-    return { addr: v.subarray(0, 20), data: v.subarray(20, 28), sync: v[28], rwb: v[29], vpb: v[30], rdy: v[31] };
+    // On a 65C816 machine A20-A23 come after the 32 (36 in all): the address lamps are A0-A23 there.
+    const addr = this.wide ? Float32Array.from([...v.subarray(0, 20), ...v.subarray(32, 36)]) : v.subarray(0, 20);
+    return { addr, data: v.subarray(20, 28), sync: v[28], rwb: v[29], vpb: v[30], rdy: v[31] };
   }
 
   /** A frame the card finished since the last one sent, copied out of the module's memory; else null. */
@@ -568,8 +596,9 @@ export class WasmPort implements MachinePort {
 
   async readMemory(addr: number, length: number, space: "cpu" | "physical" | "io"): Promise<Uint8Array> {
     const m = this.machine;
-    const read =
-      space === "cpu" ? (a: number) => m.peek(a & 0xffff) : space === "io" ? (a: number) => m.peekIo(a & 0xfff) : (a: number) => m.peekPhysical(a & 0xffffff); // A0-A23
+    const cpu = this.wide ? (a: number) => m.peekLong(a & 0xffffff) : (a: number) => m.peek(a & 0xffff);
+    const ioMask = this.ioMask;
+    const read = space === "cpu" ? cpu : space === "io" ? (a: number) => m.peekIo(a & ioMask) : (a: number) => m.peekPhysical(a & 0xffffff); // A0-A23
     const out = new Uint8Array(length);
     for (let i = 0; i < length; ++i) out[i] = read(addr + i);
     return out;

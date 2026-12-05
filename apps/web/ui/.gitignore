@@ -1,6 +1,8 @@
 node_modules
 dist/
+dist-oo2/
 public/core/
 public/licenses.txt
+public-oo2/
 test-results/
 playwright-report/

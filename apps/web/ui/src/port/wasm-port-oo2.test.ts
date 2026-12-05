@@ -1,0 +1,59 @@
+/**
+ * WasmPort on the OO-2's real core (public-oo2/core, copied by `npm test`) under node, with the profile's widths:
+ * the core and machine file it opens, 24-bit "cpu" reads, I/O at $F80000-$F8FFFF, A0-A23 on the lamps, and the
+ * video card's CTRL and SPLASH from the core, not the OO-1's addresses.
+ */
+import { existsSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, expect, test } from "vitest";
+import { PROFILES } from "../machine";
+import { WasmPort, type CoreModule, type Scheduler } from "./wasm-port";
+
+describe("WasmPort on the OO-2's core", () => {
+  const core = fileURLToPath(new URL("../../public-oo2/core/oo2.mjs", import.meta.url));
+  let t = 0;
+  const clock: Scheduler = { now: () => t, request: () => 1, cancel: () => {} };
+
+  test("it opens the OO-2's machine; cpu reads are 24 bits, I/O is $F80000-$F8FFFF, the lamps A0-A23, Display follows its card", async () => {
+    // No core is a failure, not a skip.
+    expect(existsSync(core), `${core}: run npm test (copies it; needs tools/web_build.sh)`).toBe(true);
+    const load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
+    const p = PROFILES.oo2;
+    const port = new WasmPort({ load, scheduler: clock, core: p.core, machine: p.machineFile, cpuBits: p.cpuBits, ioSize: p.ioSize, caps: { cartridge: false, disk: false } });
+    const opened = await port.connect();
+    try {
+      expect(opened.machine).toBe("/machines/oo-2.machine");
+      expect(Math.round(opened.hz / 1e4)).toBe(1023); // 10.23 MHz
+      expect(port.caps.cartridge || port.caps.disk).toBe(false);
+      expect(port.caps.joysticks).toBe(true); // the OO-2 has the ports
+      // The cards' IDs at $F8907F (video, $93) and $F8A07F (sound, $A3): I/O past $FFF.
+      expect(Array.from(await port.readMemory(0x907f, 1, "io"))).toEqual([0x93]);
+      expect(Array.from(await port.readMemory(0xa07f, 1, "io"))).toEqual([0xa3]);
+      // Run a while: the splash shows (SPLASH by the core, not the OO-1's $C489), the lamps carry A20-A23.
+      port.setLights(true);
+      let splash = false;
+      let top = 0;
+      const widths = new Set<number>();
+      port.onFrame((f) => {
+        splash ||= !!f.videoCard && (f.videoCard.splash & 1) === 1;
+        if (f.lights) {
+          widths.add(f.lights.addr.length);
+          top = Math.max(top, f.lights.addr[23]);
+        }
+      });
+      for (let i = 1; i <= 40; ++i) {
+        t = i * 50; // 50 ms a frame: the port runs that much of the machine's time
+        port.frame();
+      }
+      expect(splash).toBe(true);
+      // The ROM's bank, as the CPU reads it: a 16-bit mask would read bank 0's RAM instead (the boot shadow over
+      // bank 0 is gone once the ROM runs from bank $FF).
+      const rom = Array.from(await port.readMemory(0xff0000, 4, "cpu"));
+      expect(rom).not.toEqual(Array.from(await port.readMemory(0x000000, 4, "cpu")));
+      expect([...widths]).toEqual([24]);
+      expect(top).toBeGreaterThan(0); // the ROM runs in bank $FF
+    } finally {
+      port.close();
+    }
+  }, 60_000);
+});
