@@ -124,10 +124,12 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
 - **Files:**
   - `apps/web/CMakeLists.txt`: the `oo2` target. `EMU_OO2_KIT` (`oo2/0.9`) is set here, not in `cmake/roms.cmake`:
     a change under `cmake/` chooses every suite (`all`), and only the web build reads it.
-  - `apps/web/bindings.cpp`: what the page needs to run the OO-2, nothing for the debugger yet:
+  - `apps/web/bindings.cpp`, as built: what the page needs to run the OO-2:
     - `cpu()`, the machine's CPU name;
+    - `regs816()`, the 65C816's registers, and `peekLong()`, a 24-bit read;
     - `videoCtrl()` and `videoSplash()` from `DpVideo` too, so Display follows the OO-2;
-    - `lights()` grown to carry A20-A23 after the 32 it has, which the OO-1 never reads.
+    - `lights()` 36 long on the OO-2, A20-A23 after the 32; still 32 on the OO-1;
+    - `peekIo()` over `$0000-$FFFF` on the OO-2 (`$F80000` up), `$000-$FFF` on the OO-1 as before.
   - `apps/web/test/boot-oo2.mjs`: the OO-2's node test, as `boot.mjs` is the OO-1's. It boots the embedded BIOS in
     one-frame budgets to "OO-2 BIOS 0.9" and the monitor's `*` on COM1, with no card. It checks:
     - an examine at a 24-bit address;
@@ -136,9 +138,11 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
     - the panel's lights carry A20-A23;
     - the emulated MHz, printed (not asserted: a measurement, see the risks).
   - `tools/web_build.sh`: its comment names both outputs (the build already builds every target).
-  - `tools/test-map.txt`: `oo2/0.9/` gains `web` (the page now embeds it).
+  - `tools/test-map.txt`: `oo2/0.9/` gains `web` (the page now embeds it). As built, the kit's map line is what
+    chooses the web steps for a change to the kit.
 - **Tests:** `web_boot` (unchanged) and a new `web_boot_oo2` ctest under node, both in `ctest --preset web`.
-- **Gate:** the `web` steps; and `oo2/0.9`'s suites, if the map line is counted as touching it.
+- **Gate:** the `web` steps; and `oo2/0.9`'s suites, if the map line is counted as touching it. As built, the kit's
+  map line chooses the web steps.
 - **Risk:** low. The `oo1` target's flags don't change. The one real unknown is **speed**: no one has measured the
   65C816 core with the protocol cards under WASM. The OO-1 asks for 8.18 MHz, and WebKit was
   measured running it at about 4.8 MHz (2026-10-27). The OO-2 asks for 10.23 MHz. W1 prints the figure under node; if it is far below the clock, that goes to
@@ -150,7 +154,7 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
   - **The profile:** `src/machine.ts` (new) and its test.
   - **The page:** `main.ts` builds from the profile.
   - **The port:** `port/wasm-port.ts` takes the profile's core, machine file and caps. Its masks follow the profile:
-    `"cpu"` reads go through `peekLong` on the OO-2, `"io"` covers `$0000-$FFFF`.
+    `"cpu"` reads go through `peekLong` on the OO-2, `"io"` covers `$0000-$FFFF` (both W1's bindings).
   - **Storage:** `ui/dom.ts` and `ui/disk-store.ts` take the prefix (question 2).
   - **The front panel:** `panel/panel.ts` and `ui/panel-state.ts` take 24 switches and lamps, and the TOPRAM lamp.
   - **The name:** `ui/toolbar.ts` and `index.html` show it. The title and meta come from a Vite HTML transform.
@@ -177,7 +181,7 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
 - **Tests:**
   - vitest for the profile (each machine's rows and caps), for the panel at 24 bits, and for the prefs prefix;
   - `e2e/oo2/boot.spec.ts` (`@smoke`): the key to RUN, the banner and `*` on Terminal, no OO-1-only panel in the
-    page, the 24 switches.
+    page, the 24 switches. On WebKit it prints the OO-2's emulated speed: a printed measurement, never an assertion.
 - **Gate:** the `web` steps and the new OO-2 steps.
 - **Risk:** medium. `main.ts` is the one file both pages share most, and the profile has to say exactly what the
   OO-1 page does today. The unedited OO-1 suite is the guard.
@@ -198,7 +202,8 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
   - the USB mouse (the OO-2's USB card is revision 2 of the same card).
 - **Tests:** `e2e/oo2/screen.spec.ts`, `sound.spec.ts` and `keys.spec.ts`:
   - **The screen:** after power-on, Display shows the splash and then the BIOS's text layer (pixels not blank; the
-    screen switch follows).
+    screen switch follows). The specs wait for `SPLASH` to clear before expecting the BIOS's screen: the OO-2's `*`
+    prompt comes at about frame 17, under a 5-second splash.
   - **Sound:** the audio graph receives non-silent samples while the splash's sound plays; a `.sid` plays.
   - **Keys:** a key typed on Display reaches the monitor through the USB card.
 - **Gate:** the `web` steps and the OO-2 steps.
@@ -209,9 +214,7 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
 ### W4: the debugger for the 65C816
 
 - **Files:**
-  - **The bindings**, for the debugger:
-    - `regs816()`;
-    - `peekLong`;
+  - **The bindings**, for the debugger (`regs816()`, `peekLong()` and the 64 KB `peekIo` came in W1):
     - `physicalLong`;
     - `resolveLong`;
     - the trace's bank (a fifth word a row, so the OO-1's four stay as they are);
@@ -508,7 +511,15 @@ The vendored directory is 3.1 MB on disk, most of it font subsets a browser does
 - about **684 KB of code**, every device and both CPU cores. The session links them all, so the OO-2's code is
   already in it.
 
-**The OO-2, estimated:**
+**Measured in W1** (2026-12-05, the `web` build of ooe-6502 main with W1; gzip -9):
+
+| File | Bytes | gzip -9 |
+|---|---|---|
+| main's `core/oo1.wasm` | 1,459,250 | 401,920 |
+| `core/oo2.wasm` | 2,986,858 | 438,842 |
+| `core/oo2.mjs` | 102,787 | |
+
+**The OO-2, estimated before W1** (kept for the record; the figures above replace the core's):
 
 | File | Bytes | gzip -9 |
 |---|---|---|
