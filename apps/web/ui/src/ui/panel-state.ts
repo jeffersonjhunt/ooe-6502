@@ -1,6 +1,6 @@
 /**
  * Where the front panel's physical controls are: the HALT and S INST
- * toggles, the 20-bit switch register and the keyswitch. Everything that
+ * toggles, the switch register (20 bits, or the OO-2's 24) and the keyswitch. Everything that
  * moves them, the panel itself and the toolbar's Run/Halt/Step, goes
  * through here, and every change goes to the port, so there is one path to
  * the machine.
@@ -26,7 +26,7 @@ export const KEY_ORDER: KeyPosition[] = ["off", "run", "lock"];
 export interface PanelSwitches {
   halt: boolean;
   busCycle: boolean;
-  /** The switch register, A0-A19. */
+  /** The switch register: A0-A19, or A0-A23 on the OO-2. */
   swr: number;
   key: KeyPosition;
 }
@@ -35,7 +35,15 @@ export class PanelState {
   private sw: PanelSwitches = { halt: false, busCycle: false, swr: 0, key: "run" };
   private readonly listeners = new Set<(sw: PanelSwitches) => void>();
 
-  constructor(private readonly port: MachinePort) {}
+  private readonly mask: number;
+
+  /** `bits`: the switch register's, 20 (the OO-1's Console card) or 24 (the OO-2's, revision 2). */
+  constructor(
+    private readonly port: MachinePort,
+    readonly bits: 20 | 24 = 20,
+  ) {
+    this.mask = 2 ** bits - 1;
+  }
 
   get switches(): PanelSwitches {
     return { ...this.sw };
@@ -51,7 +59,7 @@ export class PanelState {
     if (!this.live && change.key === undefined) return;
     const was = this.sw;
     const next = { ...was, ...change };
-    next.swr &= 0xfffff;
+    next.swr &= this.mask;
     this.sw = next;
     if (next.halt !== was.halt || next.busCycle !== was.busCycle)
       this.port.setPanel({ halt: next.halt, busCycle: next.busCycle });
@@ -63,7 +71,7 @@ export class PanelState {
   /** Before connecting: where the switches were left (a remembered SWR), and the key at OFF or RUN, never LOCK. */
   restore(sw: Partial<PanelSwitches>): void {
     this.sw = { ...this.sw, ...sw, key: sw.key === "off" ? "off" : "run" };
-    this.sw.swr &= 0xfffff;
+    this.sw.swr &= this.mask;
     this.notify();
   }
 

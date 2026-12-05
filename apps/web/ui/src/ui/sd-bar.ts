@@ -56,7 +56,7 @@ export function sdBar(
   port: MachinePort,
   download: (name: string, bytes: Uint8Array) => void,
   win: Pick<Window, "addEventListener" | "confirm"> = window,
-  hooks: { open?: (from: HTMLElement) => void; catalog?: CatalogButtonMaker } = {},
+  hooks: { open?: (from: HTMLElement) => void; catalog?: CatalogButtonMaker; hint?: string } = {},
 ) {
   const picker = h("input", { type: "file", hidden: true, "data-testid": "sd-file" });
   const light = h("span", { class: "led disk-led", title: "The SD card's light: on while it works", "data-testid": "sd-light" });
@@ -82,7 +82,7 @@ export function sdBar(
   let info: SdInfo | null = null;
   let present = false;
   let demoIn = false; // the slot has the page's demo card, as it went in (a card of the visitor's replaces it)
-  const HINT = "C809R lists the card; C80CR boots its /BOOT.BIN";
+  const HINT = hooks.hint ?? "C809R lists the card; C80CR boots its /BOOT.BIN"; // the machine's monitor's
   const DEMO_HINT = "The demo card: power-on boots OODOS from it. Eject it for the Woz Monitor, or Insert… a card of your own";
   const say = (text: string) => (note.textContent = text);
   /** Unsaved writes: may they go? */

@@ -10,15 +10,28 @@
 // And the demo card the page puts in the SD slot (test/host/sd/demo.sparse,
 // OODOS 1.0's, made by oodos/tools/make_card.sh, frozen in the OO-1 kit's MANIFEST): there as demo-card.img.gz, the card's 32 MB
 // whole, gzipped, for the page to unzip (DecompressionStream).
+//
+// That is the OO-1's page. VITE_MACHINE=oo2 (src/machine.ts) does the OO-2's instead, into public-oo2/ (its
+// publicDir, vite.config.ts): oo2.mjs and oo2.wasm in its core/, and its licences.txt: the MIT License, the screen
+// font's CC BY-SA from the OO-2 kit the core embeds (OO2_KIT, apps/web/CMakeLists.txt's EMU_OO2_KIT), mos6502's
+// (the 6502 core is linked too), minimp3's and the page fonts'. No GW-BASIC and no demo card: its card is fetched.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ui = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const machine = process.env.VITE_MACHINE || "oo1";
+if (machine !== "oo1" && machine !== "oo2") {
+  console.error(`copy-core: VITE_MACHINE=${machine}: not a machine (oo1, oo2)`);
+  process.exit(1);
+}
+const oo2 = machine === "oo2";
+const publicDir = join(ui, oo2 ? "public-oo2" : "public");
+const OO2_KIT = "oo2/0.9"; // apps/web/CMakeLists.txt's EMU_OO2_KIT: the font in oo2.wasm's BIOS is this kit's
 const from = resolve(process.env.OO1_CORE_DIR ?? join(ui, "../../../build/web/apps/web"));
-const to = join(ui, "public/core");
-const files = ["oo1.mjs", "oo1.wasm"];
+const to = join(publicDir, "core");
+const files = [`${machine}.mjs`, `${machine}.wasm`];
 const missing = files.filter((f) => !existsSync(join(from, f)));
 if (missing.length) {
   console.error(`copy-core: ${missing.join(", ")} not in ${from}; build it with tools/web_build.sh`);
@@ -26,7 +39,7 @@ if (missing.length) {
 }
 mkdirSync(to, { recursive: true });
 for (const f of files) copyFileSync(join(from, f), join(to, f));
-console.log(`copy-core: ${from} -> public/core`);
+console.log(`copy-core: ${from} -> ${oo2 ? "public-oo2" : "public"}/core`);
 
 /** A card from its sparse dump: "oo1-sparse 1", "sectors N", then "LBA hex" for each sector that isn't zeros. */
 export function fromSparse(text) {
@@ -44,18 +57,30 @@ export function fromSparse(text) {
 }
 
 const repo = resolve(ui, "../../..");
-const notices = [
+const fonts = ["inter", "jetbrains-mono", "vt323"].map((f) => [`A page font bundled with the page: @fontsource/${f}`, `apps/web/ui/node_modules/@fontsource/${f}/LICENSE`]);
+const oo1Notices = [
   ["The OO-1: OODOS, the BIOS, the emulator and this page", "LICENSE"],
   ["GW-BASIC, on the demo card (its LICENSE.TXT there)", "oo1/1.0/LICENSE-gwbasic.txt"],
   ["The emulator's CPU core, derived from gianlucag/mos6502", "licenses/mos6502_LICENSE"],
   ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", "oo1/1.0/LICENSE-CC-BY-SA-4.0.txt"],
   ["The sound card's MP3 decoder, minimp3", "licenses/minimp3_LICENSE"],
-  ...["inter", "jetbrains-mono", "vt323"].map((f) => [`A page font bundled with the page: @fontsource/${f}`, `apps/web/ui/node_modules/@fontsource/${f}/LICENSE`]),
+  ...fonts,
 ];
+const oo2Notices = [
+  ["The OO-2: the BIOS, the emulator and this page", "LICENSE"],
+  ["The emulator's 6502 core, derived from gianlucag/mos6502", "licenses/mos6502_LICENSE"],
+  ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", `${OO2_KIT}/LICENSE-CC-BY-SA-4.0.txt`],
+  ["The sound card's MP3 decoder, minimp3", "licenses/minimp3_LICENSE"],
+  ...fonts,
+];
+const notices = oo2 ? oo2Notices : oo1Notices;
 const rule = "=".repeat(78);
 const text = notices.map(([what, path]) => `${rule}\n${what}\n(${path})\n${rule}\n\n${readFileSync(join(repo, path), "utf8").replace(/\s+$/, "")}\n`);
-writeFileSync(join(ui, "public/licenses.txt"), `The OO-1 emulator's page: the licences of what it carries.\n\n${text.join("\n")}`);
-console.log("copy-core: the licences -> public/licenses.txt");
+const name = oo2 ? "OO-2" : "OO-1";
+writeFileSync(join(publicDir, "licenses.txt"), `The ${name} emulator's page: the licences of what it carries.\n\n${text.join("\n")}`);
+console.log(`copy-core: the licences -> ${oo2 ? "public-oo2" : "public"}/licenses.txt`);
+
+if (oo2) process.exit(0); // the OO-2's card isn't the build's: the page fetches it (docs/plans/oo2-web.md, W5)
 
 const sparse = join(ui, "../../../test/host/sd/demo.sparse");
 if (!existsSync(sparse)) {

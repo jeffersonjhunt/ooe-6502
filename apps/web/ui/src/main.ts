@@ -16,6 +16,10 @@
  * Built with VITE_HOME_URL set, the back link goes to that page. Built with
  * VITE_CATALOG_BASE set (the assets site's catalogs/), the media rows have
  * Catalog… (ui/catalog.ts); on this computer, ?catalog=URL sets it too.
+ *
+ * The page is one machine's, chosen at build time (VITE_MACHINE, src/machine.ts): the OO-1's, or the OO-2's. It
+ * builds only what that machine's profile names: on the OO-2 there is no BIOS row, Apple II mode, Disk II or
+ * catalog, and the front panel is 24 bits wide.
  */
 
 import "@fontsource/inter/400.css";
@@ -56,6 +60,7 @@ import { machineSource, ScreenFollow, type Screen } from "./ui/screen";
 import { phosphorPicker, settingsPanel, type SettingsSection } from "./ui/settings";
 import { statusStrip } from "./ui/status-strip";
 import { Speaker } from "./audio/speaker";
+import { MACHINE } from "./machine";
 import { soundButton } from "./ui/sound-button";
 import { fetchDemoCard, sdBar } from "./ui/sd-bar";
 import { sidBar } from "./ui/sid-bar";
@@ -111,13 +116,14 @@ function browserNote(): HTMLElement[] {
  * browser waits for before it plays sound, so the boot splash's tune is heard. The panel's key and the port both
  * start from this.
  */
-const START_ON = false;
+const START_ON = MACHINE.startOn;
+const ROWS = MACHINE.rows;
 
 function start(root: HTMLElement, port: MachinePort): void {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const overlay = matchMedia(OVERLAY);
   const terminal = new Terminal();
-  const panel = new PanelState(port);
+  const panel = new PanelState(port, MACHINE.panelBits);
   // The switches stay where they were left; the key starts at OFF (ui/panel-state.ts), as the port does (START_ON).
   panel.restore({ swr: Number(prefs.get("swr") ?? 0) || 0, key: START_ON ? "run" : "off" });
   let key = panel.switches.key;
@@ -135,7 +141,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   const speaker = new Speaker(port);
   const sound = soundButton(speaker, port.caps.audio && typeof AudioWorkletNode !== "undefined");
   // The site's catalog, if the build has one: nothing is fetched until Settings opens.
-  const base = catalogBase(import.meta.env.VITE_CATALOG_BASE as string | undefined, location);
+  const base = ROWS.catalog ? catalogBase(import.meta.env.VITE_CATALOG_BASE as string | undefined, location) : null;
   const cat = base ? makeCatalog({ base, host: location.hostname }) : null;
   const tune = sidBar(port, {
     soundOn: () => !speaker.on && (void sound.turnOn(), true),
@@ -157,7 +163,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     "div",
     { class: "power-hint", id: "power-hint", "data-testid": "power-hint", hidden: true },
     h("strong", {}, "Turn the key to RUN"),
-    h("span", {}, "on the front panel, to power the OO-1 on"),
+    h("span", {}, `on the front panel, to power the ${MACHINE.name} on`),
   );
   // The screen as text, for screen readers and tests.
   const mirror = h("pre", { class: "sr-only", role: "log", "aria-live": "polite", "data-testid": "crt-text" });
@@ -320,15 +326,17 @@ function start(root: HTMLElement, port: MachinePort): void {
   };
   applyScreen();
 
-  const appleRoms = appleBar(port, {
-    started: () => {
-      follow.follow("display"); // the Apple's picture, without waiting for the frame that says so
-      applyScreen();
-      glass.focus(); // the IIe's keyboard
-    },
-    typed: () => glass.focus(),
-    catalog: cat?.button,
-  });
+  const appleRoms = ROWS.appleRoms
+    ? appleBar(port, {
+        started: () => {
+          follow.follow("display"); // the Apple's picture, without waiting for the frame that says so
+          applyScreen();
+          glass.focus(); // the IIe's keyboard
+        },
+        typed: () => glass.focus(),
+        catalog: cat?.button,
+      })
+    : null;
   const download = (name: string, bytes: Uint8Array) => {
     const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }));
     const a = h("a", { href: url, download: name });
@@ -342,9 +350,9 @@ function start(root: HTMLElement, port: MachinePort): void {
     drawer_.element.scrollTop = head.offsetTop - 12; // the drawer scrolls, not the page
   };
   const store = browserDiskStore();
-  const drives = [0, 1].map((d) => diskBar(port, store, download, { bootNeeds: appleRoms.bootNeeds, open: (from) => openSettings("disk", from), catalog: cat?.button }, d));
-  const card = sdBar(port, download, window, { open: (from) => openSettings("sd", from), catalog: cat?.button });
-  const bios = biosRow(() => location.reload(), {
+  const drives = ROWS.disk && appleRoms ? [0, 1].map((d) => diskBar(port, store, download, { bootNeeds: appleRoms.bootNeeds, open: (from) => openSettings("disk", from), catalog: cat?.button }, d)) : [];
+  const card = sdBar(port, download, window, { open: (from) => openSettings("sd", from), catalog: cat?.button, hint: MACHINE.sdHint });
+  const bios = ROWS.bios ? biosRow(() => location.reload(), {
     atRisk: () => {
       const sd = card.unsaved();
       return [
@@ -355,29 +363,33 @@ function start(root: HTMLElement, port: MachinePort): void {
     leaving: () => card.waive(),
     open: (from) => openSettings("roms", from),
     catalog: cat?.button,
-  });
+  }) : null;
   const settings = settingsPanel({
-    roms: [bios.element, appleRoms.element],
+    roms: [...(bios ? [bios.element] : []), ...(appleRoms ? [appleRoms.element] : [])],
     drives: drives.map((d) => d.element),
     sd: card.element,
     sound: tune.element,
     joysticks: sticks.element,
     phosphor,
   });
-  settings.show("joysticks", port.caps.joysticks); // false until the machine is open
+  settings.show("joysticks", ROWS.joysticks && port.caps.joysticks); // false until the machine is open
+  settings.show("roms", !!(bios || appleRoms)); // the OO-2's page has neither
+  settings.show("disk", drives.length > 0);
+  settings.show("sd", ROWS.sd);
+  settings.show("sound", ROWS.sid);
   if (cat) settings.element.append(cat.sheet);
 
   const monitor = h("div", { class: "mon" }, glass, keyRow.element, h("div", { class: "mon-foot" }, monLabel, screens.element));
   const strip = statusStrip({
     pills: [...drives.map((d) => d.pill), card.pill, tune.pill],
-    trailing: [sticks.pill, bios.quiet, stopTyping, appleRoms.resets],
-    load: (from) => openSettings("roms", from),
+    trailing: [sticks.pill, ...(bios ? [bios.quiet] : []), stopTyping, ...(appleRoms ? [appleRoms.resets] : [])],
+    load: (from) => openSettings(bios || appleRoms ? "roms" : "sd", from),
   });
 
-  const rack = frontPanel(panel, { startedByHand: () => glass.focus() }); // the keyboard on the screen, off the key
+  const rack = frontPanel(panel, { startedByHand: () => glass.focus() }, MACHINE); // the keyboard on the screen, off the key
   const about = h("button", { class: "linkish", type: "button", "data-testid": "about-link" }, "About and credits");
   about.addEventListener("click", () => openSettings("about", about));
-  const note = h("p", { class: "page-note" }, "Your ROMs, disks and card images stay in this browser. ", about);
+  const note = h("p", { class: "page-note" }, MACHINE.note, about);
   const bench = h("section", { class: "bench" }, ...browserNote(), ...touchNote(), h("div", { class: "mon-col" }, monitor, strip.element), fitWidth(rack.element), note, mirror);
   const drawer_ = drawer(
     {
@@ -409,7 +421,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     if (pasting && !f.keysQueued) pasting = false;
     const typing = pasting && f.keysQueued >= 40; // not for a line or two
     if (stopTyping.hidden === typing) stopTyping.hidden = !typing; // set only on a change: no restyle a frame
-    appleRoms.update(f);
+    appleRoms?.update(f);
     for (const d of drives) d.update(f);
     card.update(f);
     speaker.feed(f);
@@ -419,11 +431,11 @@ function start(root: HTMLElement, port: MachinePort): void {
     strip.update(f.powered);
     if (f.serialOut.length) {
       terminal.write(f.serialOut);
-      bios.spoke();
+      bios?.spoke();
     }
     if (f.video) crt.setVideo(f.video);
     else if (!f.powered && wasPowered) crt.clearVideo(); // the monitor loses its signal
-    if (f.powered && !wasPowered) bios.poweredOn(); // a BIOS of your own's time to speak starts now
+    if (f.powered && !wasPowered) bios?.poweredOn(); // a BIOS of your own's time to speak starts now
     if (powerHint.hidden === !f.powered) {
       powerHint.hidden = f.powered;
       if (f.powered) glass.removeAttribute("aria-describedby");
@@ -448,7 +460,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   // The core threw: the machine is gone until a reload, and the screen says so rather than freeze on RUNNING.
   port.onFail((why) => {
     strip.status.textContent = "CRASHED";
-    const mine = bios.mine ? `${yoursLoaded(bios.mine)}.\r` : ""; // it may be why
+    const mine = bios?.mine ? `${yoursLoaded(bios.mine)}.\r` : ""; // it may be why
     terminal.write(new TextEncoder().encode(`\r\rThe emulator stopped: ${why}\rReload the page to start it again.\r${mine}`));
     crt.draw(performance.now());
     mirror.textContent = mirrored = terminal.text();
@@ -463,18 +475,18 @@ function start(root: HTMLElement, port: MachinePort): void {
   port
     .connect()
     .then(async (opened) => {
-      bios.connected(opened.bios);
+      bios?.connected(opened.bios);
       bar.nativeClock(opened.hz); // the machine file's clock
       clockLabel ||= mhz(opened.hz);
       sticks.connected(); // the machine says whether it has the joystick ports
       keyRow.show(onMouse()); // and whether it has the USB card
-      settings.show("joysticks", port.caps.joysticks);
-      await appleRoms.restore(); // a power cycle, if a cartridge was kept: before the panel's state goes out
+      settings.show("joysticks", ROWS.joysticks && port.caps.joysticks);
+      await appleRoms?.restore(); // a power cycle, if a cartridge was kept: before the panel's state goes out
       await card.connected(); // the SD row, shown with the machine still off
       // The demo card in the slot, fresh each visit, so power-on boots OODOS; ?sd=empty leaves the slot empty. Not
       // waited for: the page starts without it, a power-on before it arrives is the Woz Monitor (no card), and a card
       // the visitor inserts first stays in (demo() says why it failed, if it does).
-      if (new URLSearchParams(location.search).get("sd") !== "empty")
+      if (MACHINE.card === "demo" && new URLSearchParams(location.search).get("sd") !== "empty")
         void card.demo(() => fetchDemoCard(coreUrl("demo-card.img.gz", document.baseURI, import.meta.env.VITE_CORE_VERSION as string | undefined)));
       panel.applyAll();
       port.setLights(true);
@@ -487,11 +499,22 @@ function start(root: HTMLElement, port: MachinePort): void {
       strip.status.textContent = "NO MACHINE";
       const why = String(err instanceof Error ? err.message : err);
       // A BIOS of the owner's that won't open: say how to get the page's own back.
-      const mine = bios.mine ? `\rYour BIOS, ${bios.mine.name}, did not start. Settings, ROMs: Use built-in.\r` : "";
+      const mine = bios?.mine ? `\rYour BIOS, ${bios.mine.name}, did not start. Settings, ROMs: Use built-in.\r` : "";
       terminal.write(new TextEncoder().encode(`\r${why}\r${mine}`));
       crt.draw(performance.now());
       mirror.textContent = terminal.text();
     });
 }
 
-start(document.getElementById("app")!, new WasmPort({ bios: keptBios()?.bytes, powered: START_ON }));
+start(
+  document.getElementById("app")!,
+  new WasmPort({
+    bios: ROWS.bios ? keptBios()?.bytes : undefined,
+    powered: START_ON,
+    core: MACHINE.core,
+    machine: MACHINE.machineFile,
+    cpuBits: MACHINE.cpuBits,
+    ioSize: MACHINE.ioSize,
+    caps: { cartridge: ROWS.appleRoms, disk: ROWS.disk },
+  }),
+);

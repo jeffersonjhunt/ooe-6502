@@ -3,6 +3,8 @@
  * tested in full on Chromium, and on WebKit (Safari) as a best effort.
  */
 
+import { MACHINE } from "../machine";
+
 /** The parts of `navigator` this reads. */
 export interface Nav {
   userAgent: string;
@@ -19,4 +21,4 @@ export function chromium(nav: Nav): boolean {
   return /\bChrome\//.test(nav.userAgent) && !/\b(CriOS|EdgiOS|FxiOS)\//.test(nav.userAgent);
 }
 
-export const BEST_IN = "The OO-1 emulator works best in Chrome or Edge. In other browsers, Safari among them, it runs on a best-effort basis.";
+export const BEST_IN = `The ${MACHINE.name} emulator works best in Chrome or Edge. In other browsers, Safari among them, it runs on a best-effort basis.`;

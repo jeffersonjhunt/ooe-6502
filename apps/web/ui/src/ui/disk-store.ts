@@ -1,7 +1,7 @@
 /**
  * The last disk in each drive, kept in this browser for next time. Disks
  * are too big for localStorage (a WOZ is about 230 KB), so they go in
- * IndexedDB: database "oo1", store "disks", keyed by drive. Like the ROMs,
+ * IndexedDB: database "oo1" (the machine's storage prefix), store "disks", keyed by drive. Like the ROMs,
  * they stay here and are never uploaded.
  *
  * Every call settles, never throws: private windows and blocked storage
@@ -9,6 +9,7 @@
  * OPEN_MS (some browsers leave the open hanging) until it does open.
  */
 
+import { MACHINE } from "../machine";
 import type { DiskFormat } from "../port/machine-port";
 
 export interface KeptDisk {
@@ -38,8 +39,8 @@ export function memoryDiskStore(): DiskStore {
 
 const OPEN_MS = 5000;
 
-/** `idb` for tests. */
-export function browserDiskStore(idb: IDBFactory | undefined = typeof indexedDB === "undefined" ? undefined : indexedDB): DiskStore {
+/** `idb` for tests; `name`, the database: the machine's storage prefix (oo1, oo2), so no machine sees another's. */
+export function browserDiskStore(idb: IDBFactory | undefined = typeof indexedDB === "undefined" ? undefined : indexedDB, name = MACHINE.storage): DiskStore {
   if (!idb) return memoryDiskStore();
   let db: Promise<IDBDatabase | null> | null = null;
   const open = () =>
@@ -50,7 +51,7 @@ export function browserDiskStore(idb: IDBFactory | undefined = typeof indexedDB 
         resolve(d);
       };
       try {
-        const req = idb.open("oo1", 1);
+        const req = idb.open(name, 1);
         req.onupgradeneeded = () => req.result.createObjectStore("disks");
         req.onsuccess = () => {
           settle(req.result);
