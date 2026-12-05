@@ -496,6 +496,13 @@ TEST(the_timebases_faults_carried)
 {
     Oo2 o;
     REQUIRE(o.ok);
+    // The DS3231 started at a fixed time on a second's edge, not from the host's clock: with the bridge's
+    // millisecond count at 0 too, MSS is that count modulo 1,000 (within a millisecond), and the fault's
+    // (count + 437) % 1000 stays 437 ms from it, so the two != checks below hold every run. From the host's
+    // clock the second's edge fell anywhere, and each failed about one run in 1,000: the chip started about
+    // 437 ms into its second makes the two the same.
+    REQUIRE(o.bridge().clock().ms() == 0);
+    o.rig.session().set_rtc_time(Ds3231::Time{2026, 12, 5, 12, 0, 0, 7}, 0);
     // MSF never set: a millisecond passes, and TBCTL still reads it clear.
     const auto never = o.rig.fault_timebase(Oo2Bridge::TimebaseFault::MsfNeverSet);
     REQUIRE(never != 0);
