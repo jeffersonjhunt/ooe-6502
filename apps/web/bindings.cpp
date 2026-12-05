@@ -8,13 +8,20 @@
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
  * JavaScript gets one class, `Machine`, and the files built into the
- * module (CMakeLists.txt): /machines/backplane.machine, /roms/bios.rom and
- * /roms/bios.rom.lbl.
+ * module (CMakeLists.txt): /machines/backplane.machine (the OO-1's, in
+ * oo1.mjs) or /machines/oo-2.machine (the OO-2's, in oo2.mjs), /roms/bios.rom
+ * and /roms/bios.rom.lbl. The same bindings are in both.
  *
  *   const oo1 = await createOO1();
  *   const m = new oo1.Machine();
  *   if (!m.open("/machines/backplane.machine", "/roms/bios.rom", "/roms/bios.rom.lbl")) throw m.error();
  *   m.run(Math.floor(m.nativeHz() / 60));  m.takeOutput();  m.send("C680.C684\r");
+ *
+ * The CPU is the machine file's: cpu() is "nmos6502", "w65c02s" or
+ * "w65c816s" (the OO-2's). regs() is a 6502's registers, regs816() a
+ * 65816's (pc, pbr, c, x, y, s, d, dbr, p, e); each is a set at its defaults
+ * on the other CPU. peekLong(addr) reads a 24-bit address as the CPU would
+ * now, with no bus cycle.
  *
  * open() first: every other call needs an open machine. Everything is
  * plain numbers and strings, so it can sit behind the UI's
@@ -26,13 +33,19 @@
  * next call that fills them (or until memory grows), so a frame copies
  * nothing it does not use:
  *
- * - lights(): Float32Array(32): A0-A19, D0-D7, then SYNC, RWB, VPB, RDY.
+ * - lights(): Float32Array(32): A0-A19, D0-D7, then SYNC, RWB, VPB, RDY;
+ *   on a 65816 machine Float32Array(36), A20-A23 after those (the Console
+ *   card's revision 2; 0 on revision 1).
  * - trace(max): Uint32Array(4 per row, oldest first): cycle low 32 bits,
  *   cycle high bits, A0-A23 | module << 24, CPU address | data << 16 |
  *   flags << 24 (1 write, 2 SYNC, 4 VPB).
  * - videoFrame(): Uint8Array(640 x 480 x 4): the video card's last finished
  *   frame, R G B A per pixel, row by row; empty without a card. A new one
  *   each frame (videoFrames() counts them), so copy it before running on.
+ *   Either card's: the OO-1's video card or the OO-2's (the device
+ *   protocol's). videoCtrl() and videoSplash() are that card's CTRL and
+ *   SPLASH registers (bit 0: the display on, the splash playing), read with
+ *   no bus cycle; 0 without a card.
  *
  * The video card's own memory (hw/video-rev2.md), the debugger's
  * `vram`: vramSize() is its bytes, 0 without a card; vramPeek(addr) and vramPoke(addr, byte) take a 24-bit card address,
@@ -71,8 +84,9 @@
  * the PROMs load from (at the next power cycle) as they were, and the
  * flash as it was. appleMode() is the north bridge's MODE; appleSwitches() packs
  * the IIe's soft switches (APPLE_* below), or -1 without the backplane's
- * bridge. peekIo(offset) reads I/O space ($000-$FFF, the cards' registers)
- * with no bus cycle in either mode.
+ * bridge. peekIo(offset) reads I/O space ($000-$FFF, the cards' registers;
+ * $0000-$FFFF on a 65816 machine, the OO-2's $F80000-$F8FFFF) with no bus
+ * cycle in either mode.
  *
  * The Disk II's drives (0 and 1): insertDisk(drive, bytes, name) takes a
  * .woz, .dsk, .do or .po file's bytes (name only breaks a tie); ejectDisk;
@@ -179,6 +193,13 @@ namespace
         unsigned pc, a, x, y, s, p;
     };
 
+    /// A 65816's: C is A and B, the bank registers PBR and DBR, the direct page D, E the emulation flag.
+    struct Regs816
+    {
+        unsigned pc, pbr, c, x, y, s, d, dbr, p;
+        bool e;
+    };
+
     struct SoundDevice
     {
         bool has{false};
@@ -253,11 +274,18 @@ namespace
         void send(const std::string &bytes) { session_->send(bytes); }
         std::string take_output() { return session_->take_output(); }
 
+        std::string cpu() const { return session_->cpu(); }
         Regs regs() const
         {
             const Registers &r = session_->regs();
             return Regs{r.pc, r.a, r.x, r.y, r.s, r.p};
         }
+        Regs816 regs816() const
+        {
+            const Registers816 &r = session_->regs816();
+            return Regs816{r.pc, r.pbr, r.a, r.x, r.y, r.s, r.d, r.dbr, r.p, r.e};
+        }
+        unsigned peek_long(unsigned addr) const { return session_->peek_long(addr & 0xFFFFFF); }
         double cycles() const { return static_cast<double>(session_->cycles()); }
         bool halted() const { return session_->halted(); }
         bool stopped() const { return session_->stopped(); }
@@ -284,6 +312,11 @@ namespace
             lights_[i++] = l.rwb;
             lights_[i++] = l.vpb;
             lights_[i++] = l.rdy;
+            // A20-A23 after the 32 the OO-1 has, on a 65816 machine only: the OO-1's view stays 32 long.
+            if (!wide())
+                return val(emscripten::typed_memory_view(LIGHT_COUNT, lights_.data()));
+            for (float a : l.addr_top)
+                lights_[i++] = a;
             return val(emscripten::typed_memory_view(lights_.size(), lights_.data()));
         }
         void set_lights(bool on) { session_->set_lights(on); }
@@ -296,6 +329,9 @@ namespace
             const size_t bytes = f ? size_t{VideoCard::WIDTH} * VideoCard::HEIGHT * 4 : 0;
             return val(emscripten::typed_memory_view(bytes, f ? reinterpret_cast<const uint8_t *>(f) : nullptr));
         }
+        /// The video card's CTRL and SPLASH, the OO-1's card's or the OO-2's: 0 without one.
+        unsigned video_ctrl() const { return video_reg(VideoCard::CTRL, DpVideo::CTRL); }
+        unsigned video_splash() const { return video_reg(VideoCard::SPLASH, DpVideo::SPLASH); }
         double vram_size() const
         {
             const VideoCard *v = session_->video();
@@ -595,7 +631,10 @@ namespace
             return val(emscripten::typed_memory_view(sids_.size(), sids_.data()));
         }
 
-        unsigned peek_io(unsigned offset) const { return session_->peek_io(static_cast<uint16_t>(offset & 0xFFF)); }
+        unsigned peek_io(unsigned offset) const
+        {
+            return session_->peek_io(static_cast<uint16_t>(offset & (wide() ? 0xFFFF : 0xFFF)));
+        }
 
         bool has_joysticks() const { return session_->joysticks() != nullptr; }
         void set_joystick(unsigned n, unsigned bits) { session_->set_joystick(n, static_cast<uint8_t>(bits)); }
@@ -663,10 +702,21 @@ namespace
         }
 
     private:
+        /// A 65816 machine's: 24-bit addresses, A20-A23 lit, a 64 KB I/O space.
+        bool wide() const { return session_->cpu() == "w65c816s"; }
+        unsigned video_reg(uint8_t card, uint8_t dp) const
+        {
+            if (const VideoCard *v = session_->video())
+                return v->peek(card);
+            if (const DpVideo *v = session_->dp_video())
+                return v->peek(dp);
+            return 0;
+        }
+
         std::unique_ptr<Session> session_;
         std::string error_;
         double last_cycles_{0};
-        std::array<float, LIGHT_COUNT> lights_{};
+        std::array<float, LIGHT_COUNT + 4> lights_{}; ///< and A20-A23
         static constexpr size_t RTC_CHIP = 16;
         std::array<uint8_t, RTC_CHIP + Ds3231::REGISTERS> rtc_{};
         std::array<uint8_t, 7> tb_{};
@@ -690,6 +740,17 @@ EMSCRIPTEN_BINDINGS(oo1)
         .field("y", &Regs::y)
         .field("s", &Regs::s)
         .field("p", &Regs::p);
+    value_object<Regs816>("Regs816")
+        .field("pc", &Regs816::pc)
+        .field("pbr", &Regs816::pbr)
+        .field("c", &Regs816::c)
+        .field("x", &Regs816::x)
+        .field("y", &Regs816::y)
+        .field("s", &Regs816::s)
+        .field("d", &Regs816::d)
+        .field("dbr", &Regs816::dbr)
+        .field("p", &Regs816::p)
+        .field("e", &Regs816::e);
     value_object<SoundDevice>("SoundDevice")
         .field("has", &SoundDevice::has)
         .field("tune", &SoundDevice::tune)
@@ -750,7 +811,10 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("cardWrite", &WebMachine::card_write)
         .function("send", &WebMachine::send)
         .function("takeOutput", &WebMachine::take_output)
+        .function("cpu", &WebMachine::cpu)
         .function("regs", &WebMachine::regs)
+        .function("regs816", &WebMachine::regs816)
+        .function("peekLong", &WebMachine::peek_long)
         .function("cycles", &WebMachine::cycles)
         .function("halted", &WebMachine::halted)
         .function("stopped", &WebMachine::stopped)
@@ -773,6 +837,8 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("hasVideo", &WebMachine::has_video)
         .function("videoFrames", &WebMachine::video_frames)
         .function("videoFrame", &WebMachine::video_frame)
+        .function("videoCtrl", &WebMachine::video_ctrl)
+        .function("videoSplash", &WebMachine::video_splash)
         .function("vramSize", &WebMachine::vram_size)
         .function("vramPeek", &WebMachine::vram_peek)
         .function("vramPoke", &WebMachine::vram_poke)
