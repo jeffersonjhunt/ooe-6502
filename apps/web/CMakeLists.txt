@@ -23,10 +23,10 @@ foreach(f oo-2.machine bios.rom bios.rom.lbl)
 endforeach()
 
 # One machine's module: `name`.mjs and .wasm, its factory `factory`, and the files embedded, each "source@path".
+# Each target's libraries are named beside it, below (tools/test_map.py reads oo1's for the web build's closure).
 function(oo_web_target name factory)
     add_executable(${name} bindings.cpp)
     set_target_properties(${name} PROPERTIES SUFFIX ".mjs")
-    target_link_libraries(${name} PRIVATE emu_session emu_log)
     emu_house_flags(${name})
     set(embeds "")
     set(sources "")
@@ -51,11 +51,13 @@ oo_web_target(oo1 createOO1
         "${EMU_OO1_KIT}/backplane.machine@/machines/backplane.machine"
         "${EMU_BIOS_DIR}/bios.rom@/roms/bios.rom"
         "${EMU_BIOS_DIR}/bios.rom.lbl@/roms/bios.rom.lbl")
+target_link_libraries(oo1 PRIVATE emu_session emu_log)
 
 oo_web_target(oo2 createOO2
         "${EMU_OO2_KIT}/oo-2.machine@/machines/oo-2.machine"
         "${EMU_OO2_KIT}/bios.rom@/roms/bios.rom"
         "${EMU_OO2_KIT}/bios.rom.lbl@/roms/bios.rom.lbl")
+target_link_libraries(oo2 PRIVATE emu_session emu_log)
 
 if(EMU_BUILD_TESTS)
     add_test(NAME web_boot
