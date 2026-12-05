@@ -226,10 +226,15 @@ namespace ooe::emu
         void dack_write_word(uint16_t data, bool tc) override;
 
 #ifdef EMU_FAULT_HOOKS
-        /// Test-only: the card's READ of sector `lba` of unit 0 (ANY_LBA: every sector it reads) fails, ERR_CRC,
-        /// when the card fetches it; NO_LBA none.
+        /// Test-only: the card's READ of sector `lba` of unit `unit` (ANY_LBA: every sector it reads there) fails,
+        /// ERR_CRC, when the card fetches it; NO_LBA none. Unit 0 is the card's own sectors; an image unit's (1-7)
+        /// `lba` is the sector within the unit, as a READ on it gives it in LBA.
         static constexpr uint64_t NO_LBA = UINT64_MAX, ANY_LBA = UINT64_MAX - 1;
-        void set_read_fault(uint64_t lba) { read_fault_ = lba; }
+        void set_read_fault(uint64_t lba, unsigned unit = 0)
+        {
+            read_fault_ = lba;
+            read_fault_unit_ = unit;
+        }
         /// Test-only (revision 2): DATAW's two bytes swapped, the odd at $14 and the even at $15, and a word
         /// grant's two lanes swapped; DATA itself and a byte grant as they were. Reads only.
         void set_dataw_swapped(bool on)
@@ -310,6 +315,7 @@ namespace ooe::emu
         uint16_t pos_{0};       ///< BUFPTR, in the sector at DATA
 #ifdef EMU_FAULT_HOOKS
         uint64_t read_fault_{NO_LBA};
+        unsigned read_fault_unit_{0};
         bool swapped_{false};
         bool swap_pending_{false}; ///< DATAW's $14 read took two bytes: $15 gives the even one
         uint8_t swap_even_{0};

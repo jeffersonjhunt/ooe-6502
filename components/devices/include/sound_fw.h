@@ -549,6 +549,10 @@ namespace ooe::emu
         bool boot_sound_playing() const { return boot_.active; }
         size_t store_free() const;
         uint32_t events_lost() const { return lost_; }
+        /// Tests: MIX's level for `source` (below MIX_SOURCES; 255 at power-on), and the EVENTS mask (0xFF at
+        /// power-on).
+        uint8_t mix_level(unsigned source) const { return mix_[source % MIX_SOURCES]; }
+        uint8_t event_mask() const { return mask_; }
 
         // --- an object in the store ---------------------------------------------------------------------
         struct Object

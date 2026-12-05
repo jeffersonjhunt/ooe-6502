@@ -358,7 +358,9 @@ target_compile_definitions(test_dpvideo PRIVATE
 # diagnostics"), each applied to the kit's machine, seen and cleared.
 emu_add_test(test_oo2_faults)
 target_link_libraries(test_oo2_faults PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
+# sd_images.h's fat_card (0.12.0's image unit); its sparse images unused.
+target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1"
+        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
 # The test API's raised IRQs (0.11.0: spurious_irq(), module_irq()), seen by a hand-written program on the kit's
 # machine.
 emu_add_test(test_oo2_irq)

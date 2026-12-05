@@ -470,7 +470,10 @@ TEST(events_masked_off_are_neither_sent_nor_lost)
     // EVENTS without group 1 (the transfers): a load's XFERDONE isn't sent, and isn't counted lost; the group on
     // again, the next load's comes. REPLY is always sent.
     Card c;
+    CHECK_EQ(c.fw.event_mask(), 0xFF);
     c.send(SoundFw::EVENTS, 1, {static_cast<uint8_t>(0xFF & ~0x02)});
+    c.fw.advance(2);
+    CHECK_EQ(c.fw.event_mask(), 0xFD);
     c.send(SoundFw::SAMPLE_LOAD, 2, sample_load(0, 4));
     c.fw.advance(2);
     c.data(noise(4, 1));

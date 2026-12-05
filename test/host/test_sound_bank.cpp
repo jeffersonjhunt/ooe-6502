@@ -313,7 +313,10 @@ TEST(mix_0_mutes_the_tune_and_leaves_sid_b_s_effect_heard)
     CHECK_EQ(d.ask(SoundFw::TUNE_PLAY, {0, 0, 0, 0, 0, 0, 0, 0, 0})[1], 0);
     d.ms(50);
     const double tune_on = out_rms(d, 100);
+    CHECK_EQ(d.card.firmware().mix_level(SoundFw::SRC_TUNES), 255);
     CHECK_EQ(d.ask(SoundFw::MIX, {0, 0})[1], 0);
+    CHECK_EQ(d.card.firmware().mix_level(SoundFw::SRC_TUNES), 0);
+    CHECK_EQ(d.card.firmware().mix_level(SoundFw::SRC_EFFECTS), 255);
     const double tune_off = out_rms(d, 100);
     CHECK_EQ(d.play(1)[1], 0);
     REQUIRE(d.card.firmware().voice_use(3) == SoundFw::V_EFFECT); // SID B's first voice
