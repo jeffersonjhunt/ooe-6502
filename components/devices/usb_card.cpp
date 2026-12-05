@@ -42,7 +42,7 @@ namespace ooe::emu
         game_buttons_ = 0;
         triggered_ = false;
         ien_ = isr_ = 0;
-        irq_mask_ = rev2_ ? 0x1F : 0x0F;
+        irq_mask_ = gamepads() ? 0x1F : 0x0F;
         pads_ = {};
         pad_latch_ = {};
         pads_in_ = 0;
@@ -277,7 +277,7 @@ namespace ooe::emu
 
     int UsbCard::plug_pad()
     {
-        if (!rev2_)
+        if (!gamepads())
             return -1;
         for (unsigned n = 0; n < PADS_MAX; ++n)
             if (!(pads_in_ & (1u << n)))
@@ -290,7 +290,7 @@ namespace ooe::emu
 
     void UsbCard::connect_pad(unsigned n)
     {
-        if (!rev2_ || n >= PADS_MAX || (pads_in_ & (1u << n)))
+        if (!gamepads() || n >= PADS_MAX || (pads_in_ & (1u << n)))
             return;
         pads_in_ = static_cast<uint8_t>(pads_in_ | 1u << n);
         pads_[n] = 0;
@@ -299,7 +299,7 @@ namespace ooe::emu
 
     void UsbCard::unplug_pad(unsigned n)
     {
-        if (!rev2_ || n >= PADS_MAX || !(pads_in_ & (1u << n)))
+        if (!gamepads() || n >= PADS_MAX || !(pads_in_ & (1u << n)))
             return;
         pads_in_ = static_cast<uint8_t>(pads_in_ & ~(1u << n));
         if (pads_[n])
@@ -310,7 +310,7 @@ namespace ooe::emu
 
     void UsbCard::set_pad(unsigned n, uint16_t pressed)
     {
-        if (!rev2_ || n >= PADS_MAX || !(pads_in_ & (1u << n)))
+        if (!gamepads() || n >= PADS_MAX || !(pads_in_ & (1u << n)))
             return;
         pressed &= PAD_ALL;
         if (pressed != pads_[n])
@@ -460,7 +460,7 @@ namespace ooe::emu
         case PAD0 + 2:
         case PAD0 + 4:
         case PAD0 + 6:
-            if (rev2_) // the low byte latches the high, so a pad's 16 bits are read at one moment
+            if (gamepads()) // the low byte latches the high, so a pad's 16 bits are read at one moment
                 pad_latch_[(offset - PAD0) / 2] = static_cast<uint8_t>(pads_[(offset - PAD0) / 2] >> 8);
             return peek(offset);
         default:
@@ -491,8 +491,8 @@ namespace ooe::emu
             return leds_;
         case REPEAT:
             return repeat_;
-        case KBCFG:
-            return kbcfg_;
+        case KBCFG: // revision 3: bit 6 Caps Lock, the card's own state
+            return own_caps() && caps_ ? static_cast<uint8_t>(kbcfg_ | KB_CAPS) : kbcfg_;
         case MCTRL:
             return mctrl_;
         case MBTN:
@@ -536,16 +536,16 @@ namespace ooe::emu
         case DEVICES: // a keyboard and a mouse; revision 2's gamepads
             return static_cast<uint8_t>(DEV_KEYBOARD | DEV_MOUSE | (pads_in_ ? DEV_PAD : 0));
         case ID_REG:
-            return rev2_ ? ID_V2 : ID;
+            return rev_ == 3 ? ID_V3 : rev_ == 2 ? ID_V2 : ID;
         default:
             break;
         }
-        if (rev2_ && offset >= PAD0 && offset < PADS)
+        if (gamepads() && offset >= PAD0 && offset < PADS)
         {
             const unsigned n = (offset - PAD0) / 2;
             return (offset & 1) ? pad_latch_[n] : static_cast<uint8_t>(pads_[n]);
         }
-        if (rev2_ && offset == PADS)
+        if (gamepads() && offset == PADS)
             return pads_in_;
         return 0xFF;
     }
@@ -557,14 +557,16 @@ namespace ooe::emu
         case KEYCLR:
             key_ &= static_cast<uint8_t>(~STROBE);
             break;
-        case LEDS:
-            leds_ = data & 0x07;
+        case LEDS: // revision 3: Caps Lock's light is the card's, bit 1 ignored
+            leds_ = data & (own_caps() ? LED_NUM | LED_SCROLL : LED_NUM | LED_CAPS | LED_SCROLL);
             break;
         case REPEAT:
             repeat_ = data & 0x3F;
             break;
         case KBCFG:
             kbcfg_ = data & 0x8F;
+            if (own_caps()) // revision 3: bit 6 sets Caps Lock, and so its light
+                caps_ = (data & KB_CAPS) != 0;
             break;
         case MCTRL:
             mctrl_ = data & ABSOLUTE;

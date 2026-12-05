@@ -284,8 +284,8 @@ namespace ooe::emu
         }
 
         /// What a line that takes no `rev=` is told.
-        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, or an sd, usb or console line, 1 "
-                                    "or 2, chooses a revision)";
+        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, an sd or console line, 1 or 2, or "
+                                    "a usb line, 1 to 3, chooses a revision)";
 
         /// A line's `rev=`: one of `allowed`, the first the default. @return false, with `error`
         bool revision(const DeviceLine &line, std::initializer_list<unsigned> allowed, unsigned &rev,
@@ -613,8 +613,9 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port. `rev=2` the OO-2's
-        // (four gamepads), else revision 1, the OO-1's.
+        // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port. `rev=3` the OO-2's
+        // from kit oo2/0.10 (the card's own Caps Lock), `rev=2` the earlier kits' (four gamepads), else revision 1,
+        // the OO-1's.
         {
             DeviceType t;
             t.keyword = "usb";
@@ -622,7 +623,7 @@ namespace ooe::emu
             t.options = {{"rev", REV_WHY}};
             t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
                 unsigned rev = 1;
-                if (!revision(line, {1, 2}, rev, error))
+                if (!revision(line, {1, 2, 3}, rev, error))
                     return {};
                 return device(std::make_unique<UsbCard>(rev));
             };
