@@ -4,8 +4,8 @@
  * @file usb_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's USB card (module ID B): keyboard, mouse, game port and speaker.
- * @version 0.2.0
- * @date 2026-12-03
+ * @version 0.3.0
+ * @date 2026-12-05
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -90,6 +90,15 @@
  * does, and keeps it until unplug_pad(); connect_pad() a number of the host's choosing (a power cycle putting back
  * what was plugged in); set_pad() its state. The pads are the host's: /RESET leaves them. Revision 1 has none:
  * $40-$48 read $FF, the host's pads are ignored, DEVICES's bit 2 stays 0.
+ *
+ * Revision 3, the OO-2's from kit oo2/0.10 (`usb ... rev=3`; oo-2's hw/design.md, "Caps Lock, revision 3", the
+ * owner's of 2026-12-05), ID $B3, is revision 2 with Caps Lock the card's own, in the open: the card drives Caps
+ * Lock's light from its state (lit at power-up, toggled with the key), so the light can't disagree with it; KBCFG's
+ * bit 6 reads Caps Lock and, written, sets it (a write of KBCFG sets it, so software writes KBCFG
+ * read-modify-write); LEDS keeps Num Lock (bit 0) and Scroll Lock (bit 2), its bit 1 ignored (LEDS is write-only;
+ * a peek gives back what was written, all three bits). /RESET leaves Caps Lock, as on every revision. On revisions 1
+ * and 2 KBCFG's bit 6 reads 0 and is ignored, and LEDS's bit 1 is the light. leds() is the lights as they show, on
+ * any revision.
  */
 
 #include <array>
@@ -109,6 +118,7 @@ namespace ooe::emu
         static constexpr uint8_t MODULE = 0xB;
         static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision; the OO-1's
         static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< the OO-2's: four gamepads
+        static constexpr uint8_t ID_V3 = MODULE << 4 | 3; ///< the OO-2's from oo2/0.10: the card's own Caps Lock
 
         enum Reg : uint8_t
         {
@@ -149,14 +159,16 @@ namespace ooe::emu
         static constexpr unsigned PADS_MAX = 4;
         static constexpr uint8_t RELEASE = 0x80; ///< EVENT flags
         static constexpr uint8_t NMI_ON_PAUSE = 0x80, ABSOLUTE = 0x01;
+        static constexpr uint8_t KB_CAPS = 0x40;  ///< KBCFG, revision 3: Caps Lock, read and set
+        static constexpr uint8_t LED_NUM = 0x01, LED_CAPS = 0x02, LED_SCROLL = 0x04; ///< the lights (leds())
         static constexpr size_t FIFO_BYTES = 128;
 
         /// HID usages the card treats specially.
         static constexpr uint8_t CAPS_LOCK = 0x39, PAUSE = 0x48, DELETE = 0x4C, LEFT_CTRL = 0xE0;
 
-        /// `revision` 1 (the OO-1's) or 2 (the OO-2's, with the gamepads).
-        explicit UsbCard(unsigned revision = 1) : rev2_(revision == 2) { reset(); }
-        unsigned revision() const { return rev2_ ? 2 : 1; }
+        /// `revision` 1 (the OO-1's), 2 (the OO-2's, with the gamepads) or 3 (and the card's own Caps Lock).
+        explicit UsbCard(unsigned revision = 1) : rev_(revision >= 1 && revision <= 3 ? revision : 1) { reset(); }
+        unsigned revision() const { return rev_; }
         /// Power-on: everything, the host side too.
         void reset();
         /// /RESET (START, Ctrl-Reset, entering Apple II mode): what the CPU programs back to
@@ -219,7 +231,11 @@ namespace ooe::emu
         size_t take_audio(float *out, size_t max);
         static constexpr float SPEAKER_LEVEL = 0.2f;
         bool caps_lock() const { return caps_; }
-        uint8_t leds() const { return leds_; }
+        /// The keyboard's lights as they show (LED_*): LEDS as written; on revision 3 Caps Lock's from its state.
+        uint8_t leds() const
+        {
+            return own_caps() ? static_cast<uint8_t>((leds_ & ~LED_CAPS) | (caps_ ? LED_CAPS : 0)) : leds_;
+        }
 
         // Device: the registers at $C580
         size_t size() const override { return 0x80; }
@@ -287,8 +303,11 @@ namespace ooe::emu
 
         uint8_t ien_{0}, isr_{0};
 
+        unsigned rev_{1};
+        bool gamepads() const { return rev_ >= 2; } ///< revision 2's gamepads
+        bool own_caps() const { return rev_ >= 3; } ///< revision 3's Caps Lock: its light, KBCFG's bit 6
+
         // revision 2's gamepads: the host's, kept through /RESET
-        bool rev2_{false};
         uint8_t irq_mask_{0x0F};   ///< IEN's and ISR's bits: 0-3, or 0-4 on revision 2
         std::array<uint16_t, PADS_MAX> pads_{};
         std::array<uint8_t, PADS_MAX> pad_latch_{}; ///< each pad's high byte, latched by reading its low byte

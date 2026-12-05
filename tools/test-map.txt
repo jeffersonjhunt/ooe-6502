@@ -144,13 +144,14 @@ test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
 test/host/oo2_diag.h                            test_oo2_diag oo2diagslow
-# test_oo2_kit_04's cases run on oo2/0.5 to oo2/0.9 too, and test_oo2_kit_05's to _08's on the later kits,
+# test_oo2_kit_04's cases run on oo2/0.5 to oo2/0.10 too, and test_oo2_kit_05's to _09's on the later kits,
 # by the later suites, which include them.
-test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried test_oo2_kit_06_carried test_oo2_kit_07_carried test_oo2_kit_08_carried test_oo2_kit_09_carried
-test/host/test_oo2_kit_05.cpp                   test_oo2_kit_05 test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09
-test/host/test_oo2_kit_06.cpp                   test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09
-test/host/test_oo2_kit_07.cpp                   test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09
-test/host/test_oo2_kit_08.cpp                   test_oo2_kit_08 test_oo2_kit_09
+test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried test_oo2_kit_06_carried test_oo2_kit_07_carried test_oo2_kit_08_carried test_oo2_kit_09_carried test_oo2_kit_10_carried
+test/host/test_oo2_kit_05.cpp                   test_oo2_kit_05 test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_10
+test/host/test_oo2_kit_06.cpp                   test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_10
+test/host/test_oo2_kit_07.cpp                   test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_10
+test/host/test_oo2_kit_08.cpp                   test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_10
+test/host/test_oo2_kit_09.cpp                   test_oo2_kit_09 test_oo2_kit_10
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session
 test/host/perf_ledger.h                         test_bios_diag test_session
 # The perf ledger (docs/testing.md, "The perf ledger"): figures compared, never asserted, so a change to them or
@@ -206,11 +207,15 @@ oo2/0.7/                                        test_oo2_kit_07 test_oo2_kit_07_
 # oo2/0.8 (BIOS 0.8: BIOS_MONITOR and BIOS_APPLE safe after a take-over) is its suites'.
 oo2/0.8/LICENSE*                                none
 oo2/0.8/                                        test_oo2_kit_08 test_oo2_kit_08_carried
-# oo2/0.9 (BIOS 0.9: the IRQ handlers keep Y at 16 bits) is its suites', the diagnostics' with their slow share
-# (oo2diagslow): they run on the latest kit. The web build embeds it (apps/web/CMakeLists.txt, oo2.wasm), so `web`;
-# and the OO-2's page carries the font's licence (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
+# oo2/0.9 (BIOS 0.9: the IRQ handlers keep Y at 16 bits) is its suites'. The web build embeds it
+# (apps/web/CMakeLists.txt, oo2.wasm), so `web`; and the OO-2's page carries the font's licence
+# (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
 oo2/0.9/LICENSE*                                web
-oo2/0.9/                                        test_oo2_kit_09 test_oo2_kit_09_carried test_oo2_diag oo2diagslow web
+oo2/0.9/                                        test_oo2_kit_09 test_oo2_kit_09_carried web
+# oo2/0.10 (BIOS 0.10: the USB card's revision 3, its own Caps Lock) is its suites', the diagnostics' with their slow
+# share (oo2diagslow): they run on the latest kit.
+oo2/0.10/LICENSE*                               none
+oo2/0.10/                                       test_oo2_kit_10 test_oo2_kit_10_carried test_oo2_diag oo2diagslow
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac
