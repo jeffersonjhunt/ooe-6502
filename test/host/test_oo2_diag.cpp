@@ -30,9 +30,9 @@
  * through the OS boot (no BOOT.BIN on this card: said, then the monitor); oo2/0.8 since BIOS 0.8, whose pages 6-7
  * are 0.7's but for the sums again, and whose BIOS_COLD shares its set-up with BIOS_MONITOR and BIOS_APPLE (it turns
  * off the interrupt sources a /RESET has already turned off); oo2/0.9 since BIOS 0.9, whose pages 6-7 are 0.8's but for
- * the sums, and whose IRQ handlers keep Y; oo2/0.10 since BIOS 0.10, whose U1 looked for the USB card's revision 3,
- * $B3, the kit's card; oo2/0.11 since BIOS 0.11, whose U1 takes $B2 or a later revision (the kit's card is $B2 with
- * firmware 1.1).
+ * the sums, and whose IRQ handlers keep Y; oo2/0.10 since BIOS 0.10 (the kit since retired), whose U1 looked for
+ * the USB card's revision 3, $B3, the kit's card; oo2/0.11 since BIOS 0.11, whose U1 takes $B2 or a later revision
+ * (the kit's card is $B2 with firmware 1.1).
  *
  * A whole quick run is about 45 s of the machine's time, about 12 s of the host's, so most fault cases are the slow
  * share (CMakeLists.txt, label oo2diagslow); the clean run, the monitor's T and the faults of stages 1-4

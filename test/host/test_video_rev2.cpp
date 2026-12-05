@@ -936,10 +936,9 @@ TEST(machine_lines_refuse_a_video_revision_and_check_the_aperture)
         CHECK(Machine::build(head + "video 480-4FF space=io name=video " + rev + "\n", "v.machine", {}, error) == nullptr);
         CHECK(error.find("unknown option 'rev'") != std::string::npos);
     }
-    // M5: the USB card takes rev= now (2 is the OO-2's, with gamepads; 3 its own Caps Lock); a revision it hasn't
-    // is refused.
-    CHECK(Machine::build(head + "usb 500-57F space=io rev=4\n", "v.machine", {}, error) == nullptr);
-    CHECK(error.find("usb: rev= wants 1 or 2 or 3") != std::string::npos);
+    // M5: the USB card takes rev= now (2 is the OO-2's, with gamepads); a revision it hasn't is refused.
+    CHECK(Machine::build(head + "usb 500-57F space=io rev=3\n", "v.machine", {}, error) == nullptr);
+    CHECK(error.find("usb: rev= wants 1 or 2") != std::string::npos);
     auto none = Machine::build(head + "aperture E00000-E0FFFF\n", "v.machine", {}, error); // no card: inert
     REQUIRE(none != nullptr);
     none->bus().write_physical(0x80000, 0x42);

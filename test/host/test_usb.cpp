@@ -784,73 +784,17 @@ TEST(revision_1_has_no_gamepads)
     CHECK_EQ(c.peek(UsbCard::IEN), 0x0F);
 }
 
-TEST(revision_3_drives_caps_locks_light_and_kbcfg_bit_6_reads_and_sets_it)
-{
-    // oo-2's hw/design.md, "Caps Lock, revision 3" (the owner, 2026-12-05): ID $B3; the light follows the card's
-    // own Caps Lock, KBCFG's bit 6 reads and sets it, LEDS's bit 1 is ignored.
-    UsbCard c(3);
-    auto type = [&c](uint8_t usage) {
-        c.key(usage, true);
-        c.key(usage, false);
-        return c.peek(UsbCard::KEY);
-    };
-    CHECK_EQ(c.peek(UsbCard::ID_REG), 0xB3);
-    CHECK_EQ(c.peek(UsbCard::PADS), 0x00);                  // revision 2's gamepads carried
-    // Power-up: Caps Lock on, its light lit, bit 6 set.
-    CHECK(c.caps_lock());
-    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
-    CHECK_EQ(c.peek(UsbCard::KBCFG), UsbCard::KB_CAPS);
-    // The key toggles the state, the light and the bit together.
-    c.key(CAPS, true);
-    c.key(CAPS, false);
-    CHECK(!c.caps_lock());
-    CHECK_EQ(c.leds(), 0);
-    CHECK_EQ(c.peek(UsbCard::KBCFG), 0x00);
-    CHECK_EQ(type(A), 0x80 | 'a');
-    // Written: bit 6 sets Caps Lock and its light; the layout and Pause's NMI are their own bits.
-    c.write(UsbCard::KBCFG, UsbCard::KB_CAPS | UsbCard::NMI_ON_PAUSE | 0x03);
-    CHECK(c.caps_lock());
-    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
-    CHECK_EQ(c.peek(UsbCard::KBCFG), 0xC3);
-    CHECK_EQ(type(A), 0x80 | 'A');
-    c.write(UsbCard::KBCFG, c.peek(UsbCard::KBCFG) & ~UsbCard::KB_CAPS); // read-modify-write: off, the rest kept
-    CHECK(!c.caps_lock());
-    CHECK_EQ(c.peek(UsbCard::KBCFG), 0x83);
-    CHECK_EQ(type(A), 0x80 | 'a');
-    c.write(UsbCard::KBCFG, 0x30); // bits 4-5 reserved: read 0
-    CHECK_EQ(c.peek(UsbCard::KBCFG), 0x00);
-    // LEDS: Num Lock and Scroll Lock are software's; its Caps Lock bit is ignored either way.
-    c.write(UsbCard::LEDS, 0x07);
-    CHECK_EQ(c.leds(), UsbCard::LED_NUM | UsbCard::LED_SCROLL); // Caps Lock off: its light dark, whatever LEDS said
-    c.write(UsbCard::KBCFG, UsbCard::KB_CAPS);
-    c.write(UsbCard::LEDS, 0x00);
-    CHECK_EQ(c.leds(), UsbCard::LED_CAPS); // Caps Lock on: lit, though LEDS's bit 1 was written 0
-    CHECK(c.caps_lock());
-    // /RESET puts back what the CPU programs but leaves Caps Lock, and its light, as the host has them.
-    c.write(UsbCard::LEDS, UsbCard::LED_NUM);
-    c.bus_reset();
-    CHECK(c.caps_lock());
-    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
-    CHECK_EQ(c.peek(UsbCard::KBCFG), UsbCard::KB_CAPS);
-    c.write(UsbCard::KBCFG, 0);
-    c.bus_reset();
-    CHECK(!c.caps_lock());
-    CHECK_EQ(c.peek(UsbCard::KBCFG), 0x00);
-    c.reset(); // power: on again
-    CHECK(c.caps_lock());
-    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
-}
-
 TEST(revision_2_keeps_caps_lock_hidden_and_leds_bit_1_the_light)
 {
-    // The kits before oo2/0.10: KBCFG's bit 6 neither reads nor sets Caps Lock, and LEDS's bit 1 is software's light.
+    // The unversioned card (the kits before oo2/0.11): KBCFG's bit 6 neither reads nor sets Caps Lock, and LEDS's bit 1
+    // is software's light.
     UsbCard c(2);
     CHECK(c.caps_lock());
     CHECK_EQ(c.peek(UsbCard::KBCFG), 0x00);
-    CHECK_EQ(c.leds(), 0x00); // dark at power-up, Caps Lock on: the disagreement revision 3 ends
+    CHECK_EQ(c.leds(), 0x00); // dark at power-up, Caps Lock on: the disagreement firmware 1.1 ends
     c.write(UsbCard::KBCFG, 0x00);
     CHECK(c.caps_lock());
-    c.write(UsbCard::KBCFG, UsbCard::KB_CAPS);
+    c.write(UsbCard::KBCFG, 0x40); // bit 6, reserved
     CHECK_EQ(c.peek(UsbCard::KBCFG), 0x00);
     c.write(UsbCard::LEDS, UsbCard::LED_CAPS);
     CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
@@ -976,19 +920,8 @@ TEST(the_machine_line_and_the_sessions_pads)
     CHECK_EQ(s->pad(2), UsbCard::PAD_RIGHT | UsbCard::PAD_SELECT);
     s->unplug_pad(2);
     CHECK_EQ(s->usb()->peek(UsbCard::PADS), 0x00);
-    CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=4\n", "u.machine", {}, error) == nullptr);
-    CHECK(error.find("rev= wants 1 or 2 or 3") != std::string::npos);
-    auto three = Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=3\n", "u.machine", {}, error); // oo2/0.10's
-    REQUIRE(three != nullptr);
-    REQUIRE(three->find<UsbCard>() != nullptr);
-    CHECK_EQ(three->find<UsbCard>()->peek(UsbCard::ID_REG), 0xB3);
-    const std::string rev3 = dir.file("usb3.machine"); // revision 3 keeps revision 2's pads, the Session's too
-    std::ofstream(rev3) << head << "usb 580-5FF space=io name=usb irq rev=3\n";
-    auto s3 = Session::create({rev3, "", ""}, error);
-    REQUIRE(s3 != nullptr);
-    CHECK(s3->has_pads());
-    s3->set_pad(1, UsbCard::PAD_A);
-    CHECK_EQ(s3->usb()->peek(UsbCard::PADS), 0x02);
+    CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=3\n", "u.machine", {}, error) == nullptr);
+    CHECK(error.find("rev= wants 1 or 2") != std::string::npos); // (revision 3, kit oo2/0.10's, retired)
     auto fw = Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=2 fw=1.1\n", "u.machine", {}, error); // oo2/0.11's
     REQUIRE(fw != nullptr);
     CHECK_EQ(fw->find<UsbCard>()->peek(UsbCard::ID_REG), 0xB2);

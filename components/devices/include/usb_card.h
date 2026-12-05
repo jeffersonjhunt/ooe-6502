@@ -4,7 +4,7 @@
  * @file usb_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's USB card (module ID B): keyboard, mouse, game port and speaker.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-05
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -91,15 +91,9 @@
  * what was plugged in); set_pad() its state. The pads are the host's: /RESET leaves them. Revision 1 has none:
  * $40-$48 read $FF, the host's pads are ignored, DEVICES's bit 2 stays 0.
  *
- * Revision 3, the OO-2's from kit oo2/0.10 (`usb ... rev=3`; oo-2's hw/design.md, "Caps Lock, revision 3", the
- * owner's of 2026-12-05), ID $B3, is revision 2 with Caps Lock the card's own, in the open: the card drives Caps
- * Lock's light from its state (lit at power-up, toggled with the key), so the light can't disagree with it; KBCFG's
- * bit 6 reads Caps Lock and, written, sets it (a write of KBCFG sets it, so software writes KBCFG
- * read-modify-write); LEDS keeps Num Lock (bit 0) and Scroll Lock (bit 2), its bit 1 ignored (LEDS is write-only;
- * a peek gives back what was written, all three bits). /RESET leaves Caps Lock, as on every revision. On revisions 1
- * and 2 KBCFG's bit 6 reads 0 and is ignored, and LEDS's bit 1 is the light. leds() is the lights as they show, on
- * any revision. (Revision 3 was withdrawn the same day, 2026-12-05: a firmware feature shouldn't spend an ID revision,
- * the owner. It stays while kit oo2/0.10 does.)
+ * (Revision 3, `usb ... rev=3`, ID $B3, Caps Lock in KBCFG's bit 6, was kit oo2/0.10's alone: withdrawn on
+ * 2026-12-05, before any release, since a firmware feature shouldn't spend an ID revision (the owner), and retired
+ * with that kit. Caps Lock is firmware 1.1's, below. leds() is the lights as they show.)
  *
  * The firmware, on revision 2 (`usb ... rev=2 fw=1.0` or `fw=1.1`; oo-2's hw/design.md, "A card's firmware version
  * and features" and "The USB card's firmware", the owner's of 2026-12-05; plans/firmware-versions.md). Without `fw=`
@@ -131,7 +125,6 @@ namespace ooe::emu
         static constexpr uint8_t MODULE = 0xB;
         static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision; the OO-1's
         static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< the OO-2's: four gamepads
-        static constexpr uint8_t ID_V3 = MODULE << 4 | 3; ///< oo2/0.10's alone: the card's own Caps Lock (withdrawn)
         /// The firmware (`fw=`), major << 8 | minor: none (the unversioned card), 1.0, 1.1 (Caps Lock, FW_CAPS).
         static constexpr unsigned FW_NONE = 0, FW_1_0 = 0x0100, FW_1_1 = 0x0101;
 
@@ -178,7 +171,6 @@ namespace ooe::emu
         static constexpr unsigned PADS_MAX = 4;
         static constexpr uint8_t RELEASE = 0x80; ///< EVENT flags
         static constexpr uint8_t NMI_ON_PAUSE = 0x80, ABSOLUTE = 0x01;
-        static constexpr uint8_t KB_CAPS = 0x40;  ///< KBCFG, revision 3: Caps Lock, read and set
         static constexpr uint8_t FW_CAPS = 0x01;  ///< FWFEAT, firmware 1.1: Caps Lock in LOCKS, its light the card's
         static constexpr uint8_t LK_CAPS = 0x01;  ///< LOCKS: Caps Lock
         static constexpr uint8_t LED_NUM = 0x01, LED_CAPS = 0x02, LED_SCROLL = 0x04; ///< the lights (leds())
@@ -187,10 +179,10 @@ namespace ooe::emu
         /// HID usages the card treats specially.
         static constexpr uint8_t CAPS_LOCK = 0x39, PAUSE = 0x48, DELETE = 0x4C, LEFT_CTRL = 0xE0;
 
-        /// `revision` 1 (the OO-1's), 2 (the OO-2's, with the gamepads) or 3 (and the card's own Caps Lock); `firmware`
-        /// FW_NONE, FW_1_0 or FW_1_1, revision 2's alone (any other is FW_NONE).
+        /// `revision` 1 (the OO-1's) or 2 (the OO-2's, with the gamepads); `firmware` FW_NONE, FW_1_0 or FW_1_1,
+        /// revision 2's alone (any other is FW_NONE).
         explicit UsbCard(unsigned revision = 1, unsigned firmware = FW_NONE)
-            : rev_(revision >= 1 && revision <= 3 ? revision : 1),
+            : rev_(revision == 2 ? 2 : 1),
               fw_(rev_ == 2 && (firmware == FW_1_0 || firmware == FW_1_1) ? firmware : FW_NONE)
         {
             reset();
@@ -259,8 +251,7 @@ namespace ooe::emu
         size_t take_audio(float *out, size_t max);
         static constexpr float SPEAKER_LEVEL = 0.2f;
         bool caps_lock() const { return caps_; }
-        /// The keyboard's lights as they show (LED_*): LEDS as written; on revision 3, and with FW_CAPS, Caps Lock's
-        /// from its state.
+        /// The keyboard's lights as they show (LED_*): LEDS as written; with FW_CAPS, Caps Lock's from its state.
         uint8_t leds() const
         {
             return own_caps() ? static_cast<uint8_t>((leds_ & ~LED_CAPS) | (caps_ ? LED_CAPS : 0)) : leds_;
@@ -335,9 +326,8 @@ namespace ooe::emu
         unsigned rev_{1};
         unsigned fw_{FW_NONE};
         bool gamepads() const { return rev_ >= 2; } ///< revision 2's gamepads
-        bool kbcfg_caps() const { return rev_ >= 3; } ///< revision 3's Caps Lock in KBCFG's bit 6
         bool fw_caps() const { return fw_ >= FW_1_1; } ///< firmware 1.1's Caps Lock in LOCKS
-        bool own_caps() const { return kbcfg_caps() || fw_caps(); } ///< the light the card's, from Caps Lock
+        bool own_caps() const { return fw_caps(); } ///< the light the card's, from Caps Lock
 
         // revision 2's gamepads: the host's, kept through /RESET
         uint8_t irq_mask_{0x0F};   ///< IEN's and ISR's bits: 0-3, or 0-4 on revision 2
