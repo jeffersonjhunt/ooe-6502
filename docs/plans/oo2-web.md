@@ -1,8 +1,8 @@
 # The OO-2 on the website: the plan
 
-**Status: PROPOSED, for the owner's approval (2026-12-05).** Planning only: nothing here is built, deployed or
-uploaded until the owner says so. Written from ooe-6502 main `449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and
-the live site as of 2026-12-05.
+**Status: APPROVED by the owner (2026-12-05), with the eight questions decided as recommended.** Built unit by unit,
+each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
+`449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
 
 ## The owner's decisions (2026-12-05)
 
@@ -373,45 +373,49 @@ As the OO-1's releases went (`ooe-site-emulator`):
 
 ## Questions for the owner
 
-Each has a recommendation, marked PROPOSED.
+Each had a recommendation, marked PROPOSED; all eight were decided as recommended (the owner, 2026-12-05).
 
 1. **Does the OO-2 page start ON or OFF?**
-   - PROPOSED: **OFF**, as the OO-1's does. The key to RUN is the cold start, and its click is what lets the browser
-     play the splash's sound.
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **OFF**, as the OO-1's does. The key to RUN is the cold
+     start, and its click is what lets the browser play the splash's sound.
    - The two pages then behave alike, and the e2e helpers are the same.
 2. **Do saved settings and media persist per machine?**
-   - PROPOSED: **yes, all of it per machine**: localStorage `oo2.*` and IndexedDB `oo2`, nothing shared with `oo1.*`.
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **yes, all of it per machine**: localStorage `oo2.*`
+     and IndexedDB `oo2`, nothing shared with `oo1.*`.
    - Both pages are on one origin. A shared key would carry the OO-1's 20-bit switches, its breakpoints, its BIOS
      and its IIe ROM into the OO-2.
    - The cost is choosing the phosphor and sound twice.
 3. **Download size: embed the 2 MB ROM in the WASM?**
-   - PROPOSED: **embed it** (the OO-1's way: the page boots with no fetch but its card), and, as a separate site
-     change for the owner to decide, **turn on CloudFront's compression**.
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **embed it** (the OO-1's way: the page boots with no
+     fetch but its card), and, as a separate site change for the owner to decide, **turn on CloudFront's
+     compression**.
    - The live site sends `oo1.wasm` uncompressed today (1,260,741 bytes, no `content-encoding`). Gzip would make it
      about 0.33 MB, and the OO-2's about 0.37 MB.
    - The other way, fetching `bios.rom.gz` (70 KB) beside the WASM, saves the same but adds a fetch to fail.
    - Compression doesn't change any byte of the OO-1's page, but it does change how that page is delivered, so it
      is the owner's call.
 4. **Where do the tests get the OODOS 2.0 card?**
-   - PROPOSED: **a fetch tool** (`tools/fetch_oo2_card.py`) that downloads it once into `build/cards/` and checks
-     the pinned sha256. No binary goes in git, which keeps to "binaries in S3".
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **a fetch tool** (`tools/fetch_oo2_card.py`) that
+     downloads it once into `build/cards/` and checks the pinned sha256. No binary goes in git, which keeps to
+     "binaries in S3".
    - The gate then needs the network once per checkout, and says so plainly if it can't fetch.
    - The other way: commit the 116 KB `.img.gz` beside the kit, held by `check_kit.py`, as the OO-1's demo card is
      committed (as a sparse dump). It works offline.
 5. **The launch image on the project page** (`EmulatorLaunch` needs one).
-   - PROPOSED: **a screenshot of OODOS 2.0 at `SYSTEM:/> `** on Display, after `VER` and `DIR`, with the panel and
-     no splash or logo, taken on staging.
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **a screenshot of OODOS 2.0 at `SYSTEM:/> `** on
+     Display, after `VER` and `DIR`, with the panel and no splash or logo, taken on staging.
    - The other way is a launch block with no image (a small component change). The project card's `heroImage` is
      optional, so it could be left off or use the same shot.
 6. **The kit the page embeds.**
-   - PROPOSED: **`oo2/0.9`**, the current one. A later kit is a re-vendor: its own unit, with a node test and the
-     OO-2 suite.
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **`oo2/0.9`**, the current one. A later kit is a
+     re-vendor: its own unit, with a node test and the OO-2 suite.
 7. **Where the OO-1's page links the OO-2.**
-   - PROPOSED: **one sentence at the end of "The Idea"**, "Its successor, the OO-2, a 65C816 with 16 MB, has a page
-     of its own", linking `/projects/oo-2/`.
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **one sentence at the end of "The Idea"**, "Its
+     successor, the OO-2, a 65C816 with 16 MB, has a page of its own", linking `/projects/oo-2/`.
    - Only the project page's text changes. The OO-1's emulator page doesn't.
 8. **The toolbar's speeds on the OO-2.**
-   - PROPOSED: **as on the OO-1**: 1.02, 1.79 and 3.58 MHz, Native (10.23 MHz, from the machine file) and Max.
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **as on the OO-1**: 1.02, 1.79 and 3.58 MHz, Native
+     (10.23 MHz, from the machine file) and Max.
    - They are the page's, not the machine's.
 
 ## The draft project page
