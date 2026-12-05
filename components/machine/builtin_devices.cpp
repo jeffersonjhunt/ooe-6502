@@ -292,8 +292,10 @@ namespace ooe::emu
                       std::string &error)
         {
             rev = *allowed.begin();
-            for (const auto &[key, value] : line.options) // rev, the only one
+            for (const auto &[key, value] : line.options)
             {
+                if (key != "rev")
+                    continue;
                 bool ok = false;
                 for (const unsigned a : allowed)
                     if (value == std::to_string(a))
@@ -311,6 +313,9 @@ namespace ooe::emu
             }
             return true;
         }
+
+        /// What a line that takes no `fw=` is told.
+        const char *const FW_WHY = "unknown option 'fw' (only a usb line, rev=2, takes a firmware: 1.0 or 1.1)";
 
         /// The peripheral's options all taken: refuse what is left, else note it on its VIA.
         Built peripheral(BuildContext &ctx, DeviceLine &line, const std::string &via_name, std::unique_ptr<Peripheral> p,
@@ -613,19 +618,40 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port. `rev=3` the OO-2's
-        // from kit oo2/0.10 (the card's own Caps Lock), `rev=2` the earlier kits' (four gamepads), else revision 1,
-        // the OO-1's.
+        // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port. `rev=2` the OO-2's
+        // (four gamepads), with `fw=1.1` (its firmware's Caps Lock, LOCKS; from kit oo2/0.11) or `fw=1.0`, none the
+        // unversioned card of the kits before; `rev=3` kit oo2/0.10's alone (Caps Lock in KBCFG, withdrawn); else
+        // revision 1, the OO-1's.
         {
             DeviceType t;
             t.keyword = "usb";
             t.unique = true;
-            t.options = {{"rev", REV_WHY}};
+            t.options = {{"rev", REV_WHY}, {"fw", FW_WHY}};
             t.make = [](BuildContext &, DeviceLine &line, std::string &error) -> Built {
                 unsigned rev = 1;
                 if (!revision(line, {1, 2, 3}, rev, error))
                     return {};
-                return device(std::make_unique<UsbCard>(rev));
+                unsigned fw = UsbCard::FW_NONE;
+                for (const auto &[key, value] : line.options)
+                {
+                    if (key != "fw")
+                        continue;
+                    if (value == "1.0")
+                        fw = UsbCard::FW_1_0;
+                    else if (value == "1.1")
+                        fw = UsbCard::FW_1_1;
+                    else
+                    {
+                        error = "usb: fw= wants 1.0 or 1.1";
+                        return {};
+                    }
+                    if (rev != 2)
+                    {
+                        error = "usb: fw= is revision 2's (rev=2)";
+                        return {};
+                    }
+                }
+                return device(std::make_unique<UsbCard>(rev, fw));
             };
             t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
                 if (auto *bp = ctx.machine.find<BackplaneBridge>())

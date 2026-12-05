@@ -860,6 +860,98 @@ TEST(revision_2_keeps_caps_lock_hidden_and_leds_bit_1_the_light)
     CHECK_EQ(c.leds(), UsbCard::LED_CAPS); // the light is LEDS's, not the state's
 }
 
+TEST(firmware_1_1_reports_itself_and_locks_reads_and_sets_caps_lock)
+{
+    // oo-2's hw/design.md, "The USB card's firmware" (the owner, 2026-12-05): the card stays $B2; firmware 1.1 reads
+    // $01 $01 $01 at $7C-$7E, LOCKS ($08) reads and sets Caps Lock, the light follows it, /RESET leaves it.
+    UsbCard c(2, UsbCard::FW_1_1);
+    auto type = [&c](uint8_t usage) {
+        c.key(usage, true);
+        c.key(usage, false);
+        return c.peek(UsbCard::KEY);
+    };
+    CHECK_EQ(c.peek(UsbCard::ID_REG), 0xB2);
+    CHECK_EQ(c.peek(UsbCard::FWMAJ), 0x01);
+    CHECK_EQ(c.peek(UsbCard::FWMIN), 0x01);
+    CHECK_EQ(c.peek(UsbCard::FWFEAT), UsbCard::FW_CAPS);
+    c.write(UsbCard::FWMAJ, 0x00); // read-only
+    CHECK_EQ(c.peek(UsbCard::FWMAJ), 0x01);
+    // Power-up: on, lit, LOCKS 1; KBCFG revision 2's.
+    CHECK(c.caps_lock());
+    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
+    CHECK_EQ(c.peek(UsbCard::LOCKS), UsbCard::LK_CAPS);
+    CHECK_EQ(c.peek(UsbCard::KBCFG), 0x00);
+    // The key toggles the state, the light and LOCKS together.
+    c.key(CAPS, true);
+    c.key(CAPS, false);
+    CHECK(!c.caps_lock());
+    CHECK_EQ(c.leds(), 0);
+    CHECK_EQ(c.peek(UsbCard::LOCKS), 0x00);
+    // LOCKS written sets it, and the light; its reserved bits read 0.
+    c.write(UsbCard::LOCKS, 0xFF);
+    CHECK(c.caps_lock());
+    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
+    CHECK_EQ(c.peek(UsbCard::LOCKS), UsbCard::LK_CAPS);
+    CHECK_EQ(type(A), 0x80 | 'A');
+    c.write(UsbCard::LOCKS, 0x00);
+    CHECK(!c.caps_lock());
+    CHECK_EQ(type(A), 0x80 | 'a');
+    // LEDS: Num Lock and Scroll Lock software's, its bit 1 ignored for the light.
+    c.write(UsbCard::LEDS, 0x07);
+    CHECK_EQ(c.leds(), UsbCard::LED_NUM | UsbCard::LED_SCROLL);
+    // /RESET leaves Caps Lock and LOCKS, whichever way they are.
+    c.bus_reset();
+    CHECK(!c.caps_lock());
+    CHECK_EQ(c.peek(UsbCard::LOCKS), 0x00);
+    c.write(UsbCard::LOCKS, UsbCard::LK_CAPS);
+    c.bus_reset();
+    CHECK(c.caps_lock());
+    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
+}
+
+TEST(firmware_1_1_whole_byte_writes_of_kbcfg_leave_caps_lock_alone)
+{
+    // The guard for older software on a $B2 card with firmware 1.1: BIOS 0.9 writes KBCFG $80 at the boot and 0 at
+    // Apple IIe mode and a flash update, and OODOS 2.0's input group puts KBCFG back whole. None of them may change
+    // Caps Lock (plans/firmware-versions.md, question 3: Caps Lock in LOCKS, not KBCFG's bit 6).
+    for (const bool on : {true, false})
+    {
+        UsbCard c(2, UsbCard::FW_1_1);
+        c.write(UsbCard::LOCKS, on ? UsbCard::LK_CAPS : 0);
+        for (const uint8_t v : {uint8_t{0x00}, uint8_t{0x80}, uint8_t{0xFF}, uint8_t{0x40}})
+        {
+            c.write(UsbCard::KBCFG, v);
+            CHECK_EQ(c.caps_lock(), on);
+            CHECK_EQ(c.peek(UsbCard::LOCKS), on ? UsbCard::LK_CAPS : 0);
+            CHECK_EQ(c.leds() & UsbCard::LED_CAPS, on ? UsbCard::LED_CAPS : 0);
+            CHECK_EQ(c.peek(UsbCard::KBCFG), v & 0x8F); // revision 2's bits: bits 4-6 reserved
+        }
+    }
+}
+
+TEST(firmware_1_0_and_none_have_no_caps_lock_register)
+{
+    // Firmware 1.0: versioned, no features; LOCKS reads $FF and drops writes, LEDS's bit 1 the light. Without fw=,
+    // the kits before oo2/0.11: $7C-$7E and $08 read $FF.
+    UsbCard ten(2, UsbCard::FW_1_0);
+    CHECK_EQ(ten.peek(UsbCard::ID_REG), 0xB2);
+    CHECK_EQ(ten.peek(UsbCard::FWMAJ), 0x01);
+    CHECK_EQ(ten.peek(UsbCard::FWMIN), 0x00);
+    CHECK_EQ(ten.peek(UsbCard::FWFEAT), 0x00);
+    CHECK_EQ(ten.peek(UsbCard::LOCKS), 0xFF);
+    ten.write(UsbCard::LOCKS, 0x00);
+    CHECK(ten.caps_lock());
+    CHECK_EQ(ten.leds(), 0x00); // dark at power-up, as before
+    UsbCard none(2);
+    CHECK_EQ(none.peek(UsbCard::ID_REG), 0xB2);
+    for (const uint8_t r : {UsbCard::FWMAJ, UsbCard::FWMIN, UsbCard::FWFEAT, UsbCard::LOCKS})
+        CHECK_EQ(none.peek(r), 0xFF);
+    none.write(UsbCard::LOCKS, 0x00);
+    CHECK(none.caps_lock());
+    UsbCard old(1, UsbCard::FW_1_1); // revision 1 has no such firmware
+    CHECK_EQ(old.peek(UsbCard::FWMAJ), 0xFF);
+}
+
 TEST(the_machine_line_and_the_sessions_pads)
 {
     // `usb ... rev=2`, and the Session's host side: a pad plugged in by its number, kept through a power cycle.
@@ -897,6 +989,16 @@ TEST(the_machine_line_and_the_sessions_pads)
     CHECK(s3->has_pads());
     s3->set_pad(1, UsbCard::PAD_A);
     CHECK_EQ(s3->usb()->peek(UsbCard::PADS), 0x02);
+    auto fw = Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=2 fw=1.1\n", "u.machine", {}, error); // oo2/0.11's
+    REQUIRE(fw != nullptr);
+    CHECK_EQ(fw->find<UsbCard>()->peek(UsbCard::ID_REG), 0xB2);
+    CHECK_EQ(fw->find<UsbCard>()->peek(UsbCard::FWFEAT), UsbCard::FW_CAPS);
+    CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=2 fw=1.2\n", "u.machine", {}, error) == nullptr);
+    CHECK(error.find("fw= wants 1.0 or 1.1") != std::string::npos);
+    CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io fw=1.1\n", "u.machine", {}, error) == nullptr);
+    CHECK(error.find("fw= is revision 2's") != std::string::npos);
+    CHECK(Machine::build("cpu w65c02s\nsd 580-5FF space=io fw=1.1\n", "u.machine", {}, error) == nullptr);
+    CHECK(error.find("unknown option 'fw'") != std::string::npos);
     auto s1 = Session::create({one, "", ""}, error); // the OO-1's line: revision 1, no pads
     REQUIRE(s1 != nullptr);
     CHECK_EQ(s1->usb()->peek(UsbCard::ID_REG), 0xB1);
