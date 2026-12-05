@@ -119,3 +119,20 @@ test("hidden until shown (Display, the VGA picture), and hidden again on Termina
   strip.show(false);
   expect(strip.element.hidden).toBe(true);
 });
+
+test("the OO-2's strip: Break after Ins, tapping HID Pause ($48), OODOS 2.x's Break; the OO-1's has none", () => {
+  const sent: [number, boolean][] = [];
+  const usb = new UsbKeyboard((u, d) => sent.push([u, d]));
+  const strip = keyStrip({ tap: (u, m) => usb.tap(u, m), leave: () => {}, focus: () => {}, breakKey: true });
+  document.body.replaceChildren(strip.element);
+  expect([...strip.element.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Ins", "Break", "Leave",
+  ]);
+  expect(strip.element.getAttribute("aria-label")).toContain("Ins, Break");
+  strip.element.querySelector<HTMLButtonElement>('[data-testid="key-Pause"]')!.click();
+  expect(sent).toEqual([
+    [0x48, true],
+    [0x48, false],
+  ]);
+  expect(make().strip.element.querySelector('[data-testid="key-Pause"]')).toBe(null);
+});

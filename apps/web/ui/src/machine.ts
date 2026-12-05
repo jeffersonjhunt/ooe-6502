@@ -43,6 +43,12 @@ export interface MachineProfile {
   cpuBits: 16 | 24;
   /** I/O space as the port reads it (peekIo): $000-$FFF on the OO-1, $0000-$FFFF ($F80000 up) on the OO-2. */
   ioSize: number;
+  /** The USB card's block in I/O space, as peekIo reads it: $580 ($C580) on the OO-1, $B000 ($F8B000) on the OO-2. */
+  usbIo: number;
+  /** The key strip's Break (HID Pause): OODOS 2.x's Break, which a Mac keyboard has no key for. */
+  breakKey: boolean;
+  /** Display's keyboard, in a word: what the monitor's label says of it when the visitor points at it. */
+  keyboardNote: string;
   /** The front panel's switch register and address lamps: A0-A19, or A0-A23 (the Console card's revision 2). */
   panelBits: 20 | 24;
   /** The panel's TOPRAM lamp (the OO-2's: the cycle is for the RAM under the top megabyte). */
@@ -67,6 +73,9 @@ const OO1: MachineProfile = {
   storage: "oo1",
   cpuBits: 16,
   ioSize: 0x1000,
+  usbIo: 0x580,
+  breakKey: false,
+  keyboardNote: "The USB card's keyboard is a US layout; on another layout, Terminal types yours",
   panelBits: 20,
   topram: false,
   rows: { bios: true, appleRoms: true, disk: true, sd: true, sid: true, joysticks: true, catalog: true },
@@ -85,6 +94,11 @@ const OO2: MachineProfile = {
   storage: "oo2",
   cpuBits: 24,
   ioSize: 0x10000,
+  usbIo: 0xb000,
+  breakKey: true,
+  // The card's revision 2 starts with Caps Lock on, as OODOS 2.x's User's Guide says (chapter 1).
+  keyboardNote:
+    "The USB card's keyboard is a US layout, with Caps Lock on from power-up: letters come as capitals unless Shift is held. On another layout, Terminal types yours",
   panelBits: 24,
   topram: true,
   // Apple IIe mode, the BIOS row and the catalog are deferred on the OO-2 (the plan's "Deferred").

@@ -167,6 +167,8 @@ test/host/README.md                             none
 test/host/test_api_consumer/                    test_test_api
 test/host/test_*                                self
 tools/fetch_fixtures.py                         test_fetch_fixtures
+# The OODOS 2.0 card for the OO-2 page's e2e (docs/plans/oo2-web.md, W3).
+tools/fetch_oo2_card.py                         web
 tools/make_sd_images.sh                         sd
 tools/make_mp3_fixtures.sh                      sound
 tools/web_build.sh                              web

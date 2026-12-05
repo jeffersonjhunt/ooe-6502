@@ -56,4 +56,39 @@ describe("WasmPort on the OO-2's core", () => {
       port.close();
     }
   }, 60_000);
+
+  test("the USB mouse is the OO-2's card's, at $F8B000: absolute mode and its limits read there, not at the OO-1's $C590", async () => {
+    expect(existsSync(core), `${core}: run npm test (copies it; needs tools/web_build.sh)`).toBe(true);
+    const load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
+    const p = PROFILES.oo2;
+    t = 0;
+    const port = new WasmPort({ load, scheduler: clock, core: p.core, machine: p.machineFile, cpuBits: p.cpuBits, ioSize: p.ioSize, usbIo: p.usbIo, caps: { cartridge: false, disk: false } });
+    await port.connect();
+    let out = "";
+    port.onFrame((f) => (out += String.fromCharCode(...f.serialOut)));
+    const until = (want: string, frames = 400) => {
+      for (let i = 0; i < frames && !out.includes(want); ++i) {
+        t += 50;
+        port.frame();
+      }
+      return out.includes(want);
+    };
+    const line = (s: string) => port.sendSerial(new TextEncoder().encode(`${s}\r`)); // the monitor on COM1
+    try {
+      expect(until("? for its commands\r\n*"), out).toBe(true); // the monitor, no card
+      expect(port.mouseAbsolute()).toBe(false);
+      // MCTRL (+$10) absolute, and MAXX (+$17-$18) 1599: a point on the 640-wide picture is scaled to it.
+      line("F8B017: 3F 06");
+      line("F8B010: 1");
+      expect(until("F8B010: 1")).toBe(true);
+      for (let i = 0; i < 4; ++i) (t += 50), port.frame();
+      expect(port.mouseAbsolute()).toBe(true);
+      port.sendMouse({ x: 320, y: 240, buttons: 1 });
+      out = "";
+      line("F8B012.F8B015"); // MX, MY: 800 (320 of 640 on 0-1599), 240
+      expect(until("F8B012: 20 03 F0 00"), out).toBe(true);
+    } finally {
+      port.close();
+    }
+  }, 60_000);
 });
