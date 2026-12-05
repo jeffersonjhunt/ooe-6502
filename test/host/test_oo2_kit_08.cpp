@@ -27,11 +27,16 @@
  *      mark into the IIe's memory): the mode entered and the stand-in run.
  *
  * test_oo2_kit_07's cases (and through it 06's and 05's) run here on oo2/0.8 with its banner and version;
- * test_oo2_kit_08_carried runs test_oo2_kit_04's.
+ * test_oo2_kit_08_carried runs test_oo2_kit_04's. test_oo2_kit_09 runs them all on oo2/0.9, its EMU_OO2_BANNER and
+ * EMU_OO2_MINOR the later BIOS's.
  */
 
+#ifndef EMU_OO2_BANNER
 #define EMU_OO2_BANNER "OO-2 BIOS 0.8"
+#endif
+#ifndef EMU_OO2_MINOR
 #define EMU_OO2_MINOR 8
+#endif
 #include "test_oo2_kit_07.cpp"
 
 namespace
