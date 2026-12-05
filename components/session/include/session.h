@@ -353,7 +353,7 @@ namespace ooe::emu
         /// host's stick, held through power cycles as it is on the desk. Nothing without the ports.
         void set_joystick(unsigned n, uint8_t pressed);
         /// The USB card has gamepads (its revision 2).
-        bool has_pads() const { return cards_.usb && cards_.usb->revision() == 2; }
+        bool has_pads() const { return cards_.usb && cards_.usb->revision() >= 2; } // revision 2's pads, and 3's
         /// What gamepad `n` (0-3) has pressed (UsbCard::PAD_UP and the rest): the host's pad, plugged in by that
         /// number if it isn't, and held through power cycles as the joysticks are. Nothing without the pads.
         void set_pad(unsigned n, uint16_t pressed);

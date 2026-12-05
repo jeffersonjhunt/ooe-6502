@@ -890,6 +890,13 @@ TEST(the_machine_line_and_the_sessions_pads)
     REQUIRE(three != nullptr);
     REQUIRE(three->find<UsbCard>() != nullptr);
     CHECK_EQ(three->find<UsbCard>()->peek(UsbCard::ID_REG), 0xB3);
+    const std::string rev3 = dir.file("usb3.machine"); // revision 3 keeps revision 2's pads, the Session's too
+    std::ofstream(rev3) << head << "usb 580-5FF space=io name=usb irq rev=3\n";
+    auto s3 = Session::create({rev3, "", ""}, error);
+    REQUIRE(s3 != nullptr);
+    CHECK(s3->has_pads());
+    s3->set_pad(1, UsbCard::PAD_A);
+    CHECK_EQ(s3->usb()->peek(UsbCard::PADS), 0x02);
     auto s1 = Session::create({one, "", ""}, error); // the OO-1's line: revision 1, no pads
     REQUIRE(s1 != nullptr);
     CHECK_EQ(s1->usb()->peek(UsbCard::ID_REG), 0xB1);
