@@ -15,7 +15,8 @@
 #   to labels by tools/test-map.txt (tools/test_map.py); it prints which path chose which labels and
 #   suites. Then the OO-1 kit's and the test ROMs' sums (tools/check_kit.py), the fast build and the
 #   suites chosen (ctest, the `fast` preset); the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and
-#   WebKit's smoke set if web is chosen. If a path is
+#   WebKit's smoke set if web is chosen, and the same for the OO-2's page (its build, VITE_MACHINE=oo2, and its own
+#   e2e projects over e2e/oo2/: docs/plans/oo2-web.md). If a path is
 #   the emulator's C++ or its build, the chosen suites that are the emulator's own (label emu) under
 #   ASan/UBSan too (the `dev` preset), --jobs at once (default 4 here, not one a CPU). It fails on a
 #   path the map doesn't cover, an untracked file (unless --allow-untracked), a tool the choice needs
@@ -24,10 +25,11 @@
 # quick: the kit's sums; every native test, built optimised without the
 #   sanitizers (the `fast` preset, under a minute); the WebAssembly build
 #   and its tests; vitest; the page build; the e2e smoke set (the tests
-#   tagged @smoke, a few of each part of the page).
+#   tagged @smoke, a few of each part of the page). Each page: the OO-1's
+#   and the OO-2's (--url is the OO-1's).
 # full: quick's steps, and the emulator's own suites (label emu: never the
 #   OODOS, BIOS or Apple-mode suites) under ASan/UBSan (the `dev`
-#   preset); the whole e2e suite (Chromium; WebKit's smoke set).
+#   preset); the whole e2e suite (Chromium; WebKit's smoke set), each page.
 #
 # Every step runs, a failure or not, and the table at the end says which
 # failed; the exit status is 1 if any did. A step's output is in
@@ -81,7 +83,7 @@ mkdir -p "$logs"
 map=${HOSTPATH:-$(command -v hostpath || true)} # for web_build.sh's bind mount
 summary=$logs/summary
 : >"$summary"
-unset OO1_BASE_URL # the local build unless --url
+unset OO1_BASE_URL OO2_BASE_URL # the local builds unless --url (the OO-1's)
 # The harness's case selection (harness.h): exported by hand, it would make every suite list its cases, or
 # run a share of them, and pass. The CTest entries set them too; this is for everything else run here.
 unset OOE_TEST_LIST OOE_TEST_SHARD OOE_TEST_CASES OOE_TEST_EXCEPT
@@ -165,6 +167,8 @@ native() { # $1: the preset; $2: the jobs; then ctest's own arguments (-L, -R)
 wasm() { HOSTPATH=$map "$emu/tools/web_build.sh"; }
 vitest() { cd "$ui" && npm test; }
 page() { cd "$ui" && OO1_CORE_DIR="$emu/build/web/apps/web" npm run build; }
+# The OO-2's page, into dist-oo2/ (its e2e projects serve it): an old one goes first, so a failed build isn't tested.
+page_oo2() { cd "$ui" && rm -rf dist-oo2 && VITE_MACHINE=oo2 OO1_CORE_DIR="$emu/build/web/apps/web" npm run build; }
 e2e() { # $1: the page's URL, or empty for the local build; $2: the skips by design; then --grep @smoke, or nothing
     target=$1
     skips=$2
@@ -259,12 +263,15 @@ if [ "$tier" = changed ]; then
     fi
     case " $steps " in *" web "*)
         # The page holds every card, the BIOS and the demo card: the whole e2e suite on Chromium, WebKit's
-        # smoke set (as full does).
+        # smoke set (as full does); and the same for the OO-2's page.
         step wasm wasm
         step vitest vitest
         step page-build page
+        step page-build-oo2 page_oo2
         step e2e e2e "" 0 --project chromium
         step e2e-webkit-smoke e2e "" 0 --project webkit --grep @smoke
+        step e2e-oo2 e2e "" 0 --project oo2-chromium
+        step e2e-oo2-webkit-smoke e2e "" 0 --project oo2-webkit --grep @smoke
         ;;
     esac
     if [ ! -s "$logs/select/suites" ] && [ -z "$steps" ]; then
@@ -281,13 +288,19 @@ else
     step wasm wasm
     step vitest vitest
     step page-build page
+    step page-build-oo2 page_oo2
+    # The OO-1's projects, named: the OO-2's (oo2-*) are their own steps, and --url is the OO-1's page.
+    oo1="--project chromium --project webkit"
     if [ "$tier" = quick ]; then
-        step e2e-smoke e2e "" 0 --grep @smoke
-        if [ -n "$url" ]; then step e2e-smoke-url e2e "$url" 0 --grep @smoke; fi
+        step e2e-smoke e2e "" 0 $oo1 --grep @smoke
+        step e2e-oo2-smoke e2e "" 0 --project oo2-chromium --project oo2-webkit --grep @smoke
+        if [ -n "$url" ]; then step e2e-smoke-url e2e "$url" 0 $oo1 --grep @smoke; fi
     else
         # The whole suite on Chromium, and WebKit's smoke set (docs/testing.md, the tiers).
         step e2e e2e "" 0 --project chromium
         step e2e-webkit-smoke e2e "" 0 --project webkit --grep @smoke
+        step e2e-oo2 e2e "" 0 --project oo2-chromium
+        step e2e-oo2-webkit-smoke e2e "" 0 --project oo2-webkit --grep @smoke
         if [ -n "$url" ]; then
             step e2e-url e2e "$url" 0 --project chromium
             step e2e-webkit-smoke-url e2e "$url" 0 --project webkit --grep @smoke

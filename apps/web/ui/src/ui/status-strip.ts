@@ -7,6 +7,7 @@
  * so, with a way to Settings.
  */
 
+import { MACHINE } from "../machine";
 import { h } from "./dom";
 
 export interface StripParts {
@@ -29,7 +30,7 @@ export function statusStrip(parts: StripParts) {
     "section",
     { class: "strip", "aria-label": "Machine status and media", "data-testid": "strip" },
     led,
-    h("span", { class: "strip-text" }, h("span", { class: "strip-what" }, "OO-1 · ", signal, " · "), status),
+    h("span", { class: "strip-text" }, h("span", { class: "strip-what" }, `${MACHINE.name} · `, signal, " · "), status),
     ...parts.pills,
     empty,
     h("span", { class: "grow" }),

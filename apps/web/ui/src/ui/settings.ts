@@ -11,6 +11,7 @@
 
 import { BEST_IN } from "./browser";
 import { PHOSPHORS, type Phosphor } from "../crt/crt";
+import { MACHINE, type MachineProfile } from "../machine";
 import { h, prefs, segmented } from "./dom";
 
 export type SettingsSection = "roms" | "disk" | "sd" | "sound" | "joysticks" | "display" | "about";
@@ -41,27 +42,36 @@ const link = (href: string, text: string) => h("a", { href, target: "_blank", re
 
 /**
  * The page's credits: whose the code is that the page and its demo card carry, under the MIT License, each notice's
- * text in licenses.txt beside the page (scripts/copy-core.mjs); and the fonts it carries say whose they are.
+ * text in licenses.txt beside the page (scripts/copy-core.mjs); and the fonts it carries say whose they are. The
+ * OO-2's page carries no demo card, GW-BASIC or Woz Monitor (its ROM's monitor is its own).
  */
-export function credits(): HTMLElement {
+export function credits(machine: MachineProfile = MACHINE): HTMLElement {
   const ofl = () => link("https://openfontlicense.org/", "SIL Open Font License 1.1");
   const mit = () => link("licenses.txt", "MIT License");
+  const oo1 = machine.id === "oo1";
+  const code = oo1
+    ? [
+        "OODOS, the BIOS and the emulator: © Jefferson J. Hunt, ",
+        mit(),
+        ". GW-BASIC on the demo card: © Microsoft Corporation, ",
+        mit(),
+        " (its LICENSE.TXT is on the card). The CPU core is derived from gianlucag/mos6502, © 2017 Gianluca Ghettini, ",
+        mit(),
+        ".",
+      ]
+    : [
+        `The ${machine.name}'s BIOS and the emulator: © Jefferson J. Hunt, `,
+        mit(),
+        ". The emulator's 6502 core is derived from gianlucag/mos6502, © 2017 Gianluca Ghettini, ",
+        mit(),
+        ".",
+      ];
   return h(
     "div",
     { class: "credits", "data-testid": "credits" },
-    h(
-      "p",
-      { "data-testid": "credits-code" },
-      "OODOS, the BIOS and the emulator: © Jefferson J. Hunt, ",
-      mit(),
-      ". GW-BASIC on the demo card: © Microsoft Corporation, ",
-      mit(),
-      " (its LICENSE.TXT is on the card). The CPU core is derived from gianlucag/mos6502, © 2017 Gianluca Ghettini, ",
-      mit(),
-      ".",
-    ),
+    h("p", { "data-testid": "credits-code" }, ...code),
     // The ROM's Woz Monitor (backplane/bios/wozmon.s): attribution only, the owner's line (2026-11-30).
-    h("p", { "data-testid": "credits-woz" }, "Woz Monitor by Steve Wozniak (1976), as adapted by Ben Eater."),
+    ...(oo1 ? [h("p", { "data-testid": "credits-woz" }, "Woz Monitor by Steve Wozniak (1976), as adapted by Ben Eater.")] : []),
     // The BIOS's font is CC BY-SA 4.0 (backplane/bios/font): the page carries it, so it says whose it is.
     h(
       "p",
@@ -81,7 +91,13 @@ export function credits(): HTMLElement {
       ", bundled with the page.",
     ),
     h("p", { "data-testid": "best-in" }, BEST_IN),
-    h("p", {}, "Apple II mode runs your own Apple IIe ROM and disks: they stay in this browser and are never uploaded. So does a BIOS of your own; an SD card image stays in this page."),
+    h(
+      "p",
+      {},
+      oo1
+        ? "Apple II mode runs your own Apple IIe ROM and disks: they stay in this browser and are never uploaded. So does a BIOS of your own; an SD card image stays in this page."
+        : "An SD card image or a tune of your own stays in this page: it is never uploaded.",
+    ),
   );
 }
 

@@ -249,7 +249,7 @@ export interface Registers {
 
 /** Lamp brightness, 0 to 1: the share of bus cycles each line was high, or 0/1 while halted. */
 export interface Lights {
-  /** A0-A19, index = bit. */
+  /** A0-A19, index = bit; A0-A23 on the OO-2. */
   addr: Float32Array;
   /** D0-D7, index = bit. */
   data: Float32Array;

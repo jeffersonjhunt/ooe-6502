@@ -19,6 +19,17 @@ npm run dev                          # http://localhost:5173
 from anywhere). `OO1_CORE_DIR` points at a core built elsewhere. Node 22 or
 later is recommended (Vite 8 and Vitest 5 ask for it); 20.19 works.
 
+The same source builds the OO-2's page: `VITE_MACHINE=oo2 npm run build`
+writes it to `dist-oo2/` (the core, `oo2.mjs` and `oo2.wasm`, in `public-oo2/`).
+The machine is chosen at build time (`src/machine.ts`, its profile): that page
+loads the OO-2's core and shows only its panels (the toolbar, the monitor, the
+strip, the 24-bit front panel, Settings' SD card, Play .sid, Joysticks, Display
+and About, the debugger), and keeps its settings under `oo2.` in localStorage
+and IndexedDB `oo2`, apart from the OO-1's `oo1.` and `oo1`. Its back link goes to
+`/projects/oo-2/`. Its e2e specs are `e2e/oo2/`, in the projects `oo2-chromium`
+and `oo2-webkit`, served on port 4174 (or `OO2_BASE_URL`); they are there once
+`dist-oo2/` is built. The OO-2's page is planned in `docs/plans/oo2-web.md`.
+
 The page starts the machine off, its key at OFF, and the dark screen says to
 turn the key to RUN: that click is a cold start, and the one a browser waits
 for before it plays sound, so with Sound on the boot splash's tune is heard.
