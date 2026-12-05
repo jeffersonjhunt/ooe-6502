@@ -4,6 +4,9 @@
  * the CPU's address, data, read or write, and SYNC / VPB. I/O-hole cycles
  * are tinted and name their module; fetches are bright. The same cycles the
  * panel's lamps average.
+ *
+ * On a 65C816 machine (the OO-2, W4) the CPU's address is 24 bits, shown as bank:address ("FF:04B5"), the physical
+ * address six digits, and the I/O cycles are the CPU's $F80000-$F8FFFF (bank $F8), each 4 KB block a module's.
  */
 
 import type { TraceRow } from "../port/machine-port";
@@ -12,11 +15,18 @@ import { hex } from "./breakpoints";
 
 export const TRACE_ROWS = 64;
 
-export function isIo(row: TraceRow): boolean {
+/** An I/O cycle: the OO-1's I/O hole ($C000-$C7FF), or, `wide`, the OO-2's bank $F8. */
+export function isIo(row: TraceRow, wide = false): boolean {
+  if (wide) return row.bank === 0xf8;
   return row.cpu >= 0xc000 && row.cpu < 0xc800;
 }
 
-export function traceView() {
+/** The CPU's address as the trace writes it: four digits, or `wide`, bank:address. */
+export function cpuText(row: TraceRow, wide = false): string {
+  return wide ? `${hex(row.bank ?? 0, 2)}:${hex(row.cpu, 4)}` : hex(row.cpu, 4);
+}
+
+export function traceView(wide = false) {
   const body = h("tbody", { "data-testid": "trace-rows" });
   const scroller = h(
     "div",
@@ -43,16 +53,17 @@ export function traceView() {
     const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
     body.replaceChildren(
       ...rows.map((r, i) => {
-        const sig = [r.sync ? "SYNC" : "", r.vpb ? "VPB" : "", isIo(r) ? `I/O m${r.module.toString(16).toUpperCase()}` : ""]
+        const io = isIo(r, wide);
+        const sig = [r.sync ? "SYNC" : "", r.vpb ? "VPB" : "", io ? `I/O m${r.module.toString(16).toUpperCase()}` : ""]
           .filter(Boolean)
           .join(" ");
-        const cls = [r.sync ? "f" : "", isIo(r) ? "io" : "", i === rows.length - 1 ? "last" : ""].filter(Boolean).join(" ");
+        const cls = [r.sync ? "f" : "", io ? "io" : "", i === rows.length - 1 ? "last" : ""].filter(Boolean).join(" ");
         return h(
           "tr",
           { class: cls || undefined },
           h("td", {}, String(r.cycle)),
-          h("td", {}, hex(r.physical, 5)),
-          h("td", {}, hex(r.cpu, 4)),
+          h("td", {}, hex(r.physical, wide ? 6 : 5)),
+          h("td", {}, cpuText(r, wide)),
           h("td", {}, hex(r.data, 2)),
           h("td", {}, r.write ? "W" : "R"),
           h("td", { class: r.sync ? "s" : undefined }, sig),

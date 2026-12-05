@@ -13,6 +13,7 @@
 .hint { font: 400 11.5px/1.5 Inter, sans-serif; color: var(--muted); margin: 0; }
 
 .regs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.regs.w816 { grid-template-columns: repeat(4, 1fr); } /* the OO-2's 65C816: eight registers, two rows */
 .reg { background: var(--bg3); border: 1px solid var(--line); border-radius: 4px; padding: 5px 6px; }
 .reg b { display: block; font: 600 9px/1 Inter, sans-serif; color: var(--muted); letter-spacing: .08em; }
 .reg span { font: 600 14px/1.3 "JetBrains Mono", monospace; }
@@ -20,6 +21,7 @@
 .flags { display: flex; gap: 3px; font: 600 11px/1 "JetBrains Mono", monospace; }
 .flags span { flex: 1; text-align: center; padding: 4px 0; border-radius: 3px; background: var(--bg3); color: #5d5852; border: 1px solid var(--line); }
 .flags span.on { color: #1a1000; background: var(--amber); border-color: var(--amber); }
+.flags span.e { flex: 0 0 auto; padding: 4px 6px; margin-right: 4px; } /* the 65C816's E, before its P */
 
 .trace { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; max-height: min(60vh, 520px); overflow: auto; }
 .trace table { width: 100%; border-collapse: collapse; font: 400 11.5px/1.55 "JetBrains Mono", monospace; }

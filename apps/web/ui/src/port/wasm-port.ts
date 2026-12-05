@@ -35,8 +35,9 @@
  *
  * Which machine (the page's profile, src/machine.ts): the core's files (`core`), the machine file in it, and the
  * address widths. The OO-1's are the defaults. On the OO-2 (`cpuBits` 24) a "cpu" read is peekLong's, 24 bits;
- * "io" covers `ioSize` bytes ($0000-$FFFF there, the OO-2's $F80000 up); the lights carry A20-A23 (36, not 32);
- * and CTRL and SPLASH are read by videoCtrl() and videoSplash(), whichever video card it has.
+ * "io" covers `ioSize` bytes ($0000-$FFFF there, the OO-2's $F80000 up); the lights carry A20-A23 and TOPRAM (37,
+ * not 32); CTRL and SPLASH are read by videoCtrl() and videoSplash(), whichever video card it has. For the debugger
+ * (W4): FrameState.regs816, the trace's bank (a fifth word a row), and physical() and resolve() at 24 bits.
  */
 
 import type {
@@ -53,6 +54,7 @@ import type {
   PanelKey,
   PortCaps,
   Registers,
+  Registers816,
   MouseInput,
   SdInfo,
   SdStatus,
@@ -81,8 +83,14 @@ export interface CoreMachine {
   send(bytes: string): void;
   takeOutput(): string;
   regs(): Registers;
+  /** A 65C816's registers (W1's); a set at its defaults on a 6502 machine. */
+  regs816(): Registers816;
   /** A 24-bit read as the CPU would make it now, with no bus cycle (W1's: either CPU). */
   peekLong(addr: number): number;
+  /** What A0-A23 carry for a 24-bit address (W4's: a 65C816's). */
+  physicalLong(addr: number): number;
+  /** A label or 24-bit hex to its address, or -1 (W4's). */
+  resolveLong(text: string): number;
   cycles(): number;
   halted(): boolean;
   stopped(): boolean;
@@ -442,6 +450,7 @@ export class WasmPort implements MachinePort {
       serialOut: out,
       lights: this.lightsOn && this.powered ? this.readLights(m) : null,
       regs: this.regsOn && this.powered ? m.regs() : null,
+      ...(this.wide ? { regs816: this.regsOn && this.powered ? m.regs816() : null } : {}),
       video: this.videoOn && this.powered ? this.readVideo(m) : null,
       audio: this.audioRate && this.powered ? new Float32Array(m.takeAudio()) : null, // copied out of the module's memory
     };
@@ -499,9 +508,11 @@ export class WasmPort implements MachinePort {
 
   private readLights(m: CoreMachine): Lights {
     const v = m.lights().slice(); // a view into the module's memory: copy before it moves
-    // On a 65C816 machine A20-A23 come after the 32 (36 in all): the address lamps are A0-A23 there.
+    // On a 65C816 machine A20-A23 come after the 32, then TOPRAM (37 in all): the address lamps are A0-A23 there.
     const addr = this.wide ? Float32Array.from([...v.subarray(0, 20), ...v.subarray(32, 36)]) : v.subarray(0, 20);
-    return { addr, data: v.subarray(20, 28), sync: v[28], rwb: v[29], vpb: v[30], rdy: v[31] };
+    const lights: Lights = { addr, data: v.subarray(20, 28), sync: v[28], rwb: v[29], vpb: v[30], rdy: v[31] };
+    if (this.wide) lights.topram = v[36] ?? 0;
+    return lights;
   }
 
   /** A frame the card finished since the last one sent, copied out of the module's memory; else null. */
@@ -791,11 +802,11 @@ export class WasmPort implements MachinePort {
   }
 
   async physical(cpuAddr: number): Promise<number> {
-    return this.machine.physical(cpuAddr);
+    return this.wide ? this.machine.physicalLong(cpuAddr & 0xffffff) : this.machine.physical(cpuAddr);
   }
 
   async resolve(text: string): Promise<number | null> {
-    const addr = this.machine.resolve(text);
+    const addr = this.wide ? this.machine.resolveLong(text) : this.machine.resolve(text);
     return addr < 0 ? null : addr;
   }
 
@@ -825,9 +836,10 @@ export class WasmPort implements MachinePort {
   async readTrace(max: number): Promise<TraceRow[]> {
     const w = this.machine.trace(max);
     const rows: TraceRow[] = [];
-    for (let i = 0; i < w.length; i += 4) {
+    const words = this.wide ? 5 : 4; // a 65C816's bank is a fifth word
+    for (let i = 0; i < w.length; i += words) {
       const flags = w[i + 3] >>> 24;
-      rows.push({
+      const row: TraceRow = {
         cycle: w[i] + w[i + 1] * 2 ** 32,
         physical: w[i + 2] & 0xffffff, // A0-A23
         cpu: w[i + 3] & 0xffff,
@@ -836,7 +848,9 @@ export class WasmPort implements MachinePort {
         write: (flags & 1) !== 0,
         sync: (flags & 2) !== 0,
         vpb: (flags & 4) !== 0,
-      });
+      };
+      if (this.wide) row.bank = w[i + 4] & 0xff;
+      rows.push(row);
     }
     return rows;
   }

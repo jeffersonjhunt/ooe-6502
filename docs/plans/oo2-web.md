@@ -267,6 +267,29 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
 - **Gate:** the `web` steps and the OO-2 steps.
 - **Risk:** medium. The trace's row grows for both machines, so the OO-1's trace must read the same: its unedited
   `debugger.spec.ts` is the guard.
+- **As built** (2026-12-05):
+  - **The core:** `ConsoleCard::Lights::topram` (console_card.h 0.3.0): revision 2's TOPRAM lamp, the share of
+    cycles with /TOPRAM low, or halted, whether the cycle shown had it. `test_console_card`'s
+    `revision_2s_topram_lamp` holds it (an EXAM with CTRL's TOPRAM; a DMA copy into the RAM under the top megabyte).
+  - **The bindings:** `lights()` is 37 long on the OO-2 (A20-A23, then TOPRAM); `physicalLong()` and
+    `resolveLong()`; `vramSize()`, `vramPeek()` and `vramPoke()` reach `DpVideo`'s 8 MB. The trace's fifth word
+    (the bank) is the OO-2's only: the OO-1's rows stay four words, byte for byte, so `boot.mjs` is unchanged.
+  - **A correction:** the plan said the bindings already read the OO-2's DS3231. They didn't: `rtc()`,
+    `timebase()` and `random()` read `Session::bridge()`, which is null on the OO-2 (its clock is revision 4's model
+    inside `Oo2Bridge`). They now read that model there too, so the Devices tab's clock works on the OO-2.
+  - **The port:** no new calls. `physical()` and `resolve()` go to `physicalLong`/`resolveLong` on the OO-2;
+    `FrameState.regs816`, `TraceRow.bank` and `Lights.topram` are optional fields, present on the OO-2 only.
+  - **The debugger:** `debuggerPane(port, { wide })`, from the profile's `cpuBits`. The CPU tab shows PBR:PC, C (A
+    while M is set, B in its title), X, Y, S, D, DBR and P, an E lamp, and NVMXDIZC or NV-BDIZC. Breakpoints on
+    the OO-2 are always a CPU address or label, resolved and turned into A0-A23; none is refused (`describe24`).
+    Devices is `devices-oo2.ts`: the protocol header of both protocol cards, the video card's CTRL and SPLASH, its
+    8 MB, the SD card, the USB card (with its pads) and the clock. The OO-1's view shares only extracted row
+    helpers (`usbCardRows`, `sdCardRows`, `clockStateRows`).
+  - **The TOPRAM lamp** now lights from the core.
+  - **Tests:** `test_console_card`; `boot-oo2.mjs` (the trace's bank, physicalLong, resolveLong, TOPRAM, 8 MB of
+    vram, the clock, and a fetch breakpoint at a ROM address halting on PBR:PC with the lamps matching);
+    `debugger/oo2.test.ts` and a real-core case in `port/wasm-port-oo2.test.ts`; `e2e/oo2/debugger.spec.ts` (Halt
+    and Step, a breakpoint at `putc`, $FF0786, the trace, Devices).
 
 ### W5: the SD slot loads the OODOS 2.0 card from S3, checked by its sha256
 

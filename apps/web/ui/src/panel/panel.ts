@@ -16,7 +16,7 @@
  *
  * The OO-2's panel (its Console card, revision 2: oo-2's hw/design.md, "Front Panel") is the same at 24 bits: six
  * hex digits of lamps and switches, A0-A23, and a TOPRAM lamp (the cycle is for the RAM under the top megabyte).
- * TOPRAM stays dark, as BE does: the core's lamps don't carry it yet.
+ * TOPRAM glows with the share of cycles that had /TOPRAM low (W4: the core's lamps carry it); BE stays dark.
  */
 
 import mark from "../assets/ooe-makers-mark.png";
@@ -43,7 +43,7 @@ const STATUS: (readonly [StatusName, string])[] = [
   ["AMODE", "Apple II mode"],
 ];
 type StatusName = "POWER" | "RUN" | "HALT" | "SYNC" | "RWB" | "VPB" | "RDY" | "BE" | "IRQ" | "AMODE" | "TOPRAM";
-const TOPRAM: readonly [StatusName, string] = ["TOPRAM", "TOPRAM: the cycle is for the RAM under the top megabyte (not shown yet)"];
+const TOPRAM: readonly [StatusName, string] = ["TOPRAM", "TOPRAM: the cycle is for the RAM under the top megabyte"];
 
 interface Control {
   id: PanelKey | "halt" | "step";
@@ -304,7 +304,7 @@ export function frontPanel(panel: PanelState, hooks: FrontPanelHooks = {}, look:
       BE: 0,
       IRQ: f.powered && f.irq ? 1 : 0,
       AMODE: f.powered && f.apple ? 1 : 0,
-      TOPRAM: 0,
+      TOPRAM: l ? glow(l.topram ?? 0) : 0,
     };
     for (const [name, lamp] of status) lamp.set(values[name], halted);
     if (halted && l) {

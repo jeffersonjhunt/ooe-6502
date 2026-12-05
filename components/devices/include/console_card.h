@@ -4,8 +4,8 @@
  * @file console_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's Console card (module ID E): the PDP-11 style front panel.
- * @version 0.2.0
- * @date 2026-12-03
+ * @version 0.3.0
+ * @date 2026-12-05
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -79,7 +79,9 @@
  *   (pressed, or KEYS written, by the remote or a program) waits for the arbiter's grant at the next cycle boundary
  *   outside a DMA take and the CPU's lock, and takes its cycles from the CPU, as a DMA take does; the OO-1's card
  *   ignores them then, as the PDP-11 does (an open point for oo-2: its text says "only while halted"). exam() and
- *   deposit() give the last one's byte. The lamps keep A0-A19 (Lights::addr), with A20-A23 in Lights::addr_top.
+ *   deposit() give the last one's byte. The lamps keep A0-A19 (Lights::addr), with A20-A23 in Lights::addr_top,
+ *   and the TOPRAM lamp in Lights::topram (0.3.0): the share of cycles with /TOPRAM low, or, halted, whether the
+ *   cycle shown had it (LSTAT's bit 5).
  */
 
 #include <array>
@@ -153,6 +155,7 @@ namespace ooe::emu
             float sync{0}, rwb{0}, vpb{0}, rdy{0};
             uint64_t cycles{0}; ///< the bus cycles they average over (0 while halted)
             std::array<float, 4> addr_top{}; ///< A20-A23: revision 2's (0 on revision 1)
+            float topram{0};                 ///< /TOPRAM low: revision 2's TOPRAM lamp (0 on revision 1)
         };
 
         /// The decoder it watches (physical addresses, wait states) and
@@ -281,5 +284,6 @@ namespace ooe::emu
         std::array<uint64_t, 4> addr_top_high_{}; ///< A20-A23, revision 2
         std::array<uint64_t, DATA_LIGHTS> data_high_{};
         uint64_t sync_high_{0}, rwb_high_{0}, vpb_high_{0}, rdy_held_{0}, lit_cycles_{0};
+        uint64_t topram_low_{0}; ///< cycles with /TOPRAM low, revision 2
     };
 } // namespace ooe::emu

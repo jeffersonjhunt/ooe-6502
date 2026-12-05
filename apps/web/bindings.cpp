@@ -34,11 +34,12 @@
  * nothing it does not use:
  *
  * - lights(): Float32Array(32): A0-A19, D0-D7, then SYNC, RWB, VPB, RDY;
- *   on a 65816 machine Float32Array(36), A20-A23 after those (the Console
- *   card's revision 2; 0 on revision 1).
+ *   on a 65816 machine Float32Array(37), A20-A23 after those, then the
+ *   TOPRAM lamp (the Console card's revision 2; 0 on revision 1).
  * - trace(max): Uint32Array(4 per row, oldest first): cycle low 32 bits,
  *   cycle high bits, A0-A23 | module << 24, CPU address | data << 16 |
- *   flags << 24 (1 write, 2 SYNC, 4 VPB).
+ *   flags << 24 (1 write, 2 SYNC, 4 VPB); on a 65816 machine 5 per row,
+ *   the CPU address's bank (A16-A23) the fifth, so the four read as ever.
  * - videoFrame(): Uint8Array(640 x 480 x 4): the video card's last finished
  *   frame, R G B A per pixel, row by row; empty without a card. A new one
  *   each frame (videoFrames() counts them), so copy it before running on.
@@ -48,7 +49,8 @@
  *   no bus cycle; 0 without a card.
  *
  * The video card's own memory (hw/video-rev2.md), the debugger's
- * `vram`: vramSize() is its bytes, 0 without a card; vramPeek(addr) and vramPoke(addr, byte) take a 24-bit card address,
+ * `vram`: the OO-1's card's 2 MB, or the OO-2's protocol card's 8 MB
+ * (DpCard::memory()). vramSize() is its bytes, 0 without a card; vramPeek(addr) and vramPoke(addr, byte) take a 24-bit card address,
  * with no bus cycle and the port untouched ($FF past what is fitted, where
  * writes are ignored).
  *
@@ -87,6 +89,10 @@
  * bridge. peekIo(offset) reads I/O space ($000-$FFF, the cards' registers;
  * $0000-$FFFF on a 65816 machine, the OO-2's $F80000-$F8FFFF) with no bus
  * cycle in either mode.
+ *
+ * A 65816's 24-bit addresses, for the debugger: physicalLong(addr) is what
+ * A0-A23 carry for a read of it now (Session::physical_long()); resolveLong(text)
+ * a label or 24-bit hex ("FF1234", "$FF1234", "FF:1234") to its address, or -1.
  *
  * The Disk II's drives (0 and 1): insertDisk(drive, bytes, name) takes a
  * .woz, .dsk, .do or .po file's bytes (name only breaks a tie); ejectDisk;
@@ -130,7 +136,8 @@
  * a Uint8Array(35) view: 0-6 SEC-YEAR as the bridge last read them,
  * 7 RTCCTL, 8 RTCREG, 9 RTCDATA, 10 1 while a SET is pending (it reads
  * 0 in RTCCTL), then from 16 the DS3231's registers
- * $00-$12; empty without the backplane's bridge. timebase() is the north
+ * $00-$12; empty without a bridge (the backplane's, or the OO-2's, whose
+ * clock is revision 4's model inside it). timebase() is the north
  * bridge's, read with no latch taken: a Uint8Array(7) of TBCTL, MS0-MS3
  * and MSSL-MSSH; empty without the bridge. random() likewise, its random
  * source, taking no byte: a Uint8Array(2) of RNGST and RNGCNT.
@@ -293,6 +300,13 @@ namespace
         unsigned peek(unsigned addr) const { return session_->peek(static_cast<uint16_t>(addr)); }
         unsigned peek_physical(unsigned addr) const { return session_->peek_physical(addr); }
         unsigned physical(unsigned addr) const { return session_->physical(static_cast<uint16_t>(addr)); }
+        unsigned physical_long(unsigned addr) const { return session_->physical_long(addr & 0xFFFFFF); }
+        /// @return the address, or -1 if `text` is neither a label nor 24-bit hex
+        int resolve_long(const std::string &text) const
+        {
+            uint32_t addr = 0;
+            return session_->resolve_long(text, addr) ? static_cast<int>(addr) : -1;
+        }
         /// @return the address, or -1 if `text` is neither a label nor hex
         int resolve(const std::string &text) const
         {
@@ -312,11 +326,12 @@ namespace
             lights_[i++] = l.rwb;
             lights_[i++] = l.vpb;
             lights_[i++] = l.rdy;
-            // A20-A23 after the 32 the OO-1 has, on a 65816 machine only: the OO-1's view stays 32 long.
+            // A20-A23 and TOPRAM after the 32 the OO-1 has, on a 65816 machine only: the OO-1's view stays 32 long.
             if (!wide())
                 return val(emscripten::typed_memory_view(LIGHT_COUNT, lights_.data()));
             for (float a : l.addr_top)
                 lights_[i++] = a;
+            lights_[i++] = l.topram;
             return val(emscripten::typed_memory_view(lights_.size(), lights_.data()));
         }
         void set_lights(bool on) { session_->set_lights(on); }
@@ -332,21 +347,29 @@ namespace
         /// The video card's CTRL and SPLASH, the OO-1's card's or the OO-2's: 0 without one.
         unsigned video_ctrl() const { return video_reg(VideoCard::CTRL, DpVideo::CTRL); }
         unsigned video_splash() const { return video_reg(VideoCard::SPLASH, DpVideo::SPLASH); }
+        /// The OO-1's card's memory, or the OO-2's protocol card's (DpCard::memory(), 8 MB).
         double vram_size() const
         {
-            const VideoCard *v = session_->video();
-            return v ? VideoCard::MEMORY_SIZE : 0;
+            if (session_->video())
+                return VideoCard::MEMORY_SIZE;
+            const DpVideo *d = session_->dp_video();
+            return d ? static_cast<double>(d->memory_size()) : 0;
         }
         unsigned vram_peek(unsigned addr) const
         {
-            const VideoCard *v = session_->video();
-            return v ? v->card_peek(addr & 0xFFFFFF) : 0xFF;
+            addr &= 0xFFFFFF;
+            if (const VideoCard *v = session_->video())
+                return v->card_peek(addr);
+            const DpVideo *d = session_->dp_video();
+            return d && addr < d->memory_size() ? d->memory()[addr] : 0xFF;
         }
         void vram_poke(unsigned addr, unsigned data)
         {
-            VideoCard *v = session_->video();
-            if (v)
-                v->card_poke(addr & 0xFFFFFF, static_cast<uint8_t>(data));
+            addr &= 0xFFFFFF;
+            if (VideoCard *v = session_->video())
+                v->card_poke(addr, static_cast<uint8_t>(data));
+            else if (DpVideo *d = session_->dp_video(); d && addr < d->memory_size())
+                d->memory()[addr] = static_cast<uint8_t>(data);
         }
         void set_clock(double hz) { session_->set_cpu_rate(static_cast<uint32_t>(hz)); }
         /// The machine's own CPU rate in whole Hz, its file's `clock cpu` line's (Session::own_cpu_hz()): native
@@ -525,7 +548,7 @@ namespace
         void sync_rtc(double ms) { session_->sync_rtc(static_cast<int64_t>(std::floor(ms))); }
         val rtc()
         {
-            const BackplaneBridge *b = session_->bridge();
+            const BackplaneBridge *b = clock_bridge();
             if (!b)
                 return val(emscripten::typed_memory_view(size_t{0}, rtc_.data()));
             for (unsigned i = 0; i < BackplaneBridge::TIME_REGS; ++i)
@@ -541,7 +564,7 @@ namespace
         /// The north bridge's random source, taking no byte: RNGST and RNGCNT; empty with no bridge.
         val random()
         {
-            const BackplaneBridge *b = session_->bridge();
+            const BackplaneBridge *b = clock_bridge();
             if (!b)
                 return val(emscripten::typed_memory_view(size_t{0}, rng_.data()));
             rng_[0] = b->rngst();
@@ -552,7 +575,7 @@ namespace
         /// empty with no bridge. A view good until the next call.
         val timebase()
         {
-            const BackplaneBridge *b = session_->bridge();
+            const BackplaneBridge *b = clock_bridge();
             if (!b)
                 return val(emscripten::typed_memory_view(size_t{0}, tb_.data()));
             tb_[0] = b->tbctl();
@@ -689,14 +712,18 @@ namespace
         {
             rows_.resize(max);
             const size_t n = session_->trace(rows_.data(), rows_.size());
-            packed_.resize(4 * n);
+            const size_t words = wide() ? 5 : 4; // the bank, a fifth word, on a 65816 machine only
+            packed_.resize(words * n);
             for (size_t i = 0; i < n; ++i)
             {
                 const Session::TraceRow &r = rows_[i];
-                packed_[4 * i] = static_cast<uint32_t>(r.cycle);
-                packed_[4 * i + 1] = static_cast<uint32_t>(r.cycle >> 32);
-                packed_[4 * i + 2] = r.physical | static_cast<uint32_t>(r.module) << 24;
-                packed_[4 * i + 3] = r.cpu | static_cast<uint32_t>(r.data) << 16 | static_cast<uint32_t>(r.flags) << 24;
+                uint32_t *w = &packed_[words * i];
+                w[0] = static_cast<uint32_t>(r.cycle);
+                w[1] = static_cast<uint32_t>(r.cycle >> 32);
+                w[2] = r.physical | static_cast<uint32_t>(r.module) << 24;
+                w[3] = r.cpu | static_cast<uint32_t>(r.data) << 16 | static_cast<uint32_t>(r.flags) << 24;
+                if (words == 5)
+                    w[4] = r.bank;
             }
             return val(emscripten::typed_memory_view(packed_.size(), packed_.data()));
         }
@@ -704,6 +731,15 @@ namespace
     private:
         /// A 65816 machine's: 24-bit addresses, A20-A23 lit, a 64 KB I/O space.
         bool wide() const { return session_->cpu() == "w65c816s"; }
+        /// The model that has the DS3231, the timebase and the random source: the backplane's bridge, or the one
+        /// inside the OO-2's (Oo2Bridge::clock()); nullptr with neither.
+        const BackplaneBridge *clock_bridge() const
+        {
+            if (const BackplaneBridge *b = session_->bridge())
+                return b;
+            const Oo2Bridge *o = session_->machine().find<Oo2Bridge>();
+            return o ? &o->clock() : nullptr;
+        }
         unsigned video_reg(uint8_t card, uint8_t dp) const
         {
             if (const VideoCard *v = session_->video())
@@ -716,7 +752,7 @@ namespace
         std::unique_ptr<Session> session_;
         std::string error_;
         double last_cycles_{0};
-        std::array<float, LIGHT_COUNT + 4> lights_{}; ///< and A20-A23
+        std::array<float, LIGHT_COUNT + 5> lights_{}; ///< and A20-A23, TOPRAM
         static constexpr size_t RTC_CHIP = 16;
         std::array<uint8_t, RTC_CHIP + Ds3231::REGISTERS> rtc_{};
         std::array<uint8_t, 7> tb_{};
@@ -823,6 +859,8 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("peekPhysical", &WebMachine::peek_physical)
         .function("physical", &WebMachine::physical)
         .function("resolve", &WebMachine::resolve)
+        .function("physicalLong", &WebMachine::physical_long)
+        .function("resolveLong", &WebMachine::resolve_long)
         .function("setAudioRate", &WebMachine::set_audio_rate)
         .function("loadSid", &WebMachine::load_sid)
         .function("sidSong", &WebMachine::sid_song)

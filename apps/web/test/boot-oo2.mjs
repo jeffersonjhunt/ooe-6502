@@ -1,7 +1,8 @@
 // The OO-2's WebAssembly build, headless under node, as the browser will use it (boot.mjs is the OO-1's): boot
 // the embedded kit's BIOS in one-frame budgets to its banner and the monitor's `*` on COM1, with no card in the
 // slot; examine at a 24-bit address; see the screen move and the splash's sound come; read A20-A23 on the panel;
-// and time it.
+// and time it. W4's debugger calls too: the trace's bank, physicalLong and resolveLong, the TOPRAM lamp, the video
+// card's 8 MB (vram), the clock inside the OO-2's bridge, and a fetch breakpoint at a 24-bit ROM address.
 //
 //   node boot-oo2.mjs <path to oo2.mjs>
 //
@@ -113,13 +114,51 @@ const rom = [0, 1, 2, 3].map((i) => hex2(m.peekLong(0xff0000 + i))).join(" ");
 m.send("FF0000.FF0003\r");
 check("examine: the ROM's bank, as peekLong reads it", runUntil(`FF0000: ${rom}`).includes(`FF0000: ${rom}`), rom);
 
-// The panel's lamps: 36 on the OO-2, A20-A23 after the 32; the monitor runs in bank $FF, so they glow.
+// The panel's lamps: 37 on the OO-2, A20-A23 and TOPRAM after the 32; the monitor runs in bank $FF, so they glow.
 m.setLights(true);
 m.run(FRAME);
 const lights = m.lights();
-check("lights: 36 floats", lights instanceof Float32Array && lights.length === 36, String(lights.length));
+check("lights: 37 floats", lights instanceof Float32Array && lights.length === 37, String(lights.length));
 const top = Array.from(lights.subarray(32, 36));
 check("lights: A20-A23 glow", top.every((v) => v > 0), top.map((v) => v.toFixed(2)).join());
+check("lights: TOPRAM dark (nothing reaches the RAM under the top megabyte)", lights[36] === 0, String(lights[36]));
+
+// The debugger's: the trace's rows are 5 words, the fifth the CPU address's bank; the monitor's fetches are in $FF.
+m.setTrace(true, 256);
+m.run(2000);
+const rows = m.trace(100);
+check("trace: 100 rows of 5 words", rows instanceof Uint32Array && rows.length === 500, String(rows.length));
+let fetchAt = -1;
+for (let i = 0; i < rows.length; i += 5) {
+  const sync = ((rows[i + 3] >>> 24) & 2) !== 0;
+  if (sync && rows[i + 4] === 0xff) fetchAt = (rows[i + 4] << 16) | (rows[i + 3] & 0xffff);
+}
+check("trace: a fetch in bank $FF", fetchAt >= 0xff0000, String(fetchAt));
+m.setTrace(false, 0);
+
+// physicalLong: what A0-A23 carry; RAM and the ROM's fixed page as the CPU names them, I/O at $F8xxxx.
+const hex6 = (n) => n.toString(16).toUpperCase().padStart(6, "0");
+check("physicalLong: RAM", m.physicalLong(0x123456) === 0x123456, hex6(m.physicalLong(0x123456)));
+check("physicalLong: the ROM", m.physicalLong(0xff04b5) === 0xff04b5, hex6(m.physicalLong(0xff04b5)));
+check("physicalLong: I/O", m.physicalLong(0xf8b07f) === 0xf8b07f, hex6(m.physicalLong(0xf8b07f)));
+// resolveLong: a label of the ROM's, 24-bit hex in each form, and neither.
+check("resolveLong: a label", m.resolveLong("monitor_entry") === 0xff04b5, String(m.resolveLong("monitor_entry")));
+check("resolveLong: hex", m.resolveLong("$F8B07F") === 0xf8b07f && m.resolveLong("FF:4B5") === 0xff04b5);
+check("resolveLong: neither", m.resolveLong("NO_SUCH_LABEL") === -1 && m.resolveLong("1234567") === -1);
+
+// The video card's own memory: 8 MB (the protocol card's), written and read back with no bus cycle.
+check("vram: 8 MB of card memory", m.vramSize() === 0x800000, String(m.vramSize()));
+const spare = 0x7ffff0;
+const was = m.vramPeek(spare);
+m.vramPoke(spare, was ^ 0x5a);
+check("vram: a poke reads back", m.vramPeek(spare) === (was ^ 0x5a), hex2(m.vramPeek(spare)));
+m.vramPoke(spare, was);
+check("vram: past the fitted memory reads $FF", m.vramPeek(0x800000) === 0xff, hex2(m.vramPeek(0x800000)));
+
+// The clock, the timebase and the random source: the OO-2's bridge's (revision 4's model inside it).
+check("rtc: the DS3231's registers", m.rtc().length === 35, String(m.rtc().length));
+check("timebase: TBCTL, MS0-MS3, MSS", m.timebase().length === 7, String(m.timebase().length));
+check("random: RNGST and RNGCNT", m.random().length === 2, String(m.random().length));
 
 // Speed, measured as boot.mjs measures the OO-1's: 60 one-frame budgets at the monitor's prompt.
 const t1 = performance.now();
@@ -132,6 +171,24 @@ const secs = (performance.now() - t1) / 1000;
 const mhz = ran / secs / 1e6;
 console.log(`speed: ${mhz.toFixed(1)} MHz emulated at the monitor's prompt; real time at ${MHZ.toFixed(2)} MHz takes ${(100 * secs).toFixed(0)}% of a core`);
 console.log(`speed: ${(bootCycles / bootSecs / 1e6).toFixed(1)} MHz emulated through the boot (${framesToReady} frames, splash and sound)`);
+
+// A fetch breakpoint at a 24-bit ROM address (the Console card's revision 2): the monitor's loop's fetch, from the
+// trace, halts the CPU with PBR:PC on it, and the lamps show it (A0-A23 lit to match).
+if (fetchAt >= 0) {
+  const at = m.physicalLong(fetchAt);
+  for (let i = 0; i < 3; ++i) m.cardWrite(0x08 + i, (at >> (8 * i)) & 0xff); // BPADDR
+  m.cardWrite(0x0b, 0x03); // BPCTRL: ENABLE, FETCH
+  for (let i = 0; i < 60 && !m.halted(); ++i) m.run(FRAME);
+  const h = m.regs816();
+  check("breakpoint: it halts", m.halted());
+  check("breakpoint: on PBR:PC", ((h.pbr << 16) | h.pc) === fetchAt, `${hex6((h.pbr << 16) | h.pc)} for ${hex6(fetchAt)}`);
+  check("breakpoint: STATUS's hit", (m.cardRead(0x0c) & 0x02) !== 0);
+  const l = m.lights();
+  let lit = 0;
+  for (let b = 0; b < 20; ++b) if (l[b] > 0.5) lit |= 1 << b;
+  for (let b = 0; b < 4; ++b) if (l[32 + b] > 0.5) lit |= 1 << (20 + b);
+  check("breakpoint: the lamps show its address", lit === at, `${hex6(lit)} for ${hex6(at)}`);
+}
 m.delete();
 
 for (const f of failures) console.log(`FAIL ${f}`);

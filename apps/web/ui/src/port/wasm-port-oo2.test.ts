@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { PROFILES } from "../machine";
+import type { FrameState } from "./machine-port";
 import { WasmPort, type CoreModule, type Scheduler } from "./wasm-port";
 
 describe("WasmPort on the OO-2's core", () => {
@@ -87,6 +88,38 @@ describe("WasmPort on the OO-2's core", () => {
       out = "";
       line("F8B012.F8B015"); // MX, MY: 800 (320 of 640 on 0-1599), 240
       expect(until("F8B012: 20 03 F0 00"), out).toBe(true);
+    } finally {
+      port.close();
+    }
+  }, 60_000);
+  test("the debugger's (W4): PBR:PC in regs816, the trace's bank, 24-bit physical() and resolve(), the TOPRAM lamp", async () => {
+    expect(existsSync(core), `${core}: run npm test (copies it; needs tools/web_build.sh)`).toBe(true);
+    const load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
+    const p = PROFILES.oo2;
+    t = 0;
+    const port = new WasmPort({ load, scheduler: clock, core: p.core, machine: p.machineFile, cpuBits: p.cpuBits, ioSize: p.ioSize, usbIo: p.usbIo, caps: { cartridge: false, disk: false } });
+    await port.connect();
+    let last: FrameState | null = null;
+    port.onFrame((f) => (last = f));
+    try {
+      port.watchRegisters(true);
+      port.setLights(true);
+      port.setTrace(true, 256);
+      for (let i = 1; i <= 20; ++i) {
+        t = i * 50;
+        port.frame();
+      }
+      const f = last as FrameState | null;
+      expect(f?.regs816?.pbr).toBe(0xff); // the ROM runs in bank $FF
+      expect(f?.regs816?.e).toBe(false); // in native mode
+      expect(f?.lights?.topram).toBe(0); // nothing reaches the RAM under the top megabyte
+      const rows = await port.readTrace(64);
+      expect(rows.length).toBe(64);
+      expect(rows.some((r) => r.sync && r.bank === 0xff)).toBe(true);
+      expect(await port.resolve("monitor_entry")).toBe(0xff04b5);
+      expect(await port.resolve("FF:4B5")).toBe(0xff04b5);
+      expect(await port.resolve("NO_SUCH_LABEL")).toBeNull();
+      expect(await port.physical(0xf8b07f)).toBe(0xf8b07f);
     } finally {
       port.close();
     }
