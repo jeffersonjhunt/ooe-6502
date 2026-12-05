@@ -22,8 +22,8 @@
  *     data bank and the widths are as they were. Fails on oo2/0.8 (Y $0034).
  *
  * test_oo2_kit_08's cases (and through it 07's, 06's and 05's) run here on oo2/0.9 with its banner and version;
- * test_oo2_kit_09_carried runs test_oo2_kit_04's. test_oo2_kit_10 runs them all on oo2/0.10, its EMU_OO2_BANNER and
- * EMU_OO2_MINOR the later BIOS's.
+ * test_oo2_kit_09_carried runs test_oo2_kit_04's. test_oo2_kit_10 and test_oo2_kit_11 run them all on oo2/0.10 and
+ * oo2/0.11, their EMU_OO2_BANNER and EMU_OO2_MINOR the later BIOS's.
  */
 
 #ifndef EMU_OO2_BANNER

@@ -492,7 +492,15 @@ namespace ooe::emu
         case REPEAT:
             return repeat_;
         case KBCFG: // revision 3: bit 6 Caps Lock, the card's own state
-            return own_caps() && caps_ ? static_cast<uint8_t>(kbcfg_ | KB_CAPS) : kbcfg_;
+            return kbcfg_caps() && caps_ ? static_cast<uint8_t>(kbcfg_ | KB_CAPS) : kbcfg_;
+        case LOCKS: // firmware 1.1: Caps Lock; else no register
+            return fw_caps() ? static_cast<uint8_t>(caps_ ? LK_CAPS : 0) : uint8_t{0xFF};
+        case FWMAJ:
+            return fw_ ? static_cast<uint8_t>(fw_ >> 8) : uint8_t{0xFF};
+        case FWMIN:
+            return fw_ ? static_cast<uint8_t>(fw_ & 0xFF) : uint8_t{0xFF};
+        case FWFEAT:
+            return fw_ ? static_cast<uint8_t>(fw_caps() ? FW_CAPS : 0) : uint8_t{0xFF};
         case MCTRL:
             return mctrl_;
         case MBTN:
@@ -557,7 +565,7 @@ namespace ooe::emu
         case KEYCLR:
             key_ &= static_cast<uint8_t>(~STROBE);
             break;
-        case LEDS: // kept as written; revision 3 ignores bit 1 for the light, which is Caps Lock's (leds())
+        case LEDS: // kept as written; revision 3 and FW_CAPS ignore bit 1 for the light, which is Caps Lock's (leds())
             leds_ = data & 0x07;
             break;
         case REPEAT:
@@ -565,8 +573,12 @@ namespace ooe::emu
             break;
         case KBCFG:
             kbcfg_ = data & 0x8F;
-            if (own_caps()) // revision 3: bit 6 sets Caps Lock, and so its light
+            if (kbcfg_caps()) // revision 3: bit 6 sets Caps Lock, and so its light
                 caps_ = (data & KB_CAPS) != 0;
+            break;
+        case LOCKS: // firmware 1.1: bit 0 sets Caps Lock, and so its light; else dropped
+            if (fw_caps())
+                caps_ = (data & LK_CAPS) != 0;
             break;
         case MCTRL:
             mctrl_ = data & ABSOLUTE;
