@@ -1,7 +1,7 @@
 /**
  * @file test_oo2_faults.cpp
  * @brief The test API's faults for the OO-2's ROM diagnostics (0.8.0; the sound card's, 0.9.0; EMUCTL's two gone,
- *        0.10.0): each applied, seen, and cleared.
+ *        0.10.0; an SD read on an image unit, 0.12.0): each applied, seen, and cleared.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/design.md, "Fault injection for the diagnostics" (its diag.md's "What is left", item 7): every fault of
@@ -18,6 +18,7 @@
 
 #include "harness.h"
 #include "scratch.h"
+#include "sd_images.h"
 #include "test_support.h"
 
 #include "console_card.h"
@@ -827,10 +828,11 @@ namespace
         return card;
     }
 
-    /// READ of `lba` on unit 0, one sector; idle until it's done or its data is there. @return STATUS
-    uint8_t sd_read(Oo2 &o, uint8_t lba)
+    /// READ of `lba` on `unit` (0, the card's own sectors), one sector; idle until it's done or its data is there.
+    /// @return STATUS
+    uint8_t sd_read(Oo2 &o, uint8_t lba, uint8_t unit = 0)
     {
-        o.wr(SD + SdCard::UNIT, 0);
+        o.wr(SD + SdCard::UNIT, unit);
         for (unsigned i = 0; i < 4; ++i)
             o.wr(SD + SdCard::LBA + i, i ? 0 : lba);
         o.wr(SD + SdCard::COUNT, 1);
@@ -851,6 +853,21 @@ namespace
     {
         for (unsigned i = 0; i < 600 && (o.rd(SD + SdCard::STATUS) & SdCard::BUSY); ++i)
             o.rd(SD + SdCard::DATA);
+    }
+
+    /// MOUNT `path` as `unit` through the registers, waiting for it. @return ERROR (0: mounted)
+    uint8_t sd_mount(Oo2 &o, uint8_t unit, const std::string &path)
+    {
+        std::vector<uint8_t> p(SdCard::SECTOR, 0);
+        p[0] = unit;
+        std::copy(path.begin(), path.end(), p.begin() + 2);
+        o.wr(SD + SdCard::UNIT, 0);
+        o.wr(SD + SdCard::CMD, SdCard::MOUNT);
+        for (uint8_t b : p)
+            o.wr(SD + SdCard::DATA, b);
+        for (unsigned i = 0; i < 100 && (o.rd(SD + SdCard::STATUS) & SdCard::BUSY); ++i)
+            o.idle(100);
+        return o.rd(SD + SdCard::ERROR);
     }
 } // namespace
 
@@ -889,6 +906,52 @@ TEST(an_sd_read_error_and_dataw_swapped)
     REQUIRE(sd_read(o, 3) & SdCard::DATA_READY);
     CHECK_EQ(o.rd(SD + SdCard::DATAW), card[3 * 512 + 0]);
     CHECK_EQ(o.rd(SD + SdCard::DATAW + 1), card[3 * 512 + 1]);
+}
+
+TEST(an_sd_read_error_on_an_image_unit)
+{
+    // 0.12.0: fault_sd_read(unit, lba) fails a READ of a mounted image's sector, the sector as the unit numbers
+    // it; the card's own sectors (unit 0) and the unit's others read; fault_sd_read(lba) stays unit 0's.
+    Oo2 o;
+    REQUIRE(o.ok);
+    fat_card::Bytes image(8 * 512);
+    for (size_t i = 0; i < image.size(); ++i)
+        image[i] = static_cast<uint8_t>(i / 512 * 37 + i * 3);
+    REQUIRE(o.rig.insert_sd(fat_card::make_card({{"/DISK.IMG", image}})));
+    o.idle_ms(60); // started up
+    REQUIRE(sd_mount(o, 1, "/DISK.IMG") == 0);
+    CHECK_EQ(o.rig.fault_sd_read(8, 2), 0u); // no unit 8
+    CHECK(!o.rig.error().empty());
+
+    const auto err = o.rig.fault_sd_read(1, 2);
+    REQUIRE(err != 0);
+    uint8_t s = sd_read(o, 2, 1);
+    CHECK(s & SdCard::ERR);
+    CHECK_EQ(o.rd(SD + SdCard::ERROR), SdCard::ERR_CRC);
+    REQUIRE(sd_read(o, 3, 1) & SdCard::DATA_READY); // the unit's next sector reads
+    CHECK_EQ(o.rd(SD + SdCard::DATA), image[3 * 512]);
+    sd_drain(o);
+    CHECK(sd_read(o, 2, 0) & SdCard::DATA_READY); // the card's own sector 2 isn't faulted
+    sd_drain(o);
+    CHECK(o.rig.clear_fault(err));
+    s = sd_read(o, 2, 1);
+    REQUIRE(s & SdCard::DATA_READY);
+    CHECK(!(s & SdCard::ERR));
+    CHECK_EQ(o.rd(SD + SdCard::DATA), image[2 * 512]);
+    CHECK_EQ(o.rd(SD + SdCard::DATA), image[2 * 512 + 1]);
+    sd_drain(o);
+
+    // Every sector of the unit; then unit 0's fault, the old call, leaves the unit alone.
+    const auto any = o.rig.fault_sd_read(1, SdCard::ANY_LBA);
+    REQUIRE(any != 0);
+    CHECK(sd_read(o, 5, 1) & SdCard::ERR);
+    CHECK(o.rig.clear_fault(any));
+    const auto unit0 = o.rig.fault_sd_read(2);
+    REQUIRE(unit0 != 0);
+    CHECK(sd_read(o, 2, 1) & SdCard::DATA_READY);
+    sd_drain(o);
+    CHECK(sd_read(o, 2, 0) & SdCard::ERR);
+    CHECK(o.rig.clear_fault(unit0));
 }
 
 TEST(com2s_loopback_broken)

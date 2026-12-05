@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.11.0
- * @date 2026-12-04
+ * @version 0.12.0
+ * @date 2026-12-05
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -42,6 +42,9 @@
  * 2026-12-04: the OO-2 runs no OO-1 software), so there is no guard for them to break. 0.11.0 (additive) one IRQ
  * raised on the OO-2, spurious_irq() and module_irq() (with irq_held()): /IRQ pulled once, the bridge's poll seeing
  * no card or the module named, dropped when the CPU fetches its vector (OODOS S2's P12, the owner, 2026-12-04).
+ * 0.12.0 (additive) fault_sd_read(unit, lba): a READ failed on any of the SD card's units, an image unit's (1-7)
+ * sector the one within the unit, so a sector of a volume mounted from an image file can fail (OODOS S12e, the
+ * owner, 2026-12-05); fault_sd_read(lba) stays unit 0's.
  */
 
 #include "ooe/test_time.h"
@@ -368,6 +371,11 @@ namespace ooe::test_api
         /// Stage 12 (an SD card hook): the card's READ of unit 0's sector `lba` fails, ERR_CRC
         /// (SdCard::ANY_LBA: every sector).
         FaultId fault_sd_read(uint64_t lba);
+        /// (0.12.0) Stage 12 (an SD card hook): the card's READ of unit `unit`'s sector `lba` fails, ERR_CRC
+        /// (SdCard::ANY_LBA: every sector of that unit): unit 0 is fault_sd_read(lba); an image unit's (1-7) `lba`
+        /// is the sector within the unit, as a READ on it puts it in LBA. The unit needn't be mounted yet. One SD
+        /// read fault at a time, as any hook's: this replaces fault_sd_read(lba)'s, and either cleared clears it.
+        FaultId fault_sd_read(unsigned unit, uint64_t lba);
         /// Stage 12 (an SD card hook): DATAW's bytes swapped, and a word grant's lanes.
         FaultId fault_sd_dataw_swapped();
         /// (0.9.0) Stage 10 (a sound card hook, DpSound::set_codec_fault()): the OO-2 sound card's codec clock off

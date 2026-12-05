@@ -262,7 +262,7 @@ namespace ooe::emu
                     return;
                 }
 #ifdef EMU_FAULT_HOOKS
-                if (!firmware_ && op_unit_ == 0 && (read_fault_ == ANY_LBA || read_fault_ == media_lba_))
+                if (!firmware_ && op_unit_ == read_fault_unit_ && (read_fault_ == ANY_LBA || read_fault_ == media_lba_))
                 {
                     fail(ERR_CRC); // the card's transfer failed its check
                     return;

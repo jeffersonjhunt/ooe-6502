@@ -904,6 +904,17 @@ namespace ooe::test_api
         return add_hook([sd] { sd->set_read_fault(ooe::emu::SdCard::NO_LBA); });
     }
 
+    Rig::FaultId Rig::fault_sd_read(unsigned unit, uint64_t lba)
+    {
+        if (!session_ || !session_->sd())
+            return no_fault("fault_sd_read: no SD card");
+        if (unit >= ooe::emu::SdCard::UNITS)
+            return no_fault("fault_sd_read: unit " + std::to_string(unit) + " (0-7)");
+        ooe::emu::SdCard *sd = session_->sd();
+        sd->set_read_fault(lba, unit);
+        return add_hook([sd] { sd->set_read_fault(ooe::emu::SdCard::NO_LBA); });
+    }
+
     Rig::FaultId Rig::fault_sd_dataw_swapped()
     {
         if (!session_ || !session_->sd() || session_->sd()->revision() < 2)
