@@ -1,0 +1,528 @@
+# The OO-2 on the website: the plan
+
+**Status: APPROVED by the owner (2026-12-05), with the eight questions decided as recommended.** Built unit by unit,
+each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
+`449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
+
+## The owner's decisions (2026-12-05)
+
+1. **A new OO-2 project page** on ooe-site, `src/content/projects/003-oo-2.mdx`, with the emulator at
+   `/projects/oo-2/emulator/`, as the OO-1 has. The page's text is the owner's to write or approve: a short draft is
+   [below](#the-draft-project-page). It follows `002-oo-1.mdx`'s shape, but short. No logo or splash screenshots (the
+   logo is all rights reserved).
+2. **One WebUI source, one build per machine.** The machine is chosen at build time, so each page loads one WASM with
+   one kit and shows only that machine's panels. **The OO-1's page stays exactly as it is.**
+3. **The first cut boots the OODOS 2.0 card in the SD slot**, with the screen, the keyboard, sound, COM1 and the
+   debugger. Apple IIe mode on the OO-2 is deferred. The card is published at
+   `https://assets.oneoffendeavors.com/oo-2/oodos/2.0/oodos2-2.0.img.gz`, with `oodos2-2.0.sha256` beside it, outside
+   `oo-1/catalogs/` (the only prefix the catalog Lambda watches).
+
+## What is there already
+
+The emulator core is most of the way there, and the page isn't:
+
+- **The core runs the OO-2.** `Session` (`components/session/include/session.h`, 0.6.0) builds a machine from any
+  machine file. It drives a `Cpu65816` when the file says `cpu w65c816s`, and gives `regs816()`, `peek_long()`,
+  `physical_long()`, `resolve_long()` and the trace's bank byte. The screen is either card's: `video_frame()` is the
+  OO-1's `VideoCard` or the OO-2's `DpVideo`, both 640x480 RGBA. The sound is either card's: `sound_engine()` is the
+  OO-1's card's engine or `DpSound`'s, so `take_audio()` and `.sid` playback (`play_sid()`, through the firmware's
+  `host_tune`) work on both. It also has the OO-2's DS3231 (inside `Oo2Bridge`), the USB card's revision 2 gamepads
+  (`set_pad()`) and the Console card's revision 2 (24-bit, `Lights::addr_top` for A20-A23).
+- **The bindings mostly don't reach it.** `apps/web/bindings.cpp` already shows either card's frame and has the
+  gamepad calls. Everything else assumes the OO-1:
+  - `regs()` is a 6502's;
+  - `peek()`, `physical()` and `resolve()` take 16-bit addresses;
+  - `lights()` is 32 floats (A0-A19);
+  - the trace packs no bank;
+  - `vram*()` and the video registers (`CTRL`, `SPLASH`) read only `VideoCard`.
+- **One build, one machine.** `apps/web/CMakeLists.txt` makes one target, `oo1` (`oo1.mjs`, `oo1.wasm`,
+  `createOO1`), embedding `EMU_OO1_KIT`'s `backplane.machine`, `bios.rom` and `bios.rom.lbl`. `cmake/roms.cmake`
+  knows only the OO-1 kit. The OO-2 kits (`oo2/0.1`-`oo2/0.9`) are read only by the host suites.
+- **The page is the OO-1's throughout.** Every place it assumes the OO-1:
+
+| Where | The OO-1 assumption | On the OO-2 |
+|---|---|---|
+| `main.ts` | one page, every panel; the Apple bar, two Disk II rows, the BIOS row, the cartridge; "Turn the key to RUN … the OO-1" | the machine's own panels only |
+| `port/wasm-port.ts` | `createOO1`, `oo1.mjs`, `/machines/backplane.machine`; `readMemory("cpu")` masks to `$FFFF`, `"io"` to `$FFF`; the trace's CPU address 16 bits; `MAX_BIOS` 512 KB; `caps` fixed | `oo2.mjs`, `/machines/oo-2.machine`; 24-bit reads; I/O `$0000-$FFFF` (`$F80000` up) |
+| `port/machine-port.ts` | `Registers` is PC A X Y S P; `Lights.addr` A0-A19; `CARD` offsets 8-bit-address | 65816 registers; A0-A23 |
+| `panel/panel.ts`, `ui/panel-state.ts` | 20 switches, 20 address lamps, `swr &= 0xFFFFF` | 24 switches and lamps, the TOPRAM lamp (design.md, "Front Panel") |
+| `debugger/registers.ts` | PC(4) A X Y S P(2), NV-BDIZC | PC with PBR, C, X, Y, S, D, DBR at their widths, E, NVMXDIZC |
+| `debugger/breakpoints.ts` | BPADDR 20 bits, refuses above `$FFFFF`; `NB_ID $C6FF`, `NB_MAP $C6A5` for bank 8 | BPADDR 24 bits (Console card revision 2), no bank 8 rule |
+| `debugger/trace.ts` | CPU address 4 digits; I/O is `$C000-$C7FF` | the bank; I/O is `$F80000-$F8FFFF` |
+| `debugger/devices.ts` | video `$C480`, USB `$C580`, sound `$C500` (SIDs, 6510), SD `$C380`, the IIe's switches, the Disk II | protocol cards at `$F89000` (video) and `$F8A000` (sound), SD `$F87000`, USB `$F8B000`, the bridge `$F8D000` |
+| `debugger/vram.ts` | `VideoCard`'s 2 MB | `DpVideo`'s 8 MB (`DpCard::memory()`) |
+| `ui/screen.ts` | Display follows the OO-1 video card's `CTRL`/`SPLASH` (read by the bindings from `VideoCard` only) | the same bits are `DpVideo`'s (`CTRL` bit 0, `SPLASH` bit 0): a bindings change, no UI change |
+| `ui/apple-bar.ts`, `ui/cartridge.ts`, `ui/disk-bar.ts` | Apple II mode, the IIe ROM, two Disk II drives | hidden (deferred) |
+| `ui/sid-bar.ts` | Play .sid on the sound card | works as it is (the engine is shared) |
+| `ui/sd-bar.ts` | the demo card from `core/demo-card.img.gz`, OODOS 1.0's | the OODOS 2.0 card from S3, checked by its sha256 |
+| `ui/catalog.ts` | `VITE_CATALOG_BASE` = `oo-1/catalogs/` | none (deferred) |
+| `ui/bios.ts` | your own BIOS, up to 512 KB, base64 in localStorage | hidden (deferred): 2 MB is 2.8 MB of base64, half of an origin's localStorage |
+| `ui/dom.ts` `prefs`, `ui/disk-store.ts` | localStorage `oo1.*`, IndexedDB `oo1` | per machine (question 2) |
+| `ui/toolbar.ts`, `index.html` | "OO-1 / One Off One", "OO-1 Workbench", the OO-1 project page link | "OO-2 / One Off Two" |
+| `crt/key-strip.ts` | F1-F10, Ins | and Break (Pause): OODOS 2.x's Break, which a Mac keyboard has no key for |
+| `ui/joysticks.ts` | gamepads to the serial card's VIA ports | the same: the OO-2 has the ports (`joyports`); its USB gamepads deferred |
+| `scripts/copy-core.mjs` | `oo1.*`, the OO-1's licences, the demo card from `test/host/sd/demo.sparse` | `oo2.*`, the OO-2's licences, no card |
+| `vite.config.ts` | the core's hash over `oo1.*` and the demo card | over that machine's core |
+| `playwright.config.ts`, `e2e/` | one page at `:4173`, `OO1_BASE_URL` | a second page and its own specs |
+
+**The WebUI has no disassembler.** The 65C02/65C816 split there is the registers, the trace and the breakpoints
+only. The emu app's `Debugger816` is the terminal debugger's and isn't in the page.
+
+## How the machine is chosen
+
+**One source, one build per machine.** The choice is made in three places:
+
+- **CMake:** two targets in `apps/web/CMakeLists.txt`.
+  - `oo1`, unchanged: the same flags and embedded files, so `oo1.mjs` and `oo1.wasm` are built as now.
+  - `oo2`: `oo2.mjs`, `oo2.wasm` and `createOO2`, embedding `oo2/0.9`'s `oo-2.machine` as `/machines/oo-2.machine`,
+    and its `bios.rom` and `bios.rom.lbl`.
+  - Both link the same `emu_session`, so the second costs a link, not a second compile.
+- **The page:** `VITE_MACHINE=oo1|oo2` (default `oo1`), read once, in a new `src/machine.ts`, into a **profile**:
+  - its name and wordmark;
+  - its core's file names and factory;
+  - its machine file;
+  - the storage prefix;
+  - the panel's width (20 or 24) and lamps;
+  - which Settings rows and bars it has: BIOS, IIe ROM, Disk II, SD, .sid, joysticks, catalog;
+  - its card: the URL and sha256, or the built-in demo card;
+  - whether it starts on.
+
+  `main.ts` builds only what the profile names. The profile is a compile-time constant (Vite's `define`), so the
+  other machine's branches fold away. The OO-1 build is the same code with the OO-1's profile, which says what
+  `main.ts` does today.
+- **The build:** `copy-core.mjs` and the Vite build take `OO_MACHINE`. Each machine builds into its own `dist`, so
+  both can be served side by side for e2e.
+
+**The OO-1's page stays as it is.** Its profile is today's behaviour written as data. The guard is the OO-1's e2e
+suite and vitest, **unchanged and unedited**, passing on the OO-1 build in every unit. No existing spec file is
+edited by this plan. A spec that needed an edit to pass would mean the OO-1's page changed, and that unit stops
+there. Also checked in every unit: the OO-1 build's `version.txt`-relevant outputs (`oo1.mjs`, `oo1.wasm`) still
+come from the same CMake flags. Their bytes change only where `bindings.cpp` itself changes.
+
+## The units
+
+Each unit is one branch off main, in its own worktree, checked on its own with `tools/check.sh changed main`, and
+merged on the owner's word before the next starts. Every unit touches `apps/web/` (label `web`), so the gate's
+`web` steps run in each:
+
+- `wasm` (both targets, from W1);
+- `vitest`;
+- `page-build`;
+- `e2e` (Chromium, whole);
+- `e2e-webkit-smoke`.
+
+From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
+
+- `page-build-oo2`;
+- `e2e-oo2` (Chromium, whole);
+- `e2e-oo2-webkit-smoke`.
+
+`check.sh` is changed once, in W2, so that change is paid once.
+
+### W1: the WASM build per machine, with the OO-2 kit embedded
+
+- **Files:**
+  - `apps/web/CMakeLists.txt`: the `oo2` target. `EMU_OO2_KIT` (`oo2/0.9`) is set here, not in `cmake/roms.cmake`:
+    a change under `cmake/` chooses every suite (`all`), and only the web build reads it.
+  - `apps/web/bindings.cpp`: what the page needs to run the OO-2, nothing for the debugger yet:
+    - `cpu()`, the machine's CPU name;
+    - `videoCtrl()` and `videoSplash()` from `DpVideo` too, so Display follows the OO-2;
+    - `lights()` grown to carry A20-A23 after the 32 it has, which the OO-1 never reads.
+  - `apps/web/test/boot-oo2.mjs`: the OO-2's node test, as `boot.mjs` is the OO-1's. It boots the embedded BIOS in
+    one-frame budgets to "OO-2 BIOS 0.9" and the monitor's `*` on COM1, with no card. It checks:
+    - an examine at a 24-bit address;
+    - that `videoFrames()` moves and the frame isn't blank;
+    - that `takeAudio()` gives samples while the splash's sound plays;
+    - the panel's lights carry A20-A23;
+    - the emulated MHz, printed (not asserted: a measurement, see the risks).
+  - `tools/web_build.sh`: its comment names both outputs (the build already builds every target).
+  - `tools/test-map.txt`: `oo2/0.9/` gains `web` (the page now embeds it).
+- **Tests:** `web_boot` (unchanged) and a new `web_boot_oo2` ctest under node, both in `ctest --preset web`.
+- **Gate:** the `web` steps; and `oo2/0.9`'s suites, if the map line is counted as touching it.
+- **Risk:** low. The `oo1` target's flags don't change. The one real unknown is **speed**: no one has measured the
+  65C816 core with the protocol cards under WASM. The OO-1 asks for 8.18 MHz, and WebKit was
+  measured running it at about 4.8 MHz (2026-10-27). The OO-2 asks for 10.23 MHz. W1 prints the figure under node; if it is far below the clock, that goes to
+  the owner before W2, not into a fix loop.
+
+### W2: the UI's machine profile: which panels for which machine
+
+- **Files:**
+  - **The profile:** `src/machine.ts` (new) and its test.
+  - **The page:** `main.ts` builds from the profile.
+  - **The port:** `port/wasm-port.ts` takes the profile's core, machine file and caps. Its masks follow the profile:
+    `"cpu"` reads go through `peekLong` on the OO-2, `"io"` covers `$0000-$FFFF`.
+  - **Storage:** `ui/dom.ts` and `ui/disk-store.ts` take the prefix (question 2).
+  - **The front panel:** `panel/panel.ts` and `ui/panel-state.ts` take 24 switches and lamps, and the TOPRAM lamp.
+  - **The name:** `ui/toolbar.ts` and `index.html` show it. The title and meta come from a Vite HTML transform.
+  - **The power hint:** its words name the machine.
+  - **The build:** `scripts/copy-core.mjs` copies `OO_MACHINE`'s core and its licences:
+    - the OO-2's: MIT, the CC BY-SA font from `oo2/0.9/LICENSE-CC-BY-SA-4.0.txt`, minimp3, mos6502 (the 6502 core is
+      still linked) and the page fonts;
+    - no GW-BASIC, no demo card.
+  - **The build config:** `vite.config.ts` hashes that machine's core.
+  - **The e2e config:** `playwright.config.ts` serves the OO-2's `dist` on a second port, with its own projects
+    (`oo2-chromium`, `oo2-webkit`) over `e2e/oo2/`, and `OO2_BASE_URL` for a published page. The OO-1's projects and
+    specs stay as they are.
+  - **The gate:** `tools/check.sh` gets the OO-2 steps (above), and `tools/test-map.txt` gets rules for the new
+    files.
+- **What the OO-2 page shows** (first cut):
+  - the toolbar;
+  - the monitor (Terminal and Display);
+  - the status strip;
+  - the 24-bit front panel;
+  - Settings with SD, Play .sid, Joysticks, Phosphor and About;
+  - the debugger.
+
+  Not shown: the Apple bar, the Disk II rows, the BIOS row, the IIe ROM rows and Catalog….
+- **Tests:**
+  - vitest for the profile (each machine's rows and caps), for the panel at 24 bits, and for the prefs prefix;
+  - `e2e/oo2/boot.spec.ts` (`@smoke`): the key to RUN, the banner and `*` on Terminal, no OO-1-only panel in the
+    page, the 24 switches.
+- **Gate:** the `web` steps and the new OO-2 steps.
+- **Risk:** medium. `main.ts` is the one file both pages share most, and the profile has to say exactly what the
+  OO-1 page does today. The unedited OO-1 suite is the guard.
+
+### W3: the OO-2's screen, keyboard and sound
+
+- **Files:**
+  - `crt/key-strip.ts`: a Break key (HID Pause, `0x48`) on the OO-2's strip. OODOS 2.x's Break, twice for the
+    monitor, needs it on a Mac.
+  - `main.ts`: the OO-2's monitor labels, "DISPLAY · VGA 640×480" as on the OO-1.
+  - `ui/screen.ts`: unchanged; W1's bindings give it the OO-2's `CTRL` and `SPLASH`.
+  - The Caps Lock note: the OO-2's keyboard starts with Caps Lock on (the User's Guide, chapter 1).
+- **What should need no change**, checked by tests rather than assumed:
+  - the VGA scene (the same 640x480 frame);
+  - the speaker and the sound button (`takeAudio()` from `DpSound`'s engine);
+  - Play .sid;
+  - COM1 on the Terminal (the serial card, TL16C552A, as on the OO-1);
+  - the USB mouse (the OO-2's USB card is revision 2 of the same card).
+- **Tests:** `e2e/oo2/screen.spec.ts`, `sound.spec.ts` and `keys.spec.ts`:
+  - **The screen:** after power-on, Display shows the splash and then the BIOS's text layer (pixels not blank; the
+    screen switch follows).
+  - **Sound:** the audio graph receives non-silent samples while the splash's sound plays; a `.sid` plays.
+  - **Keys:** a key typed on Display reaches the monitor through the USB card.
+- **Gate:** the `web` steps and the OO-2 steps.
+- **Risk:** low to medium. If the protocol card's splash timing differs from the OO-1's, Display may come up before
+  the first frame (the same accepted race as the OO-1's demo, `webui-decisions`). The tests wait on the frame, not on
+  a time.
+
+### W4: the debugger for the 65C816
+
+- **Files:**
+  - **The bindings**, for the debugger:
+    - `regs816()`;
+    - `peekLong`;
+    - `physicalLong`;
+    - `resolveLong`;
+    - the trace's bank (a fifth word a row, so the OO-1's four stay as they are);
+    - `vramSize`, `vramPeek` and `vramPoke` reaching `DpVideo`'s memory (`DpCard::memory()`, 8 MB).
+  - **The port:** `port/machine-port.ts` gets a `Registers816` (PC, PBR, C, X, Y, S, D, DBR, P, E) beside
+    `Registers`, and `FrameState.regs816`, plus `TraceRow.bank`. `port/wasm-port.ts` and `port/fake-port.ts` follow.
+  - **The CPU tab:** `debugger/registers.ts` shows the 65C816's set when the profile says so. The widths follow E,
+    M and X; the flags are NVMXDIZC, or NV-BDIZC with E set.
+  - **The trace:** `debugger/trace.ts` shows `bb:aaaa`, and treats `$F80000-$F8FFFF` as I/O on the OO-2.
+  - **Breakpoints:** `debugger/breakpoints.ts` holds them to 24 bits on the Console card's revision 2. The OO-1's
+    20-bit rule and its bank 8 rule stay for the OO-1. Saved breakpoints are per machine by the prefix.
+  - **The Devices tab:** `debugger/devices.ts`, for the OO-2 only:
+    - the device protocol's header for the video and sound cards (ID, DP_MAGIC, class, firmware, memory, READY, the
+      rings' heads and tails);
+    - the SD card's registers at `$F87000`;
+    - the USB card's;
+    - the clock, the timebase and the random source (the bindings already read the OO-2's DS3231);
+    - VRAM over `DpVideo`'s memory.
+
+    The OO-1's sections stay the OO-1's. The decoded command and event records are deferred.
+- **Tests:**
+  - vitest for registers (both CPUs; E/M/X widths), the 24-bit breakpoint rules, and the trace's bank;
+  - `e2e/oo2/debugger.spec.ts`:
+    - Halt shows a PBR-qualified PC;
+    - a breakpoint at a 24-bit ROM address fires, with the panel lamps matching;
+    - Step goes one instruction;
+    - the Devices tab names both protocol cards.
+- **Gate:** the `web` steps and the OO-2 steps.
+- **Risk:** medium. The trace's row grows for both machines, so the OO-1's trace must read the same: its unedited
+  `debugger.spec.ts` is the guard.
+
+### W5: the SD slot loads the OODOS 2.0 card from S3, checked by its sha256
+
+- **Files:**
+  - **The card:** `src/machine.ts`'s OO-2 profile names the card:
+    - the URL `https://assets.oneoffendeavors.com/oo-2/oodos/2.0/oodos2-2.0.img.gz`;
+    - the gzip's sha256, pinned in the source: `455ae1224b549823f0fd0c0c1dcb834ccb81c041c20e9dac6ea61ccce242595c`;
+    - the image's sha256: `94abe02bd0647256a9e6ac5bb5e578d0202d3d5d63e4d7b5472aa824d1e72419`.
+  - **Fetching it:** `ui/sd-bar.ts`'s `fetchDemoCard` gains a check. SubtleCrypto's SHA-256 over the downloaded bytes
+    must match the pinned sum before `ungzip`. A mismatch, or a failed fetch, says so in the SD row, and the slot
+    stays empty, so power-on is the ROM's monitor ("boot: SD: no card"). The OO-1's card path is unchanged (no
+    check, same file).
+  - **The order:** `main.ts` loads the card as the OO-1's demo card is loaded. It isn't waited for. A card the
+    visitor inserts first stays in. `?sd=empty` leaves the slot empty.
+  - **A local copy for tests:** `tools/fetch_oo2_card.py` (new; question 4) fetches the `.img.gz` once into
+    `build/cards/` and checks the pinned sum. The OO-2 e2e routes the S3 URL to it (Playwright `page.route`), so no
+    test depends on the network or on CORS.
+- **Tests:**
+  - vitest: a matching sum loads; a wrong sum, a 404 and a non-gzip each refuse with their words.
+  - `e2e/oo2/oodos.spec.ts` (`@smoke` for the first case):
+    - power-on boots to `SYSTEM:/> ` (the User's Guide, chapter 1);
+    - `VER` names OODOS 2.0;
+    - `DIR` lists the system volume;
+    - Break twice reaches the monitor's `*`;
+    - Save gives the card back with the machine's writes;
+    - with `?sd=empty`, power-on says "boot: SD: no card".
+- **Gate:** the `web` steps and the OO-2 steps.
+- **Risks:**
+  - The card is OODOS 2.0's, made for BIOS 0.9 (the kit). A later kit is a re-vendor with its own check.
+  - CORS on the assets site allows the site, www, staging and local origins (checked 2026-12-05:
+    `access-control-allow-origin: https://oneoffendeavors.com` on the card), so the published page can fetch it.
+  - Local e2e never fetches it.
+  - The image is 17,237,504 bytes unzipped (the gzip's trailer), about half the OO-1's 32 MB demo card.
+
+### W6: the OO-2 page's e2e suite rounded out
+
+The units above each bring their own specs. W6 makes the OO-2's suite whole for staging:
+
+- `e2e/oo2/layout.spec.ts`: the page fits at 1280x860 and on a Retina Mac, the drawer, no horizontal scroll.
+- `e2e/oo2/panel.spec.ts`: LOAD ADRS, EXAM and DEP at a 24-bit address, the keyswitch's LOCK, START.
+- `e2e/oo2/publish.spec.ts`: against `OO2_BASE_URL` only. The back link goes to `/projects/oo-2/`, `version.txt`
+  names the kit and the card, and there is no Catalog….
+- The `@smoke` set is chosen for WebKit.
+- The OO-1's specs are left as they are.
+
+- **Files:** `e2e/oo2/*.spec.ts`, `e2e/oo2/ui.ts` (the OO-2's helpers: `powerOn`, `atPrompt`, `typeLine`).
+- **Gate:** the `web` steps and the OO-2 steps. Expect the OO-1's counts unchanged from main's, and the OO-2's own.
+- **Risk:** low. The flakiness budget is the OO-1's: one retry, counted.
+
+### S1: the site (ooe-site)
+
+- **Files:**
+  - **Vendoring:** `scripts/vendor-emulator.sh` takes `MACHINE=oo1|oo2` (default `oo1`, so `make emulator` does
+    what it does now).
+    - For `oo2` it builds with `OO_MACHINE=oo2`, `VITE_HOME_URL=/projects/oo-2/` and no catalog, into
+      `public/projects/oo-2/emulator/`.
+    - It checks `index.html`, `core/oo2.mjs`, `core/oo2.wasm` and the back link.
+    - It writes `version.txt`: the ooe-6502 sha, the kit (`oo2/0.9`, from its MANIFEST: oo-2 `958cb734`), and the
+      card (`oodos2-2.0.img.gz`, its sha256).
+  - **The Makefile:** `emulator-oo2`.
+  - **The project page:** `src/content/projects/003-oo-2.mdx` (the draft below, once the owner has edited it) and
+    `public/projects/oo-2/` for its launch image (question 5).
+  - **The OO-1's page:** `src/content/projects/002-oo-1.mdx` gets one line that links the OO-2 (where, the owner's
+    choice; proposed: the end of "The Idea", or a line above "Follow Along").
+  - **Privacy:** `src/pages/privacy.astro`'s emulator section names both emulators, and says the OO-2's keeps its
+    own settings (question 2) and fetches its card from `assets.oneoffendeavors.com`.
+- **Tests:**
+  - `npx astro build` (never `make build`, which apt-installs node) builds both projects;
+  - the vendor script's own checks;
+  - the OO-2 e2e against the built `dist` served locally (`OO2_BASE_URL`);
+  - `make asset-tests` is untouched.
+- **Gate:** ooe-site has no gate script; the checks above, run in the site worktree.
+- **Risk:** low.
+  - The vendor script's default must stay the OO-1's, byte for byte in what it writes.
+  - A deploy syncs `dist/` with `--delete`, so both emulator directories must be in `dist/` (they are, under
+    `public/`).
+
+### Staging and prod (on the owner's word)
+
+As the OO-1's releases went (`ooe-site-emulator`):
+
+1. **Vendor** both machines from the merged ooe-6502 commit in a detached worktree. The OO-1's is re-vendored only
+   if its core's bytes changed: if `oo1.wasm` is unchanged, the OO-1's directory stays as it is.
+2. **The ROM scan** (`tools/release/romscan.py`) over `dist/`, as for every release, with the OO-2's `bios.rom` as
+   the control.
+3. **Staging:** `npx astro build`, then `aws s3 sync --delete` after `find dist -type f -exec touch {} +`, then
+   invalidate.
+4. **Check staging:** the OO-1's whole suite (`OO1_BASE_URL`) and the OO-2's (`OO2_BASE_URL`), Chromium whole and
+   WebKit smoke.
+5. **The rollback drill:** site main's `dist` and forward, each checked with its own build's smoke set.
+6. **Prod** only on the owner's "deploy to prod", synced from the main session, then the same e2e against prod.
+7. **Merge** the site branch after prod.
+
+## Deferred and dropped
+
+**Deferred** (each an addition after the first cut):
+
+- **Apple IIe mode on the OO-2.** Deferred: an addition after; not built. The core has it: `Oo2Bridge`'s Apple IIe
+  mode, the Disk II in `oo-2.machine`, and `set_cartridge()` into the OO-2's flash pages 4-5. The page would need:
+  - the profile's Apple bar and Disk II rows on;
+  - the IIe ROM written to the OO-2's pages;
+  - the monitor's `I` and switch 20 in the page's words;
+  - its e2e (which needs the owner's IIe ROM, so the fixtures, as `iie.spec.ts` does).
+- **The catalog for OO-2 cards.** Deferred: an addition after. Blocked by two things:
+  - the catalog Lambda watches only `oo-1/catalogs/`, so it needs an `oo-2/catalogs/` prefix (an ooe-site assets
+    change: `setup-assets.sh`, the Lambda's trigger);
+  - the WebUI needs a catalog base per machine.
+
+  An OO-1 card can't boot the OO-2, so the OO-2 page can't share the OO-1's catalog. The `.sid` catalog could be
+  shared, but is held with the rest so the page has one rule.
+- **The Mac app for the OO-2.** Deferred: an addition after; not built. `apps/mac` builds the OO-1 through the C
+  API, and the OO-2 would need its own kit and panels there.
+- **Your own BIOS on the OO-2** (the BIOS row). Deferred: an addition after; blocked by storage. The OO-2's flash is
+  2 MB, which as base64 in localStorage is 2.8 MB of an origin's 5 MB, and the OO-1's page shares the origin. It
+  needs IndexedDB, as the disks use.
+- **The USB card's gamepads** (revision 2, four pads). Deferred: an addition after; not built. The bindings have
+  `setPad`, but the page maps gamepads to the VIA's two joystick ports, as on the OO-1. Those ports are on the OO-2
+  too, so joysticks work in the first cut.
+- **The protocol cards' decoded records in Devices** (the command and event rings' contents, the handles table, the
+  surfaces). Deferred: an addition after; not built. The first cut shows the protocol header and VRAM.
+- **A disassembler in the debugger**, for either CPU. Deferred: an addition after; not built. The page has none
+  today. The emu app's is the terminal debugger's.
+
+**Dropped:**
+
+- **Re-using the OO-1's demo card on the OO-2.** OODOS 1.x doesn't run on the OO-2 (design.md, "No OO-1 software",
+  the owner, 2026-12-04).
+- **One page that switches machines at run time.** The owner's decision 2: one build per machine.
+
+## Questions for the owner
+
+Each had a recommendation, marked PROPOSED; all eight were decided as recommended (the owner, 2026-12-05).
+
+1. **Does the OO-2 page start ON or OFF?**
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **OFF**, as the OO-1's does. The key to RUN is the cold
+     start, and its click is what lets the browser play the splash's sound.
+   - The two pages then behave alike, and the e2e helpers are the same.
+2. **Do saved settings and media persist per machine?**
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **yes, all of it per machine**: localStorage `oo2.*`
+     and IndexedDB `oo2`, nothing shared with `oo1.*`.
+   - Both pages are on one origin. A shared key would carry the OO-1's 20-bit switches, its breakpoints, its BIOS
+     and its IIe ROM into the OO-2.
+   - The cost is choosing the phosphor and sound twice.
+3. **Download size: embed the 2 MB ROM in the WASM?**
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **embed it** (the OO-1's way: the page boots with no
+     fetch but its card), and, as a separate site change for the owner to decide, **turn on CloudFront's
+     compression**.
+   - The live site sends `oo1.wasm` uncompressed today (1,260,741 bytes, no `content-encoding`). Gzip would make it
+     about 0.33 MB, and the OO-2's about 0.37 MB.
+   - The other way, fetching `bios.rom.gz` (70 KB) beside the WASM, saves the same but adds a fetch to fail.
+   - Compression doesn't change any byte of the OO-1's page, but it does change how that page is delivered, so it
+     is the owner's call.
+4. **Where do the tests get the OODOS 2.0 card?**
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **a fetch tool** (`tools/fetch_oo2_card.py`) that
+     downloads it once into `build/cards/` and checks the pinned sha256. No binary goes in git, which keeps to
+     "binaries in S3".
+   - The gate then needs the network once per checkout, and says so plainly if it can't fetch.
+   - The other way: commit the 116 KB `.img.gz` beside the kit, held by `check_kit.py`, as the OO-1's demo card is
+     committed (as a sparse dump). It works offline.
+5. **The launch image on the project page** (`EmulatorLaunch` needs one).
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **a screenshot of OODOS 2.0 at `SYSTEM:/> `** on
+     Display, after `VER` and `DIR`, with the panel and no splash or logo, taken on staging.
+   - The other way is a launch block with no image (a small component change). The project card's `heroImage` is
+     optional, so it could be left off or use the same shot.
+6. **The kit the page embeds.**
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **`oo2/0.9`**, the current one. A later kit is a
+     re-vendor: its own unit, with a node test and the OO-2 suite.
+7. **Where the OO-1's page links the OO-2.**
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **one sentence at the end of "The Idea"**, "Its
+     successor, the OO-2, a 65C816 with 16 MB, has a page of its own", linking `/projects/oo-2/`.
+   - Only the project page's text changes. The OO-1's emulator page doesn't.
+8. **The toolbar's speeds on the OO-2.**
+   - PROPOSED, decided as recommended (the owner, 2026-12-05): **as on the OO-1**: 1.02, 1.79 and 3.58 MHz, Native
+     (10.23 MHz, from the machine file) and Max.
+   - They are the page's, not the machine's.
+
+## The draft project page
+
+Short, for the owner to edit. The frontmatter follows `002-oo-1.mdx`'s schema. The text is built from oo-2's
+`README.md`, `hw/kickoff.md`, `hw/design.md` and `hw/bios.md`, and from oodos's OODOS 2.x User's Guide.
+
+```mdx
+---
+title: "OO-2: A 65C816 Backplane Computer"
+slug: "oo-2"
+tagline: "The OO-1's successor: a W65C816S, 16 MB of RAM, the same backplane and front panel"
+description: "The OO-2 (One Off Two) is the OO-1's successor: a W65C816S at 10.23 MHz with 16 MB of RAM in one flat 24-bit address space, the OO-1's backplane and cards, and a PDP-11-style front panel. The hardware is on paper; the emulator runs OODOS 2.0 in your browser."
+date: 2026-12-02
+status: "in-progress"
+number: 3
+showTitle: "OO-2 Backplane Computer"
+disciplines:
+  - Electronics
+  - Retro Computing
+  - Emulation
+  - Software
+specs:
+  CPU: "W65C816S at 10.23 MHz, in native mode"
+  Memory: "16 MB of RAM, one flat 24-bit address space, no banking windows"
+  Bus: "The OO-1's backplane: 24 address lines, cards by module ID, DMA, vectored interrupts"
+  Front Panel: "24 address switches and lights, EXAM and DEP anywhere, card registers included, breakpoints"
+  Video: "640×480 from 8 MB of its own, through a 512 KB aperture and draw commands"
+  Sound: "The OO-1's sound card on the same device protocol as the video card: SIDs, wavetable, streams, 8 MB"
+  Storage: "An SD card with a FAT volume, read by DMA"
+  Operating System: "OODOS 2.0"
+  Emulator: "C++17, compiled to WebAssembly"
+  License: "MIT"
+  Source: "github.com/jeffersonjhunt: oo-2, oodos, ooe-6502"
+---
+
+import EmulatorLaunch from '../../components/EmulatorLaunch.astro';
+
+## The Idea
+
+The [OO-1](/projects/oo-1/) is finished, at 1.0: a 6502 with a megabyte, seen through windows. The OO-2 is what
+comes next, and a fresh start: a W65C816S, the 6502's 16-bit successor, at 10.23 MHz, with 16 MB of RAM the CPU
+reaches directly by its own bank byte. The backplane, the cards and the front panel carry over; the windows don't.
+The video and sound cards now speak one protocol, with memory of their own, so the CPU commands them rather than
+pokes them.
+
+## Try It
+
+The hardware is still on paper. The emulator runs the OO-2's ROM, its cards and OODOS 2.0 here in your browser.
+
+<EmulatorLaunch href="/projects/oo-2/emulator/" image="/projects/oo-2/oodos.jpg" alt="the OO-2 workbench" />
+
+The machine starts switched off. Turn the key to RUN. Its SD slot holds the OODOS 2.0 card, so after the ROM's
+checks it boots to the `SYSTEM:/>` prompt. Try `HELP`, `DIR`, `VER` and `STATUS`. Break (Pause, or the key under
+the screen) twice goes to the ROM's monitor, where `FF0000` examines the ROM and `?` lists the commands.
+
+## How It's Made
+
+In the open on GitHub: [oo-2](https://github.com/jeffersonjhunt/oo-2) (the design and the ROM),
+[oodos](https://github.com/jeffersonjhunt/oodos) (OODOS 2.0) and [ooe-6502](https://github.com/jeffersonjhunt/ooe-6502)
+(the emulator, now with a 65C816 core). Apple IIe mode, as the IIgs did it, is in the design and the ROM, and comes
+to this page later.
+
+## Follow Along
+
+Built live on [Twitch](https://www.twitch.tv/oneoffendeavors); talk about it on [Discord](https://discord.gg/ssX5TTaRz).
+```
+
+## Sizes
+
+**The OO-1, measured** (2026-12-05: the live site by HEAD, and the vendored build in ooe-site `b12cfa9`, ooe-6502
+`dc813e5`):
+
+| File | Bytes | gzip -9 |
+|---|---|---|
+| `core/oo1.wasm` | 1,260,741 (served as is: no `content-encoding`) | 327,503 |
+| `core/oo1.mjs` | 103,467 | 27,807 |
+| `core/demo-card.img.gz` | 264,916 (32 MB unzipped) | |
+| `assets/index-*.js` | 122,473 | |
+| `assets/index-*.css` | 56,781 | |
+| the fonts a first visit loads (Inter 4 weights, JetBrains Mono 2, VT323; latin woff2) | 157,752 | |
+| the maker's mark, the audio worklets, `index.html` | 57,294 | |
+| **a first visit, over the wire** | **about 2.02 MB** | |
+
+The vendored directory is 3.1 MB on disk, most of it font subsets a browser doesn't fetch.
+
+**What `oo1.wasm` holds:**
+
+- the embedded kit: `bios.rom` 524,288, `bios.rom.lbl` 43,925, `backplane.machine` 8,179;
+- about **684 KB of code**, every device and both CPU cores. The session links them all, so the OO-2's code is
+  already in it.
+
+**The OO-2, estimated:**
+
+| File | Bytes | gzip -9 |
+|---|---|---|
+| `core/oo2.wasm` | about 2,811,000: the same code, with `oo2/0.9`'s `bios.rom` 2,097,152, `bios.rom.lbl` 26,468 and `oo-2.machine` 3,405 | about 365,000 (the ROM gzips to 70,364) |
+| `core/oo2.mjs` | about 103,000 | about 28,000 |
+| the card, from S3 | 116,023 (17,237,504 unzipped) | |
+| the page's JS and CSS | about 185,000 (the profile adds a few KB) | |
+| fonts and the rest | about 215,000 | |
+| **a first visit, over the wire** | **about 3.4 MB** uncompressed; **about 0.8-1.0 MB** with compression on (question 3) | |
+
+**Memory in the tab**, rough:
+
+- **the OO-2:** 16 MB of RAM, 8 MB each for the two protocol cards, 2 MB of flash and the 17 MB card, so about
+  55-75 MB of WASM heap;
+- **the OO-1:** 1 MB of RAM, 2 MB of video, 8 MB of sound and a 32 MB card, so about 45-50 MB.
+
+Both are well within a desktop browser's limit, and the page's `MAX_CARD` stays 1 GB.
