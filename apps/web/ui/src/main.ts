@@ -213,8 +213,10 @@ function start(root: HTMLElement, port: MachinePort): void {
     if (keys.up(e)) e.preventDefault();
   });
   glass.addEventListener("blur", () => (usbKeys.releaseAll(), sticks.releaseKeys()));
-  // The key strip under the screen, on Display: F1-F10 and Ins, for keys a browser or a Mac keeps (crt/key-strip.ts).
+  // The key strip under the screen, on Display: F1-F10 and Ins, for keys a browser or a Mac keeps (crt/key-strip.ts);
+  // and on the OO-2, Break, OODOS 2.x's, which a Mac has no key for.
   const keyRow = keyStrip({
+    breakKey: MACHINE.breakKey,
     tap: (usage, mods) => usbKeys.tap(usage, mods),
     leave: () => leave(1),
     focus: () => {
@@ -304,13 +306,19 @@ function start(root: HTMLElement, port: MachinePort): void {
     monLabel.textContent = s === "text" ? "TERMINAL · THE SERIAL LINE" : `${s === "apple" ? "DISPLAY · APPLE IIe 560×384" : "DISPLAY · VGA 640×480"} · US KEYBOARD`;
     // The USB card makes characters from the keys as a US keyboard has them, as a real OO-1's does; the serial
     // terminal takes the browser's, in the visitor's own layout.
-    monLabel.title = s === "text" ? "Your keyboard types in its own layout" : "The USB card's keyboard is a US layout; on another layout, Terminal types yours";
+    monLabel.title = s === "text" ? "Your keyboard types in its own layout" : MACHINE.keyboardNote;
   };
   const screens = segmented<Screen>(
     "Screen",
     [
       { value: "terminal", text: "Terminal", title: "The serial terminal" },
-      { value: "display", text: "Display", title: "The video card: VGA 640x480, or the IIe's picture in Apple II mode; its keyboard is the USB card's, a US layout" },
+      {
+        value: "display",
+        text: "Display",
+        title: ROWS.appleRoms
+          ? "The video card: VGA 640x480, or the IIe's picture in Apple II mode; its keyboard is the USB card's, a US layout"
+          : "The video card: VGA 640x480; its keyboard is the USB card's, a US layout",
+      },
     ],
     follow.screen,
     (s) => {
@@ -416,6 +424,10 @@ function start(root: HTMLElement, port: MachinePort): void {
       crt.setApple(f.apple);
       strip.signal.textContent = f.apple ? "APPLE IIe" : "VGA 640×480";
     }
+    // The video card's splash covering the screen (SPLASH bit 0), on the glass as data-splash: the page's own
+    // readout of it, which the e2e waits on before it looks for the BIOS's screen. Set only on a change.
+    const splashing = !!f.videoCard && (f.videoCard.splash & 1) === 1;
+    if ((glass.dataset.splash === "on") !== splashing) glass.dataset.splash = splashing ? "on" : "off";
     // The machine's source changed (or Display's scene did, with Apple II mode): follow it.
     if (follow.machine(machineSource(f)) || sceneFor(follow.screen) !== scene) applyScreen();
     if (pasting && !f.keysQueued) pasting = false;
@@ -515,6 +527,7 @@ start(
     machine: MACHINE.machineFile,
     cpuBits: MACHINE.cpuBits,
     ioSize: MACHINE.ioSize,
+    usbIo: MACHINE.usbIo,
     caps: { cartridge: ROWS.appleRoms, disk: ROWS.disk },
   }),
 );

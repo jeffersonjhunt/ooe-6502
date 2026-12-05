@@ -182,6 +182,8 @@ export interface WasmPortOptions {
   cpuBits?: 16 | 24;
   /** I/O space's size for "io" reads: $1000 (the default, the OO-1's) or $10000 (the OO-2's $F80000-$F8FFFF). */
   ioSize?: number;
+  /** The USB card's block in I/O space, for the mouse's registers: $580 (the default, the OO-1's $C580) or $B000 (the OO-2's $F8B000). */
+  usbIo?: number;
   /** What this machine's page has that the defaults say otherwise: no cartridge or Disk II on the OO-2. */
   caps?: Partial<Pick<PortCaps, "cartridge" | "disk">>;
   scheduler?: Scheduler;
@@ -275,6 +277,7 @@ export class WasmPort implements MachinePort {
   private readonly bios: Uint8Array | undefined;
   private readonly wide: boolean;
   private readonly ioMask: number;
+  private readonly usbIo: number;
   private m: CoreMachine | null = null;
   private handle: number | null = null;
   private last = 0;
@@ -304,6 +307,7 @@ export class WasmPort implements MachinePort {
     this.scheduler = options.scheduler ?? browserScheduler;
     this.wide = options.cpuBits === 24;
     this.ioMask = (options.ioSize ?? 0x1000) - 1;
+    this.usbIo = options.usbIo ?? 0x580;
     Object.assign(this.caps, options.caps);
     this.files = {
       machine: options.machine ?? "/machines/backplane.machine",
@@ -579,10 +583,11 @@ export class WasmPort implements MachinePort {
       let x = Math.round(mouse.x),
         y = Math.round(mouse.y);
       if (this.mouseAbsolute()) {
-        // The card's limits, MAXX and MAXY ($C597-$C59A: the USB card at $C580), read without a bus cycle. In
-        // relative mode only the movement counts, so the point goes as it is.
-        x = Math.floor((x * ((m.peekIo(0x597) | (m.peekIo(0x598) << 8)) + 1)) / 640);
-        y = Math.floor((y * ((m.peekIo(0x599) | (m.peekIo(0x59a) << 8)) + 1)) / 480);
+        // The card's limits, MAXX and MAXY (+$17-$1A: $C597-$C59A on the OO-1, $F8B017-$F8B01A on the OO-2), read
+        // without a bus cycle. In relative mode only the movement counts, so the point goes as it is.
+        const u = this.usbIo;
+        x = Math.floor((x * ((m.peekIo(u + 0x17) | (m.peekIo(u + 0x18) << 8)) + 1)) / 640);
+        y = Math.floor((y * ((m.peekIo(u + 0x19) | (m.peekIo(u + 0x1a) << 8)) + 1)) / 480);
       }
       m.usbMouseTo(x, y);
     }
@@ -591,7 +596,7 @@ export class WasmPort implements MachinePort {
   }
 
   mouseAbsolute(): boolean {
-    return !!this.m && (this.m.peekIo(0x590) & 1) === 1; // MCTRL
+    return !!this.m && (this.m.peekIo(this.usbIo + 0x10) & 1) === 1; // MCTRL
   }
 
   async readMemory(addr: number, length: number, space: "cpu" | "physical" | "io"): Promise<Uint8Array> {

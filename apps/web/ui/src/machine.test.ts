@@ -40,6 +40,13 @@ describe("the profiles", () => {
     expect([p.name, p.longName]).toEqual(["OO-2", "One Off Two"]);
   });
 
+  test("the keyboard and mouse: the USB card's block, the strip's Break and Display's keyboard note, per machine", () => {
+    expect([PROFILES.oo1.usbIo, PROFILES.oo2.usbIo]).toEqual([0x580, 0xb000]); // $C580; $F8B000
+    expect([PROFILES.oo1.breakKey, PROFILES.oo2.breakKey]).toEqual([false, true]);
+    expect(PROFILES.oo1.keyboardNote).toBe("The USB card's keyboard is a US layout; on another layout, Terminal types yours");
+    expect(PROFILES.oo2.keyboardNote).toMatch(/Caps Lock on from power-up/);
+  });
+
   test("the OO-2's credits: no GW-BASIC, demo card or Woz Monitor", () => {
     const oo2 = credits(PROFILES.oo2);
     expect(oo2.textContent).not.toMatch(/GW-BASIC|Woz|demo card|Apple/);

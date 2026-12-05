@@ -90,7 +90,7 @@ only. The emu app's `Debugger816` is the terminal debugger's and isn't in the pa
   `main.ts` builds only what the profile names. The profile is a compile-time constant (Vite's `define`), so the
   other machine's branches fold away. The OO-1 build is the same code with the OO-1's profile, which says what
   `main.ts` does today.
-- **The build:** `copy-core.mjs` and the Vite build take `OO_MACHINE`. Each machine builds into its own `dist`, so
+- **The build:** `copy-core.mjs` and the Vite build take `VITE_MACHINE`. Each machine builds into its own `dist`, so
   both can be served side by side for e2e.
 
 **The OO-1's page stays as it is.** Its profile is today's behaviour written as data. The guard is the OO-1's e2e
@@ -159,7 +159,7 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
   - **The front panel:** `panel/panel.ts` and `ui/panel-state.ts` take 24 switches and lamps, and the TOPRAM lamp.
   - **The name:** `ui/toolbar.ts` and `index.html` show it. The title and meta come from a Vite HTML transform.
   - **The power hint:** its words name the machine.
-  - **The build:** `scripts/copy-core.mjs` copies `OO_MACHINE`'s core and its licences:
+  - **The build:** `scripts/copy-core.mjs` copies `VITE_MACHINE`'s core and its licences:
     - the OO-2's: MIT, the CC BY-SA font from `oo2/0.9/LICENSE-CC-BY-SA-4.0.txt`, minimp3, mos6502 (the 6502 core is
       still linked) and the page fonts;
     - no GW-BASIC, no demo card.
@@ -210,6 +210,27 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
 - **Risk:** low to medium. If the protocol card's splash timing differs from the OO-1's, Display may come up before
   the first frame (the same accepted race as the OO-1's demo, `webui-decisions`). The tests wait on the frame, not on
   a time.
+- **As built** (2026-12-05), with what the owner approved from W1 and W2 folded in:
+  - **The profile** (`src/machine.ts`) gained `usbIo`, `breakKey` and `keyboardNote`.
+  - **The mouse:** `sendMouse` and `mouseAbsolute` read the USB card's MCTRL, MAXX and MAXY at the profile's
+    `usbIo`: `$580` (`$C580`) on the OO-1, `$B000` (`$F8B000`) on the OO-2. Before, they read the OO-1's offsets on
+    both, which on the OO-2 land at `$F80590`. A vitest on the OO-2's real core
+    (`port/wasm-port-oo2.test.ts`) puts the card in absolute mode with a MAXX of its own and reads MX back.
+  - **Break:** the key strip's Break (HID Pause) comes after Ins on the OO-2 only. The OO-1's strip is as it was.
+  - **Caps Lock:** Display's label says, on the OO-2, that Caps Lock is on from power-up (kit 0.9's USB card,
+    revision 2). The specs are written knowing it: `ver` typed comes as `VER`, and Shift gives small letters.
+  - **The splash:** the page puts SPLASH's bit 0 on the screen as `data-splash` (`on`/`off`), on both pages. The
+    specs wait for it to go on and then off before they look for the BIOS's screen. The OO-2's `*` prompt (or OODOS's)
+    comes on COM1 at about frame 17, under a 5-second splash.
+  - **The card for the tests:** W3's specs boot OODOS 2.0, so `tools/fetch_oo2_card.py` is built here, not in W5
+    (W5's other parts are unchanged). The specs run it and put the card in the slot as a visitor's card; W5 gives the
+    page the card itself.
+  - **The specs:** `e2e/oo2/keys.spec.ts` (typing at OODOS's shell; Break once restarts the shell, twice is the
+    ROM's monitor), `screen.spec.ts` (the splash, then OODOS's text on Display, and VER's answer lighting rows that
+    were dark) and `sound.spec.ts` (the splash's sound heard; a `.sid` played and stopped). Their helpers are in
+    `e2e/oo2/oodos.ts`. No COM1 or mouse e2e: COM1 is the Terminal every OO-2 spec reads, and the mouse is the
+    vitest above.
+  - **The TOPRAM lamp** stays dark until W4's change to the core and the bindings.
 
 ### W4: the debugger for the 65C816
 
@@ -218,7 +239,8 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
     - `physicalLong`;
     - `resolveLong`;
     - the trace's bank (a fifth word a row, so the OO-1's four stay as they are);
-    - `vramSize`, `vramPeek` and `vramPoke` reaching `DpVideo`'s memory (`DpCard::memory()`, 8 MB).
+    - `vramSize`, `vramPeek` and `vramPoke` reaching `DpVideo`'s memory (`DpCard::memory()`, 8 MB);
+    - with the core, the TOPRAM lamp's state, so the lamp W2 drew lights: it stays dark until this change.
   - **The port:** `port/machine-port.ts` gets a `Registers816` (PC, PBR, C, X, Y, S, D, DBR, P, E) beside
     `Registers`, and `FrameState.regs816`, plus `TraceRow.bank`. `port/wasm-port.ts` and `port/fake-port.ts` follow.
   - **The CPU tab:** `debugger/registers.ts` shows the 65C816's set when the profile says so. The widths follow E,
@@ -259,8 +281,8 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
     check, same file).
   - **The order:** `main.ts` loads the card as the OO-1's demo card is loaded. It isn't waited for. A card the
     visitor inserts first stays in. `?sd=empty` leaves the slot empty.
-  - **A local copy for tests:** `tools/fetch_oo2_card.py` (new; question 4) fetches the `.img.gz` once into
-    `build/cards/` and checks the pinned sum. The OO-2 e2e routes the S3 URL to it (Playwright `page.route`), so no
+  - **A local copy for tests:** `tools/fetch_oo2_card.py` (question 4; built in W3, whose specs need it) fetches
+    the `.img.gz` once into `build/cards/` and checks the pinned sums. The OO-2 e2e routes the S3 URL to it (Playwright `page.route`), so no
     test depends on the network or on CORS.
 - **Tests:**
   - vitest: a matching sum loads; a wrong sum, a 404 and a non-gzip each refuse with their words.
@@ -299,7 +321,7 @@ The units above each bring their own specs. W6 makes the OO-2's suite whole for 
 - **Files:**
   - **Vendoring:** `scripts/vendor-emulator.sh` takes `MACHINE=oo1|oo2` (default `oo1`, so `make emulator` does
     what it does now).
-    - For `oo2` it builds with `OO_MACHINE=oo2`, `VITE_HOME_URL=/projects/oo-2/` and no catalog, into
+    - For `oo2` it builds with `VITE_MACHINE=oo2`, `VITE_HOME_URL=/projects/oo-2/` and no catalog, into
       `public/projects/oo-2/emulator/`.
     - It checks `index.html`, `core/oo2.mjs`, `core/oo2.wasm` and the back link.
     - It writes `version.txt`: the ooe-6502 sha, the kit (`oo2/0.9`, from its MANIFEST: oo-2 `958cb734`), and the
