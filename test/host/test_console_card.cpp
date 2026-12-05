@@ -863,6 +863,52 @@ TEST(revision_2s_breakpoint_sees_topram)
     }
 }
 
+TEST(revision_2s_topram_lamp)
+{
+    // The TOPRAM lamp (Lights::topram): halted, whether the cycle shown had /TOPRAM low (an EXAM with CTRL's TOPRAM);
+    // running, the share of cycles that had it (a DMA copy into the RAM under the top megabyte).
+    Panel2 p;
+    REQUIRE(p.ok());
+    p.set(ConsoleCard::CTRL, ConsoleCard::CTRL_HALT | ConsoleCard::CTRL_TOPRAM);
+    p.press_at(0xF00010, ConsoleCard::EXAM);
+    ConsoleCard::Lights l = p.card->lights();
+    CHECK_EQ(l.topram, 1.0f);
+    CHECK_EQ(l.addr_top[3], 1.0f);
+    p.set(ConsoleCard::CTRL, ConsoleCard::CTRL_HALT); // the aperture: no /TOPRAM
+    p.press_at(0xF00010, ConsoleCard::EXAM);
+    CHECK_EQ(p.card->lights().topram, 0.0f);
+
+    for (const bool ram : {true, false})
+    {
+        Panel2 q;
+        REQUIRE(q.ok());
+        q.card->set_lights(true);
+        auto dma = [&](uint32_t offset, uint32_t value, unsigned bytes) {
+            for (unsigned i = 0; i < bytes; ++i)
+                q.write_cycles(DMA2 + offset + i, static_cast<uint8_t>(value >> (8 * i)));
+        };
+        const uint32_t c3 = 3 * DmaController::BLOCK_SIZE;
+        dma(c3 + DmaController::ADDR, 0x010000, 3);
+        dma(c3 + DmaController::DEST, 0xF00000, 3);
+        dma(c3 + DmaController::DSPACE, ram ? 0x01 : 0x00, 1); // the RAM bit: /TOPRAM
+        dma(c3 + DmaController::COUNT, 8, 2);
+        dma(c3 + DmaController::MODE, DmaController::MEM_TO_MEM | DmaController::BLOCK, 1);
+        dma(c3 + DmaController::CARD, DmaController::CARD_NONE, 1);
+        dma(DmaController::CONTROL, 0x71, 1);
+        q.card->lights(); // the setup's cycles gone
+        dma(c3 + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ, 1);
+        q.read_cycles(0x012000);
+        l = q.card->lights();
+        if (ram)
+        {
+            CHECK(l.topram > 0.0f); // the copy's 8 writes, among the reads and the CPU's cycles
+            CHECK(l.topram < 1.0f);
+        }
+        else
+            CHECK_EQ(l.topram, 0.0f);
+    }
+}
+
 TEST(revision_2s_machine_line)
 {
     std::string error;

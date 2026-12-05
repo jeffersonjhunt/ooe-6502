@@ -247,6 +247,21 @@ export interface Registers {
   p: number;
 }
 
+/** A 65C816's registers (the OO-2's): C is A and B, PBR and DBR the bank registers, D the direct page, E emulation. */
+export interface Registers816 {
+  pc: number;
+  /** The program bank: the CPU's address is PBR:PC. */
+  pbr: number;
+  c: number;
+  x: number;
+  y: number;
+  s: number;
+  d: number;
+  dbr: number;
+  p: number;
+  e: boolean;
+}
+
 /** Lamp brightness, 0 to 1: the share of bus cycles each line was high, or 0/1 while halted. */
 export interface Lights {
   /** A0-A19, index = bit; A0-A23 on the OO-2. */
@@ -257,14 +272,18 @@ export interface Lights {
   rwb: number;
   vpb: number;
   rdy: number;
+  /** The OO-2's TOPRAM lamp: the share of cycles for the RAM under the top megabyte (/TOPRAM low); absent on the OO-1. */
+  topram?: number;
 }
 
 export interface TraceRow {
   cycle: number;
   /** A0-A23: the flash at $F00000, the aperture at $E00000. */
   physical: number;
-  /** The CPU's address. */
+  /** The CPU's address: A0-A15 (with `bank`, a 65C816's 24). */
   cpu: number;
+  /** A 65C816's bank byte, A16-A23 of the CPU's address; absent on a 6502. */
+  bank?: number;
   data: number;
   /** PS0-PS3, 0-15 (memory cycles carry the master's: D for the CPU), or 255 for none. */
   module: number;
@@ -332,6 +351,8 @@ export interface FrameState {
   lights: Lights | null;
   /** Only while watchRegisters(true) and caps.registers. */
   regs: Registers | null;
+  /** The same on a 65C816 machine (the OO-2), where `regs` is a 6502's set at its defaults; absent or null elsewhere. */
+  regs816?: Registers816 | null;
   /**
    * Only while watchVideo(true), with a video card, and only when it has
    * finished a frame since the last FrameState: draw it, keep it if needed.
@@ -444,9 +465,16 @@ export interface MachinePort {
   readCardMemory(addr: number, length: number): Promise<Uint8Array | null>;
   /** Bytes into card memory there, as readCardMemory() reads it; past what is fitted they are dropped. */
   writeCardMemory(addr: number, bytes: Uint8Array): void;
-  /** What A0-A23 carry for a CPU address now: the CPU card's view (the flash at $F00000; WINnH's A20-A23; bank 8 at the aperture, $E00000, while the north bridge's MAP has AP8 set). */
+  /**
+   * What A0-A23 carry for a CPU address now: the CPU card's view (the flash at $F00000; WINnH's A20-A23; bank 8 at
+   * the aperture, $E00000, while the north bridge's MAP has AP8 set). On a 65C816 machine the address is 24 bits
+   * (the core's physicalLong).
+   */
   physical(cpuAddr: number): Promise<number>;
-  /** A label or hex ("C800", "$C800") to a CPU address; null if neither. */
+  /**
+   * A label or hex ("C800", "$C800") to a CPU address; null if neither. On a 65C816 machine, 24 bits: "FF04B5",
+   * "$FF04B5", "FF:4B5" or a label (the core's resolveLong).
+   */
   resolve(text: string): Promise<number | null>;
 
   /**

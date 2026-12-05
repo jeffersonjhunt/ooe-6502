@@ -6,7 +6,7 @@
  */
 
 import { h } from "../ui/dom";
-import { Breakpoints, describe, hex, type Flag, type Hit } from "./breakpoints";
+import { Breakpoints, describe, describe24, hex, type Flag, type Hit } from "./breakpoints";
 
 function statText(stat: number): string {
   if (stat & 0x01) return "fetch";
@@ -15,9 +15,11 @@ function statText(stat: number): string {
 }
 
 export function breakpointsView(bps: Breakpoints) {
+  const wide = bps.wide; // the OO-2's 24 bits
+  const describe_ = wide ? describe24 : describe;
   const input = h("input", {
     type: "text",
-    placeholder: "ECHO, C968 or FC968",
+    placeholder: wide ? "monitor_entry, FF04B5 or FF:04B5" : "ECHO, C968 or FC968",
     "aria-label": "Breakpoint address or label",
     spellcheck: "false",
     autocomplete: "off",
@@ -53,7 +55,7 @@ export function breakpointsView(bps: Breakpoints) {
       : "";
     const rows = bps.list.map((b) => {
       const armed = bps.armed === b.id;
-      const radio = h("input", { type: "radio", name: "bp-armed", "aria-label": `Arm ${describe(b)}` });
+      const radio = h("input", { type: "radio", name: "bp-armed", "aria-label": `Arm ${describe_(b)}` });
       radio.checked = armed;
       radio.addEventListener("change", () => bps.arm(b.id));
       const flag = (f: Flag, text: string) => {
@@ -62,12 +64,12 @@ export function breakpointsView(bps: Breakpoints) {
         box.addEventListener("change", () => bps.setFlag(b.id, f, box.checked));
         return h("label", { class: "bp-flag" }, box, text);
       };
-      const del = h("button", { class: "bp-del", type: "button", "aria-label": `Delete ${describe(b)}` }, "×");
+      const del = h("button", { class: "bp-del", type: "button", "aria-label": `Delete ${describe_(b)}` }, "×");
       del.addEventListener("click", () => bps.remove(b.id));
       return h(
         "div",
         { class: `bp-row${armed ? "" : " off"}`, "data-testid": "bp-row", "data-armed": String(armed) },
-        h("label", { class: "bp-arm" }, radio, h("span", { class: "dot" }), h("span", { class: "bp-what" }, describe(b))),
+        h("label", { class: "bp-arm" }, radio, h("span", { class: "dot" }), h("span", { class: "bp-what" }, describe_(b))),
         h(
           "span",
           { class: "bp-flags" },
@@ -99,7 +101,7 @@ export function breakpointsView(bps: Breakpoints) {
 
   const showHit = (hit: Hit | null) => {
     hitBox.hidden = hit === null;
-    if (hit) hitText.textContent = `hit: ${hex(hit.physical, 5)}  data ${hex(hit.data, 2)}  ${statText(hit.stat)}`;
+    if (hit) hitText.textContent = `hit: ${hex(hit.physical, wide ? 6 : 5)}  data ${hex(hit.data, 2)}  ${statText(hit.stat)}`;
   };
 
   const element = h(

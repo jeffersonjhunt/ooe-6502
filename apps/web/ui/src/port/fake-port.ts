@@ -36,6 +36,8 @@ export class FakePort implements MachinePort {
   /** The video card's memory (readCardMemory), by card address; null: no such card. */
   cardMemory: Map<number, number> | null = null;
   labels = new Map<string, number>();
+  /** A 65C816 machine's (the OO-2's): physical() and resolve() take 24-bit addresses, and physical() changes none. */
+  wide = false;
   traceRows: TraceRow[] = [];
   /** What readApple() returns. */
   apple: AppleState | null = null;
@@ -229,11 +231,16 @@ export class FakePort implements MachinePort {
     });
   }
   async physical(cpuAddr: number): Promise<number> {
+    if (this.wide) return cpuAddr & 0xffffff;
     return cpuAddr >= 0xc800 ? 0xf0000 | cpuAddr : cpuAddr;
   }
   async resolve(text: string): Promise<number | null> {
     if (this.labels.has(text) && !text.startsWith("$")) return this.labels.get(text)!;
-    const m = /^\$?([0-9a-f]{1,4})$/i.exec(text);
+    if (this.wide) {
+      const b = /^\$?([0-9a-f]{1,2}):([0-9a-f]{1,4})$/i.exec(text);
+      if (b) return (parseInt(b[1], 16) << 16) | parseInt(b[2], 16);
+    }
+    const m = (this.wide ? /^\$?([0-9a-f]{1,6})$/i : /^\$?([0-9a-f]{1,4})$/i).exec(text);
     return m ? parseInt(m[1], 16) : null;
   }
   setLights(on: boolean): void {

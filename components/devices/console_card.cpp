@@ -115,8 +115,11 @@ namespace ooe::emu
             for (unsigned i = 0; i < DATA_LIGHTS; ++i)
                 data_high_[i] += (c.data >> i & 1) * w;
             if (rev2_)
+            {
                 for (unsigned i = 0; i < addr_top_high_.size(); ++i)
                     addr_top_high_[i] += (phys >> (ADDRESS_LIGHTS + i) & 1) * w;
+                topram_low_ += topram * w;
+            }
             sync_high_ += c.sync * w;
             rwb_high_ += !c.write * w;
             vpb_high_ += c.vector_pull * w;
@@ -281,8 +284,11 @@ namespace ooe::emu
             for (unsigned i = 0; i < DATA_LIGHTS; ++i)
                 l.data[i] = static_cast<float>(shown_.data >> i & 1);
             if (rev2_)
+            {
                 for (unsigned i = 0; i < l.addr_top.size(); ++i)
                     l.addr_top[i] = static_cast<float>(shown_.addr >> (ADDRESS_LIGHTS + i) & 1);
+                l.topram = (shown_.stat & L_TOPRAM) ? 1.0f : 0.0f;
+            }
             l.sync = (shown_.stat & L_SYNC) ? 1.0f : 0.0f;
             l.rwb = (shown_.stat & L_RWB) ? 1.0f : 0.0f;
             l.vpb = (shown_.stat & L_VPB) ? 1.0f : 0.0f;
@@ -297,6 +303,7 @@ namespace ooe::emu
                 l.data[i] = static_cast<float>(data_high_[i]) / n;
             for (unsigned i = 0; i < l.addr_top.size(); ++i)
                 l.addr_top[i] = static_cast<float>(addr_top_high_[i]) / n;
+            l.topram = static_cast<float>(topram_low_) / n;
             l.sync = static_cast<float>(sync_high_) / n;
             l.rwb = static_cast<float>(rwb_high_) / n;
             l.vpb = static_cast<float>(vpb_high_) / n;
@@ -310,7 +317,7 @@ namespace ooe::emu
         addr_high_ = {};
         addr_top_high_ = {};
         data_high_ = {};
-        sync_high_ = rwb_high_ = vpb_high_ = rdy_held_ = lit_cycles_ = 0;
+        sync_high_ = rwb_high_ = vpb_high_ = rdy_held_ = lit_cycles_ = topram_low_ = 0;
         return l;
     }
 

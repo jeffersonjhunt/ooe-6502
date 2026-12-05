@@ -26,7 +26,7 @@
  * random source's RNGST and pool.
  */
 
-import type { AppleState, DiskInfo, DiskStatus, Envelope, MachinePort, SdInfo, SoundCpu } from "../port/machine-port";
+import type { AppleState, ClockState, DiskInfo, DiskStatus, Envelope, MachinePort, SdInfo, SoundCpu } from "../port/machine-port";
 import { h } from "../ui/dom";
 import { cardSize } from "../ui/sd-bar";
 import { hex } from "./breakpoints";
@@ -280,6 +280,60 @@ export function describeLayer(r: Uint8Array, on: boolean): string {
   return parts.join(" · ");
 }
 
+/** A row of the Devices tab: a register's name and what it says. */
+export const devRow = (name: string, value: string) => [h("dt", {}, name), h("dd", { "data-reg": name }, value)];
+
+/** The USB card's registers (its first 128 bytes): KEY, the modifiers, events, the mouse and its interrupts. */
+export function usbCardRows(u: Uint8Array): HTMLElement[] {
+  const mods = MODS.filter((_, i) => u[2] & (1 << i)).join(" ") || "none";
+  const mx = u[0x12] | (u[0x13] << 8), my = u[0x14] | (u[0x15] << 8);
+  return [
+    ...devRow("KEY", keyText(u[0])),
+    ...devRow("Modifiers", mods),
+    ...devRow("Events", `${u[3]} bytes waiting${u[7] & 0x80 ? " · Pause/Break → /NMI" : ""}`),
+    ...devRow("Mouse", `${u[0x10] & 1 ? "absolute" : "relative"} · buttons $${hex(u[0x11], 2)} · latched ${mx},${my}`),
+    ...devRow("IEN / ISR", `$${hex(u[0x30], 2)} / $${hex(u[0x31], 2)}  ${bits(u[0x31], [[1, "key"], [2, "mouse"], [4, "game"], [8, "device"]])}`),
+  ];
+}
+
+/** The SD card's registers (its first 128 bytes) and the card in the slot. */
+export function sdCardRows(r: Uint8Array, card: SdInfo | null): HTMLElement[] {
+  const st = r[0x01];
+  const lba = (r[0x06] | (r[0x07] << 8) | (r[0x08] << 16) | (r[0x09] << 24)) >>> 0;
+  const count = r[0x0a] | (r[0x0b] << 8);
+  return [
+    ...devRow("Card", sdCardText(card)),
+    ...devRow("STATUS", `$${hex(st, 2)}  ${sdStatusText(st)}`),
+    ...devRow("ERROR", st & 0x01 ? sdErrorText(r[0x02]) : "none"),
+    ...devRow("Transfer", `unit ${r[0x04]} · LBA $${hex(lba, 8)} · COUNT ${count || 65536}${r[0x00] & 1 ? " · DMA" : ""}`),
+    ...devRow("IEN / ISR", `$${hex(r[0x10], 2)} / $${hex(r[0x11], 2)}  ${bits(r[0x11], [[1, "done"], [2, "card change"]])}`),
+  ];
+}
+
+/** The north bridge's clock (its DS3231), its timebase and its random source. */
+export function clockStateRows(c: ClockState): HTMLElement[] {
+  const r = c.chip;
+  const row = devRow;
+  const alarm = (from: number, n: number) => Array.from(r.subarray(from, from + n), (v) => `$${hex(v, 2)}`).join(" ");
+  return [
+    ...row("Time", clockTime(c.time)),
+    ...row("RTCCTL", `$${hex(c.rtcctl, 2)}  ${rtcctlText(c.rtcctl, c.setPending)}`),
+    ...row("RTCREG", `$${hex(c.rtcreg, 2)} · RTCDATA $${hex(c.rtcdata, 2)}`),
+    ...row("Control", `$${hex(r[0x0e], 2)}  ${clockControl(r[0x0e])}`),
+    ...row("Status", `$${hex(r[0x0f], 2)}  ${clockStatus(r[0x0f])}`),
+    ...row("Alarms", `1: ${alarm(0x07, 4)} · 2: ${alarm(0x0b, 3)}`),
+    ...row("Aging", `$${hex(r[0x10], 2)} · ${r[0x11]}.${pad((r[0x12] >> 6) * 25)} °C`),
+    ...(c.timebase
+      ? [
+          ...row("TBCTL", `$${hex(c.timebase.tbctl, 2)}  ${tbctlText(c.timebase.tbctl)}`),
+          ...row("MS", `${c.timebase.ms} · ${(c.timebase.ms / 1000).toFixed(3)} s`),
+          ...row("MSS", `${c.timebase.mss}${c.timebase.tbctl & 0x10 ? "" : " · not in step (SYNC clear)"}`),
+        ]
+      : []),
+    ...(c.random ? row("RNGST", `$${hex(c.random.rngst, 2)}  ${rngstText(c.random.rngst)} · ${c.random.count} bytes in the pool`) : []),
+  ];
+}
+
 export function devicesView(port: MachinePort) {
   const rows = h("dl", { class: "devs", "data-testid": "dev-video" });
   const vram = vramView(port);
@@ -348,15 +402,7 @@ export function devicesView(port: MachinePort) {
       return;
     }
     usbStatus.textContent = `ID $${hex(u[0x7f], 2)}`;
-    const mods = MODS.filter((_, i) => u[2] & (1 << i)).join(" ") || "none";
-    const mx = u[0x12] | (u[0x13] << 8), my = u[0x14] | (u[0x15] << 8);
-    usbRows.replaceChildren(
-      ...row("KEY", keyText(u[0])),
-      ...row("Modifiers", mods),
-      ...row("Events", `${u[3]} bytes waiting${u[7] & 0x80 ? " · Pause/Break → /NMI" : ""}`),
-      ...row("Mouse", `${u[0x10] & 1 ? "absolute" : "relative"} · buttons $${hex(u[0x11], 2)} · latched ${mx},${my}`),
-      ...row("IEN / ISR", `$${hex(u[0x30], 2)} / $${hex(u[0x31], 2)}  ${bits(u[0x31], [[1, "key"], [2, "mouse"], [4, "game"], [8, "device"]])}`),
-    );
+    usbRows.replaceChildren(...usbCardRows(u));
   };
 
   const refreshApple = async () => {
@@ -420,15 +466,7 @@ export function devicesView(port: MachinePort) {
     }
     const st = r[0x01];
     sdStatus.textContent = st & 0x20 ? (st & 0x80 ? "busy" : "card in") : "empty";
-    const lba = (r[0x06] | (r[0x07] << 8) | (r[0x08] << 16) | (r[0x09] << 24)) >>> 0;
-    const count = r[0x0a] | (r[0x0b] << 8);
-    sdRows.replaceChildren(
-      ...row("Card", sdCardText(await port.readSdInfo())),
-      ...row("STATUS", `$${hex(st, 2)}  ${sdStatusText(st)}`),
-      ...row("ERROR", st & 0x01 ? sdErrorText(r[0x02]) : "none"),
-      ...row("Transfer", `unit ${r[0x04]} · LBA $${hex(lba, 8)} · COUNT ${count || 65536}${r[0x00] & 1 ? " · DMA" : ""}`),
-      ...row("IEN / ISR", `$${hex(r[0x10], 2)} / $${hex(r[0x11], 2)}  ${bits(r[0x11], [[1, "done"], [2, "card change"]])}`),
-    );
+    sdRows.replaceChildren(...sdCardRows(r, await port.readSdInfo()));
   };
 
   const refreshClock = async () => {
@@ -438,26 +476,8 @@ export function devicesView(port: MachinePort) {
       clockRows.replaceChildren(h("dd", {}, "No real-time clock on this machine."));
       return;
     }
-    const r = c.chip;
-    const alarm = (from: number, n: number) => Array.from(r.subarray(from, from + n), (v) => `$${hex(v, 2)}`).join(" ");
     clockStatusEl.textContent = c.rtcctl & 0x04 ? "lost" : "running";
-    clockRows.replaceChildren(
-      ...row("Time", clockTime(c.time)),
-      ...row("RTCCTL", `$${hex(c.rtcctl, 2)}  ${rtcctlText(c.rtcctl, c.setPending)}`),
-      ...row("RTCREG", `$${hex(c.rtcreg, 2)} · RTCDATA $${hex(c.rtcdata, 2)}`),
-      ...row("Control", `$${hex(r[0x0e], 2)}  ${clockControl(r[0x0e])}`),
-      ...row("Status", `$${hex(r[0x0f], 2)}  ${clockStatus(r[0x0f])}`),
-      ...row("Alarms", `1: ${alarm(0x07, 4)} · 2: ${alarm(0x0b, 3)}`),
-      ...row("Aging", `$${hex(r[0x10], 2)} · ${r[0x11]}.${pad((r[0x12] >> 6) * 25)} °C`),
-      ...(c.timebase
-        ? [
-            ...row("TBCTL", `$${hex(c.timebase.tbctl, 2)}  ${tbctlText(c.timebase.tbctl)}`),
-            ...row("MS", `${c.timebase.ms} · ${(c.timebase.ms / 1000).toFixed(3)} s`),
-            ...row("MSS", `${c.timebase.mss}${c.timebase.tbctl & 0x10 ? "" : " · not in step (SYNC clear)"}`),
-          ]
-        : []),
-      ...(c.random ? row("RNGST", `$${hex(c.random.rngst, 2)}  ${rngstText(c.random.rngst)} · ${c.random.count} bytes in the pool`) : []),
-    );
+    clockRows.replaceChildren(...clockStateRows(c));
   };
 
   const refresh = async () => {

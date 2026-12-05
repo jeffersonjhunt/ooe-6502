@@ -137,7 +137,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   const crt = new Crt(canvas, terminal, { reducedMotion });
   let caps = true;
 
-  const dbg = debuggerPane(port);
+  const dbg = debuggerPane(port, { wide: MACHINE.cpuBits === 24 });
   const speaker = new Speaker(port);
   const sound = soundButton(speaker, port.caps.audio && typeof AudioWorkletNode !== "undefined");
   // The site's catalog, if the build has one: nothing is fetched until Settings opens.

@@ -28,6 +28,11 @@
  *
  * The card loses its registers at power off, so a power cycle re-arms
  * whatever was armed. The list is remembered; nothing is armed at load.
+ *
+ * On the OO-2 (`wide`: the Console card's revision 2, W4) BPADDR is 24 bits and the CPU's addresses are too, so
+ * every breakpoint is typed as a CPU address or label ("monitor_entry", "FF04B5", "FF:4B5") and turned into what
+ * A0-A23 carry for it (the port's physical(), the core's physicalLong), and none is refused: there is no bank 8
+ * rule, and nothing above BPADDR's reach. Saved breakpoints are the page's own, by its storage prefix.
  */
 
 import { CARD, type MachinePort } from "../port/machine-port";
@@ -73,6 +78,13 @@ const NOTHING = 0xff;
 const NB_MAP = 0xc6a5;
 const MAP_AP8 = 0x01;
 
+/** The OO-2's (W4): "monitor_entry $FF04B5" or "FF04B5", and " → " the physical address only where it differs. */
+export function describe24(b: Breakpoint): string {
+  const at = hex(b.cpu ?? b.physical, 6);
+  const label = /^\$?[0-9a-f]{1,6}$|^\$?[0-9a-f]{1,2}:[0-9a-f]{1,4}$/i.test(b.text) ? at : `${b.text} $${at}`;
+  return b.cpu === null || b.cpu === b.physical ? label : `${label} → ${hex(b.physical, 6)}`;
+}
+
 /** "ECHO $C951 → FC951", "C951 → FC951", or "FC951" (six digits above FFFFF). */
 export function describe(b: Breakpoint): string {
   if (b.cpu === null) return hex(b.physical, 5);
@@ -99,14 +111,14 @@ export interface Hit {
 const STORE_KEY = "breakpoints";
 
 /** A saved breakpoint as this page wrote it: anything else (an old page's, an edited one) is dropped, not drawn. */
-function isBreakpoint(v: unknown, max = BPADDR_MAX): v is Breakpoint {
+function isBreakpoint(v: unknown, max = BPADDR_MAX, cpuMax = 0xffff): v is Breakpoint {
   if (typeof v !== "object" || v === null) return false;
   const b = v as Record<string, unknown>;
   const address = (a: unknown, max: number) => Number.isInteger(a) && (a as number) >= 0 && (a as number) <= max;
   return (
     typeof b.id === "string" &&
     typeof b.text === "string" &&
-    (b.cpu === null || address(b.cpu, 0xffff)) &&
+    (b.cpu === null || address(b.cpu, cpuMax)) &&
     address(b.physical, max) &&
     (["fetch", "read", "write", "nmi"] as const).every((f) => typeof b[f] === "boolean")
   );
@@ -122,10 +134,16 @@ export class Breakpoints {
   private readonly listeners = new Set<() => void>();
   private next = 1;
 
-  constructor(private readonly port: MachinePort) {
+  /** `wide`: the OO-2's 24-bit BPADDR and CPU addresses (above). */
+  constructor(
+    private readonly port: MachinePort,
+    readonly wide = false,
+  ) {
     try {
       const saved: unknown = JSON.parse(prefs.get(STORE_KEY) ?? "[]");
-      if (Array.isArray(saved)) {
+      if (Array.isArray(saved) && wide) {
+        this.list = saved.filter((v) => isBreakpoint(v, 0xffffff, 0xffffff));
+      } else if (Array.isArray(saved)) {
         this.list = saved.filter((v) => isBreakpoint(v));
         this.held = saved.filter((v) => !isBreakpoint(v) && isBreakpoint(v, 0xffffff));
         this.notRestored = this.held.map((b) => describe(b as Breakpoint));
@@ -142,7 +160,7 @@ export class Breakpoints {
    * stays saved). Disarms it if it was armed.
    */
   async recheck(): Promise<void> {
-    if (!(await bank8Aperture(this.port))) return;
+    if (this.wide || !(await bank8Aperture(this.port))) return; // the OO-2 has no bank 8 rule
     const dead = this.list.filter((b) => b.physical >> 16 === 0x8);
     if (!dead.length) return;
     if (dead.some((b) => b.id === this.armed)) this.arm(null);
@@ -168,16 +186,20 @@ export class Breakpoints {
     if (!t) return "type an address or a label";
     let cpu: number | null = null;
     let physical: number;
-    if (/^\$?[0-9a-f]{5}$/i.test(t)) {
+    if (this.wide) {
+      cpu = await this.port.resolve(t);
+      if (cpu === null) return `${t}: not a label or a 24-bit hex address`;
+      physical = await this.port.physical(cpu);
+    } else if (/^\$?[0-9a-f]{5}$/i.test(t)) {
       physical = parseInt(t.replace("$", ""), 16);
     } else {
       cpu = await this.port.resolve(t);
       if (cpu === null) return `${t}: not a label or a hex address`;
       physical = await this.port.physical(cpu);
     }
-    if (physical > BPADDR_MAX)
+    if (!this.wide && physical > BPADDR_MAX)
       return `${t}: $${hex(cpu ?? 0, 4)} is ${hex(physical, 6)}, above FFFFF: the Console card's breakpoint is 20 bits and never matches the flash or the video aperture`;
-    if (physical >> 16 === 0x8) {
+    if (!this.wide && physical >> 16 === 0x8) {
       if (await bank8Aperture(this.port))
         return `${t}: bank 8 is the video aperture while AP8 (MAP, $C6A5 bit 0) is set, so the CPU and DMA never put ${hex(physical, 5)} on the bus: this breakpoint could never fire`;
     }

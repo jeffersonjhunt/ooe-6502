@@ -6,6 +6,9 @@
  * It costs nothing while closed: registers are watched only while the CPU
  * tab is showing and the trace recorded only while its tab is, so the port
  * does that work only when someone is looking.
+ *
+ * `wide`: the OO-2's (W4): the 65C816's registers, the trace's bank, 24-bit breakpoints and the OO-2's cards in
+ * Devices (devices-oo2.ts). The OO-1's is the default, as it was.
  */
 
 import type { FrameState, MachinePort } from "../port/machine-port";
@@ -13,6 +16,7 @@ import { h, prefs } from "../ui/dom";
 import { Breakpoints } from "./breakpoints";
 import { breakpointsView } from "./breakpoints-view";
 import { devicesView } from "./devices";
+import { oo2DevicesView } from "./devices-oo2";
 import { registersView } from "./registers";
 import { TRACE_ROWS, traceView } from "./trace";
 
@@ -28,12 +32,13 @@ const TABS: { id: Tab | "mem"; text: string; later?: boolean }[] = [
 const TRACE_DEPTH = 1024;
 const POLL_MS = 250;
 
-export function debuggerPane(port: MachinePort) {
-  const bps = new Breakpoints(port);
-  const regs = registersView();
-  const trace = traceView();
+export function debuggerPane(port: MachinePort, options: { wide?: boolean } = {}) {
+  const wide = options.wide ?? false;
+  const bps = new Breakpoints(port, wide);
+  const regs = registersView(wide ? "65816" : "6502");
+  const trace = traceView(wide);
   const bpv = breakpointsView(bps);
-  const devs = devicesView(port);
+  const devs = wide ? oo2DevicesView(port) : devicesView(port);
   const sections: Record<Tab, HTMLElement> = { cpu: regs.element, trace: trace.element, bps: bpv.element, dev: devs.element };
 
   let open = false; // the drawer says
