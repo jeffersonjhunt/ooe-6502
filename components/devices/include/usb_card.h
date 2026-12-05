@@ -95,9 +95,10 @@
  * owner's of 2026-12-05), ID $B3, is revision 2 with Caps Lock the card's own, in the open: the card drives Caps
  * Lock's light from its state (lit at power-up, toggled with the key), so the light can't disagree with it; KBCFG's
  * bit 6 reads Caps Lock and, written, sets it (a write of KBCFG sets it, so software writes KBCFG
- * read-modify-write); LEDS keeps Num Lock (bit 0) and Scroll Lock (bit 2), its bit 1 ignored. /RESET leaves Caps
- * Lock, as on every revision. On revisions 1 and 2 KBCFG's bit 6 reads 0 and is ignored, and LEDS's bit 1 is the
- * light. leds() is the lights as they show, on any revision.
+ * read-modify-write); LEDS keeps Num Lock (bit 0) and Scroll Lock (bit 2), its bit 1 ignored (LEDS is write-only;
+ * a peek gives back what was written, all three bits). /RESET leaves Caps Lock, as on every revision. On revisions 1
+ * and 2 KBCFG's bit 6 reads 0 and is ignored, and LEDS's bit 1 is the light. leds() is the lights as they show, on
+ * any revision.
  */
 
 #include <array>

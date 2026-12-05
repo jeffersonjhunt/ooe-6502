@@ -557,8 +557,8 @@ namespace ooe::emu
         case KEYCLR:
             key_ &= static_cast<uint8_t>(~STROBE);
             break;
-        case LEDS: // revision 3: Caps Lock's light is the card's, bit 1 ignored
-            leds_ = data & (own_caps() ? LED_NUM | LED_SCROLL : LED_NUM | LED_CAPS | LED_SCROLL);
+        case LEDS: // kept as written; revision 3 ignores bit 1 for the light, which is Caps Lock's (leds())
+            leds_ = data & 0x07;
             break;
         case REPEAT:
             repeat_ = data & 0x3F;
