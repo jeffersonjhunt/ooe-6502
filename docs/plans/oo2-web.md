@@ -4,6 +4,10 @@
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
 `449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
 
+**Now (2026-12-06):** the page embeds kit `oo2/0.11` and boots the OODOS 2.2 card (unit
+[S2](#s2-kit-oo2011-and-the-oodos-22-card)). The units before it record what was built on kit `oo2/0.9` and the
+OODOS 2.0 card, as it was then.
+
 ## The owner's decisions (2026-12-05)
 
 1. **A new OO-2 project page** on ooe-site, `src/content/projects/003-oo-2.mdx`, with the emulator at
@@ -324,8 +328,8 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
   - Local e2e never fetches it.
   - The image is 17,237,504 bytes unzipped (the gzip's trailer), about half the OO-1's 32 MB demo card.
 - **As built** (2026-12-05):
-  - **The card, in one place:** `apps/web/ui/src/oo2-card.json` (the URL and both sha256s, still OODOS 2.0's on kit
-    `oo2/0.9`). `src/machine.ts`'s `OO2_CARD` and `tools/fetch_oo2_card.py` both read it, so a new card is a change
+  - **The card, in one place:** `apps/web/ui/src/oo2-card.json` (the URL and both sha256s: OODOS 2.0's on kit
+    `oo2/0.9` here, 2.2's on `oo2/0.11` since S2). `src/machine.ts`'s `OO2_CARD` and `tools/fetch_oo2_card.py` both read it, so a new card is a change
     to that file (and the specs' version texts). The slot's name is the URL's, without `.gz`.
   - **Fetching it:** `ui/sd-bar.ts`'s `fetchPublishedCard`, beside the OO-1's `fetchDemoCard` (unchanged). SubtleCrypto
     checks the gzip's sum before anything is unzipped, then the image's. A server that sent it unzipped is checked by
@@ -416,6 +420,30 @@ The units above each bring their own specs. W6 makes the OO-2's suite whole for 
   - The vendor script's default must stay the OO-1's, byte for byte in what it writes.
   - A deploy syncs `dist/` with `--delete`, so both emulator directories must be in `dist/` (they are, under
     `public/`).
+
+### S2: kit oo2/0.11 and the OODOS 2.2 card
+
+The owner's call (2026-12-06): the page moves to the kit and card the Mac app's M7 moved to, with OODOS 2.2's
+release (Tab completion in the shell). Branch `feat/web-oo2-2.2`, then ooe-site's `feat/oo2-site-2.2`.
+
+- **Files:**
+  - `apps/web/CMakeLists.txt`'s `EMU_OO2_KIT` and `ui/scripts/copy-core.mjs`'s `OO2_KIT`: `oo2/0.11`.
+  - `apps/web/ui/src/oo2-card.json`: `https://assets.oneoffendeavors.com/oo-2/oodos/2.2/oodos2-2.2.img.gz`, the
+    gzip's sha256 `3de91a5466f1a61a31a741e6db248a927e1eaf14762f97ce70a413510c2ff63e`, the image's
+    `8ec37b30a699aceac8bc430d7eaf122d27c7805313d179341e240a60bfc94671`.
+  - `tools/test-map.txt`: `web` moves from `oo2/0.9/` to `oo2/0.11/` (and its LICENSE).
+  - ooe-site's `scripts/vendor-emulator.sh` reads the kit from the checkout's `EMU_OO2_KIT`, so the two can't drift.
+- **What the tests see change:**
+  - the banner, "OO-2 BIOS 0.11";
+  - `VER`, "OODOS 2.2 build 21; ROM BIOS 0.11; the shell 4";
+  - the ROM's labels, which moved with its build: `putc` is `$FF0790` (was `$FF0786`), `monitor_entry` `$FF04B8`
+    (was `$FF04B5`) in `e2e/oo2/debugger.spec.ts`, `test/boot-oo2.mjs` and `port/wasm-port-oo2.test.ts`.
+
+  Nothing else: the monitor's prompt, "SD: no card", Caps Lock on from power-up (now the USB card's firmware 1.1's,
+  as BIOS 0.11 and OODOS 2.1 on have it), Break and Break twice behave as on 0.9.
+- **Gate:** the `web` steps and the OO-2 steps, as in each unit.
+- **Risk:** low. `EMU_OO2_KIT` is a cache variable: a build directory configured before S2 keeps `oo2/0.9` until
+  it is reconfigured with `-DEMU_OO2_KIT=` or made afresh.
 
 ### Staging and prod (on the owner's word)
 
