@@ -301,3 +301,21 @@ Each is an addition after this plan, not built:
 ## Dropped
 
 - **The proof machine in the app** (question 3). It stays in the repository for its suites.
+
+## The owner's answers (2026-12-06)
+
+"Merge the Mac plan and start M6": questions 1-7 as recommended.
+
+1. Kit `oo2/0.11` with the OODOS 2.1 card, in the Mac app's own card JSON; the website stays on 0.9 until its own
+   re-vendor.
+2. The card fetched from S3 at first use, both sha256s checked, kept in Application Support; Machine ▸ Fresh OODOS
+   Card… fetches it again; offline or a bad sum leaves the slot empty and says why.
+3. The proof machine leaves the app and stays in the repository for its tests.
+4. The OO-2's window as listed: the 24-bit panel and TOPRAM, 24-bit breakpoints and the trace's bank, the CAPS lamp,
+   Break, Save SD Card As…; the catalog's SD cards and the Apple II menu disabled on the OO-2; the Devices tab and
+   gamepads deferred.
+5. The tests as listed, no mutants; the OO-1's UI tests unedited.
+6. The OO-1 at launch, as now.
+7. C API 0.5.0, additions only: `ooe_lights816()`, `ooe_usb_leds()`, `ooe_trace_long()`.
+
+Units M6, M7 and M8 in that order, each a branch merged on the owner's word. M6 started 2026-12-06.
