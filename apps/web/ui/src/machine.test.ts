@@ -5,7 +5,7 @@
  * OO-2's real core: port/wasm-port-oo2.test.ts).
  */
 import { afterEach, describe, expect, test } from "vitest";
-import { MACHINE, PROFILES, profileFor } from "./machine";
+import { MACHINE, OO2_CARD, PROFILES, profileFor } from "./machine";
 import { FakePort } from "./port/fake-port";
 import { frontPanel } from "./panel/panel";
 import { prefs, prefsFor } from "./ui/dom";
@@ -30,14 +30,22 @@ describe("the profiles", () => {
     expect(p.startOn).toBe(false);
   });
 
-  test("the OO-2's: SD, .sid and joysticks only; its own core, 24 bits, no card yet, oo2 storage, off at first", () => {
+  test("the OO-2's: SD, .sid and joysticks only; its own core, 24 bits, its published card, oo2 storage, off at first", () => {
     const p = PROFILES.oo2;
     expect(p.rows).toEqual({ bios: false, appleRoms: false, disk: false, sd: true, sid: true, joysticks: true, catalog: false });
     expect([p.core, p.machineFile, p.storage]).toEqual(["oo2", "/machines/oo-2.machine", "oo2"]);
     expect([p.cpuBits, p.ioSize, p.panelBits, p.topram]).toEqual([24, 0x10000, 24, true]);
-    expect(p.card).toBe(null);
+    expect(p.card).toBe(OO2_CARD);
     expect(p.startOn).toBe(false); // question 1: OFF, as the OO-1's
     expect([p.name, p.longName]).toEqual(["OO-2", "One Off Two"]);
+  });
+
+  test("the OO-2's card is src/oo2-card.json's: a .img.gz on the assets site, named without .gz, its two sha256s", () => {
+    expect(OO2_CARD.url).toMatch(/^https:\/\/assets\.oneoffendeavors\.com\/oo-2\/[^?#]+\.img\.gz$/);
+    expect(OO2_CARD.url.endsWith(`/${OO2_CARD.name}.gz`)).toBe(true);
+    expect(OO2_CARD.gzipSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(OO2_CARD.imageSha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(OO2_CARD.gzipSha256).not.toBe(OO2_CARD.imageSha256);
   });
 
   test("the keyboard and mouse: the USB card's block, the strip's Break and Display's keyboard note, per machine", () => {

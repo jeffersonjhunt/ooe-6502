@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Fetch the OODOS 2.0 card for the OO-2 page's tests into build/cards/.
+"""Fetch the OO-2 page's OODOS card for its tests into build/cards/.
 
 The card is published beside the site (docs/plans/oo2-web.md, the owner's decision 3, and question 4): no binary goes
-in git. This downloads it once, checks the gzip's sha256 and the image's (both pinned here, as the page pins them),
-and keeps the .img.gz. A copy already there that matches is kept and nothing is fetched; one that doesn't is fetched
-again. The OO-2's e2e (apps/web/ui/e2e/oo2/) reads it from there: its Playwright set-up runs this.
+in git. Which card, and its sums, are the page's own, in apps/web/ui/src/oo2-card.json: the page loads and checks the
+same card (W5), so a new card is a change to that file alone. This downloads it once, checks the gzip's sha256 and
+the image's, and keeps the .img.gz under its published name. A copy already there that matches is kept and nothing
+is fetched; one that doesn't is fetched again. The OO-2's e2e (apps/web/ui/e2e/oo2/) reads it from there, and serves
+it to the page in place of the published one: its helpers run this.
 
-  python3 -I tools/fetch_oo2_card.py            # build/cards/oodos2-2.0.img.gz
+  python3 -I tools/fetch_oo2_card.py            # build/cards/<the card's name>.img.gz
   python3 -I tools/fetch_oo2_card.py --out DIR  # into DIR instead
 
 The file is written beside its final name and renamed into place once both sums hold, so a failed or interrupted
@@ -16,19 +18,20 @@ fetch leaves nothing a test would take for the card. It prints the path; with no
 import argparse
 import gzip
 import hashlib
+import json
 import os
 import pathlib
 import sys
 import tempfile
 import urllib.request
 
-URL = "https://assets.oneoffendeavors.com/oo-2/oodos/2.0/oodos2-2.0.img.gz"
-NAME = "oodos2-2.0.img.gz"
-GZ_SHA256 = "455ae1224b549823f0fd0c0c1dcb834ccb81c041c20e9dac6ea61ccce242595c"
-IMG_SHA256 = "94abe02bd0647256a9e6ac5bb5e578d0202d3d5d63e4d7b5472aa824d1e72419"
-MAX_BYTES = 16 << 20  # the gzip is 116 KB; anything near this is not the card
-
 REPO = pathlib.Path(__file__).resolve().parent.parent
+CARD = json.loads((REPO / "apps" / "web" / "ui" / "src" / "oo2-card.json").read_text())
+URL = CARD["url"]
+NAME = URL.rsplit("/", 1)[1]
+GZ_SHA256 = CARD["gzipSha256"]
+IMG_SHA256 = CARD["imageSha256"]
+MAX_BYTES = 16 << 20  # the gzip is about 116 KB; anything near this is not the card
 
 
 def check(data: bytes) -> str | None:
@@ -71,7 +74,7 @@ def main() -> int:
         data = fetch()
     except Exception as e:  # the network, a 404, a refused connection: said plainly
         print(f"fetch_oo2_card: could not fetch {URL}: {e}", file=sys.stderr)
-        print("  (the OO-2 page's e2e needs the OODOS 2.0 card: run this once with the network)", file=sys.stderr)
+        print("  (the OO-2 page's e2e needs its OODOS card: run this once with the network)", file=sys.stderr)
         return 1
     why = check(data)
     if why is not None:

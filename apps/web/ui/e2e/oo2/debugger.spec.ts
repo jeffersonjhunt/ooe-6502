@@ -1,13 +1,14 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { onTerminal, openDebugger, powerOn } from "../ui";
+import { test } from "./oodos";
 
 // The OO-2's debugger (docs/plans/oo2-web.md, W4): the 65C816's registers, 24-bit breakpoints on the Console card's
 // revision 2, the trace's bank and the Devices tab over the OO-2's cards. The OO-1's is e2e/debugger.spec.ts's.
-// With no card in the slot (the page's card comes in W5) the BIOS goes to its monitor on COM1, the Terminal.
+// With the slot left empty (?sd=empty) the BIOS goes to its monitor on COM1, the Terminal.
 
 /** Boot to the monitor's `*`, the debugger open. */
 async function atMonitor(page: Page): Promise<void> {
-  await page.goto("./");
+  await page.goto("./?sd=empty");
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await powerOn(page);
