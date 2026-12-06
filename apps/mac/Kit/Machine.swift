@@ -108,6 +108,12 @@ public final class Machine {
     public func usbKey(_ usage: UInt8, down: Bool) { ooe_usb_key(m, usage, down) }
     public var usbQueued: UInt32 { ooe_usb_queued(m) }
     public func usbDropKeys() { ooe_usb_drop_keys(m) }
+    /// The keyboard's lights as they show (C API 0.5.0), nil without the card. On the OO-2's card (firmware 1.1) Caps
+    /// Lock's is the card's Caps Lock, on from power-up; on the OO-1's the lights are the program's (LEDS) alone.
+    public var usbLeds: UsbLeds? {
+        let v = ooe_usb_leds(m)
+        return v < 0 ? nil : UsbLeds(rawValue: UInt8(v & 0x07))
+    }
 
     // MARK: the sound card
 
@@ -216,6 +222,16 @@ public final class Machine {
         }
     }
 
+    /// The same rows with the CPU address's bank (C API 0.5.0): a 65816's bank byte, a fetch's PBR; 0 on a 6502.
+    public func traceLong(max: Int) -> [TraceRow] {
+        var rows = [ooe_trace_row_long](repeating: ooe_trace_row_long(), count: max)
+        let n = rows.withUnsafeMutableBufferPointer { ooe_trace_long(m, $0.baseAddress, $0.count) }
+        return rows.prefix(n).map {
+            TraceRow(cycle: $0.cycle, physical: $0.physical, cpu: $0.cpu, data: $0.data, module: $0.module, flags: $0.flags,
+                     bank: $0.bank)
+        }
+    }
+
     // MARK: the 65816 (the OO-2's; C API 0.4.0)
 
     /// The machine's CPU, its file's `cpu` line: "nmos6502", "w65c02s" or "w65c816s" ("" when not open).
@@ -255,6 +271,14 @@ public final class Machine {
     public func lights() -> [Float]? {
         var out = [Float](repeating: 0, count: Int(OOE_LIGHTS))
         let n = out.withUnsafeMutableBufferPointer { ooe_lights(m, $0.baseAddress) }
+        return n == 0 ? nil : out
+    }
+
+    /// The panel's 37 lamps (C API 0.5.0): lights()'s 32, then A20-A23, then TOPRAM. The OO-2's Console card
+    /// (revision 2) has the last five; on the OO-1's they are 0. nil without a Console card.
+    public func lights816() -> [Float]? {
+        var out = [Float](repeating: 0, count: Int(OOE_LIGHTS_816))
+        let n = out.withUnsafeMutableBufferPointer { ooe_lights816(m, $0.baseAddress) }
         return n == 0 ? nil : out
     }
 
@@ -375,6 +399,10 @@ public struct TraceRow: Equatable, Sendable {
     public var data: UInt8
     public var module: UInt8
     public var flags: UInt8
+    /// A16-A23 of the CPU's address (traceLong()): a 65816's bank byte; 0 on a 6502, and from trace().
+    public var bank: UInt8 = 0
+    /// The CPU's address with its bank, A0-A23 (bank:cpu).
+    public var cpuLong: UInt32 { UInt32(bank) << 16 | UInt32(cpu) }
     public var write: Bool { flags & 1 != 0 }
     public var sync: Bool { flags & 2 != 0 }
     public var vpb: Bool { flags & 4 != 0 }
@@ -390,6 +418,15 @@ public struct PanelKeys: OptionSet, Sendable {
     public static let exam = PanelKeys(rawValue: 2)
     public static let dep = PanelKeys(rawValue: 4)
     public static let cont = PanelKeys(rawValue: 8)
+}
+
+/// The USB keyboard's lights (OOE_USB_LED_*).
+public struct UsbLeds: OptionSet, Sendable {
+    public let rawValue: UInt8
+    public init(rawValue: UInt8) { self.rawValue = rawValue }
+    public static let num = UsbLeds(rawValue: 1)
+    public static let caps = UsbLeds(rawValue: 2)
+    public static let scroll = UsbLeds(rawValue: 4)
 }
 
 /// A joystick's switches (the page's STICK).

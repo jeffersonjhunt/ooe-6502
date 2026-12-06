@@ -2,8 +2,8 @@
  * @file ooe_c.cpp
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The C API (ooe_c.h) over a Session: the web page's bindings (apps/web/bindings.cpp), call for call.
- * @version 0.4.0
- * @date 2026-12-03
+ * @version 0.5.0
+ * @date 2026-12-06
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -206,6 +206,29 @@ size_t ooe_lights(ooe_machine *m, float *out)
     return i;
 }
 
+size_t ooe_lights816(ooe_machine *m, float *out)
+{
+    Session *s = open(m);
+    if (!s || !out)
+        return 0;
+    const ConsoleCard::Lights l = s->lights(); // revision 1's A20-A23 and TOPRAM are 0
+    size_t i = 0;
+    for (float a : l.addr)
+        out[i++] = a;
+    for (float d : l.data)
+        out[i++] = d;
+    out[i++] = l.sync;
+    out[i++] = l.rwb;
+    out[i++] = l.vpb;
+    out[i++] = l.rdy;
+    for (float a : l.addr_top)
+        out[i++] = a;
+    out[i++] = l.topram;
+    static_assert(OOE_LIGHTS + std::tuple_size<decltype(l.addr_top)>::value + 1 == OOE_LIGHTS_816,
+                  "ooe_c.h's OOE_LIGHTS_816");
+    return i;
+}
+
 void ooe_set_lights(ooe_machine *m, bool on)
 {
     if (Session *s = open(m))
@@ -306,6 +329,21 @@ size_t ooe_trace(const ooe_machine *m, ooe_trace_row *out, size_t max)
     const size_t n = s->trace(rows.data(), rows.size());
     for (size_t i = 0; i < n; ++i)
         out[i] = ooe_trace_row{rows[i].cycle, rows[i].physical, rows[i].cpu, rows[i].data, rows[i].module, rows[i].flags};
+    return n;
+}
+
+size_t ooe_trace_long(const ooe_machine *m, ooe_trace_row_long *out, size_t max)
+{
+    const Session *s = open(m);
+    if (!s || !out || !max)
+        return 0;
+    std::vector<Session::TraceRow> rows(max);
+    const size_t n = s->trace(rows.data(), rows.size());
+    for (size_t i = 0; i < n; ++i)
+    {
+        const Session::TraceRow &r = rows[i];
+        out[i] = ooe_trace_row_long{r.cycle, r.physical, r.cpu, r.bank, r.data, r.module, r.flags};
+    }
     return n;
 }
 
@@ -445,6 +483,15 @@ void ooe_usb_mouse_wheel(ooe_machine *m, int32_t steps)
 {
     if (UsbCard *u = usb(m))
         u->mouse_wheel(steps);
+}
+
+int ooe_usb_leds(const ooe_machine *m)
+{
+    static_assert(UsbCard::LED_NUM == OOE_USB_LED_NUM && UsbCard::LED_CAPS == OOE_USB_LED_CAPS &&
+                      UsbCard::LED_SCROLL == OOE_USB_LED_SCROLL,
+                  "ooe_c.h's OOE_USB_LED_*");
+    const UsbCard *u = usb(m);
+    return u ? u->leds() : -1;
 }
 
 /* --- the joysticks ------------------------------------------------------------------------------------- */

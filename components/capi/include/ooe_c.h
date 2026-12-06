@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.4.0
- * @date 2026-12-03
+ * @version 0.5.0
+ * @date 2026-12-06
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -39,6 +39,10 @@
  * 0.4.0 added the 65816's side, for the OO-2 in the Mac app: ooe_cpu(), ooe_regs816(), ooe_peek_long(),
  * ooe_disassemble_long(), ooe_symbol_at_long() and ooe_resolve_long(), at the end of the CPU's group. Additions
  * only: every 0.3 call is as it was.
+ *
+ * 0.5.0 added the rest of the OO-2's window: ooe_lights816() (the panel's 37 lamps: A20-A23 and TOPRAM after the 32),
+ * ooe_usb_leds() (the USB keyboard's lights, Caps Lock among them) and ooe_trace_long() (the trace's rows with the
+ * CPU address's bank). Each has an answer on the OO-1 too. Additions only: every 0.4 call is as it was.
  */
 
 #include <stdbool.h>
@@ -50,7 +54,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 4
+#define OOE_C_VERSION_MINOR 5
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
@@ -58,6 +62,8 @@ extern "C" {
 #define OOE_VIDEO_HEIGHT 480
 /** ooe_lights(): A0-A19, D0-D7, then SYNC, RWB, VPB, RDY. */
 #define OOE_LIGHTS 32
+/** ooe_lights816() (0.5.0): the 32, then A20-A23, then TOPRAM. */
+#define OOE_LIGHTS_816 37
 /** ooe_rtc(): 0-6 SEC-YEAR as the bridge last read them, 7 RTCCTL, 8 RTCREG, 9 RTCDATA, 10 a SET pending,
  *  then from 16 the DS3231's registers $00-$12. */
 #define OOE_RTC_BYTES 35
@@ -83,6 +89,14 @@ enum
     OOE_KEY_EXAM = 2,
     OOE_KEY_DEP = 4,
     OOE_KEY_CONT = 8,
+};
+
+/** ooe_usb_leds()'s bits (0.5.0): the keyboard's lights. */
+enum
+{
+    OOE_USB_LED_NUM = 1u << 0,
+    OOE_USB_LED_CAPS = 1u << 1,
+    OOE_USB_LED_SCROLL = 1u << 2,
 };
 
 /** ooe_apple_switches()'s bits; the annunciators AN0-AN3 are bits 20-23. */
@@ -137,6 +151,18 @@ typedef struct ooe_trace_row
     uint8_t module;
     uint8_t flags;
 } ooe_trace_row;
+
+/** ooe_trace_long()'s row (0.5.0): ooe_trace_row's, and the CPU address's bank. */
+typedef struct ooe_trace_row_long
+{
+    uint64_t cycle;
+    uint32_t physical; /**< A0-A23 */
+    uint16_t cpu;      /**< the CPU's address, A0-A15 */
+    uint8_t bank;      /**< A16-A23 of the CPU's address: a 65816's bank byte (bank:cpu); 0 on a 6502 */
+    uint8_t data;
+    uint8_t module;
+    uint8_t flags;
+} ooe_trace_row_long;
 
 /** The sound card's 6510 (has false without the card). */
 typedef struct ooe_sound_cpu
@@ -223,6 +249,13 @@ void ooe_card_write(ooe_machine *m, uint8_t offset, uint8_t data);
 /** The panel's lamps into out[OOE_LIGHTS], each 0-1. @return OOE_LIGHTS, or 0 */
 size_t ooe_lights(ooe_machine *m, float *out);
 void ooe_set_lights(ooe_machine *m, bool on);
+/**
+ * The panel's lamps into out[OOE_LIGHTS_816], each 0-1 (0.5.0): ooe_lights()'s 32, then A20-A23, then TOPRAM (the
+ * share of cycles with /TOPRAM low; halted, the latched cycle's). The Console card's revision 2 (the OO-2's) has the
+ * last five; on revision 1 (the OO-1's) they are 0. Like ooe_lights(), a call takes the duty since the last of
+ * either. @return OOE_LIGHTS_816, or 0
+ */
+size_t ooe_lights816(ooe_machine *m, float *out);
 
 /* --- the serial line --------------------------------------------------------------------------------- */
 
@@ -261,6 +294,9 @@ const char *ooe_symbol_at(const ooe_machine *m, uint16_t addr);
 void ooe_set_trace(ooe_machine *m, bool on, uint32_t depth);
 /** The trace ring's newest rows, oldest first, into out[max]. @return the rows */
 size_t ooe_trace(const ooe_machine *m, ooe_trace_row *out, size_t max);
+/** The same rows with the CPU address's bank (0.5.0): on a 65816 the bank byte of each cycle's address (a fetch's
+ *  is PBR), so bank:cpu is the address the CPU put out; on a 6502, 0. @return the rows */
+size_t ooe_trace_long(const ooe_machine *m, ooe_trace_row_long *out, size_t max);
 
 /* The 65816's (the OO-2's), since 0.4.0. */
 
@@ -320,6 +356,13 @@ void ooe_usb_mouse_to(ooe_machine *m, int32_t x, int32_t y);
 void ooe_usb_mouse_move(ooe_machine *m, int32_t dx, int32_t dy);
 void ooe_usb_mouse_buttons(ooe_machine *m, uint8_t buttons);
 void ooe_usb_mouse_wheel(ooe_machine *m, int32_t steps);
+/**
+ * The keyboard's lights as they show (0.5.0), OOE_USB_LED_* bits, or -1 without the USB card. Its LEDS register as
+ * the program wrote it; with the firmware's own Caps Lock (the OO-2's USB card, firmware 1.1), Caps Lock's light is
+ * the card's Caps Lock (on from power-up; a Caps Lock key turns it over). On the OO-1's card the lights are the
+ * program's alone: 0 until it writes LEDS, whatever Caps Lock does.
+ */
+int ooe_usb_leds(const ooe_machine *m);
 
 /* --- the serial card's joysticks --------------------------------------------------------------------- */
 

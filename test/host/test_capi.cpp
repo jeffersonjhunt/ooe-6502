@@ -9,6 +9,9 @@
  * power and START, the debugger's disassembly and labels, and a machine that isn't open answering quietly. The Mac runs the same calls through
  * Swift (apps/mac's tests); this holds the C side in the Linux gate. And the OO-2 proof machine (machines/oo2-proof)
  * as the app opens it (0.4.0): its banner on COM1, its frames, and the 65816's registers, disassembly and labels.
+ * And 0.5.0's, on the OO-2's kit oo2/0.11 opened by its file to the ROM's monitor: the panel's A20-A23 and TOPRAM
+ * after an EXAM, the USB keyboard's Caps Lock light on from power-up and turned over by the key, and the trace's bank
+ * on a fetch; and what each says on the OO-1.
  */
 
 #include "harness.h"
@@ -355,6 +358,169 @@ TEST(a_6502_machine_answers_the_65816s_calls_quietly)
     CHECK_EQ(ooe_resolve_long(none.get(), "FF1234"), -1);
     CHECK(ooe_symbol_at_long(none.get(), 0xFF1234) == nullptr);
     CHECK_EQ(ooe_peek_long(none.get(), 0xFF1234), 0);
+}
+
+// --- 0.5.0: the OO-2's lamps, its keyboard's lights and the trace's bank, on kit oo2/0.11 as the app opens it ---
+
+namespace
+{
+    const std::string OO2_MONITOR = "monitor: ? for its commands\r\n*";
+
+    /// Kit oo2/0.11 opened by its file alone, booted with no card to the ROM's monitor.
+    Machine oo2_at_the_monitor()
+    {
+        Machine m(ooe_new());
+        if (!m || !ooe_open(m.get(), EMU_OO2_KIT, nullptr, nullptr))
+        {
+            std::printf("  %s\n", m ? ooe_error(m.get()) : "out of memory");
+            return nullptr;
+        }
+        std::string out;
+        return until(m.get(), out, OO2_MONITOR, 300) ? std::move(m) : nullptr;
+    }
+
+    /// Halted by the panel's HALT switch: the lamps show the latched cycle, EXAM's.
+    bool halt(ooe_machine *m)
+    {
+        ooe_set_panel(m, true, false);
+        for (int i = 0; i < 10 && !ooe_halted(m); ++i)
+            ooe_run(m, 1000);
+        ooe_run(m, 1); // the stop cycle latched, so EXAM's shows after it
+        return ooe_halted(m);
+    }
+
+    /// LOAD ADRS at `addr`, then EXAM.
+    void exam(ooe_machine *m, uint32_t addr)
+    {
+        ooe_set_switches(m, addr);
+        ooe_press(m, OOE_KEY_LOAD);
+        ooe_press(m, OOE_KEY_EXAM);
+        ooe_run(m, 1); // halted: time stands still, and the lamps keep EXAM's cycle
+    }
+
+    constexpr uint8_t CONSOLE_CTRL = 0x06, CTRL_TOPRAM = 0x10; // console_card.h: revision 2's EXAM drives /TOPRAM
+    constexpr uint8_t HID_CAPS_LOCK = 0x39;
+
+    /// Keys typed until the USB card has taken them all.
+    void typed(ooe_machine *m)
+    {
+        for (int i = 0; i < 30 && ooe_usb_queued(m) > 0; ++i)
+            frame(m);
+        frame(m);
+    }
+} // namespace
+
+TEST(the_oo2s_panel_lamps_carry_a20_a23_and_topram)
+{
+    // The panel's 24 lamps and TOPRAM (the Mac's M8): ooe_lights() stops at A19; ooe_lights816() goes on.
+    Machine m = oo2_at_the_monitor();
+    REQUIRE(m != nullptr);
+    REQUIRE(halt(m.get()));
+    float lamps[OOE_LIGHTS_816], old[OOE_LIGHTS];
+    exam(m.get(), 0x123456);
+    REQUIRE(ooe_lights816(m.get(), lamps) == size_t{OOE_LIGHTS_816});
+    REQUIRE(ooe_lights(m.get(), old) == size_t{OOE_LIGHTS});
+    for (unsigned i = 0; i < 20; ++i)
+        CHECK_EQ(lamps[i], static_cast<float>(0x123456 >> i & 1));
+    for (unsigned i = 0; i < OOE_LIGHTS; ++i)
+        CHECK_EQ(lamps[i], old[i]); // the 32 are ooe_lights()'s, in its order
+    CHECK_EQ(lamps[32], 1.0f);      // A20
+    CHECK_EQ(lamps[33] + lamps[34] + lamps[35], 0.0f);
+    CHECK_EQ(lamps[36], 0.0f); // TOPRAM dark: an EXAM without it
+
+    // EXAM in the top megabyte with CTRL's TOPRAM: A20-A23 lit, and the TOPRAM lamp last.
+    ooe_card_write(m.get(), CONSOLE_CTRL, static_cast<uint8_t>(ooe_card_read(m.get(), CONSOLE_CTRL) | CTRL_TOPRAM));
+    exam(m.get(), 0xF01234);
+    REQUIRE(ooe_lights816(m.get(), lamps) == size_t{OOE_LIGHTS_816});
+    CHECK_EQ(lamps[32] + lamps[33] + lamps[34] + lamps[35], 4.0f);
+    CHECK_EQ(lamps[36], 1.0f);
+}
+
+TEST(the_oo2s_caps_lock_light_is_lit_from_power_up_and_a_key_puts_it_out)
+{
+    // USB firmware 1.1 starts with Caps Lock on and drives its light (the Mac's CAPS lamp, M8).
+    Machine m = oo2_at_the_monitor();
+    REQUIRE(m != nullptr);
+    CHECK_EQ(ooe_usb_leds(m.get()), static_cast<int>(OOE_USB_LED_CAPS));
+    ooe_usb_key(m.get(), HID_CAPS_LOCK, true);
+    ooe_usb_key(m.get(), HID_CAPS_LOCK, false);
+    typed(m.get());
+    CHECK_EQ(ooe_usb_leds(m.get()), 0);
+    ooe_usb_key(m.get(), HID_CAPS_LOCK, true);
+    ooe_usb_key(m.get(), HID_CAPS_LOCK, false);
+    typed(m.get());
+    CHECK_EQ(ooe_usb_leds(m.get()), static_cast<int>(OOE_USB_LED_CAPS));
+}
+
+TEST(the_oo2s_trace_rows_carry_the_bank)
+{
+    // The monitor waits for a key in the ROM's bank $FF: one instruction's fetch is PBR:PC, its stack in bank 0.
+    Machine m = oo2_at_the_monitor();
+    REQUIRE(m != nullptr);
+    const uint32_t pc = ooe_regs816(m.get()).pc;
+    REQUIRE((pc >> 16) != 0); // a bank to see
+    ooe_set_trace(m.get(), true, 64);
+    ooe_run(m.get(), 1);
+    ooe_trace_row_long rows[64];
+    ooe_trace_row old[64];
+    const size_t n = ooe_trace_long(m.get(), rows, 64);
+    REQUIRE(n >= 1);
+    CHECK(rows[0].flags & 2); // SYNC: the opcode's fetch
+    CHECK_EQ(static_cast<uint32_t>(rows[0].bank) << 16 | rows[0].cpu, pc);
+    REQUIRE(ooe_trace(m.get(), old, 64) == n); // the same rows as ooe_trace()'s, the bank besides
+    for (size_t i = 0; i < n; ++i)
+    {
+        CHECK_EQ(rows[i].cycle, old[i].cycle);
+        CHECK_EQ(rows[i].physical, old[i].physical);
+        CHECK_EQ(rows[i].cpu, old[i].cpu);
+        CHECK_EQ(rows[i].data, old[i].data);
+        CHECK_EQ(rows[i].flags, old[i].flags);
+    }
+}
+
+TEST(the_oo1_answers_the_0_5_calls)
+{
+    // The OO-1's Console card (revision 1) has no A20-A23 or TOPRAM, its USB card no Caps Lock light of its own, and
+    // its 6502 no bank.
+    Machine m = booted();
+    REQUIRE(m != nullptr);
+    REQUIRE(halt(m.get()));
+    exam(m.get(), 0x12345);
+    float lamps[OOE_LIGHTS_816], old[OOE_LIGHTS];
+    REQUIRE(ooe_lights816(m.get(), lamps) == size_t{OOE_LIGHTS_816});
+    REQUIRE(ooe_lights(m.get(), old) == size_t{OOE_LIGHTS});
+    for (unsigned i = 0; i < OOE_LIGHTS; ++i)
+        CHECK_EQ(lamps[i], old[i]);
+    CHECK_EQ(lamps[0] + lamps[2], 2.0f); // $12345 latched
+    CHECK_EQ(lamps[32] + lamps[33] + lamps[34] + lamps[35] + lamps[36], 0.0f);
+
+    ooe_set_panel(m.get(), false, false);
+    ooe_press(m.get(), OOE_KEY_CONT);
+    frame(m.get());
+    CHECK_EQ(ooe_usb_leds(m.get()), 0); // LEDS as the program wrote it: the BIOS doesn't
+    ooe_usb_key(m.get(), HID_CAPS_LOCK, true);
+    ooe_usb_key(m.get(), HID_CAPS_LOCK, false);
+    typed(m.get());
+    CHECK_EQ(ooe_usb_leds(m.get()), 0); // the light is the program's, not Caps Lock's
+
+    ooe_set_trace(m.get(), true, 64);
+    ooe_run(m.get(), 1000);
+    ooe_trace_row_long rows[64];
+    ooe_trace_row old_rows[64];
+    const size_t n = ooe_trace_long(m.get(), rows, 64);
+    REQUIRE(n > 0);
+    REQUIRE(ooe_trace(m.get(), old_rows, 64) == n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        CHECK_EQ(rows[i].bank, 0);
+        CHECK_EQ(rows[i].cpu, old_rows[i].cpu);
+        CHECK_EQ(rows[i].physical, old_rows[i].physical);
+    }
+
+    Machine none(ooe_new());
+    CHECK_EQ(ooe_lights816(none.get(), lamps), size_t{0});
+    CHECK_EQ(ooe_usb_leds(none.get()), -1);
+    CHECK_EQ(ooe_trace_long(none.get(), rows, 64), size_t{0});
 }
 
 int main()

@@ -104,7 +104,7 @@ protected material that runs before every deploy are in [tools/release/](tools/r
 The same core again, for macOS (`apps/mac`, stage 1; its own [README](apps/mac/README.md)): a SwiftUI app that runs
 the OO-1 1.0 kit with its screen, keyboard, sound, an SD card from a file, power, reset and the page's speeds. It
 reaches the core only through the C API, [`ooe_c.h`](components/capi/include/ooe_c.h) (`components/capi`, version
-0.1.0: reported, never checked), which is the web page's bindings call for call. Swift Package Manager builds the
+0.5.0: reported, never checked), which is the web page's bindings call for call. Swift Package Manager builds the
 core on the Mac from [`Package.swift`](Package.swift); nothing else is installed there. On Linux, `test_capi` holds
 the C API and `test_mac_sources` (`tools/check_mac_sources.py`) holds the package's source list to CMake's.
 
