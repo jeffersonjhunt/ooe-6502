@@ -46,8 +46,9 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     private func menu(_ app: XCUIApplication, _ bar: String, _ item: String) {
-        app.menuBars.menuBarItems[bar].click()
-        let i = app.menuBars.menuItems[item]
+        let m = app.menuBars.menuBarItems[bar]
+        m.click()
+        let i = m.menuItems[item] // the bar's own: the Window menu lists the windows' titles too
         XCTAssertTrue(i.waitForExistence(timeout: 5), "no menu item \(item)")
         i.click()
     }
@@ -81,7 +82,8 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually { self.screen(app) == "lit" })
         menu(app, "File", "OO-2")
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        XCTAssertTrue(eventually(10) { main.title == "One Off Emulator — OO-2" }, main.title)
+        // The title, then the subtitle's clock and card.
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 ") }, main.title)
         let terminal = atThePrompt(app)
         XCTAssertTrue(terminalText(app).contains("OO-2 BIOS 0.11"), terminalText(app))
         // The card was kept in the support folder, where it goes in from next time.
