@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, test } from "vitest";
 import { h } from "./dom";
-import { settingsPanel } from "./settings";
+import { PROFILES } from "../machine";
+import { credits, settingsPanel } from "./settings";
 
 function make() {
   const joysticks = h("div", { class: "row-wrap" }, "the sticks");
@@ -26,5 +27,17 @@ describe("the Settings drawer", () => {
   test("the other sections are not hidden by it", () => {
     const { s } = make();
     for (const id of ["roms", "disk", "sd", "sound", "display", "about"] as const) expect(s.at(id).closest("[hidden]")).toBe(null);
+  });
+});
+
+describe("About", () => {
+  // The OO-2's page fetches its card from the site (W5): About says from where, and that it is checked; the OO-1's
+  // About, whose card is the core's own, is as it was.
+  test("on the OO-2, it says where OODOS's card comes from and that its sha256 is checked; the OO-1's says nothing of it", () => {
+    expect(credits(PROFILES.oo2).querySelector('[data-testid="credits-card"]')?.textContent).toBe(
+      "OODOS's card is fetched from assets.oneoffendeavors.com, and its sha256 is checked before it goes in the slot.",
+    );
+    expect(credits(PROFILES.oo1).querySelector('[data-testid="credits-card"]')).toBe(null);
+    expect(credits(PROFILES.oo1).textContent).not.toContain("assets.oneoffendeavors.com");
   });
 });

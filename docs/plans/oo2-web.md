@@ -363,6 +363,31 @@ The units above each bring their own specs. W6 makes the OO-2's suite whole for 
 - **Files:** `e2e/oo2/*.spec.ts`, `e2e/oo2/ui.ts` (the OO-2's helpers: `powerOn`, `atPrompt`, `typeLine`).
 - **Gate:** the `web` steps and the OO-2 steps. Expect the OO-1's counts unchanged from main's, and the OO-2's own.
 - **Risk:** low. The flakiness budget is the OO-1's: one retry, counted.
+- **As built** (2026-12-05):
+  - **The helpers:** `e2e/oo2/ui.ts` has the monitor's: `atMonitor` (`?sd=empty`, the key to RUN, the `*`),
+    `atPrompt`, `typeLine` (on Terminal), `lamp`, and `powerOn` from the OO-1's `e2e/ui.ts`. OODOS's stay in
+    `oodos.ts`, whose `test` every OO-2 spec uses. W2's and W4's specs keep their own copies of `atMonitor`.
+  - **`layout.spec.ts`:** at the project's window (1280x860; WebKit's Retina Mac, 1440x800 at 2x) the 24 switches,
+    A0-A23 and TOPRAM all inside the window, in order and not overlapping, no sideways scroll, the keyswitch in view;
+    the drawer beside the page (Settings to About's last line; the 65C816's registers inside it); the strip's "Load in
+    Settings" going to the SD card (the OO-2 has no ROMs section); and at 1024, 768 and 390 px the panel scaled to
+    fit, the phone's keyswitch still touch-sized.
+  - **`panel.spec.ts`:** HALT latching a 24-bit address, CONT stepping through the ROM's code with A23 held; LOAD
+    ADRS, DEP and EXAM at `$123456` (A20 set), seen by the monitor; the keyswitch: LOCK ignoring HALT and START, OFF
+    dark (A20, A23, TOPRAM), RUN a cold start, and START at RUN restarting the BIOS.
+  - **`publish.spec.ts`:** `oo2.mjs` and `oo2.wasm` fetched with the build's `?v=`, nothing of the OO-1's core; the
+    back link `/projects/oo-2/` and no Catalog…; About's card line; the page served without its trailing slash. With
+    `OO2_BASE_URL` only (defined only then, so a local run neither runs nor skips it): `version.txt` names the
+    ooe-6502 commit (40 hex digits), the kit (`oo2/x.y`) and the card's file and gzip sha256.
+  - **About:** one line on the OO-2's page only, from the profile's card: "OODOS's card is fetched from
+    assets.oneoffendeavors.com, and its sha256 is checked before it goes in the slot." A vitest holds it, and holds
+    the OO-1's About without it.
+  - **Corrections:** a panel EXAM in the ROM's bank reads `$FF`: the ROM is the CPU card's own, not on the backplane
+    the panel's cycles take (`console_card.h`), so the panel's 24-bit case is RAM above the first megabyte. On the
+    Retina Mac the keyswitch is partly below the fold (the OO-1's page is the same, lower still), so only 1280x860
+    asks for it wholly in view.
+  - **WebKit's smoke set** (`@smoke`): W2-W5's eight, and three from W6: the layout at the Retina Mac's size, the
+    keyswitch, and the core's version (and, published, `version.txt`).
 
 ### S1: the site (ooe-site)
 
