@@ -4,7 +4,8 @@
 // halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
 // changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
 // card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
-// $123456 (A20 lit, TOPRAM dark) seen by the monitor, and the CAPS lamp, the machine's own Caps Lock light.
+// $123456 (A20 lit, TOPRAM dark) seen by the monitor, and the CAPS lamp, the machine's own Caps Lock light, on from
+// power-up and dark with the power off.
 //
 // The OODOS card is the real one, fetched by the app as a person's first run fetches it: those tests need the
 // network, as the catalog's does, and fail (never skip) without it. Each run has its own support folder
@@ -247,18 +248,20 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(10) { self.terminalText(app).contains("123456: A5 A5") }, terminalText(app))
     }
 
-    func testTheCapsLampIsTheMachinesCapsLockOnFromPowerUpAndTheKeyTurnsItOver() throws {
+    /// The Caps Lock key itself can't be pressed from here: XCUITest's Caps Lock (typeKey(.capsLock), or as a
+    /// modifier) never reaches the app as a key or a flags change (tried on macdev, 2026-12-06). The key turning the
+    /// light over is OO2WindowTests' (the app's UsbKeyboard to usbLeds); this is the lamp in the window.
+    func testTheCapsLampIsTheMachinesCapsLockOnFromPowerUpDarkWithThePowerOff() throws {
         let (app, _) = try atTheMonitor()
         let caps = app.descendants(matching: .any)["caps-lamp"]
         XCTAssertTrue(caps.waitForExistence(timeout: 10))
         // "CAPS on" or "CAPS off": the label (the toolbar's item doesn't pass its value on).
         let lit = { String(caps.label.split(separator: " ").last ?? "") }
         XCTAssertTrue(eventually(5) { lit() == "on" }, caps.label)
-        app.images["screen"].click() // the keys to the machine's screen
-        app.typeKey(.capsLock, modifierFlags: [])
+        menu(app, "Machine", "Power Off")
         XCTAssertTrue(eventually(5) { lit() == "off" }, caps.label)
-        app.typeKey(.capsLock, modifierFlags: []) // and back: the Mac's Caps Lock as it was
-        XCTAssertTrue(eventually(5) { lit() == "on" }, caps.label)
+        menu(app, "Machine", "Power On") // a cold start: the USB card's Caps Lock on again
+        XCTAssertTrue(eventually(10) { lit() == "on" }, caps.label)
     }
 
     /// The prompt again after `command`, typed at it.

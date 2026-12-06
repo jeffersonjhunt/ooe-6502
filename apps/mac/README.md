@@ -158,8 +158,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   `OODOS 2.1` (`OOEOO2UITests`, which need the network for the card), Break (F15, then ⌘. twice) to the ROM's
   monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
   changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
-  fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and the CAPS lamp turned over by
-  Caps Lock; and the OO-1's front panel's lamps and switches. The app reads
+  fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and the CAPS lamp lit from
+  power-up and dark with the power off (XCUITest's Caps Lock never reaches the app, so the key turning it over is
+  `OO2WindowTests`'); and the OO-1's front panel's lamps and switches. The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or
