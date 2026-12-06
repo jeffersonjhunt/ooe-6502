@@ -14,8 +14,8 @@ import XCTest
 final class OOEOO2UITests: XCTestCase {
     private var support: URL!
 
-    /// OODOS 2.x's shell prompt at the system volume's root.
-    private let prompt = "SYSTEM:/> "
+    /// OODOS 2.x's shell prompt at the system volume's root (the terminal's text has no trailing spaces).
+    private let prompt = "SYSTEM:/>"
 
     override func setUp() async throws {
         support = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
@@ -94,7 +94,7 @@ final class OOEOO2UITests: XCTestCase {
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually(20) {
             let t = self.terminalText(app)
-            return t.range(of: self.prompt + "VER", options: .backwards).map { t[$0.upperBound...].contains("OODOS 2.1") } ?? false
+            return t.range(of: self.prompt + " VER", options: .backwards).map { t[$0.upperBound...].contains("OODOS 2.1") } ?? false
         }, terminalText(app))
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
     }
