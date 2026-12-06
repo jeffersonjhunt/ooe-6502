@@ -251,12 +251,14 @@ final class OOEOO2UITests: XCTestCase {
         let (app, _) = try atTheMonitor()
         let caps = app.descendants(matching: .any)["caps-lamp"]
         XCTAssertTrue(caps.waitForExistence(timeout: 10))
-        XCTAssertTrue(eventually(5) { (caps.value as? String) == "on" }, "\(String(describing: caps.value))")
+        // "CAPS on" or "CAPS off": the label (the toolbar's item doesn't pass its value on).
+        let lit = { String(caps.label.split(separator: " ").last ?? "") }
+        XCTAssertTrue(eventually(5) { lit() == "on" }, caps.label)
         app.images["screen"].click() // the keys to the machine's screen
         app.typeKey(.capsLock, modifierFlags: [])
-        XCTAssertTrue(eventually(5) { (caps.value as? String) == "off" }, "\(String(describing: caps.value))")
+        XCTAssertTrue(eventually(5) { lit() == "off" }, caps.label)
         app.typeKey(.capsLock, modifierFlags: []) // and back: the Mac's Caps Lock as it was
-        XCTAssertTrue(eventually(5) { (caps.value as? String) == "on" }, "\(String(describing: caps.value))")
+        XCTAssertTrue(eventually(5) { lit() == "on" }, caps.label)
     }
 
     /// The prompt again after `command`, typed at it.
