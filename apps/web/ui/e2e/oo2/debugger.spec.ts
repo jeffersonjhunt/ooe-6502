@@ -19,21 +19,29 @@ async function atMonitor(page: Page): Promise<void> {
 
 const pc = (page: Page) => page.getByTestId("reg-pc").textContent();
 
+// The ROM's banks as the CPU sees them (oo-2's backplane/bios/bios.cfg and backplane.inc; kit oo2/0.11's labels):
+// page 0, the core, fixed at $FF; slot 0 ($FC) the monitor; slot 1 ($FD) the driver pages; slot 2 ($FE). At the `*`
+// the monitor isn't always in $FF: while the boot splash still plays, its key loop (key, $FC008A) polls keyhit ($FF)
+// and between keys far-calls the cards page's splash_poll ($FD0340) to ask whether the splash is over; only after it
+// does the monitor wait in getc, in $FF. So the PC is in any of $FC, $FD and $FF, depending on when it's read.
+const IN_ROM = /^F[C-F]:[0-9A-F]{4}$/;
+
 test("CPU tab: PBR:PC in the ROM's bank, native mode; halted, Step goes one instruction", { tag: "@smoke" }, async ({ page }) => {
   await atMonitor(page);
   await page.locator('[data-tab="cpu"]').click();
-  await expect(page.getByTestId("reg-pc")).toHaveText(/^FF:[0-9A-F]{4}$/); // live, in bank $FF
+  await expect(page.getByTestId("reg-pc")).toHaveText(IN_ROM); // live, in a ROM bank
   await expect(page.getByTestId("flag-e")).not.toHaveClass(/\bon\b/); // native mode
   await expect(page.getByTestId("reg-dbr")).toHaveText(/^[0-9A-F]{2}$/);
   await expect(page.getByTestId("reg-d")).toHaveText(/^[0-9A-F]{4}$/);
   await page.getByTestId("tb-halt").click();
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
   const at = await pc(page);
+  expect(at).toMatch(IN_ROM);
   await page.waitForTimeout(200);
   expect(await pc(page)).toBe(at); // halted: still
   await page.getByTestId("tb-step").click();
   await expect.poll(() => pc(page)).not.toBe(at);
-  expect(await pc(page)).toMatch(/^FF:[0-9A-F]{4}$/);
+  expect(await pc(page)).toMatch(IN_ROM);
   await expect(page.getByTestId("status")).toHaveText(/HALTED/); // one instruction, then held again
   const stepped = await pc(page);
   await page.waitForTimeout(200);
