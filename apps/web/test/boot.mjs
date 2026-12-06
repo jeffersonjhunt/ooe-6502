@@ -5,7 +5,9 @@
 //   node boot.mjs <path to oo1.mjs>
 //
 // Every check must see something: a missing module, ROM or output is a
-// failure (exit 1), never a skip.
+// failure (exit 1), never a skip. The speed is printed, not asserted: it
+// measures the host as much as the emulator, and a loaded host ran under
+// real time (7.3-7.8 MHz against 8.18) while main's own build varied 6.9-9.1.
 
 import { pathToFileURL } from "node:url";
 
@@ -175,7 +177,6 @@ for (let i = 0; i < 60; ++i) {
 const secs = (performance.now() - t0) / 1000;
 const mhz = ran / secs / 1e6;
 console.log(`speed: ${mhz.toFixed(1)} MHz emulated; real time at ${MHZ.toFixed(2)} MHz takes ${(100 * secs).toFixed(0)}% of a core`);
-check("speed: at least real time", mhz > MHZ, `${mhz.toFixed(2)} MHz`);
 
 // The USB keyboard: HID usages in, the monitor answers on the serial line.
 check("usb: the backplane has its card", m.hasUsb());
