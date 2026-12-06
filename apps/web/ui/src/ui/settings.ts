@@ -98,6 +98,10 @@ export function credits(machine: MachineProfile = MACHINE): HTMLElement {
         ? "Apple II mode runs your own Apple IIe ROM and disks: they stay in this browser and are never uploaded. So does a BIOS of your own; an SD card image stays in this page."
         : "An SD card image or a tune of your own stays in this page: it is never uploaded.",
     ),
+    // A card the page fetches from the site (the OO-2's, W5): where from, and that it is checked (the owner, 2026-12-05).
+    ...(typeof machine.card === "object" && machine.card
+      ? [h("p", { "data-testid": "credits-card" }, `OODOS's card is fetched from ${new URL(machine.card.url).host}, and its sha256 is checked before it goes in the slot.`)]
+      : []),
   );
 }
 
