@@ -1,8 +1,8 @@
 // OO2Card.swift — OOEKit: the OO-2's OODOS card, as the app's oo2-card.json names it (docs/plans/oo2-mac.md, M7).
 //
 // The card is published on the assets site as a gzipped image, and the JSON pins it: its URL and two sha256s, the
-// gzip's and the image's, in the shape of the website's own (apps/web/ui/src/oo2-card.json; the two name different
-// cards while the website stays on its kit). It is fetched with Catalog's plain HTTPS GET (a generic User-Agent,
+// gzip's and the image's, in the shape of the website's own (apps/web/ui/src/oo2-card.json; the two may name
+// different cards, each for its own kit). It is fetched with Catalog's plain HTTPS GET (a generic User-Agent,
 // nothing of the person's) and checked as the web page's fetchPublishedCard (ui/sd-bar.ts) checks it: the gzip's sum
 // before anything is unzipped, then the image's. Anything else is refused, saying why: bytes that aren't gzip
 // (the published file is), a sum that doesn't match, a gzip that won't unzip.
@@ -25,7 +25,7 @@ public struct OO2Card: Equatable, Sendable {
         self.imageSha256 = imageSha256.lowercased()
     }
 
-    /// Its name in the slot and in the folder: the published file's, without its .gz ("oodos2-2.1.img").
+    /// Its name in the slot and in the folder: the published file's, without its .gz ("oodos2-2.2.img").
     public var name: String {
         let file = url.lastPathComponent
         return file.lowercased().hasSuffix(".gz") ? String(file.dropLast(3)) : file
