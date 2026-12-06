@@ -55,7 +55,7 @@ struct OneOffEmulatorApp: App {
         Window("Front Panel", id: "panel") {
             PanelWindow(emulator: delegate.emulator)
         }
-        .defaultSize(width: 820, height: 300)
+        .defaultSize(width: 880, height: 300)
         .windowResizability(.contentSize)
     }
 }
