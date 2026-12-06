@@ -50,9 +50,11 @@ extension Emulator {
     static let maxDisk = 16 * 1024 * 1024
     static let diskTypes: [UTType] = ["woz", "dsk", "do", "po"].compactMap { UTType(filenameExtension: $0) } + [.data]
 
-    /// The machine has Apple II mode (the OO-1's north bridge), and a Disk II card.
-    var hasApple: Bool { machine.isOpen && machine.appleSwitches != nil }
-    var hasDiskII: Bool { machine.isOpen && machine.diskStatus != nil }
+    /// The machine has Apple II mode (the OO-1's north bridge), and a Disk II card. The OO-2's bridge has the mode
+    /// too, and the kit a Disk II, but the app offers neither there yet (docs/plans/oo2-mac.md, deferred): its Apple
+    /// II menu is disabled.
+    var hasApple: Bool { machine.isOpen && !is65816 && machine.appleSwitches != nil }
+    var hasDiskII: Bool { machine.isOpen && !is65816 && machine.diskStatus != nil }
 
     // MARK: the cartridge
 

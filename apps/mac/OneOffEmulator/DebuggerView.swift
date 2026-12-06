@@ -17,9 +17,10 @@
 //
 // The OO-2's 65816 (C API 0.4.0): C X Y S D DBR PBR P and E, the PC as PBR:PC, the flags as native mode's (M and
 // X) or emulation mode's; the disassembly from the PC at the CPU's widths (following a REP or SEP on the way),
-// with its 24-bit labels; Memory by 24-bit addresses as the CPU reads them now. The proof machine has no Console
-// card, so Halt pauses the frame loop, Step runs one instruction, and Run goes on; the Breakpoints tab says there
-// is no comparator. The trace's physical addresses are A0-A23.
+// with its 24-bit labels; Memory by 24-bit addresses as the CPU reads them now. A machine file with no Console card
+// has no HALT switch, so Halt pauses the frame loop, Step runs one instruction, and Run goes on. The OO-2's Console
+// card works Halt, Step and Run as the OO-1's; its 24-bit comparator isn't wired to the breakpoints yet, and the
+// Breakpoints tab says so. The trace's physical addresses are A0-A23.
 
 import AppKit
 import OOEKit
@@ -185,7 +186,7 @@ final class DebuggerModel: ObservableObject {
 
     // MARK: the controls
 
-    // A machine with a Console card: its HALT switch and CONT. Without one (the OO-2 proof machine): the frame
+    // A machine with a Console card: its HALT switch and CONT. Without one (a machine file's): the frame
     // loop paused, and one instruction run at a time.
 
     func run() {
