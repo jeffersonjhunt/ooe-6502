@@ -1,7 +1,6 @@
 // OOEStage3UITests.swift — stage 3's pieces driven as a person drives them: a changed Apple II disk written back to
 // its own file when the power goes off; a quit refused at the unsaved-changes prompt leaving the machine's window open
-// and running; the OO-2 proof machine opened from the File menu to a lit screen and its banner on COM1; the
-// 65816's debugger halting, stepping and running it; the front panel's lamps and switches.
+// and running; the front panel's lamps and switches. (The OO-2's are OOEOO2UITests'.)
 //
 // The disks are changed with no Apple PROM: the kit's monitor reads the Disk II's native-mode switches ($C600-
 // $C60F), and with the motor on and Q7 on the drive writes a run of zero bits (OOEKitTests' DiskFileTests says
@@ -171,53 +170,6 @@ final class OOEStage3UITests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: disk), image) // nothing was written over the sector image
     }
 
-    func testTheOO2ProofMachineOpensToALitScreenAndItsBanner() {
-        let app = launch()
-        XCTAssertTrue(eventually { self.screen(app) == "lit" })
-        menu(app, "File", "OO-2 Proof Machine")
-        let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 proof") }, main.title)
-        _ = openTerminal(app)
-        XCTAssertTrue(eventually { self.terminalText(app).contains("OO-2 proof ROM") }, terminalText(app))
-        XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
-    }
-
-    /// The debugger's window open on its CPU tab.
-    private func openDebugger(_ app: XCUIApplication) {
-        menu(app, "Machine", "Debugger")
-        XCTAssertTrue(app.buttons["dbg-halt"].waitForExistence(timeout: 10))
-        let tab = app.radioButtons["CPU"].exists ? app.radioButtons["CPU"] : app.buttons["CPU"]
-        tab.click()
-    }
-
-    func testThe65816DebuggerHaltsStepsAndRunsTheOO2() {
-        let app = launch(["OOE_MACHINE": "oo2-proof"])
-        XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
-        openDebugger(app)
-        let state = app.staticTexts["dbg-state"]
-        XCTAssertTrue(eventually { self.text(state) == "running" }, text(state))
-        app.buttons["dbg-halt"].click()
-        XCTAssertTrue(eventually(5) { self.text(state) == "halted" }, text(state))
-        // The proof ROM has finished its checks and idles (BRA to itself): START while halted puts the CPU back at
-        // the reset vector, so the steps walk its code from there.
-        menu(app, "Machine", "Reset (START)")
-        let pc = app.staticTexts["dbg-pc"]
-        XCTAssertTrue(pc.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["dbg-dbr"].exists && app.staticTexts["dbg-e"].exists && app.staticTexts["dbg-c"].exists)
-        let before = text(pc)
-        XCTAssertNotNil(before.range(of: #"^[0-9A-F]{2}:[0-9A-F]{4}$"#, options: .regularExpression), before) // PBR:PC
-        var seen: Set<String> = [before]
-        for _ in 0..<6 {
-            app.buttons["dbg-step"].click()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-            seen.insert(text(pc))
-        }
-        XCTAssertGreaterThan(seen.count, 1, "the PC stayed at \(before)")
-        XCTAssertEqual(text(state), "halted")
-        app.buttons["dbg-run"].click()
-        XCTAssertTrue(eventually(5) { self.text(state) == "running" }, text(state))
-    }
-
     func testTheFrontPanelsLampsAndSwitches() {
         let app = launch()
         XCTAssertTrue(eventually { self.screen(app) == "lit" })
@@ -242,35 +194,5 @@ final class OOEStage3UITests: XCTestCase {
         app.buttons["panel-halt"].click()
         app.buttons["panel-cont"].click()
         XCTAssertTrue(eventually(5) { lamp("RUN") == "on" }, "RUN \(lamp("RUN"))")
-    }
-
-    /// Not a check: pictures of the OO-2 running and of its debugger, for the record, kept in the result bundle as
-    /// attachments. Run only when OOE_SHOTS is set (TEST_RUNNER_OOE_SHOTS=1); skipped otherwise.
-    func testOO2ScreenshotsForTheRecord() throws {
-        guard let shots = ProcessInfo.processInfo.environment["OOE_SHOTS"], !shots.isEmpty else {
-            throw XCTSkip("OOE_SHOTS isn't set")
-        }
-        func keep(_ shot: XCUIScreenshot, _ name: String) {
-            let a = XCTAttachment(screenshot: shot)
-            a.name = name
-            a.lifetime = .keepAlways
-            add(a)
-        }
-        let app = launch(["OOE_MACHINE": "oo2-proof"])
-        XCTAssertTrue(eventually { self.screen(app) == "lit" })
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        keep(main.screenshot(), "oo2-running")
-        _ = openTerminal(app)
-        XCTAssertTrue(eventually { self.terminalText(app).contains("OO-2 proof ROM") })
-        let terminal = app.windows.containing(.textView, identifier: "terminal").firstMatch
-        keep(terminal.screenshot(), "oo2-terminal")
-        openDebugger(app)
-        app.buttons["dbg-halt"].click()
-        app.buttons["dbg-step"].click()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        let debugger = app.windows.containing(.button, identifier: "dbg-halt").firstMatch
-        keep(debugger.screenshot(), "oo2-debugger")
-        app.buttons["dbg-run"].click()
     }
 }

@@ -1,5 +1,5 @@
-// OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-1 1.0 kit (or the OO-2 proof machine, or a machine
-// file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
+// OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-1 1.0 kit (or the OO-2 0.11 kit with its
+// OODOS card, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
 // to it), power, reset and the page's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
 // too), the disk catalog and the CRT look; and two more windows, the serial terminal on COM1 and the debugger,
 // which close with the machine's. Closing the machine's window is quitting: the window stays until the quit is
@@ -67,7 +67,7 @@ struct MachineCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("OO-1 1.0 Kit") { emulator.switchMachine(to: .oo1) }
-            Button("OO-2 Proof Machine") { emulator.switchMachine(to: .oo2Proof) }
+            Button("OO-2") { emulator.switchMachine(to: .oo2) }
             Button("Open Machine File…") { emulator.choosingMachine = true }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
         }
@@ -93,8 +93,11 @@ struct MachineCommands: Commands {
             Button("Eject SD Card") { emulator.ejectSd() }
                 .keyboardShortcut("e")
                 .disabled(emulator.sdName == nil)
+            // The catalog's cards are the OO-1's (oo-1/catalogs/): none boots the OO-2.
             Button("SD Card from the Catalog…") { emulator.catalog = CatalogRequest(slot: .sd) }
-                .disabled(!emulator.machine.hasSd)
+                .disabled(!emulator.machine.hasSd || emulator.is65816)
+            Button("Fresh OODOS Card…") { emulator.freshOodosCard() }
+                .disabled(emulator.choice?.isOO2 != true || emulator.cardFetching)
             Divider()
             Toggle("Joystick Keys", isOn: Binding(get: { emulator.joysticks.keysOn }, set: { emulator.setJoystickKeys($0) }))
                 .keyboardShortcut("j", modifiers: [.command, .shift])
@@ -247,6 +250,7 @@ struct ContentView: View {
         if let card = emulator.sdName {
             parts.append("SD: \(card)" + (emulator.sdProtected ? " (protected)" : "") + (emulator.sdBusy ? " ●" : ""))
         }
+        if let note = emulator.cardNote { parts.append(note) }
         parts += emulator.appleSubtitle
         if emulator.powered && emulator.halted { parts.append("halted") }
         return parts.joined(separator: " · ")
