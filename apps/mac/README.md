@@ -100,6 +100,10 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   `emu_build_config.h` and layout symbol, and `apple1_machine.inc`).
 - **OOEKit** ([`Kit/`](Kit)) is Swift over the C API: `Machine`, the keyboard's map (`Keyboard.swift`, the
   page's `usb-keyboard.ts` by Mac key code) and the sound's queue (`SampleQueue.swift`, the page's).
+  C API 0.5.0's calls are in `Machine` for the OO-2's window, not yet used by the app
+  ([docs/plans/oo2-mac.md](../../docs/plans/oo2-mac.md), M8): `lights816()` (`ooe_lights816`: A20-A23 and TOPRAM
+  after the 32 lamps), `usbLeds` (`ooe_usb_leds`: the USB keyboard's lights, Caps Lock among them) and
+  `traceLong(max:)` (`ooe_trace_long`: the trace's rows with the CPU address's bank).
 - **The app** ([`OneOffEmulator/`](OneOffEmulator)): the frame loop paced as the page paces it (`Emulator.swift`), the screen as a
   Core Animation layer of Core Graphics images (`ScreenView.swift`), and AVAudioEngine (`Speaker.swift`).
 - **Tests** ([`Tests/OOEKitTests`](Tests/OOEKitTests)): Swift Testing, through the C API: the kit boots to the
