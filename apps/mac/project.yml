@@ -5,7 +5,7 @@
 # The emulator's core is the Swift package at the top of the repository (Package.swift): OOEKit, Swift over
 # the C API (components/capi), which compiles the core's C++. The app carries the OO-1 1.0 kit (oo1/1.0) in
 # its bundle, as the folder 1.0, and opens backplane.machine from it, the BIOS beside it; and the OO-2 0.11 kit
-# (oo2/0.11), as the folder oo2-0.11, whose OODOS card is fetched, not bundled (OneOffEmulator/oo2-card.json).
+# (oo2/0.11), as the folder 0.11 (a folder reference keeps its own name in the bundle), whose OODOS card is fetched, not bundled (OneOffEmulator/oo2-card.json).
 # OOEUITests drives the built app (XCUITest, Tests/OOEUITests).
 name: OneOffEmulator
 options:
@@ -30,9 +30,8 @@ targets:
       - path: ../../oo1/1.0
         type: folder
         buildPhase: resources
-      # The OO-2 0.11 kit (File ▸ OO-2): its machine file, BIOS and labels, as the folder oo2-0.11.
+      # The OO-2 0.11 kit (File ▸ OO-2): its machine file, BIOS and labels, as the folder 0.11.
       - path: ../../oo2/0.11
-        name: oo2-0.11
         type: folder
         buildPhase: resources
     dependencies:

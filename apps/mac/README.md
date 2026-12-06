@@ -66,7 +66,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   in from there, so its changes are saved like any card's; one already there asks whether to use that copy or a
   fresh one. Disks go into their drive; ROMs join the cartridge. (`.sid` tunes aren't played here yet.)
 - **The OO-2** (`OneOffEmulator/Machines.swift`, [docs/plans/oo2-mac.md](../../docs/plans/oo2-mac.md), M7): File ▸
-  OO-2 opens the OO-2 0.11 kit (`oo2/0.11`, in the bundle as the folder `oo2-0.11`: `oo-2.machine`, BIOS 0.11 and
+  OO-2 opens the OO-2 0.11 kit (`oo2/0.11`, in the bundle as the folder `0.11`, beside the OO-1's `1.0`: `oo-2.machine`, BIOS 0.11 and
   its labels, `bios.rom.lbl`). File ▸ OO-1 1.0 Kit goes back (the default at launch, as ever), and Open Machine
   File… (⇧⌘O) opens any machine file, its images beside it and its labels if a `.lbl` of its name, or a kit's
   `bios.rom.lbl`, is there. The slot's card and the drives' disks are written back first. The OO-2's frames are

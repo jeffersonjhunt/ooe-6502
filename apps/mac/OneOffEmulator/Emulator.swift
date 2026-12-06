@@ -551,7 +551,7 @@ final class Emulator: ObservableObject {
             } else if !fresh {
                 // A card of the owner's went in while it was fetched: it stays; the OODOS card is kept for next time.
                 cardNote = nil
-                try? card.keep(image, in: folder)
+                _ = try? card.keep(image, in: folder)
                 return
             } else {
                 guard saveSd(doing: "The fresh OODOS card didn't go in:") else { return }

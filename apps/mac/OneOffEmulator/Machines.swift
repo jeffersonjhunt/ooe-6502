@@ -2,7 +2,7 @@
 // machine file the owner opens (File ▸ OO-1 1.0 Kit, OO-2, Open Machine File…).
 //
 // The app carries two kits in its bundle, each a folder of its machine file, its BIOS and the BIOS's labels
-// (bios.rom.lbl): oo1/1.0 as 1.0, and oo2/0.11 as oo2-0.11. The OO-2 opens with its OODOS card (Emulator's
+// (bios.rom.lbl): oo1/1.0 as 1.0, and oo2/0.11 as 0.11. The OO-2 opens with its OODOS card (Emulator's
 // OODOS card, OOEKit's OO2Card). A machine file of the owner's is opened as it is, its images beside it, and its
 // labels too if a .lbl of its name, or the kits' bios.rom.lbl, is there.
 //
@@ -29,9 +29,9 @@ struct MachineChoice: Equatable {
         return MachineChoice(title: "OO-1", file: kit, symbols: FileManager.default.fileExists(atPath: labels.path) ? labels : nil)
     }
 
-    /// The OO-2 0.11 kit, in the bundle as the folder oo2-0.11; its OODOS card goes in when it opens.
+    /// The OO-2 0.11 kit, in the bundle as the folder 0.11; its OODOS card goes in when it opens.
     static var oo2: MachineChoice? {
-        guard let kit = Bundle.main.url(forResource: "oo-2", withExtension: "machine", subdirectory: "oo2-0.11") else { return nil }
+        guard let kit = Bundle.main.url(forResource: "oo-2", withExtension: "machine", subdirectory: "0.11") else { return nil }
         var choice = file(kit)
         choice.title = "OO-2"
         return choice
