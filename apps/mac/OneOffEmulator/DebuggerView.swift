@@ -604,20 +604,7 @@ struct DebuggerWindow: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(model.trace.enumerated()), id: \.offset) { i, r in
-                            HStack(spacing: 0) {
-                                Text(String(r.cycle)).frame(width: 130, alignment: .leading)
-                                let io = isIo(r)
-                                Text(hex(r.physical, emulator.is65816 ? 6 : 5)).frame(width: 60, alignment: .leading)
-                                Text(emulator.is65816 ? "\(hex(r.bank, 2)):\(hex(r.cpu, 4))" : hex(r.cpu, 4))
-                                    .frame(width: emulator.is65816 ? 70 : 60, alignment: .leading)
-                                Text(hex(r.data, 2)).frame(width: 60, alignment: .leading)
-                                Text(r.write ? "W" : "R").frame(width: 60, alignment: .leading)
-                                Text([r.sync ? "SYNC" : "", r.vpb ? "VPB" : "", io ? "I/O m\(String(r.module, radix: 16, uppercase: true))" : ""]
-                                    .filter { !$0.isEmpty }.joined(separator: " "))
-                                    .frame(width: 150, alignment: .leading)
-                            }
-                            .foregroundStyle(io ? Color.teal : r.sync ? Color.primary : Color.secondary)
-                            .id(i)
+                            traceRow(r).id(i)
                         }
                     }
                 }
@@ -626,6 +613,23 @@ struct DebuggerWindow: View {
             .accessibilityIdentifier("dbg-trace")
             Text("Newest last; recorded only while this tab is open.").font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func traceRow(_ r: TraceRow) -> some View {
+        let wide = emulator.is65816, io = isIo(r)
+        let cpu = wide ? "\(hex(r.bank, 2)):\(hex(r.cpu, 4))" : hex(r.cpu, 4)
+        let module = io ? "I/O m\(String(r.module, radix: 16, uppercase: true))" : ""
+        let signals = [r.sync ? "SYNC" : "", r.vpb ? "VPB" : "", module].filter { !$0.isEmpty }.joined(separator: " ")
+        let color: Color = io ? .teal : r.sync ? .primary : .secondary
+        return HStack(spacing: 0) {
+            Text(String(r.cycle)).frame(width: 130, alignment: .leading)
+            Text(hex(r.physical, wide ? 6 : 5)).frame(width: 60, alignment: .leading)
+            Text(cpu).frame(width: wide ? 70 : 60, alignment: .leading)
+            Text(hex(r.data, 2)).frame(width: 60, alignment: .leading)
+            Text(r.write ? "W" : "R").frame(width: 60, alignment: .leading)
+            Text(signals).frame(width: 150, alignment: .leading)
+        }
+        .foregroundStyle(color)
     }
 
     /// A cycle to a card's registers: the OO-1's I/O hole ($C000-$C7FF), or the OO-2's blocks ($F80000-$F8FFFF).
