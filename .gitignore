@@ -16,3 +16,6 @@ golden-*.ppm
 .build/
 .swiftpm/
 apps/mac/*.xcodeproj/
+# the Mac app's per-developer signing (apps/mac/Makefile)
+apps/mac/.devteam
+apps/mac/.signid

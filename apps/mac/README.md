@@ -5,7 +5,7 @@ screen, the USB keyboard, the sound card, an SD card image from a file, power, r
 speeds (1.02, 1.79 and 3.58 MHz, the machine's own, and Max); the serial terminal, a second window on COM1
 (Machine ▸ Serial Terminal, ⇧⌘T, or the toolbar's Terminal); the debugger, a third (Machine ▸ Debugger, ⇧⌘D);
 the USB mouse and the joysticks; Apple II mode's ROMs and the Disk II; the disk catalog; the CRT look; the front
-panel (Machine ▸ Front Panel, ⇧⌘F); and the OO-2 (File ▸ OO-2: kit `oo2/0.11` with the OODOS 2.1 card). The terminal, the
+panel (Machine ▸ Front Panel, ⇧⌘F); and the OO-2 (File ▸ OO-2: kit `oo2/0.11` with the OODOS 2.2 card). The terminal, the
 debugger and the panel close with the machine's window, and the app quits with it: the machine never runs on
 without its screen. Closing the machine's window is quitting, and it stays open until the quit is confirmed:
 Don't Quit at the unsaved-changes prompt leaves it open and the machine running (`ScreenView.swift`'s
@@ -80,12 +80,12 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Mac's Caps Lock key turns it over (the Mac reports a state, so each change is a press). **Break** is the USB
   keyboard's Pause, OODOS 2.x's Break, which a Mac's keyboard hasn't got: Machine ▸ Break (⌘.) sends it, and so
   does F15 (a PC keyboard's Pause under macOS). Twice within a second is the ROM's monitor.
-- **The OODOS card** (`Kit/OO2Card.swift`, `OneOffEmulator/oo2-card.json`): the OO-2 opens with OODOS 2.1's card in
-  the slot. The JSON pins it: `https://assets.oneoffendeavors.com/oo-2/oodos/2.1/oodos2-2.1.img.gz` and two sha256s,
+- **The OODOS card** (`Kit/OO2Card.swift`, `OneOffEmulator/oo2-card.json`): the OO-2 opens with OODOS 2.2's card in
+  the slot. The JSON pins it: `https://assets.oneoffendeavors.com/oo-2/oodos/2.2/oodos2-2.2.img.gz` and two sha256s,
   the gzip's and the image's (the website's own `apps/web/ui/src/oo2-card.json` names its card, for its own kit).
   The first time, the app fetches it (a plain HTTPS GET, the catalog's generic User-Agent), checks the gzip's sum
   before unzipping anything, then the image's, and keeps it in the support folder, `~/Library/Application
-  Support/One Off Emulator/Cards/oodos2-2.1.img`; the machine waits at its first cycle meanwhile, so the power-on
+  Support/One Off Emulator/Cards/oodos2-2.2.img`; the machine waits at its first cycle meanwhile, so the power-on
   boots it. From then on that file goes in at once, its changes and all, with no fetch, and its changes are
   written back to it as any card's are. No card is in the app or the repository. **Offline, or a sum that
   doesn't match:** the slot stays empty, the machine goes on to the ROM's monitor (`boot: SD: no card`, then
@@ -155,7 +155,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
   refused at the unsaved-changes prompt leaving the machine's window open and running (⌘Q and the close
   button), the OO-2 opened from the File menu, its card fetched and booted to `SYSTEM:/>` and `VER` answering
-  `OODOS 2.1` (`OOEOO2UITests`, which need the network for the card), Break (F15, then ⌘. twice) to the ROM's
+  `OODOS 2.2` (`OOEOO2UITests`, which need the network for the card), Break (F15, then ⌘. twice) to the ROM's
   monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
   changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
   fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and the CAPS lamp lit from
@@ -177,6 +177,13 @@ On a Mac with Xcode (nothing else to install: no CMake, no Homebrew), with the a
 
 or `swift build` / `swift test` at the top of the repository for the package alone. The project
 (`project.yml`) is XcodeGen's; the `.xcodeproj` is generated and not committed.
+
+## Releasing
+
+The download (version 1.0, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on a
+Mac, from a clean detached checkout; `make adhoc` is the same build ad-hoc signed, with no Apple account, and
+`tools/check-release.sh` is its audit. The plan, the steps and what waits for the owner:
+[docs/mac-release.md](../../docs/mac-release.md).
 
 ## Keeping the package in step
 
