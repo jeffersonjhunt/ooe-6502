@@ -1,7 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { fakeSid } from "../../src/port/fake-sid";
 import { openSettings, powerOn } from "../ui";
-import { pastSplash } from "./oodos";
+import { pastSplash, test } from "./oodos";
 
 // The OO-2's sound: its protocol sound card's engine (DpSound) feeds the same speaker and Sound button as the OO-1's
 // card does (docs/plans/oo2-web.md, W3): the splash's sound heard at power-on, and a .sid played.
@@ -10,7 +10,7 @@ const peak = async (page: import("@playwright/test").Page) => Number(await page.
 
 test("Sound on, then the key to RUN: the splash's sound is heard", { tag: "@smoke" }, async ({ page }) => {
   test.setTimeout(60_000);
-  await page.goto("./");
+  await page.goto("./?sd=empty"); // the slot empty, as before the page had its card: the BIOS's monitor
   await expect(page.getByTestId("status")).toHaveText("POWER OFF", { timeout: 15_000 });
   const sound = page.getByTestId("tb-sound");
   await sound.click(); // the gesture a browser waits for
@@ -23,7 +23,7 @@ test("Sound on, then the key to RUN: the splash's sound is heard", { tag: "@smok
 
 test("Play .sid: a tune of our own on the OO-2's sound card, heard, then stopped", async ({ page }) => {
   test.setTimeout(60_000);
-  await page.goto("./");
+  await page.goto("./?sd=empty"); // the slot empty, as before the page had its card: the BIOS's monitor
   await powerOn(page);
   await pastSplash(page); // the boot sound over, so the tune is all that plays
   await expect(page.getByTestId("tb-sound")).toHaveAttribute("aria-pressed", "false");

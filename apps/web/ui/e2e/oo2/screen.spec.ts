@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { bootOodos, litRows, PROMPT, said } from "./oodos";
+import { expect } from "@playwright/test";
+import { bootOodos, litRows, PROMPT, said, test } from "./oodos";
 
 // Display on the OO-2: the protocol video card's 640x480 frame, which W1's bindings give the page with its CTRL and
 // SPLASH (docs/plans/oo2-web.md, W3). The splash covers it at power-on; then the BIOS's text layer, where OODOS 2.0

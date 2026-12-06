@@ -17,8 +17,11 @@
  * utilities and a README, made afresh from the build's copy each time), so
  * power-on boots OODOS. Insert… stays while it's in: a card of your own
  * takes its place. Eject it and the next power-on is the Woz Monitor.
+ * The OO-2's page puts in OODOS's card from the site instead
+ * (fetchPublishedCard()), only if its sha256 is the one the page pins.
  */
 
+import type { PublishedCard } from "../machine";
 import type { FrameState, MachinePort, SdInfo } from "../port/machine-port";
 import type { CatalogButtonMaker } from "./catalog";
 import { h, passFocus } from "./dom";
@@ -34,6 +37,36 @@ export async function fetchDemoCard(url: string, get: typeof fetch = fetch): Pro
   const r = await get(url);
   if (!r.ok) throw new Error(`${r.status} ${r.statusText}`.trim());
   return ungzip(new Uint8Array(await r.arrayBuffer()));
+}
+
+/** Bytes' SHA-256 in hex, by SubtleCrypto: there in a secure context (https, or localhost) only. */
+export async function sha256(bytes: Uint8Array): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error("the page can't check a card here (it needs https or localhost)");
+  const sum = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
+  return Array.from(sum, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * A card published beside the site, unzipped, if it is the one the page pins (src/machine.ts): the gzip's sha256 is
+ * checked before anything is unzipped, then the image's. A server that sent it already unzipped (Content-Encoding:
+ * gzip) is checked by the image's alone. Anything else throws, saying why: a fetch that failed, or bytes that aren't
+ * the card.
+ */
+export async function fetchPublishedCard(card: Pick<PublishedCard, "url" | "gzipSha256" | "imageSha256">, get: typeof fetch = fetch): Promise<Uint8Array> {
+  let r: Response;
+  try {
+    r = await get(card.url);
+  } catch {
+    throw new Error(`${new URL(card.url).host} didn't answer`); // offline, or refused (CORS): the browser says no more
+  }
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`.trim());
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  const zipped = bytes[0] === 0x1f && bytes[1] === 0x8b;
+  const wrong = "what came isn't the card published (its sha256 doesn't match)";
+  if (zipped && (await sha256(bytes)) !== card.gzipSha256) throw new Error(wrong);
+  const image = zipped ? await ungzip(bytes) : bytes;
+  if ((await sha256(image)) !== card.imageSha256) throw new Error(wrong);
+  return image;
 }
 
 /** Bytes unzipped if they start with gzip's magic, else as they are (the catalog's images too, ui/catalog.ts). */
@@ -189,19 +222,19 @@ export function sdBar(
     show();
   };
   /**
-   * The demo card in the slot, if it's empty: `load` fetches it. A card that won't load leaves the slot empty and says
-   * why (power-on is then the monitor, as with no card).
+   * The page's card in the slot, if it's empty: `load` fetches it. A card that won't load leaves the slot empty and
+   * says why (power-on is then the monitor, as with no card). `words` name it: the OO-1's demo card unless said.
    */
-  const demo = async (load: () => Promise<Uint8Array>) => {
+  const demo = async (load: () => Promise<Uint8Array>, words: { name: string; hint: string; failed: string } = { name: DEMO_NAME, hint: DEMO_HINT, failed: "The demo card didn't load" }) => {
     if (!port.caps.sd || info) return;
     try {
       const bytes = await load();
       if (info) return; // a card of the visitor's went in meanwhile
-      info = await port.insertSd(bytes, DEMO_NAME);
+      info = await port.insertSd(bytes, words.name);
       demoIn = true;
-      say(DEMO_HINT);
+      say(words.hint);
     } catch (err) {
-      say(`The demo card didn't load: ${String(err instanceof Error ? err.message : err)}`);
+      say(`${words.failed}: ${String(err instanceof Error ? err.message : err)}`);
     }
     show();
   };

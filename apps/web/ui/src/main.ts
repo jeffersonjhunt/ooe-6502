@@ -62,7 +62,7 @@ import { statusStrip } from "./ui/status-strip";
 import { Speaker } from "./audio/speaker";
 import { MACHINE } from "./machine";
 import { soundButton } from "./ui/sound-button";
-import { fetchDemoCard, sdBar } from "./ui/sd-bar";
+import { fetchDemoCard, fetchPublishedCard, sdBar } from "./ui/sd-bar";
 import { sidBar } from "./ui/sid-bar";
 import { joysticks } from "./ui/joysticks";
 
@@ -500,6 +500,15 @@ function start(root: HTMLElement, port: MachinePort): void {
       // the visitor inserts first stays in (demo() says why it failed, if it does).
       if (MACHINE.card === "demo" && new URLSearchParams(location.search).get("sd") !== "empty")
         void card.demo(() => fetchDemoCard(coreUrl("demo-card.img.gz", document.baseURI, import.meta.env.VITE_CORE_VERSION as string | undefined)));
+      // The OO-2's: OODOS's card from the site, the same way, put in only if its sha256 is the one pinned (W5).
+      else if (MACHINE.card && MACHINE.card !== "demo" && new URLSearchParams(location.search).get("sd") !== "empty") {
+        const published = MACHINE.card;
+        void card.demo(() => fetchPublishedCard(published), {
+          name: published.name,
+          hint: "OODOS's card, from this site and checked: power-on boots OODOS from it. Eject it for the ROM's monitor, or Insert… a card of your own",
+          failed: "OODOS's card didn't load, so power-on is the ROM's monitor",
+        });
+      }
       panel.applyAll();
       port.setLights(true);
       sound.restore(); // left on last time: it plays from the first click or key

@@ -2,8 +2,9 @@
 import { describe, expect, test } from "vitest";
 import { FakePort } from "../port/fake-port";
 import type { FrameState, SdStatus } from "../port/machine-port";
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { cardSize, DEMO_NAME, fetchDemoCard, MAX_CARD, sdBar } from "./sd-bar";
+import { cardSize, DEMO_NAME, fetchDemoCard, fetchPublishedCard, MAX_CARD, sdBar } from "./sd-bar";
 
 const flush = async () => {
   for (let i = 0; i < 6; ++i) await new Promise((r) => setTimeout(r, 0));
@@ -268,6 +269,54 @@ describe("the SD slot", () => {
     expect(await fetchDemoCard("x", get(gzipSync(card)))).toEqual(card);
     expect(await fetchDemoCard("x", get(card))).toEqual(card);
     await expect(fetchDemoCard("x", get(new Uint8Array(0), 404))).rejects.toThrow("404 Not Found");
+  });
+
+  // The OO-2's card from the site (docs/plans/oo2-web.md, W5): put in only if its sha256s are the ones pinned.
+  describe("a published card, checked by its sha256", () => {
+    const image = new Uint8Array(8192).map((_, i) => (i * 13) & 0xff);
+    const zipped = gzipSync(image);
+    const hex = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+    const card = { url: "https://assets.example/oo-2/x.img.gz", gzipSha256: hex(zipped), imageSha256: hex(image) };
+    const got: string[] = [];
+    const get = (body: Uint8Array, status = 200) =>
+      (async (url: string) => {
+        got.push(url);
+        return new Response(new Uint8Array(body), { status, statusText: status === 200 ? "OK" : "Not Found" });
+      }) as unknown as typeof fetch;
+
+    test("the gzip whose sum matches loads, unzipped; so does the image sent unzipped, by its own sum", async () => {
+      expect(await fetchPublishedCard(card, get(zipped))).toEqual(image);
+      expect(await fetchPublishedCard(card, get(image))).toEqual(image);
+      expect(got.at(-1)).toBe(card.url);
+    });
+
+    test("a wrong sum, a 404, bytes that aren't gzip and a fetch that fails each refuse, saying why", async () => {
+      const wrong = "what came isn't the card published (its sha256 doesn't match)";
+      const other = gzipSync(new Uint8Array(8192)); // a gzip, not this one
+      await expect(fetchPublishedCard(card, get(other))).rejects.toThrow(wrong);
+      await expect(fetchPublishedCard({ ...card, imageSha256: hex(other) }, get(zipped))).rejects.toThrow(wrong); // the gzip's matches, the image's doesn't
+      await expect(fetchPublishedCard(card, get(new Uint8Array(0), 404))).rejects.toThrow("404 Not Found");
+      await expect(fetchPublishedCard(card, get(new TextEncoder().encode("<html>not here</html>")))).rejects.toThrow(wrong);
+      const down = (async () => {
+        throw new TypeError("Failed to fetch");
+      }) as unknown as typeof fetch;
+      await expect(fetchPublishedCard(card, down)).rejects.toThrow("assets.example didn't answer");
+    });
+
+    test("in the slot under its own name and words; one refused leaves the slot empty and says why", async () => {
+      const words = { name: "x.img", hint: "OODOS's card", failed: "OODOS's card didn't load" };
+      const { port, bar } = make();
+      await bar.demo(() => fetchPublishedCard(card, get(zipped)), words);
+      expect(port.callsTo("insertSd").map(([b, n]) => [(b as Uint8Array).length, n])).toEqual([[8192, "x.img"]]);
+      expect($(bar.element, "sd-name").textContent).toBe("x.img");
+      expect($(bar.element, "sd-note").textContent).toBe("OODOS's card");
+      expect(shown(bar.element)).toEqual(["sd-insert", "sd-protect", "sd-save", "sd-eject"]); // Insert… stays, as for the demo card
+      const refused = make();
+      await refused.bar.demo(() => fetchPublishedCard(card, get(gzipSync(new Uint8Array(16)))), words);
+      expect(refused.port.callsTo("insertSd")).toHaveLength(0);
+      expect($(refused.bar.element, "sd-note").textContent).toBe("OODOS's card didn't load: what came isn't the card published (its sha256 doesn't match)");
+      expect($(refused.bar.element, "sd-meta").textContent).toBe("empty");
+    });
   });
 
   test("with no card, frames change nothing and leaving doesn't ask", () => {

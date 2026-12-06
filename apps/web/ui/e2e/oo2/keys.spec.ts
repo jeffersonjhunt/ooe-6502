@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { bootOodos, PROMPT, said } from "./oodos";
+import { expect } from "@playwright/test";
+import { bootOodos, PROMPT, said, test } from "./oodos";
 
 // The OO-2's keyboard on Display: the USB card's (revision 2, in kit oo2/0.9), into OODOS 2.0's shell; and the key
 // strip's Break, OODOS 2.x's, which a Mac's keyboard has no key for (docs/plans/oo2-web.md, W3).

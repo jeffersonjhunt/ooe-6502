@@ -2,25 +2,52 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { expect, type Page } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 import { powerOn } from "../ui";
 
-// The OO-2 page's helpers for OODOS 2.0 (docs/plans/oo2-web.md, W3): the card in the slot, the splash waited out,
-// and the shell's prompt. The card is the published one, fetched once into build/cards/ by tools/fetch_oo2_card.py
-// (which checks its sha256s): no test fetches it from the page, and none is committed. W5 gives the page the card
-// itself; until then a test puts it in the slot as a visitor's card.
+// The OO-2 page's helpers for OODOS (docs/plans/oo2-web.md, W3 and W5): the page's own card, the splash waited out,
+// and the shell's prompt. The page fetches OODOS's card from the site and checks its sha256s (W5); which card is
+// src/oo2-card.json's. Here the page is given the published card from build/cards/, fetched there once and checked
+// by tools/fetch_oo2_card.py: no test reaches the site (or needs its CORS), and no card is committed. Against a
+// published page (OO2_BASE_URL) the page fetches the real one.
 
 const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
 
-/** The OODOS 2.0 card's image, unzipped: fetched (once) and checked by the tool, which prints its path. */
-let image: Buffer | null = null;
-export function oodosCard(): Buffer {
-  if (!image) {
-    const path = execFileSync("python3", ["-I", `${repo}tools/fetch_oo2_card.py`], { encoding: "utf8" }).trim();
-    image = gunzipSync(readFileSync(path));
-  }
-  return image;
+/** The card the page loads: src/oo2-card.json, the one place it is named. */
+export const CARD: { url: string; gzipSha256: string; imageSha256: string } = JSON.parse(readFileSync(new URL("../../src/oo2-card.json", import.meta.url), "utf8"));
+/** Its name in the slot: the published file's, without .gz (as src/machine.ts names it). */
+export const CARD_NAME = CARD.url.slice(CARD.url.lastIndexOf("/") + 1).replace(/\.gz$/, "");
+
+/** The card as published (.img.gz), fetched (once) and checked by the tool, which prints its path. */
+let zipped: Buffer | null = null;
+export function oodosCardGz(): Buffer {
+  zipped ??= readFileSync(execFileSync("python3", ["-I", `${repo}tools/fetch_oo2_card.py`], { encoding: "utf8" }).trim());
+  return zipped;
 }
+/** The card's image, unzipped. */
+export const oodosCard = (): Buffer => gunzipSync(oodosCardGz());
+
+/**
+ * The OO-2's specs' `test`: on a page served from this computer, its requests to the assets site are answered here,
+ * the card's by the local copy and any other refused, so nothing leaves this computer. A published page (staging, or
+ * the site) fetches the real card, its CORS and all. `cardFetches()` counts the page's requests for the card.
+ */
+export const test = base.extend<{ cardFetches: () => number }>({
+  cardFetches: [
+    async ({ page, baseURL }, use) => {
+      if (/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(baseURL ?? "")) {
+        await page.route("https://assets.oneoffendeavors.com/**", (r) => r.abort());
+        await page.route(CARD.url, (r) =>
+          r.fulfill({ body: oodosCardGz(), contentType: "application/gzip", headers: { "access-control-allow-origin": "*" } }),
+        );
+      }
+      let n = 0;
+      page.on("request", (r) => void (r.url() === CARD.url && ++n));
+      await use(() => n);
+    },
+    { auto: true },
+  ],
+});
 
 /** OODOS 2.x's shell prompt at the system volume's root (the User's Guide, chapter 1). */
 export const PROMPT = "SYSTEM:/> ";
@@ -28,11 +55,10 @@ export const PROMPT = "SYSTEM:/> ";
 /** The screen as text: COM1's, on Terminal (OODOS says everything on COM1 and the screen alike). */
 export const said = (page: Page) => page.getByTestId("crt-text");
 
-/** The OODOS 2.0 card into the empty slot, the machine still off. */
-export async function insertOodos(page: Page): Promise<void> {
+/** The page's own card in the slot, the machine still off: fetched and checked by the page. */
+export async function cardIn(page: Page): Promise<void> {
   await expect(page.getByTestId("status")).toHaveText("POWER OFF", { timeout: 15_000 });
-  await page.getByTestId("sd-file").setInputFiles({ name: "oodos2-2.0.img", mimeType: "application/octet-stream", buffer: oodosCard() });
-  await expect(page.getByTestId("sd-name")).toHaveText("oodos2-2.0.img");
+  await expect(page.getByTestId("sd-name")).toHaveText(CARD_NAME, { timeout: 15_000 });
 }
 
 /**
@@ -45,10 +71,10 @@ export async function pastSplash(page: Page): Promise<void> {
   await expect(glass).toHaveAttribute("data-splash", "off", { timeout: 30_000 });
 }
 
-/** Power on with the card in, wait out the splash, and OODOS's prompt; the screen on Display, keyed. */
+/** Power on with the page's card in, wait out the splash, and OODOS's prompt; the screen on Display, keyed. */
 export async function bootOodos(page: Page): Promise<void> {
   await page.goto("./");
-  await insertOodos(page);
+  await cardIn(page);
   await powerOn(page);
   await pastSplash(page);
   await expect(said(page)).toContainText(PROMPT, { timeout: 60_000 });

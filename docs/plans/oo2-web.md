@@ -323,6 +323,31 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
     `access-control-allow-origin: https://oneoffendeavors.com` on the card), so the published page can fetch it.
   - Local e2e never fetches it.
   - The image is 17,237,504 bytes unzipped (the gzip's trailer), about half the OO-1's 32 MB demo card.
+- **As built** (2026-12-05):
+  - **The card, in one place:** `apps/web/ui/src/oo2-card.json` (the URL and both sha256s, still OODOS 2.0's on kit
+    `oo2/0.9`). `src/machine.ts`'s `OO2_CARD` and `tools/fetch_oo2_card.py` both read it, so a new card is a change
+    to that file (and the specs' version texts). The slot's name is the URL's, without `.gz`.
+  - **Fetching it:** `ui/sd-bar.ts`'s `fetchPublishedCard`, beside the OO-1's `fetchDemoCard` (unchanged). SubtleCrypto
+    checks the gzip's sum before anything is unzipped, then the image's. A server that sent it unzipped is checked by
+    the image's alone. A failed fetch (offline, or refused by CORS) says "assets.oneoffendeavors.com didn't answer".
+    SubtleCrypto needs a secure context: https or localhost. `demo()` takes the card's name and words, which are the
+    OO-1's when not given.
+  - **The order:** `main.ts`, as for the OO-1's demo card: not waited for, `?sd=empty` leaves the slot empty, and a
+    visitor's card put in first stays in.
+  - **The specs:** `e2e/oo2/oodos.ts`'s `test` answers the page's requests to the assets site, on a page served from
+    this computer. The card's request gets the copy in `build/cards/`, and any other is refused. A published page
+    fetches the real card. `oodos.spec.ts`:
+    - the card in by itself (`@smoke`): `VER` and `DIR` (`SYSTEM/` and the count line);
+    - Save after `MKDIR W5`;
+    - a gzip that isn't the card, refused with the row's words, power-on then at the monitor.
+
+    "Break twice reaches the monitor" is `keys.spec.ts`'s (W3), and `?sd=empty`'s "SD: no card" is `boot.spec.ts`'s,
+    which now also checks that the card isn't fetched. W2's and W4's specs that expect the monitor (`boot`,
+    `debugger`, `sound`) go to `?sd=empty`. W3's `keys` and `screen` boot the page's own card, not a file input.
+  - **A correction:** the bucket's CORS (ooe-site `assets/setup-assets.sh`) lists seven origins: the site, www,
+    staging, and `localhost`/`127.0.0.1` on 5173 and 4173. The OO-2's e2e page is on 4174 and astro's dev server on
+    4321, which aren't listed. The e2e doesn't need them (the route), but a local preview of the OO-2 page on 4174
+    can't fetch the card. Adding them is an ooe-site assets change, for the owner.
 
 ### W6: the OO-2 page's e2e suite rounded out
 

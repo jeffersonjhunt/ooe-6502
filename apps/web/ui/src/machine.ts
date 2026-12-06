@@ -7,7 +7,33 @@
  * what the OO-1's page does (its e2e specs, unedited, are the guard).
  */
 
+import oo2Card from "./oo2-card.json";
+
 export type MachineId = "oo1" | "oo2";
+
+/**
+ * A card published beside the site (assets.oneoffendeavors.com), which the page fetches at each visit and puts in the
+ * slot only if its sha256 is the one pinned here: the gzip's as sent, then the image's. Which card is
+ * src/oo2-card.json's, the one place it is named (tools/fetch_oo2_card.py, the tests' copy, reads it too).
+ */
+export interface PublishedCard {
+  /** Where it is published: a .img.gz. */
+  url: string;
+  /** Its name in the slot: the file's, without .gz. */
+  name: string;
+  /** The .img.gz's sha256, as published. */
+  gzipSha256: string;
+  /** The image's, unzipped: what is checked when a server sends it unzipped. */
+  imageSha256: string;
+}
+
+/** The OO-2's card: OODOS 2.x's, from src/oo2-card.json. */
+export const OO2_CARD: PublishedCard = {
+  url: oo2Card.url,
+  name: oo2Card.url.slice(oo2Card.url.lastIndexOf("/") + 1).replace(/\.gz$/, ""),
+  gzipSha256: oo2Card.gzipSha256,
+  imageSha256: oo2Card.imageSha256,
+};
 
 /** Settings' rows, and the bars and pills that go with them. */
 export interface MachineRows {
@@ -54,8 +80,8 @@ export interface MachineProfile {
   /** The panel's TOPRAM lamp (the OO-2's: the cycle is for the RAM under the top megabyte). */
   topram: boolean;
   rows: MachineRows;
-  /** The card the page puts in the SD slot at each visit: the core's demo card, or none. */
-  card: "demo" | null;
+  /** The card the page puts in the SD slot at each visit: the core's demo card, a published one checked by its sums, or none. */
+  card: "demo" | PublishedCard | null;
   /** Whether the page starts the machine on. Off: the visitor's turn of the key is the cold start. */
   startOn: boolean;
   /** The SD row's hint: what the ROM's monitor does with a card. */
@@ -103,7 +129,7 @@ const OO2: MachineProfile = {
   topram: true,
   // Apple IIe mode, the BIOS row and the catalog are deferred on the OO-2 (the plan's "Deferred").
   rows: { bios: false, appleRoms: false, disk: false, sd: true, sid: true, joysticks: true, catalog: false },
-  card: null, // the OODOS 2.0 card comes in W5
+  card: OO2_CARD, // OODOS's card, from the site, checked (docs/plans/oo2-web.md, W5)
   startOn: false,
   sdHint: "At the monitor, B reads the card's boot sector; S boots its /BOOT.BIN",
   note: "Your card images and tunes stay in this page. ",
