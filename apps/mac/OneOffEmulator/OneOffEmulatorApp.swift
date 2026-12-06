@@ -77,6 +77,10 @@ struct MachineCommands: Commands {
             Button("Reset (START)") { emulator.reset() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!emulator.powered)
+            // The OO-2's Break: the USB keyboard's Pause, which a Mac's keyboard hasn't got (F15 is Pause too).
+            Button("Break") { emulator.sendBreak() }
+                .keyboardShortcut(".", modifiers: [.command])
+                .disabled(!emulator.powered || !emulator.is65816)
             Divider()
             Picker("Clock", selection: $emulator.speed) {
                 ForEach(Speed.allCases) { Text($0.title).tag($0) }
@@ -87,6 +91,9 @@ struct MachineCommands: Commands {
                 .disabled(!emulator.machine.hasSd)
             Button("Save SD Card") { emulator.saveSdNow() }
                 .keyboardShortcut("s")
+                .disabled(emulator.sdName == nil)
+            Button("Save SD Card As…") { emulator.saveSdAs() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
                 .disabled(emulator.sdName == nil)
             Toggle("Write-Protect SD Card", isOn: Binding(get: { emulator.sdProtected }, set: { emulator.setSdProtected($0) }))
                 .disabled(emulator.sdName == nil || emulator.sdReadOnly)
@@ -161,6 +168,27 @@ struct MachineCommands: Commands {
     }
 }
 
+/// The OO-2's keyboard's Caps Lock light, beside the power: the machine's, not the Mac's.
+struct CapsLamp: View {
+    var on: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(on ? Color.green : Color.secondary.opacity(0.25))
+                .frame(width: 8, height: 8)
+            Text("CAPS").font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(on ? Color.primary : Color.secondary)
+        }
+        .padding(.horizontal, 4)
+        .help("The machine's Caps Lock light (its keyboard's, not this Mac's)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("caps-lamp")
+        .accessibilityLabel(on ? "CAPS on" : "CAPS off")
+        .accessibilityValue(on ? "on" : "off")
+    }
+}
+
 struct ContentView: View {
     @ObservedObject var emulator: Emulator
     @Environment(\.openWindow) private var openWindow
@@ -179,6 +207,9 @@ struct ContentView: View {
                     Button { emulator.reset() } label: { Label("Reset", systemImage: "arrow.counterclockwise") }
                         .help("START: a hard reset through the north bridge")
                         .disabled(!emulator.powered)
+                    if emulator.hasCapsLamp {
+                        CapsLamp(on: emulator.capsLight)
+                    }
                 }
                 ToolbarItem(placement: .principal) {
                     Picker("Clock", selection: $emulator.speed) {

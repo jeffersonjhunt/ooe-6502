@@ -9,6 +9,12 @@
 // is bank 8 while the north bridge sends it to the video aperture (MAP's AP8), where no cycle reaches the bus.
 // The card forgets at power off: the app writes the armed one again at power on.
 //
+// On the OO-2 (`wide`: a 65816 and the Console card's revision 2) BPADDR is 24 bits and so are the CPU's addresses:
+// a breakpoint is a label or a 24-bit CPU address ("putc", "FF0790", "FF:790"), and BPADDR is that address, since the
+// OO-2's bridge puts the CPU's A0-A23 on the backplane as they are, for RAM, the aperture, the I/O blocks and the ROM
+// alike (Oo2Bridge::route_long(), Decoder::lines_long(): only Apple II mode, which the app doesn't run on the OO-2,
+// maps them). Nothing is refused for its address: there is no bank 8 rule and nothing past BPADDR's reach.
+//
 // Run, Halt and Step are the panel's (panel-state.ts): Run is the HALT switch to ENABLE and then CONT; Halt is
 // the switch down; Step is the switch down (if it wasn't) with S INST, then CONT. The machine takes CONT in its
 // next run, so a step shows at the next frame.
@@ -36,8 +42,10 @@ public struct Breakpoint: Codable, Equatable, Identifiable, Sendable {
     public var id: Int
     /// What was typed.
     public var text: String
-    /// The CPU address it resolved to; nil if typed as physical.
+    /// The CPU address it resolved to; nil if typed as physical, and on the OO-2 (`cpuLong`).
     public var cpu: UInt16?
+    /// The OO-2's: the 24-bit CPU address it resolved to, which is also its `physical`.
+    public var cpuLong: UInt32?
     public var physical: UInt32
     public var fetch = true, read = false, write = false
     /// Pull /NMI instead of halting.
@@ -47,8 +55,12 @@ public struct Breakpoint: Codable, Equatable, Identifiable, Sendable {
         BpCtrl.enable | (fetch ? BpCtrl.fetch : 0) | (read ? BpCtrl.read : 0) | (write ? BpCtrl.write : 0) | (nmi ? BpCtrl.nmi : 0)
     }
 
-    /// "ECHO $CE05 → FCE05", "C951 → FC951", or "FC951".
+    /// "ECHO $CE05 → FCE05", "C951 → FC951", or "FC951"; the OO-2's "putc $FF0790" or "FF0790".
     public var description: String {
+        if let cpuLong {
+            let isHex = text.range(of: #"^\$?[0-9A-Fa-f]{1,6}$|^\$?[0-9A-Fa-f]{1,2}:[0-9A-Fa-f]{1,4}$"#, options: .regularExpression) != nil
+            return isHex ? hex(cpuLong, 6) : "\(text) $\(hex(cpuLong, 6))"
+        }
         guard let cpu else { return hex(physical, 5) }
         let isHex = text.range(of: #"^\$?[0-9A-Fa-f]{1,4}$"#, options: .regularExpression) != nil
         return (isHex ? "" : "\(text) $") + "\(hex(cpu, 4)) → \(hex(physical, 5))"
@@ -71,13 +83,19 @@ public func hex<T: BinaryInteger>(_ v: T, _ width: Int) -> String {
 
 /// The panel's breakpoints: a list, one armed.
 public final class Breakpoints {
-    public static let bpaddrMax: UInt32 = 0xFFFFF
+    /// BPADDR's reach on the OO-1's card (revision 1), and on the OO-2's (revision 2).
+    public static let bpaddrMax: UInt32 = 0xFFFFF, bpaddrMaxWide: UInt32 = 0xFF_FFFF
     public private(set) var list: [Breakpoint]
     public private(set) var armed: Int?
+    /// The OO-2's: 24-bit CPU addresses and BPADDR.
+    public let wide: Bool
     private var next: Int
 
-    public init(saved: [Breakpoint] = []) {
-        list = saved.filter { $0.physical <= Self.bpaddrMax }
+    /// `saved` as kept for this kind of machine: a saved one of the other kind (a 24-bit one on the OO-1's list,
+    /// a 20-bit one on the OO-2's) isn't taken.
+    public init(saved: [Breakpoint] = [], wide: Bool = false) {
+        self.wide = wide
+        list = saved.filter { wide ? $0.cpuLong != nil && $0.physical <= Self.bpaddrMaxWide : $0.cpuLong == nil && $0.physical <= Self.bpaddrMax }
         next = (list.map(\.id).max() ?? 0) + 1
     }
 
@@ -91,6 +109,14 @@ public final class Breakpoints {
     public func add(_ typed: String, in m: Machine, fetch: Bool = true, read: Bool = false, write: Bool = false) -> Result<Breakpoint, BreakpointError> {
         let t = typed.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return .failure(.init("type an address or a label")) }
+        if wide {
+            guard let a = m.resolveLong(t) else { return .failure(.init("\(t): not a label or a 24-bit hex address")) }
+            var b = Breakpoint(id: next, text: t, cpu: nil, cpuLong: a, physical: a, fetch: fetch, read: read, write: write)
+            if !b.fetch && !b.read && !b.write { b.fetch = true }
+            next += 1
+            list.append(b)
+            return .success(b)
+        }
         var cpu: UInt16?
         let physical: UInt32
         if t.range(of: #"^\$?[0-9A-Fa-f]{5}$"#, options: .regularExpression) != nil {

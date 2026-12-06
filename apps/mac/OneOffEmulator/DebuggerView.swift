@@ -19,26 +19,30 @@
 // X) or emulation mode's; the disassembly from the PC at the CPU's widths (following a REP or SEP on the way),
 // with its 24-bit labels; Memory by 24-bit addresses as the CPU reads them now. A machine file with no Console card
 // has no HALT switch, so Halt pauses the frame loop, Step runs one instruction, and Run goes on. The OO-2's Console
-// card works Halt, Step and Run as the OO-1's; its 24-bit comparator isn't wired to the breakpoints yet, and the
-// Breakpoints tab says so. The trace's physical addresses are A0-A23.
+// card works Halt, Step and Run as the OO-1's, and its 24-bit comparator takes the breakpoints: labels and 24-bit
+// CPU addresses, kept as the OO-2's own list. The trace's rows are the C API's long ones (0.5.0): the physical
+// address A0-A23 and the CPU's as bank:address (bb:aaaa); an I/O cycle is one in the OO-2's blocks, $F80000-$F8FFFF.
 
 import AppKit
 import OOEKit
 import SwiftUI
 
-/// The breakpoints' list, kept between runs (UserDefaults, as the page keeps them in its storage); not kept in a
-/// run with its own support folder (OOE_SUPPORT_DIR: the UI tests'), so tests leave nothing behind.
+/// The breakpoints' lists, kept between runs (UserDefaults, as the page keeps them in its storage), a key for each
+/// kind of machine: "breakpoints" the OO-1's (as ever), "breakpoints.oo2" the OO-2's 24-bit list (any 65816
+/// machine's). Not kept in a run with its own support folder (OOE_SUPPORT_DIR: the UI tests'), so tests leave
+/// nothing behind.
 enum BreakpointStore {
-    static let key = "breakpoints"
     static let kept = (ProcessInfo.processInfo.environment["OOE_SUPPORT_DIR"] ?? "").isEmpty
 
-    static func load() -> [Breakpoint] {
-        guard kept, let data = UserDefaults.standard.data(forKey: key) else { return [] }
+    static func key(wide: Bool) -> String { wide ? "breakpoints.oo2" : "breakpoints" }
+
+    static func load(wide: Bool) -> [Breakpoint] {
+        guard kept, let data = UserDefaults.standard.data(forKey: key(wide: wide)) else { return [] }
         return (try? JSONDecoder().decode([Breakpoint].self, from: data)) ?? []
     }
 
-    static func save(_ list: [Breakpoint]) {
-        if kept, let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: key) }
+    static func save(_ list: [Breakpoint], wide: Bool) {
+        if kept, let data = try? JSONEncoder().encode(list) { UserDefaults.standard.set(data, forKey: key(wide: wide)) }
     }
 }
 
@@ -121,6 +125,10 @@ final class DebuggerModel: ObservableObject {
 
     func refresh() {
         guard machine.isOpen else { return }
+        if emulator.breakpoints.list != breakpoints || emulator.breakpoints.armed != armed { // another machine's list
+            breakpoints = emulator.breakpoints.list
+            armed = emulator.breakpoints.armed
+        }
         guard emulator.powered else {
             state = "off"
             registers = nil
@@ -156,7 +164,9 @@ final class DebuggerModel: ObservableObject {
         let r = machine.registers816
         if r != registers816 { registers816 = r }
         cycles = machine.cycles
-        hit = emulator.breakpointsHere ? Breakpoints.hit(machine).map { "Breakpoint: \(hex($0.physical, 6))" } : nil
+        hit = emulator.breakpointsHere ? Breakpoints.hit(machine).map { h in
+            "Breakpoint: \(hex(h.physical, 6)) \(h.stat & 1 != 0 ? "fetch" : h.stat & 2 != 0 ? "read" : "write"), data \(hex(h.data, 2))"
+        } : nil
         let s = machine.stopped ? "stopped (STP)" : emulator.halted ? "halted" : "running"
         if s != state { state = s }
         switch tab {
@@ -169,7 +179,7 @@ final class DebuggerModel: ObservableObject {
                                                    m8: r.m8, x8: r.x8, emulation: r.e)
             }
         case .memory: memory816 = machine.memoryRowsLong(from: memoryAt816, rows: Self.memoryRows)
-        case .trace: trace = machine.trace(max: Self.traceRows)
+        case .trace: trace = machine.traceLong(max: Self.traceRows)
         case .breakpoints: break
         }
     }
@@ -285,7 +295,7 @@ final class DebuggerModel: ObservableObject {
     private func changed() {
         breakpoints = emulator.breakpoints.list
         armed = emulator.breakpoints.armed
-        BreakpointStore.save(breakpoints)
+        BreakpointStore.save(breakpoints, wide: emulator.breakpoints.wide)
     }
 
     func addBreakpoint() {
@@ -537,10 +547,6 @@ struct DebuggerWindow: View {
             Text("This machine has no Console card, so no breakpoint comparator: Halt and Step work the frame loop instead.")
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("dbg-bp-none")
-        } else if !emulator.breakpointsHere {
-            Text("The debugger's breakpoints are the OO-1's for now: this Console card's comparator is 24 bits. Halt and Step work its HALT switch.")
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("dbg-bp-none")
         } else {
             breakpointList
         }
@@ -549,7 +555,8 @@ struct DebuggerWindow: View {
     private var breakpointList: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                TextField("Label, CPU address, or five-digit physical", text: $model.newBreakpoint)
+                TextField(emulator.is65816 ? "Label, or 24-bit CPU address (FF0790, FF:0790)" : "Label, CPU address, or five-digit physical",
+                          text: $model.newBreakpoint)
                     .onSubmit { model.addBreakpoint() }
                     .accessibilityIdentifier("dbg-bp-field")
                 Toggle("Read", isOn: $model.bpRead)
@@ -578,7 +585,9 @@ struct DebuggerWindow: View {
                 }
             }
             .accessibilityIdentifier("dbg-bp-list")
-            Text("The Console card's comparator: one armed at a time, 20 bits (A20-A23 0). The card forgets at power off; the armed one is written again at power on.")
+            Text(emulator.is65816
+                 ? "The Console card's comparator: one armed at a time, 24 bits (A0-A23, the CPU's address as the OO-2 puts it on the bus). The card forgets at power off; the armed one is written again at power on."
+                 : "The Console card's comparator: one armed at a time, 20 bits (A20-A23 0). The card forgets at power off; the armed one is written again at power on.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -587,7 +596,7 @@ struct DebuggerWindow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
                 ForEach(["cycle", "phys", "cpu", "data", "r/w", "sig"], id: \.self) { h in
-                    Text(h).frame(width: h == "cycle" ? 130 : h == "sig" ? 150 : 60, alignment: .leading)
+                    Text(h).frame(width: h == "cycle" ? 130 : h == "sig" ? 150 : h == "cpu" && emulator.is65816 ? 70 : 60, alignment: .leading)
                 }
             }
             .foregroundStyle(.secondary)
@@ -595,18 +604,7 @@ struct DebuggerWindow: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(Array(model.trace.enumerated()), id: \.offset) { i, r in
-                            HStack(spacing: 0) {
-                                Text(String(r.cycle)).frame(width: 130, alignment: .leading)
-                                Text(hex(r.physical, emulator.is65816 ? 6 : 5)).frame(width: 60, alignment: .leading)
-                                Text(hex(r.cpu, 4)).frame(width: 60, alignment: .leading)
-                                Text(hex(r.data, 2)).frame(width: 60, alignment: .leading)
-                                Text(r.write ? "W" : "R").frame(width: 60, alignment: .leading)
-                                Text([r.sync ? "SYNC" : "", r.vpb ? "VPB" : "", r.io ? "I/O m\(String(r.module, radix: 16, uppercase: true))" : ""]
-                                    .filter { !$0.isEmpty }.joined(separator: " "))
-                                    .frame(width: 150, alignment: .leading)
-                            }
-                            .foregroundStyle(r.io ? Color.teal : r.sync ? Color.primary : Color.secondary)
-                            .id(i)
+                            traceRow(r).id(i)
                         }
                     }
                 }
@@ -616,4 +614,24 @@ struct DebuggerWindow: View {
             Text("Newest last; recorded only while this tab is open.").font(.caption).foregroundStyle(.secondary)
         }
     }
+
+    private func traceRow(_ r: TraceRow) -> some View {
+        let wide = emulator.is65816, io = isIo(r)
+        let cpu = wide ? "\(hex(r.bank, 2)):\(hex(r.cpu, 4))" : hex(r.cpu, 4)
+        let module = io ? "I/O m\(String(r.module, radix: 16, uppercase: true))" : ""
+        let signals = [r.sync ? "SYNC" : "", r.vpb ? "VPB" : "", module].filter { !$0.isEmpty }.joined(separator: " ")
+        let color: Color = io ? .teal : r.sync ? .primary : .secondary
+        return HStack(spacing: 0) {
+            Text(String(r.cycle)).frame(width: 130, alignment: .leading)
+            Text(hex(r.physical, wide ? 6 : 5)).frame(width: 60, alignment: .leading)
+            Text(cpu).frame(width: wide ? 70 : 60, alignment: .leading)
+            Text(hex(r.data, 2)).frame(width: 60, alignment: .leading)
+            Text(r.write ? "W" : "R").frame(width: 60, alignment: .leading)
+            Text(signals).frame(width: 150, alignment: .leading)
+        }
+        .foregroundStyle(color)
+    }
+
+    /// A cycle to a card's registers: the OO-1's I/O hole ($C000-$C7FF), or the OO-2's blocks ($F80000-$F8FFFF).
+    private func isIo(_ r: TraceRow) -> Bool { emulator.is65816 ? r.cpuLong >> 16 == 0xF8 : r.io }
 }

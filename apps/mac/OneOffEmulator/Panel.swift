@@ -1,11 +1,14 @@
 // Panel.swift — the front panel (Machine ▸ Front Panel, ⇧⌘F): the web page's (apps/web/ui/src/panel/panel.ts and
-// ui/panel-state.ts), the Console card's lamps and switches, for a machine that has the card (the OO-1, and the OO-2 since M5:
-// its revision 2's SWR and lamps are 24 bits, of which the panel shows A0-A19, as ooe_lights() gives them).
+// ui/panel-state.ts), the Console card's lamps and switches, for a machine that has the card: the OO-1's at 20 bits,
+// and on a 65816 (the OO-2's Console card, revision 2) at 24, A0-A23 and a TOPRAM lamp, as the page's OO-2 panel
+// (W4) shows them, from the C API's ooe_lights816() (0.5.0).
 //
 // Lamps: A0-A19 (the physical address, after the north bridge) and D0-D7, each glowing with the share of bus cycles
 // its line was high since the last frame (the card counts them while the lamps are on: while this window is open),
 // and frozen on the latched cycle when halted; POWER, RUN, HALT, SYNC, RWB, VPB, RDY, BE (dark: not modelled), IRQ
-// and AMODE (Apple II mode). Switches: the 20-bit switch register in hex digits of four, orange and gold; LOAD
+// and AMODE (Apple II mode); on the OO-2, TOPRAM too: the share of cycles for the RAM under the top megabyte
+// (/TOPRAM low: an EXAM or DEP there with the card's CTRL TOPRAM bit). Switches: the 20-bit switch register (24 on
+// the OO-2) in hex digits of four, orange and gold; LOAD
 // ADRS, EXAM, DEP, CONT and START momentary; HALT/ENABLE and S INST/S BUS CYCLE stay where they are put; the
 // keyswitch turns OFF (the power), RUN and LOCK (the panel's switches and keys do nothing). The readouts: SWR, and
 // the latched ADDR and DATA when halted.
@@ -21,7 +24,7 @@ import SwiftUI
 struct PanelSwitches: Equatable {
     var halt = false
     var busCycle = false
-    /// The switch register, A0-A19.
+    /// The switch register, A0-A19 (A0-A23 on the OO-2).
     var swr: UInt32 = 0
     var locked = false
 }
@@ -29,11 +32,19 @@ struct PanelSwitches: Equatable {
 /// The lamps' brightness, read each frame while the panel shows.
 @MainActor
 final class PanelLamps: ObservableObject {
-    /// A0-A19, D0-D7, then SYNC, RWB, VPB, RDY (ooe_lights), each 0-1; nil: none (off, or no card).
+    /// A0-A19, D0-D7, then SYNC, RWB, VPB, RDY (ooe_lights), each 0-1; wide, then A20-A23 and TOPRAM
+    /// (ooe_lights816); nil: none (off, or no card).
     @Published private(set) var lights: [Float]?
     @Published private(set) var irq = false
     /// The panel's window is open: the card counts the lamps, and the frame loop reads them.
     private(set) var wanted = false
+    /// The OO-2's 24-bit panel: the 37 lamps.
+    var wide = false
+
+    /// Address lamp `bit` (0-23) of `l`.
+    static func address(_ l: [Float], _ bit: Int) -> Float { bit < 20 ? l[bit] : l.count > 32 + bit - 20 ? l[32 + bit - 20] : 0 }
+    /// The TOPRAM lamp of `l` (0 on a 20-bit panel).
+    static func topram(_ l: [Float]) -> Float { l.count > 36 ? l[36] : 0 }
 
     func want(_ on: Bool, machine: Machine) {
         wanted = on
@@ -43,7 +54,7 @@ final class PanelLamps: ObservableObject {
 
     func update(_ machine: Machine, powered: Bool) {
         guard wanted else { return }
-        let l = powered ? machine.lights() : nil
+        let l = powered ? (wide ? machine.lights816() : machine.lights()) : nil
         if l != lights { lights = l }
         let i = powered && machine.irq
         if i != irq { irq = i }
@@ -61,7 +72,7 @@ extension Emulator {
         guard !panel.locked else { return }
         var next = panel
         change(&next)
-        next.swr &= 0xF_FFFF
+        next.swr &= is65816 ? 0xFF_FFFF : 0xF_FFFF
         if next.halt != panel.halt || next.busCycle != panel.busCycle {
             machine.setPanel(halt: next.halt, busCycle: next.busCycle)
         }
@@ -107,6 +118,8 @@ extension Emulator {
 
     /// After a power cycle or a new machine: the card told where the switches are.
     func applyPanel() {
+        lamps.wide = is65816
+        if !is65816 { panel.swr &= 0xF_FFFF } // the OO-2's A20-A23 aren't the OO-1's
         guard machine.hasCard else { return }
         machine.setPanel(halt: panel.halt, busCycle: panel.busCycle)
         machine.setSwitches(panel.swr)
@@ -134,6 +147,8 @@ struct PanelWindow: View {
     private static let lampColor = Color(red: 1.0, green: 0.62, blue: 0.25)
 
     private var halted: Bool { emulator.powered && emulator.halted }
+    /// The OO-2's 24 bits, or the OO-1's 20.
+    private var width: Int { emulator.is65816 ? 24 : 20 }
 
     var body: some View {
         Group {
@@ -154,14 +169,14 @@ struct PanelWindow: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    bits(20) { bit in lamp(lamps.lights.map { glow($0[bit]) } ?? 0, "A\(bit)") }
+                    bits(width) { bit in lamp(lamps.lights.map { glow(PanelLamps.address($0, bit)) } ?? 0, "A\(bit)") }
                     Text("ADDRESS").font(.caption2).foregroundStyle(.secondary)
                     HStack(spacing: 0) {
-                        Spacer().frame(width: groupWidth * 3)
+                        Spacer().frame(width: groupWidth * CGFloat(width / 4 - 2))
                         bits(8) { bit in lamp(lamps.lights.map { glow($0[20 + bit]) } ?? 0, "D\(bit)") }
                     }
                     HStack(spacing: 0) {
-                        Spacer().frame(width: groupWidth * 3)
+                        Spacer().frame(width: groupWidth * CGFloat(width / 4 - 2))
                         Text("DATA").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
@@ -170,9 +185,9 @@ struct PanelWindow: View {
             Divider()
             HStack(alignment: .top, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
-                    bits(20) { bit in
+                    bits(width) { bit in
                         let on = (emulator.panel.swr >> UInt32(bit)) & 1 == 1
-                        paddle(on, color: ((19 - bit) >> 2) % 2 == 1 ? Self.gold : Self.orange, id: "swr-\(bit)") {
+                        paddle(on, color: ((width - 1 - bit) >> 2) % 2 == 1 ? Self.gold : Self.orange, id: "swr-\(bit)") {
                             emulator.setPanelSwitches { $0.swr ^= 1 << UInt32(bit) }
                         }
                     }
@@ -200,8 +215,9 @@ struct PanelWindow: View {
                 .labelsHidden()
                 .frame(width: 180)
                 .accessibilityIdentifier("panel-key")
-                readout("SWR", hex(emulator.panel.swr, 5), id: "panel-readout-swr")
-                readout("ADDR", latched.map { hex($0.addr, 5) } ?? (emulator.powered ? "-----" : ""), id: "panel-readout-addr")
+                readout("SWR", hex(emulator.panel.swr, width / 4), id: "panel-readout-swr")
+                readout("ADDR", latched.map { hex($0.addr, width / 4) } ?? (emulator.powered ? String(repeating: "-", count: width / 4) : ""),
+                        id: "panel-readout-addr")
                 readout("DATA", latched.map { hex($0.data, 2) } ?? (emulator.powered ? "--" : ""), id: "panel-readout-data")
             }
         }
@@ -215,7 +231,7 @@ struct PanelWindow: View {
     private var latched: (addr: UInt32, data: UInt8)? {
         guard halted, let l = lamps.lights else { return nil }
         var a: UInt32 = 0, d: UInt8 = 0
-        for bit in 0..<20 where l[bit] > 0.5 { a |= 1 << UInt32(bit) }
+        for bit in 0..<width where PanelLamps.address(l, bit) > 0.5 { a |= 1 << UInt32(bit) }
         for bit in 0..<8 where l[20 + bit] > 0.5 { d |= 1 << UInt8(bit) }
         return (a, d)
     }
@@ -223,21 +239,30 @@ struct PanelWindow: View {
     private var statusLamps: some View {
         let l = lamps.lights
         let running = emulator.powered && !emulator.halted && !emulator.machine.stopped
-        let values: [(String, Double)] = [
+        var values: [(String, Double)] = [
             ("POWER", emulator.powered ? 1 : 0), ("RUN", running ? 1 : 0), ("HALT", halted ? 1 : 0),
             ("SYNC", l.map { glow($0[28]) } ?? 0), ("RWB", l.map { glow($0[29]) } ?? 0),
             ("VPB", l.map { glow($0[30]) } ?? 0), ("RDY", l.map { glow($0[31]) } ?? 0), ("BE", 0),
             ("IRQ", lamps.irq ? 1 : 0), ("AMODE", emulator.powered && emulator.appleMode ? 1 : 0),
         ]
+        if emulator.is65816 { values.append(("TOPRAM", l.map { glow(PanelLamps.topram($0)) } ?? 0)) }
+        let columns = emulator.is65816 ? 6 : 5
         return Grid(horizontalSpacing: 8, verticalSpacing: 4) {
             ForEach(0..<2, id: \.self) { row in
                 GridRow {
-                    ForEach(0..<5, id: \.self) { c in
-                        Text(values[row * 5 + c].0).font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    ForEach(0..<columns, id: \.self) { c in
+                        Text(row * columns + c < values.count ? values[row * columns + c].0 : "")
+                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                     }
                 }
                 GridRow {
-                    ForEach(0..<5, id: \.self) { c in lamp(values[row * 5 + c].1, values[row * 5 + c].0) }
+                    ForEach(0..<columns, id: \.self) { c in
+                        if row * columns + c < values.count {
+                            lamp(values[row * columns + c].1, values[row * columns + c].0)
+                        } else {
+                            Color.clear.frame(width: 12, height: 12)
+                        }
+                    }
                 }
             }
         }

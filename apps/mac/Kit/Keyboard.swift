@@ -3,8 +3,9 @@
 //
 // The page maps KeyboardEvent.code, the physical key whatever the layout; a Mac's key events carry the same
 // thing as a virtual key code (Carbon's kVK_ codes, which name ANSI positions). The card cooks the usages in
-// its own US layout, as a real USB keyboard's go. A Mac key the page has no code for (fn, F13 and up, the
-// keypad's =) sends nothing, as there. The page's rules hold too: Command with another key is the app's
+// its own US layout, as a real USB keyboard's go. A Mac key the page has no code for (fn, F13, F14 and F16 up,
+// the keypad's =) sends nothing, as there. F15 is Pause (HID $48: what a PC keyboard's Pause/Break key is under
+// macOS), OODOS 2.x's Break, which a Mac's keyboard has no key for. The page's rules hold too: Command with another key is the app's
 // (its menus' shortcuts), Shift, Control and Option are kept in step with each event's own flags, auto-repeat
 // is the card's job (repeats are swallowed), and everything held is let go when the window loses focus.
 
@@ -26,6 +27,7 @@ public enum KeyMap {
         // F1-F12
         0x7A: 0x3A, 0x78: 0x3B, 0x63: 0x3C, 0x76: 0x3D, 0x60: 0x3E, 0x61: 0x3F, 0x62: 0x40, 0x64: 0x41,
         0x65: 0x42, 0x6D: 0x43, 0x67: 0x44, 0x6F: 0x45,
+        0x71: 0x48, // F15: Pause (Break)
         // Help (a browser's Insert), Home, Page Up, forward Delete, End, Page Down, the arrows
         0x72: 0x49, 0x73: 0x4A, 0x74: 0x4B, 0x75: 0x4C, 0x77: 0x4D, 0x79: 0x4E, 0x7C: 0x4F, 0x7B: 0x50,
         0x7D: 0x51, 0x7E: 0x52,

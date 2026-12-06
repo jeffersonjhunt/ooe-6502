@@ -1,10 +1,15 @@
-// OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7): File ▸ OO-2 opens the 0.11
-// kit, its OODOS card is fetched from the site into the run's own support folder and checked, and the machine boots
-// OODOS 2.1 to SYSTEM:/>, where VER answers; and the 65816's debugger halts, steps and runs it.
+// OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7 and M8): File ▸ OO-2 opens
+// the 0.11 kit, its OODOS card is fetched from the site into the run's own support folder and checked, and the machine
+// boots OODOS 2.1 to SYSTEM:/>, where VER answers; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
+// halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
+// changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
+// card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
+// $123456 (A20 lit, TOPRAM dark) seen by the monitor, and the CAPS lamp, the machine's own Caps Lock light, on from
+// power-up and dark with the power off.
 //
-// The card is the real one, fetched by the app as a person's first run fetches it: these tests need the network, as
-// the catalog's does, and fail (never skip) without it. Each run has its own support folder (OOE_SUPPORT_DIR), so
-// each fetches afresh. The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment,
+// The OODOS card is the real one, fetched by the app as a person's first run fetches it: those tests need the
+// network, as the catalog's does, and fail (never skip) without it. Each run has its own support folder
+// (OOE_SUPPORT_DIR), so each fetches afresh. The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment,
 // -ApplePersistenceIgnoreState).
 
 import AppKit
@@ -16,6 +21,8 @@ final class OOEOO2UITests: XCTestCase {
 
     /// OODOS 2.x's shell prompt at the system volume's root (the terminal's text has no trailing spaces).
     private let prompt = "SYSTEM:/>"
+    /// The ROM's monitor's line before its prompt.
+    private let monitor = "monitor: ? for its commands"
 
     override func setUp() async throws {
         support = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
@@ -77,6 +84,28 @@ final class OOEOO2UITests: XCTestCase {
         return terminal
     }
 
+    /// A blank card, so the BIOS finds nothing to boot and goes on to its monitor, with no fetch.
+    private func blankCard() throws -> URL {
+        let card = support.appendingPathComponent("blank.img")
+        try Data(count: 64 * 512).write(to: card)
+        return card
+    }
+
+    /// The OO-2 at its ROM's monitor, from a blank card; the terminal open.
+    private func atTheMonitor() throws -> (XCUIApplication, XCUIElement) {
+        let app = launch(["OOE_MACHINE": "oo2", "OOE_SD_IMAGE": try blankCard().path])
+        let terminal = openTerminal(app)
+        XCTAssertTrue(eventually { self.terminalText(app).contains(self.monitor) && self.terminalText(app).hasSuffix("*") }, terminalText(app))
+        return (app, terminal)
+    }
+
+    /// The terminal ends with the monitor's prompt, `*`, after `after`.
+    private func atStar(_ app: XCUIApplication, after: String) -> Bool {
+        let t = terminalText(app)
+        guard let r = t.range(of: after, options: .backwards) else { return false }
+        return t[r.upperBound...].contains(monitor) && t.hasSuffix("*")
+    }
+
     func testFileOO2BootsOODOSFromItsFetchedCardToThePromptAndVERAnswers() {
         let app = launch()
         XCTAssertTrue(eventually { self.screen(app) == "lit" })
@@ -99,17 +128,33 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
     }
 
-    /// The debugger's window open on its CPU tab.
-    private func openDebugger(_ app: XCUIApplication) {
+    /// The debugger's window open on a tab (CPU's by default).
+    private func openDebugger(_ app: XCUIApplication, tab: String = "CPU") {
         menu(app, "Machine", "Debugger")
         XCTAssertTrue(app.buttons["dbg-halt"].waitForExistence(timeout: 10))
-        let tab = app.radioButtons["CPU"].exists ? app.radioButtons["CPU"] : app.buttons["CPU"]
-        tab.click()
+        let button = app.radioButtons[tab].exists ? app.radioButtons[tab] : app.buttons[tab]
+        button.click()
     }
 
-    func testThe65816DebuggerHaltsStepsAndRunsTheOO2() {
+    func testBreakTwiceLeavesOODOSForTheROMsMonitor() {
         let app = launch(["OOE_MACHINE": "oo2"])
         _ = atThePrompt(app)
+        // F15 on the machine's screen: the USB keyboard's Pause, OODOS's Break once: the shell starts again.
+        app.images["screen"].click()
+        app.typeKey(.F15, modifierFlags: [])
+        XCTAssertTrue(eventually(20) {
+            let t = self.terminalText(app)
+            return t.range(of: "OODOS: Break (another within a second", options: .backwards).map { t[$0.upperBound...].contains(self.prompt) } ?? false
+        }, terminalText(app))
+        // Machine ▸ Break's key, ⌘., twice within a second: the ROM's monitor.
+        app.typeKey(".", modifierFlags: .command)
+        app.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(eventually(20) { self.atStar(app, after: "OODOS: Break twice") }, terminalText(app))
+    }
+
+    func testThe65816DebuggerHaltsStepsAndRunsTheOO2AndABreakpointAtPutcStopsIt() {
+        let app = launch(["OOE_MACHINE": "oo2"])
+        let terminal = atThePrompt(app)
         openDebugger(app)
         let state = app.staticTexts["dbg-state"]
         XCTAssertTrue(eventually { self.text(state) == "running" }, text(state))
@@ -130,6 +175,143 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertEqual(text(state), "halted")
         app.buttons["dbg-run"].click()
         XCTAssertTrue(eventually(5) { self.text(state) == "running" }, text(state))
+
+        // To the ROM's monitor (Break twice), whose echo is the ROM's putc, in bank $FF: a breakpoint there.
+        app.typeKey(".", modifierFlags: .command)
+        app.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(eventually(20) { self.atStar(app, after: "OODOS: Break twice") }, terminalText(app))
+        openDebugger(app, tab: "Breakpoints")
+        let field = app.textFields["dbg-bp-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.click()
+        field.typeText("putc")
+        app.buttons["dbg-bp-add"].click() // the newest is armed
+        XCTAssertFalse(app.staticTexts["dbg-bp-error"].exists, text(app.staticTexts["dbg-bp-error"]))
+        terminal.click()
+        terminal.typeText("A")
+        XCTAssertTrue(eventually(10) { self.text(state) == "halted" }, text(state))
+        let hit = app.staticTexts["dbg-hit"]
+        XCTAssertTrue(hit.waitForExistence(timeout: 5))
+        // The hit is a fetch at a 24-bit address above $FFFFF, and the PC is there.
+        let at = text(hit).firstMatch(of: /Breakpoint: (FF[0-9A-F]{4}) fetch/).map { String($0.1) }
+        XCTAssertNotNil(at, text(hit))
+        openDebugger(app)
+        XCTAssertTrue(eventually(5) { self.text(pc).replacingOccurrences(of: ":", with: "") == at }, "\(text(pc)) \(text(hit))")
+    }
+
+    func testTheOO2sFrontPanelHas24BitsAndDepAndExamAt123456AreSeenByTheMonitor() throws {
+        let (app, terminal) = try atTheMonitor()
+        menu(app, "Machine", "Front Panel")
+        let lamp = { (name: String) -> String in
+            let e = app.descendants(matching: .any)["lamp-\(name)"]
+            return e.exists ? String(e.label.split(separator: " ").last ?? "") : ""
+        }
+        XCTAssertTrue(app.descendants(matching: .any)["lamp-TOPRAM"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["lamp-A23"].exists && app.buttons["swr-23"].exists)
+        XCTAssertFalse(app.buttons["swr-24"].exists)
+        app.buttons["panel-halt"].click()
+        XCTAssertTrue(eventually(5) { lamp("HALT") == "on" && lamp("RUN") == "off" }, "HALT \(lamp("HALT")), RUN \(lamp("RUN"))")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5)) // the halt's stop cycle latched before EXAM
+        let swr = app.staticTexts["panel-readout-swr"], addr = app.staticTexts["panel-readout-addr"]
+        let data = app.staticTexts["panel-readout-data"]
+        func setSwitches(_ value: UInt32) {
+            for bit in 0..<24 {
+                let paddle = app.buttons["swr-\(bit)"]
+                if ((paddle.value as? String) == "up") != ((value >> UInt32(bit)) & 1 == 1) { paddle.click() }
+            }
+            let want = String(format: "%06X", value)
+            XCTAssertTrue(eventually(5) { self.text(swr) == want }, "\(text(swr)), not \(want)")
+        }
+        // LOAD ADRS $123456 (A20 set: past the OO-1's 20 bits), then DEP $A5 twice: it steps on.
+        setSwitches(0x12_3456)
+        app.buttons["panel-load"].click()
+        setSwitches(0x00_00A5)
+        app.buttons["panel-dep"].click()
+        XCTAssertTrue(eventually(5) { self.text(addr) == "123456" && self.text(data) == "A5" }, "\(text(addr)) \(text(data))")
+        app.buttons["panel-dep"].click()
+        XCTAssertTrue(eventually(5) { self.text(addr) == "123457" }, text(addr))
+        // EXAM at $123456: the deposit read back, A20 lit; one EXAM there can't light TOPRAM.
+        setSwitches(0x12_3456)
+        app.buttons["panel-load"].click()
+        app.buttons["panel-exam"].click()
+        XCTAssertTrue(eventually(5) { self.text(addr) == "123456" && self.text(data) == "A5" }, "\(text(addr)) \(text(data))")
+        XCTAssertEqual(lamp("A20"), "on")
+        XCTAssertEqual(lamp("A21"), "off")
+        XCTAssertEqual(lamp("TOPRAM"), "off")
+        // ENABLE and CONT: running again, and the monitor sees both bytes.
+        app.buttons["panel-halt"].click()
+        app.buttons["panel-cont"].click()
+        XCTAssertTrue(eventually(5) { lamp("RUN") == "on" }, "RUN \(lamp("RUN"))")
+        terminal.click()
+        terminal.typeText("123456.123457")
+        terminal.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(eventually(10) { self.terminalText(app).contains("123456: A5 A5") }, terminalText(app))
+    }
+
+    /// The Caps Lock key itself can't be pressed from here: XCUITest's Caps Lock (typeKey(.capsLock), or as a
+    /// modifier) never reaches the app as a key or a flags change (tried on macdev, 2026-12-06). The key turning the
+    /// light over is OO2WindowTests' (the app's UsbKeyboard to usbLeds); this is the lamp in the window.
+    func testTheCapsLampIsTheMachinesCapsLockOnFromPowerUpDarkWithThePowerOff() throws {
+        let (app, _) = try atTheMonitor()
+        let caps = app.descendants(matching: .any)["caps-lamp"]
+        XCTAssertTrue(caps.waitForExistence(timeout: 10))
+        // "CAPS on" or "CAPS off": the label (the toolbar's item doesn't pass its value on).
+        let lit = { String(caps.label.split(separator: " ").last ?? "") }
+        XCTAssertTrue(eventually(5) { lit() == "on" }, caps.label)
+        menu(app, "Machine", "Power Off")
+        XCTAssertTrue(eventually(5) { lit() == "off" }, caps.label)
+        menu(app, "Machine", "Power On") // a cold start: the USB card's Caps Lock on again
+        XCTAssertTrue(eventually(10) { lit() == "on" }, caps.label)
+    }
+
+    /// The prompt again after `command`, typed at it.
+    private func typeCommand(_ app: XCUIApplication, _ terminal: XCUIElement, _ command: String) {
+        terminal.click()
+        terminal.typeText(command)
+        terminal.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(eventually(20) {
+            let t = self.terminalText(app)
+            return t.range(of: self.prompt + " " + command.uppercased(), options: .backwards).map { t[$0.upperBound...].contains(self.prompt) } ?? false
+        }, terminalText(app))
+    }
+
+    func testMkdirChangesTheCardWhichSaveAsCopiesAndEjectWritesBack() throws {
+        // No writing back while it runs (OOE_SD_AUTOSAVE 0): the card's file changes when it is saved or comes out.
+        let app = launch(["OOE_MACHINE": "oo2", "OOE_SD_AUTOSAVE": "0"])
+        let terminal = atThePrompt(app)
+        let kept = support.appendingPathComponent("Cards/oodos2-2.1.img")
+        let original = try Data(contentsOf: kept)
+        typeCommand(app, terminal, "mkdir m8a")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertEqual(try Data(contentsOf: kept), original, "written before it was saved")
+
+        // Save SD Card As…: a copy with the folder in it, put in the support folder through the save panel.
+        menu(app, "Machine", "Save SD Card As…")
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10), "no save panel")
+        app.typeKey("g", modifierFlags: [.command, .shift]) // Go to Folder
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        app.typeText(support.path + "\n")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let name = app.textFields["saveAsNameTextField"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.click()
+        name.typeKey("a", modifierFlags: .command)
+        name.typeText("copy.img")
+        save.click()
+        let copy = support.appendingPathComponent("copy.img")
+        XCTAssertTrue(eventually(10) { FileManager.default.fileExists(atPath: copy.path) }, "no copy")
+        let copied = try Data(contentsOf: copy)
+        XCTAssertEqual(copied.count, original.count)
+        XCTAssertNotEqual(copied, original, "the copy hasn't MKDIR's change")
+        XCTAssertEqual(try Data(contentsOf: kept), copied, "the card's own file isn't what was copied")
+
+        // Another change, and Eject: the card's own file gets it.
+        typeCommand(app, terminal, "mkdir m8b")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        menu(app, "Machine", "Eject SD Card")
+        XCTAssertTrue(eventually(10) { (try? Data(contentsOf: kept)).map { $0 != copied } ?? false }, "Eject didn't write MKDIR's change")
+        XCTAssertFalse(app.buttons["OK"].exists, "a save reported a failure")
     }
 
     /// Not a check: pictures of the OO-2 at OODOS's prompt and of its debugger, for the record, kept in the result
@@ -158,5 +340,24 @@ final class OOEOO2UITests: XCTestCase {
         let debugger = app.windows.containing(.button, identifier: "dbg-halt").firstMatch
         keep(debugger.screenshot(), "oo2-debugger")
         app.buttons["dbg-run"].click()
+        // M8's: a 24-bit breakpoint on the list, the bus trace with its banks, and the front panel's 24 bits.
+        openDebugger(app, tab: "Breakpoints")
+        let field = app.textFields["dbg-bp-field"]
+        if field.waitForExistence(timeout: 5) {
+            field.click()
+            field.typeText("123456")
+            app.buttons["dbg-bp-add"].click()
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(debugger.screenshot(), "oo2-debugger-breakpoint")
+        openDebugger(app, tab: "Trace")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(debugger.screenshot(), "oo2-debugger-trace")
+        menu(app, "Machine", "Front Panel")
+        let panel = app.windows.containing(.button, identifier: "panel-halt").firstMatch
+        _ = panel.waitForExistence(timeout: 10)
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        keep(panel.screenshot(), "oo2-panel")
+        keep(main.screenshot(), "oo2-caps-lamp")
     }
 }
