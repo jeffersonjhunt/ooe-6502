@@ -16,7 +16,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   off it is dark.
 - **The SD card's changes go back to its file** (`Kit/SdFile.swift`): when the card is ejected, when the power
   goes off, when the app quits, by Machine ▸ Save SD Card (⌘S), and while the machine runs once a changed card
-  has had no command for two seconds. The web page can only offer a download and ask before a changed card is
+  has had no command for two seconds. Machine ▸ Save SD Card As… (⇧⌘S) keeps a copy: the card's changes written
+  to its own file first, then that file copied where the save panel says; the card stays in on its own file. The web page can only offer a download and ask before a changed card is
   lost; the Mac has the file, so it writes at those same moments, and the quiet-spell save keeps a crash from
   losing more than the last burst of writes. The whole image is written atomically. A file that can't be written
   goes in write-protected; Machine ▸ Write-Protect SD Card is the card's switch. A failed write is an alert, the
@@ -72,8 +73,13 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   `bios.rom.lbl`, is there. The slot's card and the drives' disks are written back first. The OO-2's frames are
   the C API's video calls (its DpVideo card's), COM1 is the terminal (a console of OODOS's, as the keyboard is),
   and the power and Reset (START) work as the OO-1's. Its USB card (revision 2, firmware 1.1) takes the keyboard
-  as the OO-1's does; its four gamepads aren't wired to the app yet. Its Console card (revision 2): the front panel
-  and the HALT switch are the OO-1's, the panel showing A0-A19 of its 24 bits (M8 gives it the rest).
+  as the OO-1's does; its four gamepads aren't wired to the app yet. Its Console card (revision 2) has the front
+  panel at 24 bits and the debugger's 24-bit breakpoints (below).
+- **The OO-2's keyboard** (M8): its USB card's firmware 1.1 keeps its own Caps Lock, on from power-up, and the
+  toolbar's **CAPS** lamp, beside the power, is that light (`ooe_usb_leds`): the machine's, not the Mac's. The
+  Mac's Caps Lock key turns it over (the Mac reports a state, so each change is a press). **Break** is the USB
+  keyboard's Pause, OODOS 2.x's Break, which a Mac's keyboard hasn't got: Machine ▸ Break (⌘.) sends it, and so
+  does F15 (a PC keyboard's Pause under macOS). Twice within a second is the ROM's monitor.
 - **The OODOS card** (`Kit/OO2Card.swift`, `OneOffEmulator/oo2-card.json`): the OO-2 opens with OODOS 2.1's card in
   the slot. The JSON pins it: `https://assets.oneoffendeavors.com/oo-2/oodos/2.1/oodos2-2.1.img.gz` and two sha256s,
   the gzip's and the image's (the website's own `apps/web/ui/src/oo2-card.json` names its card, for its own kit).
@@ -93,11 +99,17 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   widths (a REP or SEP on the way changes them for the lines after), with 24-bit labels; Memory by 24-bit
   addresses or labels. Halt, Step and Run work the Console card's HALT switch, S INST and CONT, as on the
   OO-1; a machine file without a Console card has no HALT switch, so there Halt pauses the frame loop, Step runs
-  one instruction (a one-cycle budget) and Run goes on. The breakpoints are the OO-1's (20 bits, through its
-  windows); the OO-2's 24-bit comparator isn't wired to them yet, and its Breakpoints tab says so.
-- **The front panel** (`OneOffEmulator/Panel.swift`) is the page's (`panel/panel.ts`, `ui/panel-state.ts`): A0-A19 and
-  D0-D7 glowing with their lines' duty since the last frame (frozen on the latched cycle when halted), POWER,
-  RUN, HALT, SYNC, RWB, VPB, RDY, BE (dark: not modelled), IRQ and AMODE; the switch register in orange and gold
+  one instruction (a one-cycle budget) and Run goes on. **Breakpoints** go to the OO-2's 24-bit comparator: a
+  label or a 24-bit CPU address (`putc`, `FF0790`, `FF:0790`), which is BPADDR as it is (the OO-2's bridge puts
+  the CPU's A0-A23 on the backplane unchanged outside Apple II mode), with no address refused. Each kind of
+  machine keeps its own list (UserDefaults `breakpoints`, the OO-1's as ever, and `breakpoints.oo2`).
+  **The trace** (`ooe_trace_long`) shows the CPU's address as `bb:aaaa` and the physical one in six digits; its
+  I/O cycles are those in the OO-2's blocks, `$F80000-$F8FFFF`.
+- **The front panel** (`OneOffEmulator/Panel.swift`) is the page's (`panel/panel.ts`, `ui/panel-state.ts`): A0-A19
+  (A0-A23 on the OO-2, `ooe_lights816`) and D0-D7 glowing with their lines' duty since the last frame (frozen on the latched cycle when halted), POWER,
+  RUN, HALT, SYNC, RWB, VPB, RDY, BE (dark: not modelled), IRQ and AMODE, and on the OO-2 TOPRAM (the cycle is
+  for the RAM under the top megabyte: an EXAM or DEP there with the card's CTRL TOPRAM bit); the switch register
+  (20 bits, 24 on the OO-2) in orange and gold
   hex digits, LOAD ADRS, EXAM, DEP, CONT, HALT/ENABLE, S INST/S BUS CYCLE and START; the keyswitch (OFF, RUN,
   LOCK); the SWR, ADDR and DATA readouts. The debugger's Run, Halt and Step move the same HALT switch. The card
   counts the lamps only while the panel's window is open.
@@ -114,7 +126,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   `emu_build_config.h` and layout symbol, and `apple1_machine.inc`).
 - **OOEKit** ([`Kit/`](Kit)) is Swift over the C API: `Machine`, the keyboard's map (`Keyboard.swift`, the
   page's `usb-keyboard.ts` by Mac key code) and the sound's queue (`SampleQueue.swift`, the page's).
-  C API 0.5.0's calls are in `Machine` for the OO-2's window, not yet used by the app
+  C API 0.5.0's calls are in `Machine` for the OO-2's window
   ([docs/plans/oo2-mac.md](../../docs/plans/oo2-mac.md), M8): `lights816()` (`ooe_lights816`: A20-A23 and TOPRAM
   after the 32 lamps), `usbLeds` (`ooe_usb_leds`: the USB keyboard's lights, Caps Lock among them) and
   `traceLong(max:)` (`ooe_trace_long`: the trace's rows with the CPU address's bank).
@@ -129,7 +141,11 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   (`OO2Tests`); the OODOS card's check (the right bytes taken; a wrong gzip sum, a wrong image sum and a file
   that isn't gzip refused, each saying so), a kept card used as it is and left by a failed fetch, and the real
   card fetched from the site and booted to `SYSTEM:/>` (`OO2CardTests`: that one needs the network, and fails,
-  never skips, without it).
+  never skips, without it); and the OO-2's window's parts at its monitor (`OO2WindowTests`): `lights816()`'s A20
+  after an EXAM at `$123456` (TOPRAM dark) and TOPRAM after one in the top megabyte with CTRL's bit, `usbLeds`'
+  Caps Lock on from power-up and turned over by the Mac's key, `traceLong`'s bank on a ROM fetch, a breakpoint at
+  `putc` (bank `$FF`) stopping the machine when the monitor echoes, an address above `$FFFFF` taken, and each
+  kind of machine's saved list kept apart.
 - **UI tests** ([`Tests/OOEUITests`](Tests/OOEUITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
@@ -139,8 +155,11 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
   refused at the unsaved-changes prompt leaving the machine's window open and running (⌘Q and the close
   button), the OO-2 opened from the File menu, its card fetched and booted to `SYSTEM:/>` and `VER` answering
-  `OODOS 2.1` (`OOEOO2UITests`, which need the network for the card), its 65816 halted, stepped
-  and run in the debugger, and the front panel's lamps and switches. The app reads
+  `OODOS 2.1` (`OOEOO2UITests`, which need the network for the card), Break (F15, then ⌘. twice) to the ROM's
+  monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
+  changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
+  fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and the CAPS lamp turned over by
+  Caps Lock; and the OO-1's front panel's lamps and switches. The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or
@@ -167,7 +186,7 @@ message says what to change. `test_capi` holds the C API itself.
 
 ## Not yet
 
-The OO-2's gamepads and the debugger's breakpoints on its 24-bit comparator, the panel's A20-A23, the
+The OO-2's gamepads, its Apple IIe mode, an OO-2 catalog of cards, the
 "Publishing changes from within view updates" runtime warning in the debugger's UI tests (not from appear() or
-the tab's refresh: deferring those left it), the trace's bank byte (`ooe_trace_row` has none), the debugger's Devices tab, playing `.sid` tunes, and loading
+the tab's refresh: deferring those left it), the debugger's Devices tab, playing `.sid` tunes, and loading
 another BIOS.

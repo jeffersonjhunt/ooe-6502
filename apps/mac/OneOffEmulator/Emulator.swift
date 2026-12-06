@@ -16,14 +16,24 @@
 //
 // A machine without a Console card has no HALT switch: the debugger's Halt pauses the frame loop instead
 // (`paused`), and Step runs one instruction (a budget of one cycle). The OO-2 has one (revision 2), and its HALT
-// switch is used as the OO-1's; the debugger's breakpoints are still the OO-1's (`breakpointsHere`): a 20-bit list,
-// resolved through the OO-1's windows.
+// switch is used as the OO-1's. The debugger's breakpoints are written to any Console card: the OO-1's a 20-bit list
+// resolved through its windows, the OO-2's a 24-bit one (OOEKit's Breakpoints, `wide`); each kept on its own
+// (BreakpointStore), so switching machines brings each its own list back.
 //
 // The OO-2 opens with its OODOS card (docs/plans/oo2-mac.md, M7): the card oo2-card.json pins, kept in the support
 // folder's Cards/ (OOEKit's OO2Card). The first time, it is fetched and checked while the machine waits at its first
 // cycle, so the power-on boots it; after that the kept file goes in at once, with its changes. Offline, or a sum
 // that doesn't match, leaves the slot empty: the machine goes on to the ROM's monitor ("boot: SD: no card") and the
 // window's subtitle says why. Machine ▸ Fresh OODOS Card… fetches it again and restarts the machine on it.
+//
+// The OO-2's keyboard (docs/plans/oo2-mac.md, M8): its USB card (firmware 1.1) keeps its own Caps Lock, on from
+// power-up, and lights its keyboard's light for it; the toolbar's CAPS lamp is that light (C API 0.5.0's
+// ooe_usb_leds()), the machine's and not the Mac's, which can differ (the Mac's Caps Lock key turns the machine's
+// over: OOEKit's UsbKeyboard). Machine ▸ Break (⌘.) is the USB keyboard's Pause, OODOS 2.x's Break: twice within a
+// second is the ROM's monitor. F15 is Pause too, where a keyboard has one (OOEKit's KeyMap).
+//
+// Machine ▸ Save SD Card As… (either machine) keeps a copy of the card: its changes written to its own file first,
+// then that file copied where the save panel says. The card stays in on its own file.
 //
 // Stage 2b's pieces each have their own file: the debugger's state (Debugger.swift's model over OOEKit's), the
 // mouse and the joysticks (Input.swift), Apple II mode's ROMs and the Disk II (AppleII.swift), the catalog
@@ -34,6 +44,7 @@ import AppKit
 import OOEKit
 import QuartzCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The speeds the page offers: three clocks, the machine's own, and as fast as this Mac can.
 enum Speed: Hashable, CaseIterable, Identifiable {
@@ -77,8 +88,12 @@ final class Emulator: ObservableObject {
     /// The serial card's joysticks, from keys (off by default) and game controllers (Input.swift).
     lazy var joysticks = Joysticks { [machine] n, bits in machine.setJoystick(n, bits) }
     let pads = GamePads()
-    /// The debugger's breakpoints, kept between runs (none armed at the start, as the page).
-    let breakpoints = Breakpoints(saved: BreakpointStore.load())
+    /// The debugger's breakpoints, kept between runs, a list for each kind of machine: the OO-1's 20-bit one and the
+    /// OO-2's 24-bit one (none armed at the start, as the page).
+    private let narrowBreakpoints = Breakpoints(saved: BreakpointStore.load(wide: false))
+    private lazy var wideBreakpoints = Breakpoints(saved: BreakpointStore.load(wide: true), wide: true)
+    /// This machine's list: a 65816's is 24 bits.
+    var breakpoints: Breakpoints { is65816 ? wideBreakpoints : narrowBreakpoints }
     /// The panel holds the CPU (HALT, a breakpoint): the debugger's Run or Halt.
     @Published private(set) var halted = false
     /// Apple II mode, and the cartridge in (AppleII.swift).
@@ -106,9 +121,9 @@ final class Emulator: ObservableObject {
     @Published private(set) var is65816 = false
     /// A Console card: the front panel, the HALT switch, the breakpoint comparator.
     @Published private(set) var hasPanel = false
-    /// The debugger's breakpoints (the OO-1's, 20 bits, kept between runs) are written to this machine's card:
-    /// a Console card on a 6502's bus. The OO-2's 24-bit comparator is left alone (stage 4).
-    var breakpointsHere: Bool { hasPanel && !is65816 }
+    /// The debugger's breakpoints are written to this machine's card: it has a Console card (the OO-1's 20-bit
+    /// comparator, or the OO-2's 24-bit one).
+    var breakpointsHere: Bool { hasPanel }
     /// The frame loop doesn't run the machine (the debugger's Halt on a machine without a panel).
     @Published private(set) var paused = false
     /// The file chooser for File ▸ Open Machine File….
@@ -118,6 +133,8 @@ final class Emulator: ObservableObject {
     let lamps = PanelLamps()
 
     @Published private(set) var powered = false
+    /// The machine's Caps Lock light, while it has one of its own (`hasCapsLamp`): the toolbar's CAPS lamp.
+    @Published private(set) var capsLight = false
     @Published var speed: Speed = .native {
         didSet { applyClock() }
     }
@@ -286,6 +303,8 @@ final class Emulator: ObservableObject {
         let held = machine.halted || paused
         if held != halted { halted = held }
         lamps.update(machine, powered: powered)
+        let caps = powered && hasCapsLamp && machine.usbLeds?.contains(.caps) == true
+        if caps != capsLight { capsLight = caps }
         updateApple()
         ranUntil = CACurrentMediaTime()
         measure(ran, wall)
@@ -389,6 +408,22 @@ final class Emulator: ObservableObject {
         drain()
     }
 
+    // MARK: the OO-2's keyboard
+
+    /// The OO-2's USB card keeps its own Caps Lock (firmware 1.1), so the window shows its light. The OO-1's lights
+    /// are its programs' (LEDS), and its window is as it was.
+    var hasCapsLamp: Bool { is65816 && machine.hasUsb }
+
+    /// HID Pause: the USB keyboard's Pause/Break key.
+    static let pauseUsage: UInt8 = 0x48
+
+    /// Machine ▸ Break (⌘.): Pause pressed and let go on the USB keyboard, OODOS 2.x's Break.
+    func sendBreak() {
+        guard powered, machine.hasUsb else { return }
+        machine.usbKey(Self.pauseUsage, down: true)
+        machine.usbKey(Self.pauseUsage, down: false)
+    }
+
     /// START: a hard reset through the north bridge.
     func reset() {
         guard powered else { return }
@@ -440,6 +475,23 @@ final class Emulator: ObservableObject {
 
     /// Write the card's changes to its file now (the menu's Save SD Card).
     func saveSdNow() { _ = saveSd(doing: "") }
+
+    /// Machine ▸ Save SD Card As…: a copy of the card, as it is now, where the save panel says. Its changes go to
+    /// its own file first (so the copy is that file's), and the card stays in on it.
+    func saveSdAs() {
+        guard let sd else { return }
+        guard saveSd(doing: "No copy was made:") else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = sd.url.deletingPathExtension().lastPathComponent + " copy." + sd.url.pathExtension
+        panel.allowedContentTypes = [UTType(filenameExtension: sd.url.pathExtension) ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard url.standardizedFileURL != sd.url.standardizedFileURL else { return } // its own file: just saved
+        do {
+            try Data(contentsOf: sd.url).write(to: url, options: .atomic)
+        } catch {
+            failure = "The SD card couldn't be copied to \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+    }
 
     /// Write a changed card back to its file. On a failure the alert says what (`doing` first) and why.
     /// @return false if it failed
