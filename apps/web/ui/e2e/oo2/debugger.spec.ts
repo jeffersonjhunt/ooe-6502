@@ -12,7 +12,7 @@ async function atMonitor(page: Page): Promise<void> {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await powerOn(page);
-  await expect(page.getByTestId("crt-text")).toContainText("OO-2 BIOS 0.9", { timeout: 20_000 });
+  await expect(page.getByTestId("crt-text")).toContainText("OO-2 BIOS 0.11", { timeout: 20_000 });
   await expect(page.getByTestId("crt-text")).toHaveText(/\*$/, { timeout: 20_000 });
   await openDebugger(page);
 }
@@ -44,18 +44,18 @@ test("CPU tab: PBR:PC in the ROM's bank, native mode; halted, Step goes one inst
 test("a fetch breakpoint at a 24-bit ROM address halts there; the hit, PC and the panel's lamps agree; Run goes on", async ({ page }) => {
   await atMonitor(page);
   await page.locator('[data-tab="bps"]').click();
-  await page.getByTestId("bp-input").fill("putc"); // the monitor's, at $FF0786 (kit oo2/0.9's labels)
+  await page.getByTestId("bp-input").fill("putc"); // the monitor's, at $FF0790 (kit oo2/0.11's labels)
   await page.getByTestId("bp-add").click();
   const row = page.getByTestId("bp-row");
-  await expect(row).toContainText("putc $FF0786");
+  await expect(row).toContainText("putc $FF0790");
   await expect(row).toHaveAttribute("data-armed", "true");
   await onTerminal(page);
   await page.keyboard.type("A"); // the monitor echoes it through putc
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
-  await expect(page.getByTestId("bp-hit-text")).toHaveText(/^hit: FF0786 {2}data [0-9A-F]{2} {2}fetch$/);
-  await expect(page.getByTestId("readout-addr")).toHaveText("FF0786"); // A0-A23 lit as the card latched it
+  await expect(page.getByTestId("bp-hit-text")).toHaveText(/^hit: FF0790 {2}data [0-9A-F]{2} {2}fetch$/);
+  await expect(page.getByTestId("readout-addr")).toHaveText("FF0790"); // A0-A23 lit as the card latched it
   await page.locator('[data-tab="cpu"]').click();
-  await expect(page.getByTestId("reg-pc")).toHaveText("FF:0786");
+  await expect(page.getByTestId("reg-pc")).toHaveText("FF:0790");
   await page.screenshot({ path: `test-results/oo2-debugger-bp-${test.info().project.name}.png` });
   await page.locator('[data-tab="bps"]').click();
   await page.getByRole("radio", { name: "None armed" }).check(); // disarm, or it stops at the next character

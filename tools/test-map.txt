@@ -168,7 +168,7 @@ test/host/README.md                             none
 test/host/test_api_consumer/                    test_test_api
 test/host/test_*                                self
 tools/fetch_fixtures.py                         test_fetch_fixtures
-# The OODOS 2.0 card for the OO-2 page's e2e (docs/plans/oo2-web.md, W3).
+# The OODOS card (src/oo2-card.json's) for the OO-2 page's e2e (docs/plans/oo2-web.md, W3).
 tools/fetch_oo2_card.py                         web
 tools/make_sd_images.sh                         sd
 tools/make_mp3_fixtures.sh                      sound
@@ -209,15 +209,15 @@ oo2/0.7/                                        test_oo2_kit_07 test_oo2_kit_07_
 # oo2/0.8 (BIOS 0.8: BIOS_MONITOR and BIOS_APPLE safe after a take-over) is its suites'.
 oo2/0.8/LICENSE*                                none
 oo2/0.8/                                        test_oo2_kit_08 test_oo2_kit_08_carried
-# oo2/0.9 (BIOS 0.9: the IRQ handlers keep Y at 16 bits) is its suites'. The web build embeds it
-# (apps/web/CMakeLists.txt, oo2.wasm), so `web`; and the OO-2's page carries the font's licence
-# (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
-oo2/0.9/LICENSE*                                web
-oo2/0.9/                                        test_oo2_kit_09 test_oo2_kit_09_carried web
+# oo2/0.9 (BIOS 0.9: the IRQ handlers keep Y at 16 bits) is its suites'.
+oo2/0.9/LICENSE*                                none
+oo2/0.9/                                        test_oo2_kit_09 test_oo2_kit_09_carried
 # oo2/0.11 (BIOS 0.11: the USB card at $B2, its Caps Lock firmware 1.1's) is its suites', the diagnostics' with their
-# slow share (oo2diagslow): they run on the latest kit.
-oo2/0.11/LICENSE*                               none
-oo2/0.11/                                       test_oo2_kit_11 test_oo2_kit_11_carried test_oo2_diag oo2diagslow
+# slow share (oo2diagslow): they run on the latest kit. The web build embeds it (apps/web/CMakeLists.txt, oo2.wasm),
+# so `web`; and the OO-2's page carries the font's licence (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE
+# too.
+oo2/0.11/LICENSE*                               web
+oo2/0.11/                                       test_oo2_kit_11 test_oo2_kit_11_carried test_oo2_diag oo2diagslow web
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac

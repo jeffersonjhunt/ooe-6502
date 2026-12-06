@@ -28,7 +28,7 @@ if (machine !== "oo1" && machine !== "oo2") {
 }
 const oo2 = machine === "oo2";
 const publicDir = join(ui, oo2 ? "public-oo2" : "public");
-const OO2_KIT = "oo2/0.9"; // apps/web/CMakeLists.txt's EMU_OO2_KIT: the font in oo2.wasm's BIOS is this kit's
+const OO2_KIT = "oo2/0.11"; // apps/web/CMakeLists.txt's EMU_OO2_KIT: the font in oo2.wasm's BIOS is this kit's
 const from = resolve(process.env.OO1_CORE_DIR ?? join(ui, "../../../build/web/apps/web"));
 const to = join(publicDir, "core");
 const files = [`${machine}.mjs`, `${machine}.wasm`];
