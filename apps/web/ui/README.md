@@ -28,7 +28,8 @@ and About, the debugger), and keeps its settings under `oo2.` in localStorage
 and IndexedDB `oo2`, apart from the OO-1's `oo1.` and `oo1`. Its back link goes to
 `/projects/oo-2/`. Its e2e specs are `e2e/oo2/`, in the projects `oo2-chromium`
 and `oo2-webkit`, served on port 4174 (or `OO2_BASE_URL`); they are there once
-`dist-oo2/` is built. The OO-2's page is planned in `docs/plans/oo2-web.md`.
+`dist-oo2/` is built. `OO2_BASE_URL` without `OO1_BASE_URL` runs the published
+OO-2 page's projects alone, with no local server. The OO-2's page is planned in `docs/plans/oo2-web.md`.
 
 The page starts the machine off, its key at OFF, and the dark screen says to
 turn the key to RUN: that click is a cold start, and the one a browser waits
