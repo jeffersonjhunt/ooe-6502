@@ -297,7 +297,7 @@ describe("WasmPort", () => {
     const gaps = starts.slice(60).map((t, i) => Math.round((t - starts[59 + i]) / VSYNC));
     expect(new Set(gaps).size, `frames ${gaps.join(" ")} vsyncs apart`).toBe(1);
     port.close();
-  });
+  }, 20_000); // its 120 frames of real emulation passed vitest's 5 s once under host load: the host's, not the port's speed
 
   test("the real speed leaves out a background tab's gap and time halted", async () => {
     const m = await open();
@@ -675,7 +675,7 @@ describe("WasmPort", () => {
     m.port.setPower(false);
     m.port.setPower(true);
     expect(m.step().soundRunning).toBe(false); // a power cycle: gone
-  });
+  }, 20_000); // the boot, the splash and two tunes passed vitest's 5 s under host load: the host's, not the port's speed
 
   test("the video card's registers in every frame: the splash, the BIOS's text screen, then the demo's picture", async () => {
     const m = await open();

@@ -480,6 +480,12 @@ TEST(the_rtcs_busy_stuck)
 {
     Oo2 o;
     REQUIRE(o.ok);
+    // The DS3231 started at a fixed time half way through its second, not from the host's clock: the test's
+    // window is its first 4 ms or so, and the next second's edge is 500 ms away, so the bridge's read at that
+    // edge (BUSY while it runs, TICK after) never falls in it. From the host's clock the edge fell anywhere: a
+    // run that started 2-4 ms before one saw BUSY before the fault, or BUSY or TICK after it was cleared.
+    REQUIRE(o.bridge().clock().ms() == 0);
+    o.rig.session().set_rtc_time(Ds3231::Time{2026, 12, 5, 12, 0, 0, 7}, 500);
     o.idle_ms(2);
     const uint8_t was = o.rd(NB + Oo2Bridge::RTCCTL);
     REQUIRE(!(was & BackplaneBridge::RTC_BUSY));
