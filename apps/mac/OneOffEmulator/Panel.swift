@@ -315,9 +315,16 @@ struct PanelWindow: View {
         .accessibilityValue(up ? "up" : "down")
     }
 
+    /// A key's or a toggle's legend, one or two lines as on the real panel: never wrapped mid-word or cut short, so
+    /// its column is as wide as its longest line.
+    private func caption(_ title: String) -> some View {
+        Text(title).font(.system(size: 9, weight: .semibold)).multilineTextAlignment(.center)
+            .fixedSize().frame(height: 24)
+    }
+
     private func key(_ title: String, _ id: String, _ action: @escaping () -> Void) -> some View {
         VStack(spacing: 4) {
-            Text(title).font(.system(size: 9, weight: .semibold)).multilineTextAlignment(.center).frame(height: 24)
+            caption(title)
             Button(action: action) {
                 RoundedRectangle(cornerRadius: 3).fill(Color(white: 0.85)).frame(width: 14, height: 22)
             }
@@ -328,7 +335,7 @@ struct PanelWindow: View {
 
     private func toggle(_ title: String, up: Bool, id: String, _ action: @escaping () -> Void) -> some View {
         VStack(spacing: 4) {
-            Text(title).font(.system(size: 9, weight: .semibold)).multilineTextAlignment(.center).frame(height: 24)
+            caption(title)
             paddle(up, color: Color(white: 0.85), id: id, action)
         }
     }
