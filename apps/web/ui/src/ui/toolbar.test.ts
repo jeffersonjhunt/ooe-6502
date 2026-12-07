@@ -98,7 +98,7 @@ describe("toolbar", () => {
     });
 
     test("a saved speed no longer offered (1.79 or 3.58 MHz) runs at Native; one offered is kept", () => {
-      for (const gone of ["1789773", "3579545", "8181818"]) {
+      for (const gone of ["1789773", "3579545", String(new FakePort().nativeHz)]) { // 1.0's two, and a native clock by its Hz
         localStorage.setItem("oo1.clock", gone);
         const port = new FakePort();
         const tb = bar(undefined, port);
@@ -123,10 +123,10 @@ describe("toolbar", () => {
       const tb = bar(undefined, port);
       tb.element.querySelector<HTMLButtonElement>('.tb-clock [data-value="max"]')!.click();
       expect(localStorage.getItem("oo1.clock")).toBe("max");
-      tb.nativeClock(8_181_818);
+      tb.nativeClock(port.nativeHz);
       tb.setSpeeds(["native", 2_000_000, "max"]); // Max offered: kept
       expect(buttons(tb)).toEqual([
-        ["native", "8.18 MHz", "false"],
+        ["native", "1.00 MHz", "false"],
         ["2000000", "2.00", "false"],
         ["max", "Max", "true"],
       ]);
@@ -134,7 +134,7 @@ describe("toolbar", () => {
       expect(port.callsTo("setClock").at(-1)).toEqual([2_000_000]);
       tb.setSpeeds(["native", "max"]); // 2 MHz not offered: Native
       expect(buttons(tb)).toEqual([
-        ["native", "8.18 MHz", "true"],
+        ["native", "1.00 MHz", "true"],
         ["max", "Max", "false"],
       ]);
       expect(port.callsTo("setClock").at(-1)).toEqual(["native"]);
