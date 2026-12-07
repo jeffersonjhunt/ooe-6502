@@ -141,7 +141,8 @@ check: ## The bundle audit on the DMG's app and contents (tools/check-release.sh
 
 notarize: need-asc ## Submit the DMG to Apple's notary service and wait (API key)
 	@test "$(SIGN)" != adhoc || { echo "An ad-hoc build isn't notarized."; exit 1; }
-	xcrun notarytool submit $(DMG) $(NOTARY_AUTH) --wait --output-format json > $(RELEASE_DIR)/notary.json; \
+	@echo ">> notarytool submit $(DMG) --wait (the API key from api.env, not echoed)"
+	@xcrun notarytool submit $(DMG) $(NOTARY_AUTH) --wait --output-format json > $(RELEASE_DIR)/notary.json; \
 	  st=$$?; cat $(RELEASE_DIR)/notary.json; echo; \
 	  id=$$(plutil -extract id raw $(RELEASE_DIR)/notary.json 2>/dev/null); \
 	  [ -n "$$id" ] && xcrun notarytool log $$id $(NOTARY_AUTH) $(RELEASE_DIR)/notary-log.json >/dev/null; \
