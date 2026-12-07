@@ -7,7 +7,7 @@
 
 import OOECore
 
-public enum Speed: Hashable, Identifiable {
+public enum Speed: Hashable, Identifiable, Sendable {
     /// A fixed clock, in Hz.
     case clock(UInt32)
     /// The machine's own clock (its file's `clock cpu`).
