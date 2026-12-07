@@ -374,6 +374,9 @@ namespace ooe::emu
         /// The machine's own CPU rate, whole Hz (Machine::own_cpu_hz(): its file's `clock cpu`), whatever the caller
         /// set: native mode's clock, as the page offers it.
         uint32_t own_cpu_hz() const { return machine_->own_cpu_hz(); }
+        /// The speeds to offer, in order (Machine::speeds(): the file's `speeds` line, else 1.02 MHz, Native, Max),
+        /// Machine::SPEED_NATIVE and SPEED_MAX standing for the two words.
+        std::vector<uint32_t> speeds() const { return machine_->speeds(); }
         /// In Apple II mode (the north bridge's MODE): the OO-1's, or the OO-2's Apple IIe mode.
         bool apple_mode() const
         {

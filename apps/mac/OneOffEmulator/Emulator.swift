@@ -35,6 +35,10 @@
 // Machine ▸ Save SD Card As… (either machine) keeps a copy of the card: its changes written to its own file first,
 // then that file copied where the save panel says. The card stays in on its own file.
 //
+// The Speed menu and the toolbar's picker offer the machine's own speeds (OOEKit's Speed, from its file's `speeds`
+// line; the default 1.02 MHz, Native and Max: the owner, 2026-12-07). The pick is kept when the machine changes if
+// the new one offers it, else it is Native.
+//
 // Stage 2b's pieces each have their own file: the debugger's state (Debugger.swift's model over OOEKit's), the
 // mouse and the joysticks (Input.swift), Apple II mode's ROMs and the Disk II (AppleII.swift), the catalog
 // (CatalogView.swift) and the CRT look (Crt.swift). The machine is opened with its labels (the kit's
@@ -45,33 +49,6 @@ import OOEKit
 import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
-
-/// The speeds the page offers: three clocks, the machine's own, and as fast as this Mac can.
-enum Speed: Hashable, CaseIterable, Identifiable {
-    case mhz102, mhz179, mhz358, native, max
-
-    var id: Self { self }
-
-    /// The clock in Hz; nil for the machine's own (native) or flat out (max).
-    var hz: UInt32? {
-        switch self {
-        case .mhz102: return 1_020_484
-        case .mhz179: return 1_789_773
-        case .mhz358: return 3_579_545
-        case .native, .max: return nil
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .mhz102: return "1.02 MHz"
-        case .mhz179: return "1.79 MHz"
-        case .mhz358: return "3.58 MHz"
-        case .native: return "Native"
-        case .max: return "Max"
-        }
-    }
-}
 
 @MainActor
 final class Emulator: ObservableObject {
@@ -138,6 +115,9 @@ final class Emulator: ObservableObject {
     @Published var speed: Speed = .native {
         didSet { applyClock() }
     }
+    /// The speeds the Speed menu and the toolbar offer: the open machine's (OOEKit's Speed; the owner, 2026-12-07).
+    /// Before one is open, the default every machine file without a `speeds` line has.
+    @Published private(set) var speeds: [Speed] = [.clock(1_020_484), .native, .max]
     @Published var failure: String?
     /// The OODOS card being fetched, or why the OO-2 has none: the subtitle's words.
     @Published private(set) var cardNote: String?
@@ -218,6 +198,8 @@ final class Emulator: ObservableObject {
             return
         }
         self.choice = choice
+        speeds = machine.speeds
+        speed = Speed.pick(speed, from: speeds) // a speed this machine doesn't offer: Native
         is65816 = machine.is65816
         hasPanel = machine.hasCard
         paused = false
@@ -245,7 +227,7 @@ final class Emulator: ObservableObject {
         switch speed {
         case .max: machine.setClock(hz: 0) // the cards keep native mode's time
         case .native: machine.setClock(hz: machine.nativeHz)
-        default: machine.setClock(hz: speed.hz ?? 0)
+        case .clock(let hz): machine.setClock(hz: hz)
         }
     }
 

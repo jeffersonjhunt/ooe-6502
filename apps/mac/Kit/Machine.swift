@@ -69,6 +69,14 @@ public final class Machine {
     public var fixedHz: UInt32 { ooe_fixed_hz(m) }
     /// The rate the caller runs the CPU at (0: flat out), so the cards keep real time.
     public func setClock(hz: UInt32) { ooe_set_clock(m, hz) }
+    /// The speeds to offer, in the machine's order (C API 0.6.0): its file's `speeds` line, else 1.02 MHz, Native
+    /// and Max. Empty while no machine is open.
+    public var speeds: [Speed] {
+        let n = ooe_speeds(m, nil, 0)
+        var out = [UInt32](repeating: 0, count: n)
+        let got = out.withUnsafeMutableBufferPointer { ooe_speeds(m, $0.baseAddress, n) }
+        return out.prefix(Swift.min(n, got)).map(Speed.init(entry:))
+    }
 
     // MARK: the serial line
 

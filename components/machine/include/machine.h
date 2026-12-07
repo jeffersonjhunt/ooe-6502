@@ -4,8 +4,8 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.16.0
- * @date 2026-12-02
+ * @version 0.17.0
+ * @date 2026-12-07
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -102,6 +102,16 @@
  * The devices take their clocks from the domains (B-3): the CPU's on the bus's timeline (`cpu`, and `apple`
  * while the bridge's mode fixes it), the bridge's `osc`, the Disk II's `disk2`; a card's own crystal (the dot
  * clock, the UART's, the SIDs', the codec's) stays with its model, as its registers do.
+ *
+ * The speeds a front end offers for the machine (the owner, 2026-12-07: per machine, in its file):
+ *
+ *   speeds  1020484 native max               the Mac app's menu and the page's toolbar, in this order
+ *
+ * `speeds <entry>...`, at most once: each entry `native` (the `clock cpu` domain's own rate, own_cpu_hz()), `max`
+ * (unthrottled: the caller's ooe_set_clock(0)), or a fixed rate in whole Hz, 1-4294967294. `native` is required
+ * (it is where a front end starts, and falls back to); no entry twice. A file without the line offers
+ * DEFAULT_SPEEDS: 1.02 MHz (the Apple II's, 1,020,484 Hz), Native and Max, so the released kits, which have no
+ * such line, need no change. speeds() gives the list, SPEED_NATIVE and SPEED_MAX standing for the two words.
  *
  * The CPU's keyword is one of CPU_TYPES, a list rather than a registration: the cores have no common interface
  * for a registry's factory to build (cpu65816.h). `w65c816s` is the OO-2's W65C816S (Cpu65816): a machine file
@@ -293,6 +303,17 @@ namespace ooe::emu
                 (cpu ? *cpu : *timebase::ClockDomain::locked(Timeline::DEFAULT_TICKS)).hz().floor());
         }
 
+        /// A `speeds` entry that is the machine's own clock (`native`), or unthrottled (`max`); any other is Hz.
+        static constexpr uint32_t SPEED_NATIVE = 0xFFFFFFFFu;
+        static constexpr uint32_t SPEED_MAX = 0;
+        /// The list a machine file without a `speeds` line offers: 1.02 MHz, Native, Max (the owner, 2026-12-07).
+        static constexpr std::array<uint32_t, 3> DEFAULT_SPEEDS{1'020'484, SPEED_NATIVE, SPEED_MAX};
+        /// The speeds a front end offers, in order: the file's `speeds` line, else DEFAULT_SPEEDS.
+        std::vector<uint32_t> speeds() const
+        {
+            return speeds_.empty() ? std::vector<uint32_t>(DEFAULT_SPEEDS.begin(), DEFAULT_SPEEDS.end()) : speeds_;
+        }
+
         /// The machine's clock domains, by name (the `clock` lines; machine.h's header says which).
         const std::map<std::string, timebase::ClockDomain> &clocks() const { return clocks_; }
         /// The domain `name`, or nullptr if the machine has none by that name.
@@ -329,6 +350,7 @@ namespace ooe::emu
         Decoder bus_;
         std::string cpu_{"nmos6502"};
         std::map<std::string, timebase::ClockDomain> clocks_; ///< the `clock` lines' domains
+        std::vector<uint32_t> speeds_; ///< the `speeds` line's entries; empty: none given
         std::vector<std::unique_ptr<Device>> devices_;
         std::unordered_map<std::string, Device *> named_;
         std::vector<std::unique_ptr<Peripheral>> peripherals_;

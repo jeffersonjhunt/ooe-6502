@@ -405,6 +405,18 @@ void ooe_set_clock(ooe_machine *m, uint32_t hz)
 uint32_t ooe_native_hz(const ooe_machine *m) { return open(m) ? open(m)->own_cpu_hz() : 0; }
 uint32_t ooe_fixed_hz(const ooe_machine *m) { return open(m) ? open(m)->fixed_hz() : 0; }
 
+size_t ooe_speeds(const ooe_machine *m, uint32_t *out, size_t max)
+{
+    const Session *s = open(m);
+    if (!s)
+        return 0;
+    static_assert(Machine::SPEED_NATIVE == OOE_SPEED_NATIVE && Machine::SPEED_MAX == OOE_SPEED_MAX, "ooe_c.h's speeds");
+    const std::vector<uint32_t> speeds = s->speeds();
+    for (size_t i = 0; i < speeds.size() && i < max && out; ++i)
+        out[i] = speeds[i];
+    return speeds.size();
+}
+
 /* --- the video card ------------------------------------------------------------------------------------ */
 
 // The screen is either card's: the OO-1's video card or the OO-2's (Session::video_frame()).

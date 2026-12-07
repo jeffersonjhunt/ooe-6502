@@ -13,7 +13,7 @@
  * and listeners.
  */
 
-import { CLOCKS_HZ, mhz, type Clock, type FrameState, type MachinePort } from "../port/machine-port";
+import { DEFAULT_SPEEDS, mhz, type Clock, type FrameState, type MachinePort } from "../port/machine-port";
 import { MACHINE } from "../machine";
 import { h, prefs, segmented } from "./dom";
 import { icon } from "./icons";
@@ -31,8 +31,6 @@ export interface ToolbarHooks {
   /** Where the back link goes (the project page), if anywhere. */
   home?: string;
 }
-
-const CLOCK_TEXT = ["1.02", "1.79", "3.58"];
 
 /** A button whose text hides on a phone, leaving the icon (and the name, for a screen reader). */
 function toggle(name: "settings" | "debugger", text: string, title: string) {
@@ -62,26 +60,30 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
   halt.addEventListener("click", () => panel.halt());
   stepInst.addEventListener("click", () => panel.step());
 
+  // The clock buttons are the machine's speeds (its file's `speeds` line, which connect() says; DEFAULT_SPEEDS until
+  // then: the owner, 2026-12-07). The saved pick is kept if the machine offers it; else, a speed no longer offered
+  // (1.0's 1.79 and 3.58 MHz) or a native clock saved by its Hz, the machine's own clock ("native").
   const savedClock = prefs.get("clock");
-  // The machine's own clock ("native") unless another was picked; a pick of a native clock by its Hz (before the
-  // machine's file said it) is native too.
-  const clock: Clock = savedClock === "max" ? "max" : CLOCKS_HZ.find((c) => String(c) === savedClock) ?? "native";
-  port.setClock(clock);
-  let picked = String(clock); // the user's pick, shown again when nothing fixes the clock
-  const clocks = segmented<string>(
-    "Clock",
-    [
-      ...CLOCKS_HZ.map((hz, i) => ({ value: String(hz), text: CLOCK_TEXT[i], title: `${(hz / 1e6).toFixed(5)} MHz` })),
-      { value: "native", text: "Native", title: "The machine's own clock" },
-      { value: "max", text: "Max", title: "As fast as this machine can" },
-    ],
-    String(clock),
-    (v) => {
-      picked = v;
-      port.setClock(v === "max" || v === "native" ? v : Number(v));
-      prefs.set("clock", v);
-    },
-  );
+  let speeds: Clock[] = [...DEFAULT_SPEEDS];
+  const offered = (v: string | null) => v !== null && speeds.some((c) => String(c) === v);
+  const clockOf = (v: string): Clock => (v === "max" || v === "native" ? v : Number(v));
+  let picked = offered(savedClock) ? savedClock! : "native"; // the user's pick, shown again when nothing fixes the clock
+  port.setClock(clockOf(picked));
+  let nativeHz = 0; // the machine's own clock, once connect() has said it: the native button shows it
+  const option = (c: Clock) =>
+    c === "native"
+      ? nativeHz
+        ? { value: c, text: mhz(nativeHz), title: `${(nativeHz / 1e6).toFixed(5)} MHz: the machine's own` }
+        : { value: c, text: "Native", title: "The machine's own clock" }
+      : c === "max"
+        ? { value: c, text: "Max", title: "As fast as this machine can" }
+        : { value: String(c), text: (c / 1e6).toFixed(2), title: `${(c / 1e6).toFixed(5)} MHz` };
+  const pick = (v: string) => {
+    picked = v;
+    port.setClock(clockOf(v));
+    prefs.set("clock", v);
+  };
+  let clocks = segmented<string>("Clock", speeds.map(option), picked, pick);
   const clockGroup = h("span", { class: "tb-clock" }, h("span", { class: "lbl" }, "Clock"), clocks.element);
 
   let capsOn = prefs.get("caps") !== "off";
@@ -160,13 +162,16 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
 
   /** Light Run or Halt to match the machine; while its mode fixes the clock, show that one, locked. */
   let fixedShown = 0;
+  const showFixed = () => {
+    const near = speeds.find((c) => typeof c === "number" && Math.abs(c - fixedShown) < 1000);
+    clocks.select(fixedShown ? (near !== undefined ? String(near) : "") : picked);
+    for (const b of clocks.element.querySelectorAll("button")) b.disabled = fixedShown !== 0;
+    clocks.element.title = fixedShown ? "Apple II mode: the Apple's own clock, 1.02 MHz" : "";
+  };
   const update = (f: FrameState) => {
     if (f.fixedHz !== fixedShown) {
       fixedShown = f.fixedHz;
-      const near = CLOCKS_HZ.find((c) => Math.abs(c - f.fixedHz) < 1000);
-      clocks.select(fixedShown ? (near !== undefined ? String(near) : "") : picked);
-      for (const b of clocks.element.querySelectorAll("button")) b.disabled = fixedShown !== 0;
-      clocks.element.title = fixedShown ? "Apple II mode: the Apple's own clock, 1.02 MHz" : "";
+      showFixed();
     }
     const running = f.powered && !f.halted && !f.stopped;
     run.classList.toggle("on", running);
@@ -184,10 +189,30 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
   };
   /** The machine's own clock, once connect() has said it: the native button shows it. */
   const nativeClock = (hz: number) => {
+    nativeHz = hz;
     const b = clocks.element.querySelector<HTMLButtonElement>('[data-value="native"]');
     if (!b) return;
-    b.textContent = mhz(hz);
-    b.title = `${(hz / 1e6).toFixed(5)} MHz: the machine's own`;
+    const o = option("native");
+    b.textContent = o.text;
+    b.title = o.title;
   };
-  return { element, update, setCapsEnabled, settings, debug, focusBack, nativeClock };
+  /**
+   * The machine's speeds, once connect() has said them: the buttons, in its order. The last pick saved (or made,
+   * where nothing can be saved) if the machine offers it; else Native, which every machine offers. The saved pick
+   * stays as it is: only a pick changes it.
+   */
+  const setSpeeds = (list: Clock[]) => {
+    speeds = [...list];
+    const last = prefs.get("clock") ?? picked;
+    const want = offered(last) ? last : "native";
+    const next = segmented<string>("Clock", speeds.map(option), want, pick);
+    clocks.element.replaceWith(next.element);
+    clocks = next;
+    if (want !== picked) {
+      picked = want;
+      port.setClock(clockOf(want));
+    }
+    showFixed();
+  };
+  return { element, update, setCapsEnabled, settings, debug, focusBack, nativeClock, setSpeeds };
 }

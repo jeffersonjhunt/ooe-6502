@@ -489,6 +489,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     .then(async (opened) => {
       bios?.connected(opened.bios);
       bar.nativeClock(opened.hz); // the machine file's clock
+      bar.setSpeeds(opened.speeds); // and its speeds (its `speeds` line, else 1.02 MHz, Native and Max)
       clockLabel ||= mhz(opened.hz);
       sticks.connected(); // the machine says whether it has the joystick ports
       keyRow.show(onMouse()); // and whether it has the USB card

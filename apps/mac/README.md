@@ -2,7 +2,7 @@
 
 A SwiftUI app that runs the OO-1 1.0 kit (`oo1/1.0`) on ooe-6502's core: one window with the video card's
 screen, the USB keyboard, the sound card, an SD card image from a file, power, reset (START) and the web page's
-speeds (1.02, 1.79 and 3.58 MHz, the machine's own, and Max); the serial terminal, a second window on COM1
+speeds, the machine's own list (its file's `speeds` line, else 1.02 MHz, the machine's own clock and Max: 1.1); the serial terminal, a second window on COM1
 (Machine ▸ Serial Terminal, ⇧⌘T, or the toolbar's Terminal); the debugger, a third (Machine ▸ Debugger, ⇧⌘D);
 the USB mouse and the joysticks; Apple II mode's ROMs and the Disk II; the disk catalog; the CRT look; the front
 panel (Machine ▸ Front Panel, ⇧⌘F); and the OO-2 (File ▸ OO-2: kit `oo2/0.11` with the OODOS 2.2 card). The terminal, the
@@ -180,7 +180,7 @@ or `swift build` / `swift test` at the top of the repository for the package alo
 
 ## Releasing
 
-The download (version 1.0, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on a
+The download (version 1.1, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on a
 Mac, from a clean detached checkout; `make adhoc` is the same build ad-hoc signed, with no Apple account, and
 `tools/check-release.sh` is its audit. The plan, the steps and what waits for the owner:
 [docs/mac-release.md](../../docs/mac-release.md).

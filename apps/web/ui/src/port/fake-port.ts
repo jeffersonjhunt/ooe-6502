@@ -21,6 +21,7 @@ import type {
   SoundCpu,
   TraceRow,
 } from "./machine-port";
+import { DEFAULT_SPEEDS } from "./machine-port";
 
 export type FakeCall = [name: string, ...args: unknown[]];
 
@@ -103,10 +104,12 @@ export class FakePort implements MachinePort {
 
   /** The fake machine's own CPU clock (its file's `clock cpu`, as connect() reports a real one's). */
   nativeHz = 1_000_000;
+  /** The speeds it offers (its file's `speeds` line, as connect() reports a real one's): the default unless set. */
+  speeds: Clock[] = [...DEFAULT_SPEEDS];
 
-  async connect(): Promise<{ machine: string; hz: number }> {
+  async connect(): Promise<{ machine: string; hz: number; speeds: Clock[] }> {
     this.calls.push(["connect"]);
-    return { machine: "fake.machine", hz: this.nativeHz };
+    return { machine: "fake.machine", hz: this.nativeHz, speeds: [...this.speeds] };
   }
   close(): void {
     this.calls.push(["close"]);

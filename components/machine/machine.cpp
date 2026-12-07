@@ -192,9 +192,37 @@ namespace ooe::emu
                 continue;
             }
 
+            if (type == "speeds")
+            {
+                const std::string want = "speeds: want 'speeds ENTRY...', each native, max or a rate in whole Hz "
+                                         "(1-4294967294), native among them";
+                if (!m->speeds_.empty())
+                    return fail("speeds: given twice");
+                if (w.size() < 2)
+                    return fail(want);
+                for (size_t i = 1; i < w.size(); ++i)
+                {
+                    uint32_t entry = 0;
+                    if (w[i] == "native")
+                        entry = SPEED_NATIVE;
+                    else if (w[i] == "max")
+                        entry = SPEED_MAX;
+                    else if (uint64_t hz = 0; parse_count(w[i], hz) && hz < SPEED_NATIVE)
+                        entry = static_cast<uint32_t>(hz);
+                    else
+                        return fail(want + ", not '" + w[i] + "'");
+                    if (std::find(m->speeds_.begin(), m->speeds_.end(), entry) != m->speeds_.end())
+                        return fail("speeds: '" + w[i] + "' given twice");
+                    m->speeds_.push_back(entry);
+                }
+                if (std::find(m->speeds_.begin(), m->speeds_.end(), SPEED_NATIVE) == m->speeds_.end())
+                    return fail("speeds: no 'native' (the machine's own clock, where a front end starts)");
+                continue;
+            }
+
             const DeviceType *dt = registry.find(type);
             if (!dt)
-                return fail("unknown type '" + type + "' (want " + registry.keyword_list("cpu, clock") + ")");
+                return fail("unknown type '" + type + "' (want " + registry.keyword_list("cpu, clock, speeds") + ")");
             const auto one_too_many = [&] {
                 return dt->unique && std::any_of(m->instances_.begin(), m->instances_.end(),
                                                  [&](const DeviceInstance &i) { return i.type == type; });

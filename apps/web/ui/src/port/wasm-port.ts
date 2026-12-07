@@ -121,6 +121,8 @@ export interface CoreMachine {
   setClock(hz: number): void;
   /** The machine's own CPU clock in whole Hz: its file's `clock cpu` line (native mode's). */
   nativeHz(): number;
+  /** The speeds to offer, in the machine's order: its file's `speeds` line, else 1,020,484, "native", "max". */
+  speeds(): Clock[];
   fixedHz(): number;
   loadCartridge(rom: string, chars: string, boot: string, sequencer: string): boolean;
   insertDisk(drive: number, bytes: string, name: string): boolean;
@@ -326,7 +328,7 @@ export class WasmPort implements MachinePort {
     this.powered = options.powered ?? true;
   }
 
-  async connect(): Promise<{ machine: string; bios?: string; hz: number }> {
+  async connect(): Promise<{ machine: string; bios?: string; hz: number; speeds: Clock[] }> {
     const core = await this.load();
     let rom = this.files.rom;
     let symbols = this.files.symbols;
@@ -356,7 +358,7 @@ export class WasmPort implements MachinePort {
     } catch {
       /* no version to show: fine */
     }
-    return { machine: this.files.machine, bios, hz: m.nativeHz() };
+    return { machine: this.files.machine, bios, hz: m.nativeHz(), speeds: m.speeds() };
   }
 
   close(): void {

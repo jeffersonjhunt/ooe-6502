@@ -84,3 +84,14 @@ test("prints the OO-2's emulated speed at Native and at Max (a measurement, not 
   console.log(`OO-2 speed (${test.info().project.name}): at Native ${native} (asked 10.23 MHz); at Max ${max} (10 ms of each frame)`);
   expect(native).toMatch(/MHz/); // the strip says a speed: the figure itself is not checked
 });
+
+// The clock's buttons are the machine's speeds (the owner, 2026-12-07): the OO-2 kit has no `speeds` line, so the
+// default, 1.02 MHz, Native (10.23 MHz) and Max. A saved 3.58 MHz, 1.0's and gone, runs at Native.
+test("the OO-2's clock offers 1.02 MHz, Native and Max; a saved 3.58 MHz runs at Native", { tag: "@smoke" }, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("oo2.clock", "3579545"));
+  await page.goto("./?sd=empty");
+  await expect(page.getByTestId("status")).toHaveText("POWER OFF", { timeout: 15_000 });
+  await expect(page.locator(".tb .tb-clock button")).toHaveText(["1.02", "10.23 MHz", "Max"]);
+  await expect(page.locator('.tb .tb-clock [data-value="native"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('.tb .tb-clock [aria-pressed="true"]')).toHaveCount(1);
+});

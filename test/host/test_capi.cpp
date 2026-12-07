@@ -11,12 +11,14 @@
  * as the app opens it (0.4.0): its banner on COM1, its frames, and the 65816's registers, disassembly and labels.
  * And 0.5.0's, on the OO-2's kit oo2/0.11 opened by its file to the ROM's monitor: the panel's A20-A23 and TOPRAM
  * after an EXAM, the USB keyboard's Caps Lock light on from power-up and turned over by the key, and the trace's bank
- * on a fetch; and what each says on the OO-1.
+ * on a fetch; and what each says on the OO-1. And 0.6.0's ooe_speeds(): the kits' default list and a machine file's
+ * own `speeds` line.
  */
 
 #include "harness.h"
 
 #include "ooe_c.h"
+#include "scratch.h"
 
 #include <cstdio>
 #include <cstring>
@@ -531,4 +533,37 @@ int main()
         return 77;
     }
     return run_all();
+}
+
+// 0.6.0's ooe_speeds() (the owner, 2026-12-07): the Mac app's Speed menu. The kits have no `speeds` line, so each
+// offers the default, 1.02 MHz, Native and Max; a machine file with the line offers its own, in its order.
+TEST(ooe_speeds_gives_the_kits_default_and_a_files_own_list)
+{
+    const std::vector<uint32_t> fallback{1'020'484, OOE_SPEED_NATIVE, OOE_SPEED_MAX};
+    for (const char *path : {MACHINE.c_str(), EMU_OO2_KIT})
+    {
+        Machine m(ooe_new());
+        REQUIRE(m && ooe_open(m.get(), path, nullptr, nullptr));
+        std::vector<uint32_t> got(8, 7);
+        got.resize(ooe_speeds(m.get(), got.data(), got.size()));
+        CHECK(got == fallback);
+    }
+
+    static const ScratchDir dir("test_capi");
+    const std::string file = dir.file("speeds.machine");
+    std::ofstream(file) << "cpu w65c02s\nclock cpu hz=2000000\nspeeds native 1000000 max\nram 0000-FFFF\n"
+                       "acia6551 8000-8003 name=terminal\n";
+    Machine m(ooe_new());
+    if (m && !ooe_open(m.get(), file.c_str(), nullptr, nullptr))
+        std::printf("  %s\n", ooe_error(m.get()));
+    REQUIRE(m && ooe_is_open(m.get()));
+    uint32_t out[2] = {7, 7};
+    CHECK_EQ(ooe_speeds(m.get(), out, 2), size_t{3}); // cut at two: the count is the whole list's
+    CHECK_EQ(out[0], OOE_SPEED_NATIVE);
+    CHECK_EQ(out[1], 1'000'000u);
+    CHECK_EQ(ooe_speeds(m.get(), nullptr, 0), size_t{3});
+    CHECK_EQ(ooe_native_hz(m.get()), 2'000'000u);
+
+    Machine none(ooe_new());
+    CHECK_EQ(ooe_speeds(none.get(), out, 2), size_t{0});
 }
