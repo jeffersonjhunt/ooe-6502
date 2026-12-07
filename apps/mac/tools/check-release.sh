@@ -125,16 +125,28 @@ check_notarized() {
   spctl -a -t open --context context:primary-signature "$dmg" 2>/dev/null && ok "spctl accepts the DMG" || bad "spctl rejects the DMG"
   xcrun stapler validate "$dmg" >/dev/null 2>&1 && ok "stapler validate" || bad "no valid stapled ticket"
   mnt=$(mktemp -d /tmp/ooe-dmg.XXXXXX); copy=$(mktemp -d /tmp/ooe-quarantine.XXXXXX)
+  copy=$(cd "$copy" && pwd -P)  # /tmp is /private/tmp: the path a process shows
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg" || { bad "can't attach $dmg"; return; }
   ditto "$mnt/One Off Emulator.app" "$copy/One Off Emulator.app"
   hdiutil detach -quiet "$mnt"; rmdir "$mnt" 2>/dev/null
   xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$copy/One Off Emulator.app"
   spctl -a -vv -t exec "$copy/One Off Emulator.app" 2>&1 | sed 's/^/       /'
   spctl -a -t exec "$copy/One Off Emulator.app" 2>/dev/null && ok "spctl accepts the quarantined app" || bad "spctl rejects the quarantined app"
+  # A quarantined app opened from where it lies runs from a random read-only copy (App Translocation), so the new
+  # process is found by its name, and its path checked: the copy's, or a translocated "One Off Emulator.app".
+  local before cmd
+  before=$(pgrep -x OOE6502 | tr '\n' ' ')
+  [ -z "$before" ] || { bad "an OOE6502 is already running (pids $before): quit it first"; return; }
   open -n "$copy/One Off Emulator.app"
   pid=""
-  for i in $(seq 1 30); do pid=$(pgrep -f "$copy/One Off Emulator.app/Contents/MacOS/OOE6502" | head -1); [ -n "$pid" ] && break; sleep 1; done
+  for i in $(seq 1 60); do pid=$(pgrep -nx OOE6502); [ -n "$pid" ] && break; sleep 1; done
   if [ -n "$pid" ]; then
+    cmd=$(ps -o command= -p "$pid")
+    case "$cmd" in
+      */AppTranslocation/*"/One Off Emulator.app/Contents/MacOS/OOE6502") echo "       running translocated (App Translocation), as a download runs" ;;
+      *"$copy/One Off Emulator.app/Contents/MacOS/OOE6502") ;;
+      *) bad "the OOE6502 running isn't the quarantined copy: $cmd" ;;
+    esac
     sleep 5
     kill -0 "$pid" 2>/dev/null && ok "the quarantined copy runs (pid $pid)" || bad "the quarantined copy quit after starting"
     kill "$pid" 2>/dev/null
