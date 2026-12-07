@@ -58,7 +58,7 @@ The emulator core is most of the way there, and the page isn't:
 | `ui/screen.ts` | Display follows the OO-1 video card's `CTRL`/`SPLASH` (read by the bindings from `VideoCard` only) | the same bits are `DpVideo`'s (`CTRL` bit 0, `SPLASH` bit 0): a bindings change, no UI change |
 | `ui/apple-bar.ts`, `ui/cartridge.ts`, `ui/disk-bar.ts` | Apple II mode, the IIe ROM, two Disk II drives | hidden (deferred) |
 | `ui/sid-bar.ts` | Play .sid on the sound card | works as it is (the engine is shared) |
-| `ui/sd-bar.ts` | the demo card from `core/demo-card.img.gz`, OODOS 1.0's | the OODOS 2.0 card from S3, checked by its sha256 |
+| `ui/sd-bar.ts` | the demo card from `core/demo-card.img.gz`, OODOS 1.0.1's | the OODOS 2.0 card from S3, checked by its sha256 |
 | `ui/catalog.ts` | `VITE_CATALOG_BASE` = `oo-1/catalogs/` | none (deferred) |
 | `ui/bios.ts` | your own BIOS, up to 512 KB, base64 in localStorage | hidden (deferred): 2 MB is 2.8 MB of base64, half of an origin's localStorage |
 | `ui/dom.ts` `prefs`, `ui/disk-store.ts` | localStorage `oo1.*`, IndexedDB `oo1` | per machine (question 2) |

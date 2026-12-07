@@ -20,8 +20,15 @@
 #     diskdefs                                              oodos/diskdefs (the cards' CP/M formats)
 #     ooldr.lbl                                             make -C oodos/ldr (ca65 V2.18): the labels of
 #                                                           OOLDR, /BOOT.BIN on both cards, byte for byte
-#     test/host/sd/demo.sparse                              oodos/tools/make_card.sh --gwbasic: the web app's card
 #     test/host/sd/oodos.sparse                             oodos/tools/make_card.sh: the test card
+#   oodos 89daff77 (tag oodos-1.0.1; https://github.com/jeffersonjhunt/oodos/tree/oodos-1.0.1), OODOS 1.0.1 as released:
+#     test/host/sd/demo.sparse                              oodos/tools/make_card.sh --gwbasic: the web app's card
+#
+# Amended 2026-12-07, with the owner's word that day ("put both releases on the site"): the demo card taken from
+# OODOS 1.0.1 (oodos's repository, tag oodos-1.0.1) instead of 1.0. 1.0.1 is 1.0 with GW-BASIC's two overflow-sign
+# fixes: GWBASIC.COM and GWBASIC.OVL are the only files on the card that change; OODOS.SYS, /BOOT.BIN (so ooldr.lbl),
+# the utilities, README.TXT and LICENSE.TXT are 1.0's, byte for byte. The test card and every other file of the kit
+# are as before.
 #
 # sha256                                                            file (from the repository's root)
 a62f3daa4b4e3bb447abd87dcf5d3328b1e9d91b438cfa167bcf61053e56e439  oo1/1.0/bios.rom
@@ -33,5 +40,5 @@ ec1c2c098a9201abcabaf275fef1f9ddafce01edc1ad22eb2e42a7509eac276c  oo1/1.0/backpl
 6398d7bfb7ffe35e198fe7b45567c587dd612eeca3ef39131d6d94143b8ad12f  oo1/1.0/LICENSE-gwbasic.txt
 5b957d1fce67b435be6084b33d1dec4fa136f973449d2cbaae08e0d6a56afc09  oo1/1.0/diskdefs
 bdb0c50e970302450bf47239be1b41422b672403346618ffbdf9a8c1355514a0  oo1/1.0/ooldr.lbl
-be2e9e9d07ef6467d3561373115a36755fa8d4adab99f2d1560add0a38f83cc1  test/host/sd/demo.sparse
+246ca3825ad36f988d8fbf9409d6073d1c743027add56e2d5ef250601f24462d  test/host/sd/demo.sparse
 b0a4b67c3af445e4f8ebdf7d83dc7b44580740e5d6387a89220c4b8be5349fcc  test/host/sd/oodos.sparse
