@@ -92,7 +92,7 @@ window that starts in a small constant runs on into the zeroed slots after it, t
 segment's place in the file. A match is accepted only when all 64 of its bytes lie inside one region; a match
 anywhere else, in any file of the app, fails the scan. The Speed list is also outlined, byte for byte, in two more
 places, the toolbar's speed picker (`ContentView`) and Machine ▸ Speed (`MachineCommands`); the list names them too,
-as the agent's reading of "the `Speed.allCases` constants", for the owner to confirm. A symbol of the list missing
+as "the `Speed.allCases` constants" (confirmed by the owner, 2026-12-06). A symbol of the list missing
 from a build fails the scan: the list follows the code, and a rename means looking again.
 
 ## Signing (what carries over from Solitaire, and what doesn't)
@@ -131,6 +131,5 @@ terminal, the debugger). No screenshot showing the splash or the logo.
 
 1. A Developer ID Application certificate in the signing keychain of the build Mac (an Apple account change), or the
    word to try `EXPORT_SIGNING=automatic` (which may create a cloud-managed Developer ID certificate).
-2. Whether "the `Speed.allCases` constants" covers the list's two outlined copies (above, "The ROM scan").
-3. The S3 path.
-4. Then `make release` (notarization is a submission to Apple), and the upload.
+2. The S3 path.
+3. Then `make release` (notarization is a submission to Apple), and the upload.
