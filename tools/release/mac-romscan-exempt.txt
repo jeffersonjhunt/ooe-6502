@@ -3,10 +3,12 @@
 # match outside these regions, in any file. A region is a symbol's bytes (to the next symbol in its section, from
 # the archive's dSYM) or a whole segment, in every slice. Names are as the dSYM's symbol table has them.
 #
+# 1.1 (2026-12-07): the Speed list's three regions are gone (Speed.allCases, and its outlined copies in ContentView's
+# picker and Machine ▸ Speed's menu, the owner's 2026-12-06 decision on the Speed constants). The menu is now built
+# from the machine's own list at run time (OOEKit's Speed, from ooe_speeds()), the app has no static Speed list,
+# and 1.1's scan matches nothing of it: the three lines are dropped, not renamed. Nothing else changed.
+#
 # kind    name                                                              the owner's decision
 symbol    __ZZN3ooe3emu9DiskImage6code62EvE5table                           2026-12-06: DiskImage::code62()'s table, the Disk II's 6-and-2 disk bytes $96-$FF, computed by our code (the site's oo1.wasm has the same accepted hit)
-symbol    _$s7OOE65025SpeedOs12CaseIterableAAsADP8allCases03AllF0QzvgZTWTv_   2026-12-06: Speed.allCases, the speed menu's small integer constants
-symbol    _$s7OOE650211ContentViewV4bodyQrvg7SwiftUI0C7BuilderV10buildBlockyQrxxQpRvzAE07ToolbarB0RzlFZQOy_AE0J9ItemGroupVyAE05TupleC0VyAE0C0PAEE4helpyQrAE18LocalizedStringKeyVFQOyAE6ToggleVyAE5LabelVyAE4TextVAE5ImageVGG_Qo__AoEE8disabledyQrSbFQOyAoEEAPyQrARFQOyAE6ButtonVyA_G_Qo__Qo_AA8CapsLampVSgtGG_AE0jK0VyytAoEEAPyQrARFQOyAoEE11pickerStyleyQrqd__AE11PickerStyleRd__lFQOyAE6PickerVyAxA5SpeedOAE7ForEachVySayA20_GA20_AoEE3tag_15includeOptionalQrqd___SbtSHRd__lFQOyAX_A20_Qo_GG_AE15MenuPickerStyleVQo__Qo_GAKyAMyA7__A6_SgA6_A6_tGGQPQo_yXEfU_A32_yXEfU0_A27_yXEfU_Tv_   2026-12-06: Speed.allCases's list again, outlined in ContentView's speed picker (confirmed by the owner, 2026-12-06, as "the Speed.allCases constants")
-symbol    _$s7OOE650215MachineCommandsV4bodyQrvg7SwiftUI9TupleViewVyAE0H0PAEE16keyboardShortcut_9modifiersQrAE13KeyEquivalentV_AE14EventModifiersVtFQOyAE6ButtonVyAE4TextVG_Qo__AiEE8disabledyQrSbFQOyAU_Qo_AwE7DividerVAE6PickerVyAsA5SpeedOAE7ForEachVySayA1_GA1_AiEE3tag_15includeOptionalQrqd___SbtSHRd__lFQOyAS_A1_Qo_GGAy3wiEEAVyQrSbFQOyAE6ToggleVyASG_Qo_AwiEEAVyQrSbFQOyAT_Qo_A14_AyiEEAJ_AKQrAM_AOtFQOyA12__Qo_Ay2uWtGyXEfU0_A8_yXEfU2_Tv_   2026-12-06: Speed.allCases's list again, outlined in Machine ▸ Speed's menu (confirmed by the owner, 2026-12-06, as "the Speed.allCases constants")
 symbol    _$s6OOEKit11CatalogSlotO4roms_WZTv_                               2026-12-06: Catalog's roms, the catalog's ROM slots as small integer constants
 segment   __LINKEDIT                                                        2026-12-06: the linker's own tables (symbols, fixups, the signature)
