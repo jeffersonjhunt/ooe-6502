@@ -13,6 +13,8 @@ those steps change the owner's Apple account or publish, and wait for the owner 
 - **On the site:** one "Mac app" page, linked from both emulator pages (ooe-site, the next unit).
 - **Contents:** the app as it is today, with the OO-2 on the OODOS 2.2 card. The deferred items come in point
   releases (below).
+- **The icon:** 1.0 ships with macOS's generic app icon, by decision (the owner, 2026-12-06). An icon of its own is
+  a later item.
 
 ## What's bundled
 
@@ -53,7 +55,8 @@ From a clean detached checkout at the release commit (a clone or worktree of its
 
 `make release` runs 1-8. `make adhoc` runs 1, 3 and 4 ad-hoc signed (`SIGN=adhoc`): no Apple account, every
 check but the signature's authority and timestamp. Then, where the fixtures are (not on the build Mac), the ROM
-scan on the app from the DMG: `tools/release/mac-romscan.sh <app> test/host/fixtures`.
+scan on the app, with the archive's dSYM (`OOE6502.xcarchive/dSYMs/OOE6502.app.dSYM/Contents/Resources/DWARF/OOE6502`)
+copied beside it: `tools/release/mac-romscan.sh <folder holding OOE6502.app> <that DWARF file> test/host/fixtures`.
 
 ### The audit (`apps/mac/tools/check-release.sh`)
 
@@ -70,19 +73,27 @@ Fails the release on any of these:
 - the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.
 
-**The ROM scan** (`tools/release/mac-romscan.sh`): `tools/release/romscan.py` over the app against the fixtures the
-site's scan takes (apple2e, disks, SIDs, rom_images), with the OO-2 kit's `bios.rom` as the control; it prints
-counts only. **On the first build (2026-12-06) it fails**, with 13 file pairs at four places in the executable, each
-one 64-80 byte run, none a ROM's code:
+**The ROM scan** (`tools/release/mac-romscan.sh`): `tools/release/romscan.py --offsets` over the app against the
+fixtures the site's scan takes (apple2e, disks, SIDs, rom_images), with the OO-2 kit's `bios.rom` as the control,
+which must be found; it prints counts only. The first build (2026-12-06) matched at four kinds of place in the
+executable, each a 64-80 byte run and none a ROM's code: computed tables and small constants. **The owner accepted
+them on 2026-12-06**, as the site's `oo1.wasm` hit was accepted:
 
-- `DiskImage::code62()`'s table, the Disk II's 6-and-2 disk bytes `$96-$FF`, which our code computes: the kind the
-  site's scan has always found in `oo1.wasm` and the owner accepted;
-- two Swift constants of small integers among zeros (`Speed.allCases`, the speed menu's, and `Catalog`'s `roms`,
-  its ROM slots);
-- a run of the linker's own tables (`__LINKEDIT`).
+- `DiskImage::code62()`'s table, the Disk II's 6-and-2 disk bytes `$96-$FF`, which our code computes from the
+  encoding's rules: the same hit the site's scan has always found in `oo1.wasm`;
+- `Speed.allCases`, the speed menu's cases, and `Catalog`'s `roms`, its ROM slots: Swift constants of small integers
+  among zeros;
+- runs in `__LINKEDIT`, the linker's own tables (symbols, fixups, the signature).
 
-These need the owner's word, as the site's known hits had: accept these kinds for the Mac app, or change the rule.
-Until then the scan fails and the release doesn't ship.
+They are accepted **by where they are, not by count**. `tools/release/mac-romscan-exempt.txt` lists the regions, each
+with the decision and its date; `tools/release/mac_regions.py` finds them in each slice from the dSYM's symbol table
+(a symbol runs to the next symbol in its section, and on over the zero bytes after it: zeros carry nothing, and a
+window that starts in a small constant runs on into the zeroed slots after it, the runtime's caches) and from the
+segment's place in the file. A match is accepted only when all 64 of its bytes lie inside one region; a match
+anywhere else, in any file of the app, fails the scan. The Speed list is also outlined, byte for byte, in two more
+places, the toolbar's speed picker (`ContentView`) and Machine ▸ Speed (`MachineCommands`); the list names them too,
+as the agent's reading of "the `Speed.allCases` constants", for the owner to confirm. A symbol of the list missing
+from a build fails the scan: the list follows the code, and a rename means looking again.
 
 ## Signing (what carries over from Solitaire, and what doesn't)
 
@@ -120,6 +131,6 @@ terminal, the debugger). No screenshot showing the splash or the logo.
 
 1. A Developer ID Application certificate in the signing keychain of the build Mac (an Apple account change), or the
    word to try `EXPORT_SIGNING=automatic` (which may create a cloud-managed Developer ID certificate).
-2. The ROM scan's four hits, above.
+2. Whether "the `Speed.allCases` constants" covers the list's two outlined copies (above, "The ROM scan").
 3. The S3 path.
 4. Then `make release` (notarization is a submission to Apple), and the upload.
