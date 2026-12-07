@@ -1,6 +1,6 @@
 // OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7 and M8): File ▸ OO-2 opens
 // the 0.11 kit, its OODOS card is fetched from the site into the run's own support folder and checked, and the machine
-// boots OODOS 2.1 to SYSTEM:/>, where VER answers; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
+// boots OODOS 2.2 to SYSTEM:/>, where VER answers; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
 // halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
 // changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
 // card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
@@ -116,14 +116,14 @@ final class OOEOO2UITests: XCTestCase {
         let terminal = atThePrompt(app)
         XCTAssertTrue(terminalText(app).contains("OO-2 BIOS 0.11"), terminalText(app))
         // The card was kept in the support folder, where it goes in from next time.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.1.img").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.2.img").path))
         // VER at the prompt: COM1 is a console of OODOS's as the keyboard is (Caps types capitals).
         terminal.click()
         terminal.typeText("ver")
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually(20) {
             let t = self.terminalText(app)
-            return t.range(of: self.prompt + " VER", options: .backwards).map { t[$0.upperBound...].contains("OODOS 2.1") } ?? false
+            return t.range(of: self.prompt + " VER", options: .backwards).map { t[$0.upperBound...].contains("OODOS 2.2") } ?? false
         }, terminalText(app))
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
     }
@@ -279,7 +279,7 @@ final class OOEOO2UITests: XCTestCase {
         // No writing back while it runs (OOE_SD_AUTOSAVE 0): the card's file changes when it is saved or comes out.
         let app = launch(["OOE_MACHINE": "oo2", "OOE_SD_AUTOSAVE": "0"])
         let terminal = atThePrompt(app)
-        let kept = support.appendingPathComponent("Cards/oodos2-2.1.img")
+        let kept = support.appendingPathComponent("Cards/oodos2-2.2.img")
         let original = try Data(contentsOf: kept)
         typeCommand(app, terminal, "mkdir m8a")
         RunLoop.current.run(until: Date().addingTimeInterval(2))

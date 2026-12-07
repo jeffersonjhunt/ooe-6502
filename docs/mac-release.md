@@ -1,0 +1,135 @@
+# The Mac app's release: One Off Emulator 1.0 as a download
+
+**Status (2026-12-06):** the tooling, the version, the card and the audit are built on `feat/mac-release`; an ad-hoc
+universal build passes the audit's non-signature checks. Nothing is signed with Developer ID, notarized or uploaded:
+those steps change the owner's Apple account or publish, and wait for the owner (below, "Waiting for the owner").
+
+## The decisions (the owner, 2026-12-06)
+
+- **Signing:** Developer ID, notarized by Apple, as a DMG. Not the Mac App Store.
+- **Version:** 1.0 (`MARKETING_VERSION` in `apps/mac/project.yml`); the build number is the UTC time at archive
+  (`yyyymmddHHMM`), as Solitaire's.
+- **Architectures:** universal, arm64 and x86_64. macOS 14 or later (the project's deployment target).
+- **On the site:** one "Mac app" page, linked from both emulator pages (ooe-site, the next unit).
+- **Contents:** the app as it is today, with the OO-2 on the OODOS 2.2 card. The deferred items come in point
+  releases (below).
+- **The icon:** 1.0 ships with macOS's generic app icon, by decision (the owner, 2026-12-06). An icon of its own is
+  a later item.
+
+## What's bundled
+
+- **The app** (`OOE6502.app`, shown and shipped as `One Off Emulator.app`; `com.oneoffendeavors.ooe6502`): the
+  core, OOEKit and the SwiftUI app, one universal executable.
+- **The kits:** the OO-1 1.0 kit (`oo1/1.0`, as the folder `1.0`) and the OO-2 0.11 kit (`oo2/0.11`, as `0.11`),
+  byte for byte as the repository holds them (`tools/check_kit.py` holds them to their MANIFESTs). Nothing else of
+  `oo1/`, `oo2/`, `test/` or any fixtures folder; no Apple ROM (Apple II mode takes the owner's own, as ever).
+- **The OODOS card isn't bundled:** `oo2-card.json` pins OODOS 2.2's
+  (`https://assets.oneoffendeavors.com/oo-2/oodos/2.2/oodos2-2.2.img.gz`, gzip sha256 `3de91a54…c2ff63e`, image
+  sha256 `8ec37b30…fc94671`; both checked against the published file on 2026-12-06), fetched at the first OO-2 start.
+- **The notices,** in the app's Resources and in the DMG: `LICENSE` (MIT), `LOGO-NOTICE.md` (the logo, all rights
+  reserved: the boot splash the app draws), `licenses/mos6502_LICENSE` (the CPU core's origin, MIT),
+  `licenses/minimp3_LICENSE` (CC0), and the kits' own `LICENSE-CC-BY-SA-4.0.txt` (the font in the ROMs) and
+  `LICENSE-gwbasic.txt`.
+- **The DMG** (`OneOffEmulator-1.0.dmg`, HFS+, UDZO, volume "One Off Emulator 1.0"): `One Off Emulator.app`, an
+  `Applications` link, `LICENSE.txt`, `LOGO-NOTICE.md`, and `Third-Party Notices/` (mos6502, minimp3, the font's
+  CC BY-SA 4.0, GW-BASIC's MIT).
+- **Hardened runtime, no entitlements.** Not sandboxed (Developer ID doesn't need it). The app's network reads
+  (the catalog, the OODOS card) need no entitlement outside the sandbox; it records no audio, loads no plug-ins and
+  compiles no code but its Metal shader (the GPU's, which the runtime allows).
+
+## The release steps (`apps/mac/Makefile`, on a Mac)
+
+From a clean detached checkout at the release commit (a clone or worktree of its own, removed after), in
+`apps/mac`, with the team ID in `.devteam` (gitignored) and the Mac's `~/.config/appstoreconnect/api.env`:
+
+| Step | Target | What it does |
+|---|---|---|
+| 1 | `archive` | XcodeGen, then `xcodebuild archive`: Release, `generic/platform=macOS`, `ARCHS="arm64 x86_64"`, the hardened runtime, `CURRENT_PROJECT_VERSION` the UTC time; signed with the Developer ID identity (`EXPORT_SIGNING=manual`, the default) or the team (`automatic`). Refuses a checkout that isn't clean. |
+| 2 | `export` | `xcodebuild -exportArchive`, `method developer-id`; then the audit on the exported app. |
+| 3 | `dmg` | `hdiutil create` from the app, the link and the notices; `codesign --timestamp` the DMG with Developer ID. |
+| 4 | `check` | The audit on the DMG and its app (`apps/mac/tools/check-release.sh --dmg`). |
+| 5 | `notarize` | `xcrun notarytool submit --wait` with the API key; the notary's log kept beside it. |
+| 6 | `staple` | `xcrun stapler staple` on the DMG. |
+| 7 | `check-notarized` | `spctl -a -vv -t open --context context:primary-signature` on the DMG, `stapler validate`, and the app run from a quarantined copy (`xattr -w com.apple.quarantine`), then quit. |
+| 8 | `sha256` | `OneOffEmulator-1.0.dmg.sha256` beside the DMG. |
+
+`make release` runs 1-8. `make adhoc` runs 1, 3 and 4 ad-hoc signed (`SIGN=adhoc`): no Apple account, every
+check but the signature's authority and timestamp. Then, where the fixtures are (not on the build Mac), the ROM
+scan on the app, with the archive's dSYM (`OOE6502.xcarchive/dSYMs/OOE6502.app.dSYM/Contents/Resources/DWARF/OOE6502`)
+copied beside it: `tools/release/mac-romscan.sh <folder holding OOE6502.app> <that DWARF file> test/host/fixtures`.
+
+### The audit (`apps/mac/tools/check-release.sh`)
+
+Fails the release on any of these:
+
+- the version (`1.0`) and the build number archived;
+- universal: `lipo -archs` on the executable, and every Mach-O in the bundle, both arm64 and x86_64;
+- no path in the bundle naming fixtures; no ROM, card, disk, tune or archive (`.rom .bin .machine .sparse .img .dsk
+  .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON and
+  the notices (and Xcode's own);
+- the kits: `Resources/1.0` and `Resources/0.11` identical to the checkout's `oo1/1.0` and `oo2/0.11`;
+- `oo2-card.json` naming OODOS 2.2's card;
+- the notices in the app, and the DMG's exact contents, its LICENSE and LOGO-NOTICE as the checkout's;
+- the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
+  the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.
+
+**The ROM scan** (`tools/release/mac-romscan.sh`): `tools/release/romscan.py --offsets` over the app against the
+fixtures the site's scan takes (apple2e, disks, SIDs, rom_images), with the OO-2 kit's `bios.rom` as the control,
+which must be found; it prints counts only. The first build (2026-12-06) matched at four kinds of place in the
+executable, each a 64-80 byte run and none a ROM's code: computed tables and small constants. **The owner accepted
+them on 2026-12-06**, as the site's `oo1.wasm` hit was accepted:
+
+- `DiskImage::code62()`'s table, the Disk II's 6-and-2 disk bytes `$96-$FF`, which our code computes from the
+  encoding's rules: the same hit the site's scan has always found in `oo1.wasm`;
+- `Speed.allCases`, the speed menu's cases, and `Catalog`'s `roms`, its ROM slots: Swift constants of small integers
+  among zeros;
+- runs in `__LINKEDIT`, the linker's own tables (symbols, fixups, the signature).
+
+They are accepted **by where they are, not by count**. `tools/release/mac-romscan-exempt.txt` lists the regions, each
+with the decision and its date; `tools/release/mac_regions.py` finds them in each slice from the dSYM's symbol table
+(a symbol runs to the next symbol in its section, and on over the zero bytes after it: zeros carry nothing, and a
+window that starts in a small constant runs on into the zeroed slots after it, the runtime's caches) and from the
+segment's place in the file. A match is accepted only when all 64 of its bytes lie inside one region; a match
+anywhere else, in any file of the app, fails the scan. The Speed list is also outlined, byte for byte, in two more
+places, the toolbar's speed picker (`ContentView`) and Machine ▸ Speed (`MachineCommands`); the list names them too,
+as "the `Speed.allCases` constants" (confirmed by the owner, 2026-12-06). A symbol of the list missing
+from a build fails the scan: the list follows the code, and a rename means looking again.
+
+## Signing (what carries over from Solitaire, and what doesn't)
+
+- **Carries over:** `api.env` (the key's ID, issuer and path; the signing keychain and its password file), the
+  `UNLOCK` of the signing keychain in the build's own SSH session, `-allowProvisioningUpdates` with the key for
+  automatic signing, the UTC build number, `archive`/`export` and a check script.
+- **Doesn't:** Solitaire exports `app-store-connect` and signs "Apple Distribution"; this exports `developer-id`.
+  An App Store Connect API key **can't use a cloud-managed Developer ID certificate** from `xcodebuild` (Apple DTS
+  on the developer forums calls it a known bug; an Admin key's cloud Developer ID access is off), and `codesign`
+  can't sign the DMG with one in any case. So the default is a **Developer ID Application certificate held in the
+  signing keychain** (made from a CSR, as the skill's Apple Development identity was; only the Account Holder can
+  create one), used for the app (`EXPORT_SIGNING=manual`: no provisioning profile, none needed without restricted
+  entitlements) and the DMG. `notarytool` takes the same API key.
+- **The build Mac:** macdev has no `api.env`, no signing keychain and no identity (checked 2026-12-06): Solitaire
+  signs elsewhere. The signed steps run on whichever Mac has them, or macdev once it is given them.
+
+## The S3 path (needs the owner's word)
+
+`s3://assets.oneoffendeavors.com/ooe/mac/<version>/OneOffEmulator-<version>.dmg`, with
+`OneOffEmulator-<version>.dmg.sha256` beside it (plain path, outside `oo-1/catalogs/`, as release binaries go).
+Nothing is uploaded until the owner says so.
+
+## The website page (ooe-site, the next unit)
+
+One "Mac app" page, linked from the OO-1's and the OO-2's emulator pages: what the app is, macOS 14 or later,
+universal, the download link and its sha256, the notices, and how it differs from the web page (files, the serial
+terminal, the debugger). No screenshot showing the splash or the logo.
+
+## Deferred (point releases, not built)
+
+- The OO-2 catalog of cards, the OO-2's gamepads, the debugger's Devices tab (the owner, 2026-12-06).
+- An in-app update check, and Sparkle: deferred. 1.0 has none; a person gets a new version from the page.
+
+## Waiting for the owner
+
+1. A Developer ID Application certificate in the signing keychain of the build Mac (an Apple account change), or the
+   word to try `EXPORT_SIGNING=automatic` (which may create a cloud-managed Developer ID certificate).
+2. The S3 path.
+3. Then `make release` (notarization is a submission to Apple), and the upload.

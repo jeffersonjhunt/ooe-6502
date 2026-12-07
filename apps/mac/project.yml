@@ -16,7 +16,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    # The version people download (docs/mac-release.md); a release's build number is the UTC time (apps/mac/Makefile).
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
 packages:
   OOE:
@@ -34,6 +35,15 @@ targets:
       - path: ../../oo2/0.11
         type: folder
         buildPhase: resources
+      # The notices that go with the app (docs/mac-release.md): its MIT licence, the logo's (all rights reserved:
+      # the boot splash the app draws), and the third-party licences (the CPU core's mos6502, minimp3), as the folder licenses.
+      - path: ../../LICENSE
+        buildPhase: resources
+      - path: ../../LOGO-NOTICE.md
+        buildPhase: resources
+      - path: ../../licenses
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: OOE
         product: OOEKit
@@ -45,6 +55,9 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: One Off Emulator
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         ENABLE_PREVIEWS: NO
+        # Notarization needs the hardened runtime. No entitlements: the app isn't sandboxed (Developer ID), its
+        # network reads need none outside the sandbox, and it records no audio, loads no plug-ins and makes no JIT.
+        ENABLE_HARDENED_RUNTIME: YES
   OOEUITests:
     type: bundle.ui-testing
     supportedDestinations: [macOS]

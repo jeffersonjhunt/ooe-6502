@@ -74,7 +74,7 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
 
 @Test func theRealCardIsFetchedCheckedAndBootsTheOO2ToOODOSsPrompt() async throws {
     let c = try OO2Card.parse(Data(contentsOf: appCardJSON))
-    #expect(c.name == "oodos2-2.1.img")
+    #expect(c.name == "oodos2-2.2.img")
     let f = try folder()
     defer { try? FileManager.default.removeItem(at: f) }
     let file: URL
@@ -87,5 +87,5 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
     let m = try openedOO2()
     try m.insertSd(Data(contentsOf: file), name: c.name)
     let said = run(m, until: "SYSTEM:/> ", frames: 1800)
-    #expect(said.contains("OODOS 2.1") && said.contains("SYSTEM:/> "), "\(said)")
+    #expect(said.contains("OODOS 2.2") && said.contains("SYSTEM:/> "), "\(said)")
 }
