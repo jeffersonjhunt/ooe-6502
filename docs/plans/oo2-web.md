@@ -4,9 +4,10 @@
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
 `449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
 
-**Now (2026-12-06):** the page embeds kit `oo2/0.11` and boots the OODOS 2.2 card (unit
-[S2](#s2-kit-oo2011-and-the-oodos-22-card)). The units before it record what was built on kit `oo2/0.9` and the
-OODOS 2.0 card, as it was then.
+**Now (2026-12-07):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
+stops there) and boots the OODOS 2.2 card. The move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
+as it was then.
 
 ## The owner's decisions (2026-12-05)
 

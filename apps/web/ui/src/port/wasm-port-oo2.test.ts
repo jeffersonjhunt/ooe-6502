@@ -117,7 +117,7 @@ describe("WasmPort on the OO-2's core", () => {
       const rows = await port.readTrace(64);
       expect(rows.length).toBe(64);
       expect(rows.some((r) => r.sync && r.bank === 0xff)).toBe(true);
-      expect(await port.resolve("monitor_entry")).toBe(0xff04b8); // kit oo2/0.11's label
+      expect(await port.resolve("monitor_entry")).toBe(0xff04b8); // kit oo2/0.12's label (as 0.11's)
       expect(await port.resolve("FF:4B5")).toBe(0xff04b5);
       expect(await port.resolve("NO_SUCH_LABEL")).toBeNull();
       expect(await port.physical(0xf8b07f)).toBe(0xf8b07f);
