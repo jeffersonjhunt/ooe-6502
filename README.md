@@ -95,7 +95,7 @@ tools/web_build.sh          # build/web/apps/web/oo1.mjs + oo1.wasm, then ctest 
 
 The page that runs it is `apps/web/ui` (TypeScript and Vite; its own [README](apps/web/ui/README.md)): `npm ci`
 there, then `npm run dev`, `npm test` (vitest), `npm run build` and `npx playwright test` (e2e). It reaches the
-machine only through `MachinePort` ([docs/MACHINE_PORT.md](docs/MACHINE_PORT.md)), and puts the OODOS 1.0 demo card
+machine only through `MachinePort` ([docs/MACHINE_PORT.md](docs/MACHINE_PORT.md)), and puts the OODOS 1.0.1 demo card
 (`test/host/sd/demo.sparse`) in the SD slot. The site vendors the built page; the release tools and the scan for
 protected material that runs before every deploy are in [tools/release/](tools/release/README.md).
 
@@ -114,9 +114,10 @@ the C API and `test_mac_sources` (`tools/check_mac_sources.py`) holds the packag
 The emulator runs the OO-1 and OODOS as released at 1.0, and stays compatible with them. What it needs of them is
 committed, built and frozen, in [`oo1/1.0/`](oo1/1.0/MANIFEST): the ROM BIOS (`bios.rom`, its labels
 `bios.rom.lbl`, and its two chips' files), `backplane.machine` (the OO-1's device map), the font's and GW-BASIC's
-licences, OODOS's `diskdefs` and OOLDR's labels. With them, OODOS 1.0's two cards: the web app's demo card,
-`test/host/sd/demo.sparse`, and the test card, `test/host/sd/oodos.sparse`. The [MANIFEST](oo1/1.0/MANIFEST) gives
-each file's sha256 and where it was built (oo-1 v1.0, and 6502 836e0a05, tag `oodos-1.0`), and
+licences, OODOS's `diskdefs` and OOLDR's labels. With them, two OODOS cards: the web app's demo card,
+`test/host/sd/demo.sparse`, OODOS 1.0.1's (1.0 with GW-BASIC's two overflow-sign fixes), and the test card,
+`test/host/sd/oodos.sparse`, 1.0's. The [MANIFEST](oo1/1.0/MANIFEST) gives each file's sha256 and where it was built
+(oo-1 v1.0; 6502 836e0a05, tag `oodos-1.0`; and oodos 89daff77, tag `oodos-1.0.1`, for the demo card), and
 `python3 -I tools/check_kit.py` holds the files to it. The build takes the ROM and the machine from there
 (`EMU_OO1_KIT`); nothing here builds them, and no cc65 is needed.
 

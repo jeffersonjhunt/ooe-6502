@@ -8,7 +8,7 @@
 // and the three page fonts' SIL Open Font License, each package's LICENSE from node_modules/@fontsource.
 //
 // And the demo card the page puts in the SD slot (test/host/sd/demo.sparse,
-// OODOS 1.0's, made by oodos/tools/make_card.sh, frozen in the OO-1 kit's MANIFEST): there as demo-card.img.gz, the card's 32 MB
+// OODOS 1.0.1's, made by oodos/tools/make_card.sh, frozen in the OO-1 kit's MANIFEST): there as demo-card.img.gz, the card's 32 MB
 // whole, gzipped, for the page to unzip (DecompressionStream).
 //
 // That is the OO-1's page. VITE_MACHINE=oo2 (src/machine.ts) does the OO-2's instead, into public-oo2/ (its
@@ -84,7 +84,7 @@ if (oo2) process.exit(0); // the OO-2's card isn't the build's: the page fetches
 
 const sparse = join(ui, "../../../test/host/sd/demo.sparse");
 if (!existsSync(sparse)) {
-  console.error(`copy-core: no ${sparse}; it is OODOS 1.0's demo card, committed (oo1/1.0/MANIFEST)`);
+  console.error(`copy-core: no ${sparse}; it is OODOS 1.0.1's demo card, committed (oo1/1.0/MANIFEST)`);
   process.exit(1);
 }
 writeFileSync(join(to, "demo-card.img.gz"), gzipSync(fromSparse(readFileSync(sparse, "utf8")), { level: 9 }));
