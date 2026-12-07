@@ -9,3 +9,6 @@ Used when the emulator goes to the site (the records: the site's deploy notes).
   is deployed; it prints the matches' names and counts, nothing from the files themselves. A path
   in LIST under `fixtures/ooamp-card/` is left out and counted (the owner's seed for the OO-Amp
   card, 2026-11-28); every other fixtures folder stays protected.
+- `mac-romscan.sh APP FIXTURES` is the same scan for the Mac app's download (docs/mac-release.md): over the app
+  taken from the DMG, against the site scan's fixtures folders, with the OO-2 kit's `bios.rom` as the control under
+  a name of its own; it prints counts only, and passes only with the control found and no other hit.
