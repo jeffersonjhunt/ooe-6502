@@ -15,10 +15,10 @@
 # - the OO-2's, from EMU_OO2_KIT below: /machines/oo-2.machine, /roms/bios.rom and /roms/bios.rom.lbl.
 
 # The OO-2's kit the page embeds. Set here, not in cmake/roms.cmake: only the web build reads it.
-set(EMU_OO2_KIT "${PROJECT_SOURCE_DIR}/oo2/0.11" CACHE PATH "The OO-2 kit the web build embeds: oo-2.machine, bios.rom")
+set(EMU_OO2_KIT "${PROJECT_SOURCE_DIR}/oo2/0.12" CACHE PATH "The OO-2 kit the web build embeds: oo-2.machine, bios.rom")
 foreach(f oo-2.machine bios.rom bios.rom.lbl)
     if(NOT EXISTS "${EMU_OO2_KIT}/${f}")
-        message(FATAL_ERROR "emu: ${EMU_OO2_KIT}/${f} is not there: EMU_OO2_KIT names the OO-2 kit (oo2/0.11)")
+        message(FATAL_ERROR "emu: ${EMU_OO2_KIT}/${f} is not there: EMU_OO2_KIT names the OO-2 kit (oo2/0.12)")
     endif()
 endforeach()
 

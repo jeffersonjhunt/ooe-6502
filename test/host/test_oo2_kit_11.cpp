@@ -17,6 +17,7 @@
  *
  * test_oo2_kit_09's cases (and through it 08's to 05's) run here on oo2/0.11 with its banner and version;
  * test_oo2_kit_11_carried runs test_oo2_kit_04's. The diagnostics (U1's $B2 or later) are test_oo2_diag's.
+ * test_oo2_kit_12 runs them all on oo2/0.12, its EMU_OO2_BANNER and EMU_OO2_MINOR the later BIOS's.
  */
 
 #ifndef EMU_OO2_BANNER

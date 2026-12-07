@@ -3,10 +3,10 @@ import { openSettings, powerOn } from "../ui";
 import { test } from "./oodos";
 
 // The OO-2's page (VITE_MACHINE=oo2, dist-oo2/): the OO-2's own build of the same WebUI (docs/plans/oo2-web.md, W2).
-// It starts off, as the OO-1's does; the key to RUN boots oo2/0.11's BIOS. These specs leave the slot empty (?sd=empty:
+// It starts off, as the OO-1's does; the key to RUN boots oo2/0.12's BIOS. These specs leave the slot empty (?sd=empty:
 // the page's own card is oodos.spec.ts's), so the BIOS says so and goes to its monitor on COM1, the Terminal.
 
-const BANNER = "OO-2 BIOS 0.11";
+const BANNER = "OO-2 BIOS 0.12";
 
 /** The monitor's prompt, `*`, at the end of the Terminal. */
 async function atMonitor(page: Page): Promise<void> {

@@ -4,9 +4,10 @@
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
 `449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
 
-**Now (2026-12-06):** the page embeds kit `oo2/0.11` and boots the OODOS 2.2 card (unit
-[S2](#s2-kit-oo2011-and-the-oodos-22-card)). The units before it record what was built on kit `oo2/0.9` and the
-OODOS 2.0 card, as it was then.
+**Now (2026-12-07):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
+stops there) and boots the OODOS 2.2 card. The move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
+as it was then.
 
 ## The owner's decisions (2026-12-05)
 
@@ -58,7 +59,7 @@ The emulator core is most of the way there, and the page isn't:
 | `ui/screen.ts` | Display follows the OO-1 video card's `CTRL`/`SPLASH` (read by the bindings from `VideoCard` only) | the same bits are `DpVideo`'s (`CTRL` bit 0, `SPLASH` bit 0): a bindings change, no UI change |
 | `ui/apple-bar.ts`, `ui/cartridge.ts`, `ui/disk-bar.ts` | Apple II mode, the IIe ROM, two Disk II drives | hidden (deferred) |
 | `ui/sid-bar.ts` | Play .sid on the sound card | works as it is (the engine is shared) |
-| `ui/sd-bar.ts` | the demo card from `core/demo-card.img.gz`, OODOS 1.0's | the OODOS 2.0 card from S3, checked by its sha256 |
+| `ui/sd-bar.ts` | the demo card from `core/demo-card.img.gz`, OODOS 1.0.1's | the OODOS 2.0 card from S3, checked by its sha256 |
 | `ui/catalog.ts` | `VITE_CATALOG_BASE` = `oo-1/catalogs/` | none (deferred) |
 | `ui/bios.ts` | your own BIOS, up to 512 KB, base64 in localStorage | hidden (deferred): 2 MB is 2.8 MB of base64, half of an origin's localStorage |
 | `ui/dom.ts` `prefs`, `ui/disk-store.ts` | localStorage `oo1.*`, IndexedDB `oo1` | per machine (question 2) |

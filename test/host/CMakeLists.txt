@@ -335,6 +335,17 @@ set_tests_properties(test_oo2_kit_11 PROPERTIES TIMEOUT 600)
 emu_add_test(test_oo2_kit_11_carried)
 target_link_libraries(test_oo2_kit_11_carried PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_11_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11")
+# Its twelfth (oo2/0.12, BIOS 0.12: the monitor's dump stops at FFFFFF, the owner's report of 2026-12-07): FFFFF0.FFFFFF
+# and FFFFFF.FFFFFF print their one row and the prompt, '.' goes on from 000000, 1000.101F its two rows; and
+# test_oo2_kit_11's cases. test_oo2_kit_12_carried is test_oo2_kit_04's cases on it. Its diagnostics are test_oo2_diag's.
+emu_add_test(test_oo2_kit_12)
+target_link_libraries(test_oo2_kit_12 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_12 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12"
+        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
+set_tests_properties(test_oo2_kit_12 PROPERTIES TIMEOUT 600)
+emu_add_test(test_oo2_kit_12_carried)
+target_link_libraries(test_oo2_kit_12_carried PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_12_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -390,7 +401,7 @@ emu_add_test(test_oo2_irq)
 target_link_libraries(test_oo2_irq PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_irq PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1"
         EMU_W65C816_PROOF="${PROJECT_SOURCE_DIR}/machines/w65c816-proof/w65c816-proof.machine")
-# The OO-2's ROM diagnostics (kit oo2/0.11, BIOS 0.11, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
+# The OO-2's ROM diagnostics (kit oo2/0.12, BIOS 0.12, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
 # the sound card's stage 10 from the retired test_oo2_diag_04 and _05), a clean machine and each fault the test API
 # applies, named by the stage that should. Each case is a whole quick run (about 45 s of the machine's, 12 s of the
 # host's) unless the fault stops it at the memory stages. Its slow share (test_bios_diag's form): 31 cases of a whole
@@ -434,7 +445,7 @@ set(EMU_SLOW_test_oo2_diag
         stage_13_an_id_byte_read_twice_disagreeing_is_no_card)
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11")
+target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12")
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -671,6 +682,8 @@ set(EMU_TEST_LABELS
     test_oo2_kit_09_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_oo2_kit_11             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
     test_oo2_kit_11_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
+    test_oo2_kit_12             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
+    test_oo2_kit_12_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
