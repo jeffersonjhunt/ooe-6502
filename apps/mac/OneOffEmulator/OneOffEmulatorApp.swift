@@ -1,6 +1,6 @@
 // OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-1 1.0 kit (or the OO-2 0.11 kit with its
 // OODOS card, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
-// to it), power, reset and the page's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
+// to it), power, reset and the machine's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
 // too), the disk catalog and the CRT look; and two more windows, the serial terminal on COM1 and the debugger,
 // which close with the machine's. Closing the machine's window is quitting: the window stays until the quit is
 // confirmed. The emulator is ooe-6502's core, reached through its C API only (OOEKit over components/capi).
@@ -83,7 +83,7 @@ struct MachineCommands: Commands {
                 .disabled(!emulator.powered || !emulator.is65816)
             Divider()
             Picker("Clock", selection: $emulator.speed) {
-                ForEach(Speed.allCases) { Text($0.title).tag($0) }
+                ForEach(emulator.speeds) { Text($0.title).tag($0) }
             }
             Divider()
             Button("Insert SD Card…") { emulator.choosingCard = true }
@@ -213,7 +213,7 @@ struct ContentView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     Picker("Clock", selection: $emulator.speed) {
-                        ForEach(Speed.allCases) { speed in
+                        ForEach(emulator.speeds) { speed in
                             Text(speed == .native ? "Native (\(emulator.nativeMHz))" : speed.title).tag(speed)
                         }
                     }

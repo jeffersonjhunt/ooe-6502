@@ -1,4 +1,29 @@
-# The Mac app's release: One Off Emulator 1.0 as a download
+# The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
+
+## 1.1: per-machine speeds (the owner, 2026-12-07)
+
+The owner's word, 2026-12-07: "do the mac app 1.1, drop 1.79 and 3.58 MHz". Built on `feat/speeds-1.1`.
+
+- **Each machine says its speeds.** A machine file may have a `speeds` line beside its `clock` lines
+  (`components/machine/include/machine.h`): `speeds ENTRY...`, at most once, each entry `native` (the machine's
+  own clock, its `clock cpu`), `max` (unthrottled) or a fixed clock in whole Hz (1-4294967294), in the order the
+  menu shows them; `native` is required and no entry repeats. The loader refuses anything else, naming the line.
+- **The default** for a file without the line is **1.02 MHz (1,020,484 Hz, the Apple II's), Native and Max**:
+  the owner's decision for today's kits, so the released kits (`oo1/1.0`, `oo2/0.11`) don't change. 1.79 and
+  3.58 MHz are dropped. The OO-1 offers 1.02 MHz, Native (8.18 MHz) and Max; the OO-2 1.02 MHz, Native
+  (10.23 MHz) and Max.
+- **The C API** (0.6.0): `ooe_speeds(m, out, max)`, each entry a clock in Hz, `OOE_SPEED_NATIVE` or
+  `OOE_SPEED_MAX`. The page's bindings have `speeds()` (Hz, `"native"`, `"max"`).
+- **The Mac app:** Machine ▸ Clock and the toolbar's picker are built from the open machine's list (OOEKit's
+  `Speed`). The pick is kept when the machine changes if the new one offers it, else it is Native. (The app has
+  never saved its speed between launches: each starts at Native, as 1.0 did.)
+- **The WebUI** (not deployed: the site's emulator is a separate step, on the owner's word): the toolbar's clock
+  buttons from the same list; a saved speed no longer offered (1.79 or 3.58 MHz) runs at Native.
+- **Later kits** may add the line; none needs to while the default is what the owner wants. The OO-1's would be
+  `speeds 1020484 native max` in `backplane.machine`, the OO-2's the same in `oo-2.machine` (the oo-2 repository's
+  kit, a new kit version).
+- **The ROM scan:** the Speed list's symbols changed with the list (`tools/release/mac-romscan-exempt.txt`).
+
 
 **Status (2026-12-06):** the tooling, the version, the card and the audit are built on `feat/mac-release`; an ad-hoc
 universal build passes the audit's non-signature checks. Nothing is signed with Developer ID, notarized or uploaded:
