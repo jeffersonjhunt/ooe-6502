@@ -25,6 +25,7 @@ describe("WasmPort on the OO-2's core", () => {
     try {
       expect(opened.machine).toBe("/machines/oo-2.machine");
       expect(Math.round(opened.hz / 1e4)).toBe(1023); // 10.23 MHz
+      expect(opened.speeds).toEqual([1_020_484, "native", "max"]); // no speeds line: the default (the owner, 2026-12-07)
       expect(port.caps.cartridge || port.caps.disk).toBe(false);
       expect(port.caps.joysticks).toBe(true); // the OO-2 has the ports
       // The cards' IDs at $F8907F (video, $93) and $F8A07F (sound, $A3): I/O past $FFF.

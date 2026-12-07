@@ -28,7 +28,7 @@ Everything in the port is something the real board can also do:
 | Video card memory | `readCardMemory`, `writeCardMemory` | a revision 2 card's own 2 MB (hw/video-rev2.md), for the debugger's `vram`, without bus cycles. Emulator only for now: the board has no way in but the CPU's (the aperture, the port), so a backend without one returns null |
 | Sound | `listen`, `FrameState.audio` | the sound card's audio and the USB card's speaker, mixed (emulator only: the board's cards play through their own jacks) |
 | A tune | `playSid`, `playSong`, `stopSid`, `FrameState.soundRunning` | a `.sid` file onto the sound card (emulator only, `caps.sid`: on the board a program on the CPU would load it) |
-| Pacing | `setClock`, `onFrame`, `connect`'s `hz` | the clock select ("native": the machine's own, its file's `clock cpu` line, which `connect` reports); the ESP32's report rate |
+| Pacing | `setClock`, `onFrame`, `connect`'s `hz` and `speeds` | the clock select, from the machine's `speeds` (its file's `speeds` line, else 1.02 MHz, "native" and "max"; "native": the machine's own, its file's `clock cpu` line, which `connect` reports); the ESP32's report rate |
 
 The UI never calls the emulator's debugger. Breakpoints are the Console
 card's BPADDR/BPCTRL comparator, written through `cardWrite`; Run, Halt and
@@ -106,7 +106,9 @@ show the latched cycle, or what EXAM/DEP last touched.
   built in, so `connect()` needs no fetches beyond the module itself.
   `connect()` answers the BIOS's version, read from the greeting in its ROM,
   and the machine's own CPU clock (`hz`: the core's `nativeHz()`, the machine
-  file's `clock cpu` line), which the page shows and offers as native.
+  file's `clock cpu` line), which the page shows and offers as native, and
+  the speeds the toolbar offers (`speeds`: the core's `speeds()`, the
+  machine file's `speeds` line, else 1.02 MHz, native and max).
 - **The owner's BIOS:** `new WasmPort({ bios })` writes a ROM of the
   owner's own build into the module's file system (and no further) and
   opens the machine on it, with no labels (the built-in ones are another

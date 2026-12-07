@@ -371,16 +371,18 @@ export const STICK = { UP: 0x01, DOWN: 0x02, LEFT: 0x04, RIGHT: 0x08, FIRE: 0x10
 
 export type PanelKey = "load" | "exam" | "dep" | "cont" | "start";
 
-/**
- * The fixed speeds the toolbar offers: ~1.02 MHz (the Apple II's), 1.79 and 3.58. Native mode's own is "native",
- * the machine's: its file's `clock cpu` line, which connect() reports (the core's nativeHz()). The page keeps no
- * copy of it.
- */
-export const CLOCKS_HZ = [1_020_484, 1_789_773, 3_579_545] as const;
 /** A clock as the toolbar and the status strip write it: "8.18 MHz". */
 export const mhz = (hz: number): string => `${(hz / 1e6).toFixed(2)} MHz`;
 /** A speed in Hz, the machine's own ("native"), or as fast as the host can ("max"). */
 export type Clock = number | "native" | "max";
+/** The Apple II's clock, ~1.02 MHz: Apple II mode fixes it. */
+export const APPLE_HZ = 1_020_484;
+/**
+ * The speeds the toolbar offers until connect() says the machine's (its file's `speeds` line, the core's speeds()),
+ * and what a machine file without the line offers: ~1.02 MHz (the Apple II's), the machine's own ("native": its
+ * file's `clock cpu` line, which connect() reports as `hz`) and Max (the owner, 2026-12-07: 1.79 and 3.58 MHz gone).
+ */
+export const DEFAULT_SPEEDS: readonly Clock[] = [APPLE_HZ, "native", "max"];
 
 /** Console card register offsets (hw/design.md, "Console registers"). */
 export const CARD = {
@@ -406,9 +408,10 @@ export interface MachinePort {
 
   /**
    * Open the machine and start running. Rejects with a readable reason. `bios`: its version, if its ROM says ("0.13");
-   * `hz`: the machine's own CPU clock in whole Hz, native mode's (what setClock("native") runs at).
+   * `hz`: the machine's own CPU clock in whole Hz, native mode's (what setClock("native") runs at); `speeds`: the
+   * speeds the toolbar offers, in the machine's order (DEFAULT_SPEEDS unless its file says), "native" always among them.
    */
-  connect(): Promise<{ machine: string; bios?: string; hz: number }>;
+  connect(): Promise<{ machine: string; bios?: string; hz: number; speeds: Clock[] }>;
   /** Stop the frame loop and let go of the backend. */
   close(): void;
 

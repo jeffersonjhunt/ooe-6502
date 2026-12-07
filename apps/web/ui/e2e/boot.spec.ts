@@ -219,3 +219,15 @@ test("F6 takes the keyboard off the screen to what follows it, Shift+F6 to what 
   await page.keyboard.press("Control+F6");
   await expect(crt).not.toBeFocused();
 });
+
+// The clock's buttons are the machine's speeds (the owner, 2026-12-07): the OO-1 kit has no `speeds` line, so the
+// default, 1.02 MHz, Native (8.18 MHz) and Max. 1.0's 1.79 and 3.58 MHz are gone: one saved runs at Native.
+test("the clock offers 1.02 MHz, Native and Max; a saved 1.79 MHz runs at Native", { tag: "@smoke" }, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("oo1.clock", "1789773"));
+  await page.goto("./?sd=empty");
+  await expect(page.getByTestId("status")).toHaveText("POWER OFF", { timeout: 15_000 });
+  const clock = page.locator(".tb .tb-clock button");
+  await expect(clock).toHaveText(["1.02", "8.18 MHz", "Max"]);
+  await expect(page.locator('.tb .tb-clock [data-value="native"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('.tb .tb-clock [aria-pressed="true"]')).toHaveCount(1);
+});

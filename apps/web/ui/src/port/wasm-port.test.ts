@@ -187,6 +187,12 @@ describe("the native clock", () => {
     expect(m.connected.hz).toBe(Math.floor(Number(master![1]) / (Number(master![2]) * Number(cpu![1]))));
     m.port.close();
   });
+
+  test("the toolbar's speeds are the machine's: the OO-1 kit has no speeds line, so 1.02 MHz, Native and Max", async () => {
+    const m = await open();
+    expect(m.connected.speeds).toEqual([1_020_484, "native", "max"]);
+    m.port.close();
+  });
 });
 
 describe("coreUrl", () => {
