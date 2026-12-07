@@ -32,6 +32,7 @@
 
 #include <cstdio>
 #include <string>
+#include <vector>
 
 using namespace ooe::test;
 using namespace ooe::emu;
@@ -601,4 +602,42 @@ TEST(a_new_machine_boots_from_its_file_alone)
 int main()
 {
     return run_all();
+}
+
+// The `speeds` line (machine.h; the owner, 2026-12-07): the speeds the front ends offer, in the file's order, each
+// native, max or whole Hz. A file without it offers the default, 1.02 MHz, Native and Max; a line the loader can't
+// keep is refused naming the line.
+TEST(the_speeds_line_lists_the_front_ends_speeds_and_a_bad_one_is_refused)
+{
+    using V = std::vector<uint32_t>;
+    std::string error;
+    auto plain = build("ram 0000-00FF\n", error);
+    REQUIRE(plain != nullptr);
+    CHECK(plain->speeds() == (V{1'020'484, Machine::SPEED_NATIVE, Machine::SPEED_MAX}));
+
+    auto listed = build("speeds max 2000000 native 1020484  # a comment\nram 0000-00FF\n", error);
+    if (!listed)
+        std::printf("  %s\n", error.c_str());
+    REQUIRE(listed != nullptr);
+    CHECK(listed->speeds() == (V{Machine::SPEED_MAX, 2'000'000, Machine::SPEED_NATIVE, 1'020'484}));
+    auto native_only = build("ram 0000-00FF\nspeeds native\n", error);
+    REQUIRE(native_only != nullptr);
+    CHECK(native_only->speeds() == (V{Machine::SPEED_NATIVE}));
+    auto top = build("speeds native 4294967294\nram 0000-00FF\n", error);
+    REQUIRE(top != nullptr);
+    CHECK(top->speeds() == (V{Machine::SPEED_NATIVE, 4'294'967'294u}));
+
+    const std::string ram = "ram 0000-00FF\n";
+    CHECK(starts_with(error_of("speeds\n" + ram), "test.machine:1: speeds: want 'speeds ENTRY...'"));
+    CHECK(starts_with(error_of(ram + "speeds native fast\n"), "test.machine:2: speeds: want 'speeds ENTRY...'"));
+    CHECK(error_of(ram + "speeds native fast\n").find("not 'fast'") != std::string::npos);
+    CHECK(starts_with(error_of("speeds native 1.79\n" + ram), "test.machine:1: speeds: want"));
+    CHECK(starts_with(error_of("speeds native 0\n" + ram), "test.machine:1: speeds: want"));
+    CHECK(starts_with(error_of("speeds native -1\n" + ram), "test.machine:1: speeds: want"));
+    CHECK(starts_with(error_of("speeds native 4294967295\n" + ram), "test.machine:1: speeds: want"));
+    CHECK(starts_with(error_of("speeds native hz=1000000\n" + ram), "test.machine:1: speeds: want"));
+    CHECK(starts_with(error_of("speeds 1020484 max\n" + ram), "test.machine:1: speeds: no 'native'"));
+    CHECK(starts_with(error_of("speeds native max native\n" + ram), "test.machine:1: speeds: 'native' given twice"));
+    CHECK(starts_with(error_of("speeds native 1020484 1020484\n" + ram), "test.machine:1: speeds: '1020484' given twice"));
+    CHECK(starts_with(error_of("speeds native\n" + ram + "speeds native max\n"), "test.machine:3: speeds: given twice"));
 }

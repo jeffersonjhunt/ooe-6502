@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.5.0
- * @date 2026-12-06
+ * @version 0.6.0
+ * @date 2026-12-07
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -43,6 +43,10 @@
  * 0.5.0 added the rest of the OO-2's window: ooe_lights816() (the panel's 37 lamps: A20-A23 and TOPRAM after the 32),
  * ooe_usb_leds() (the USB keyboard's lights, Caps Lock among them) and ooe_trace_long() (the trace's rows with the
  * CPU address's bank). Each has an answer on the OO-1 too. Additions only: every 0.4 call is as it was.
+ *
+ * 0.6.0 added ooe_speeds(), at the end of the clock's group: the speeds the machine's file offers (its `speeds`
+ * line, else 1.02 MHz, Native and Max), which the Mac app's Speed menu is built from (the owner, 2026-12-07).
+ * Additions only: every 0.5 call is as it was.
  */
 
 #include <stdbool.h>
@@ -54,7 +58,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 5
+#define OOE_C_VERSION_MINOR 6
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
@@ -327,6 +331,18 @@ void ooe_set_clock(ooe_machine *m, uint32_t hz);
 uint32_t ooe_native_hz(const ooe_machine *m);
 /** The clock the machine's mode fixes (Apple II mode), or 0. */
 uint32_t ooe_fixed_hz(const ooe_machine *m);
+
+/** An ooe_speeds() entry that is the machine's own clock (ooe_native_hz()), and one that is flat out
+ *  (ooe_set_clock(m, 0)); any other entry is a clock in Hz (0.6.0). */
+#define OOE_SPEED_NATIVE 0xFFFFFFFFu
+#define OOE_SPEED_MAX 0u
+/**
+ * The speeds to offer for this machine, in its order (0.6.0): its file's `speeds` line (machine.h), else the
+ * default, 1,020,484 Hz (1.02 MHz), OOE_SPEED_NATIVE and OOE_SPEED_MAX. Native is always among them. Copies at
+ * most `max` entries into `out` (which may be NULL when `max` is 0).
+ * @return how many the machine has (more than `max` means the list was cut), or 0 if none is open
+ */
+size_t ooe_speeds(const ooe_machine *m, uint32_t *out, size_t max);
 
 /* --- the video card ---------------------------------------------------------------------------------- */
 

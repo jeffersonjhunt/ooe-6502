@@ -23,6 +23,9 @@
  * on the other CPU. peekLong(addr) reads a 24-bit address as the CPU would
  * now, with no bus cycle.
  *
+ * speeds() is the toolbar's list, in the machine's order: its file's `speeds` line, else the default (1,020,484,
+ * "native", "max"); each entry a clock in Hz, "native" or "max", as the page's Clock is.
+ *
  * open() first: every other call needs an open machine. Everything is
  * plain numbers and strings, so it can sit behind the UI's
  * MachinePort as a WebSocket bridge will. Cycles are doubles (exact to
@@ -377,6 +380,17 @@ namespace
         double native_hz() const { return session_->own_cpu_hz(); }
         /// The clock the machine's mode fixes (Apple II mode), or 0: pace by it then.
         double fixed_hz() const { return session_->fixed_hz(); }
+        /// The speeds the toolbar offers, in the machine's order (Session::speeds(): its file's `speeds` line, else
+        /// 1.02 MHz, Native and Max): each a clock in Hz, "native" or "max", as the page's Clock is.
+        val speeds() const
+        {
+            val list = val::array();
+            for (const uint32_t s : session_->speeds())
+                list.call<void>("push", s == Machine::SPEED_NATIVE ? val("native")
+                                        : s == Machine::SPEED_MAX  ? val("max")
+                                                                   : val(static_cast<double>(s)));
+            return list;
+        }
         /// @return false, with error(), if it does not fit; the old cartridge and the flash stay
         bool load_cartridge(const std::string &rom, const std::string &chars, const std::string &boot,
                             const std::string &sequencer)
@@ -883,6 +897,7 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("setClock", &WebMachine::set_clock)
         .function("nativeHz", &WebMachine::native_hz)
         .function("fixedHz", &WebMachine::fixed_hz)
+        .function("speeds", &WebMachine::speeds)
         .function("loadCartridge", &WebMachine::load_cartridge)
         .function("appleMode", &WebMachine::apple_mode)
         .function("appleSwitches", &WebMachine::apple_switches)
