@@ -53,6 +53,8 @@ let cxxSources = [
     "components/devices/memory_devices.cpp",
     "components/devices/minimp3.cpp",
     "components/devices/oo2_bridge.cpp",
+    "components/devices/ooap.cpp",
+    "components/devices/ooap_math.cpp",
     "components/devices/pia6821.cpp",
     "components/devices/ps2_keyboard.cpp",
     "components/devices/sd_card.cpp",
