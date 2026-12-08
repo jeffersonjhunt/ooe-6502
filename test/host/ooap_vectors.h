@@ -2,7 +2,7 @@
 
 /**
  * @file ooap_vectors.h
- * @brief ooap's test vectors (its contracts/vectors.md, 0.1), run on the OO-AP's model through its registers.
+ * @brief ooap's test vectors (its contracts/vectors.md, 0.1) and GW-BASIC's data, of the same records, run on the OO-AP's model through its registers.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * A suite defines EMU_OOAP_DIR, the vendored release's folder. The records are the test: what each asks of a build
@@ -69,12 +69,20 @@ namespace ooapvec
         return s;
     }
 
-    /// One record: R1 the destination. @return whether the card gave its result and its flags
-    inline bool run_record(Card &c, const uint8_t *r, const std::string &where)
+    /// A record the card got wrong, the first 20 of them.
+    inline void show(const std::string &where, const uint8_t *r, const uint8_t (&got)[8], uint8_t err)
+    {
+        static int shown = 0;
+        const unsigned n = std::min(size_of(r[38]), 8u);
+        if (shown++ < 20)
+            std::printf("  %s: A %s B %s: got %s ERRCODE %02x, want %s %02x\n", where.c_str(), hex(r + 4, 8).c_str(),
+                        hex(r + 12, 8).c_str(), hex(got, n).c_str(), err, hex(r + 20, n).c_str(), r[36]);
+    }
+
+    /// One record run, R1 the destination: the result's bytes into `got`. @return ERRCODE, the command's and the FST's
+    inline uint8_t answer(Card &c, const uint8_t *r, uint8_t (&got)[8])
     {
         const uint8_t op = r[0], fmt = r[3], out_fmt = r[38];
-        if (r[1] || r[37]) // a job, or a bound: not this version's
-            return false;
         const bool fixed = op >= FXMUL && op <= FXRECIP;
         c.write(Ooap::CONTROL, static_cast<uint8_t>(Ooap::CT_RUN | r[2]));
         c.write(Ooap::REGSEL, 0x11);
@@ -100,17 +108,36 @@ namespace ooapvec
                 err |= c.command(FST);
             }
         }
-        const unsigned n = std::min(size_of(out_fmt), 8u);
-        uint8_t got[8] = {};
-        for (unsigned i = 0; i < n; ++i)
+        for (unsigned i = 0; i < 8; ++i)
             got[i] = c.peek(Ooap::OPBUF + i);
+        return err;
+    }
+
+    /// One record: its result and its flags. @return whether the card gave both
+    inline bool run_record(Card &c, const uint8_t *r, const std::string &where)
+    {
+        if (r[1] || r[37]) // a job, or a bound: not this version's
+            return false;
+        uint8_t got[8];
+        const uint8_t err = answer(c, r, got);
+        const unsigned n = size_of(r[38]);
         if (n && !std::memcmp(got, r + 20, n) && err == r[36])
             return true;
-        static int shown = 0;
-        if (shown++ < 20)
-            std::printf("  %s: A %s B %s: got %s ERRCODE %02x, want %s %02x\n", where.c_str(), hex(r + 4, 8).c_str(),
-                        hex(r + 12, 8).c_str(), hex(got, n).c_str(), err, hex(r + 20, n).c_str(), r[36]);
+        show(where, r, got, err);
         return false;
+    }
+
+    /// A contract's file: its records, its magic, version and lengths checked; empty if they're wrong.
+    inline std::vector<uint8_t> read_records(const std::filesystem::path &path, const char *magic)
+    {
+        std::ifstream in(path, std::ios::binary);
+        const std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::vector<uint8_t> f(raw.begin(), raw.end());
+        const bool ok = f.size() > HEADER && !std::memcmp(f.data(), magic, 8) && f[8] == 0 && f[10] == HEADER &&
+                        f[12] == RECORD &&
+                        f.size() == HEADER + (f[20] | size_t{f[21]} << 8 | size_t{f[22]} << 16) * RECORD;
+        CHECK(ok);
+        return ok ? std::vector<uint8_t>(f.begin() + HEADER, f.end()) : std::vector<uint8_t>{};
     }
 
     /// Every file of both sets whose operation is fixed point (`fixed`), or isn't. @return the records run
@@ -121,19 +148,12 @@ namespace ooapvec
         for (const char *set : {"edge", "basic"})
             for (const auto &e : std::filesystem::directory_iterator(std::string(EMU_OOAP_DIR "/vectors/") + set))
             {
-                std::ifstream in(e.path(), std::ios::binary);
-                const std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                const std::vector<uint8_t> f(raw.begin(), raw.end());
+                const std::vector<uint8_t> f = read_records(e.path(), "OOAPVEC");
                 const std::string name = std::string(set) + "/" + e.path().filename().string();
-                const bool ok = f.size() >= HEADER && !std::memcmp(f.data(), "OOAPVEC", 8) && f[8] == 0 &&
-                                f[10] == HEADER && f[12] == RECORD;
-                CHECK(ok);
-                if (!ok || (f[16] >= FXMUL && f[16] <= FXRECIP) != fixed)
+                if (f.empty() || (f[0] >= FXMUL && f[0] <= FXRECIP) != fixed)
                     continue;
-                const size_t count = f[20] | size_t{f[21]} << 8 | size_t{f[22]} << 16;
-                CHECK_EQ(f.size(), HEADER + count * RECORD);
-                for (size_t i = 0; HEADER + (i + 1) * RECORD <= f.size(); ++i, ++ran)
-                    wrong += !run_record(c, &f[HEADER + i * RECORD], name + " #" + std::to_string(i));
+                for (size_t i = 0; i < f.size() / RECORD; ++i, ++ran)
+                    wrong += !run_record(c, &f[i * RECORD], name + " #" + std::to_string(i));
             }
         std::printf("  %zu records, %zu wrong\n", ran, wrong);
         CHECK_EQ(wrong, 0u);

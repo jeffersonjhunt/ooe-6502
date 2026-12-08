@@ -3,13 +3,13 @@
  * @brief The OO-AP's model (ooap.h): its identity, its own registers, its resets, its interrupt and its refusals.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * Held to ooap's vendored host contract (ooap/0.1/ooap.h), whose names and numbers it checks the model by.
+ * Held to ooap's vendored host contract (ooap/0.2/ooap.h), whose names and numbers it checks the model by.
  */
 
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.1/ooap.h"
+#include "../../ooap/0.2/ooap.h"
 
 using namespace ooapvec;
 

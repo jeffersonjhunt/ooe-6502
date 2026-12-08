@@ -1,12 +1,30 @@
 # an ooap release, vendored: made by ooap's tools/make_vendor.py; check it with its tools/check_pin.py
-commit    5b35114b8ebc2480b0e7e1999eeb9c6477f78edb
-release   ooap-0.1
+commit    b7a32cb6a665023493401a08ec5e7ec3f1f7a758
+release   ooap-0.2
 host      0.1
 firmware  -
 vectors   0.1
-gwbasic   -
-sha256 cd57d0df82021397e59eeee91587a794080d2c1c291fb4895bb26e4f5e213947  ooap.h
-sha256 2bc269fdbb83474704cee80ab9aaba7445bb106d6cdc0d96fd6ec36781b93f8c  ooap.inc
+gwbasic   0.1
+sha256 c9a710d1da37e71860eb374f232cba8d7e813e1be0a3bcd6c5bef4b5114f7378  gwbasic/README.md
+sha256 5158da5ee5d799f49ce928c415be1cee2f1c0b5153f4befa070fd9f2a0a3e437  gwbasic/SHA256SUMS
+sha256 2fe38b1500444ee1df08255e5bbfdcc93d9418592888d7a78680c283519a1f06  gwbasic/basic/fadd-mbf32.gwb
+sha256 1d7731f181c67ae3781c69bc20fa4b61d99e36e4f174b5b412ec5de5166858de  gwbasic/basic/fdiv-mbf32.gwb
+sha256 519251db24697db5741bf02230b5d8726589c503ff6a5bc1114f301c790e559f  gwbasic/basic/fint-mbf32.gwb
+sha256 24e841c0de31df25130350ea67328decd42a5c035994055ce1bf9f08815d44c3  gwbasic/basic/fld-mbf32.gwb
+sha256 5a0b1a443341120467b41e9d52e7b6cf9dc1c6fa8d8024cfa256443b938f0593  gwbasic/basic/fld-mbf64.gwb
+sha256 cbbd7b7bb742b4fe7ccd58a3489b12a786e3c05b50f977308bc218d26976454e  gwbasic/basic/fmul-mbf32.gwb
+sha256 c47053ba313f6462cb2fe7163b0e80d86b5de5b213dd8710c50d7aa70110a1e6  gwbasic/basic/fsub-mbf32.gwb
+sha256 c03a8541bdd526e316a9eae0507f11f5a2d0298a63a0ff2288592ced738de935  gwbasic/basic/ftrunc-mbf32.gwb
+sha256 6be832354ac7c340d6df2a7fe74e95607ab005dca11b007b2396a0262417ceff  gwbasic/edge/fadd-mbf32.gwb
+sha256 0f6a75db695fe1565ead6c2e2d557575bb20630ad18f2dfd4ce27a42f6a33726  gwbasic/edge/fdiv-mbf32.gwb
+sha256 ba0142b229597ed65261ddcff75a65908e5bfcc2b5c69594de2b428c68608261  gwbasic/edge/fint-mbf32.gwb
+sha256 ccdc75249148ac4fc045e73b550b69f4deb357e4b4657aa56ec926fc37f06b39  gwbasic/edge/fld-mbf32.gwb
+sha256 6801ef8a7d8cbebf9d11ec70583e190da1c7633c0aba275b7ab3682ceb1da2b3  gwbasic/edge/fld-mbf64.gwb
+sha256 96ab7b1397cc8e390a2733d83ccce5eab03bdb6421945121755e16e383f9fa55  gwbasic/edge/fmul-mbf32.gwb
+sha256 a73796c4056a42c9e5e8e2fb67b7719894d460653c4a2211576a9d89a3350930  gwbasic/edge/fsub-mbf32.gwb
+sha256 5e6f9e68609b83b0a6216eee7f6a6d535d7ead8da5e1c6c03ca74453be3e1484  gwbasic/edge/ftrunc-mbf32.gwb
+sha256 2bb0786e995278367a19946b348d10a8df9465945625a9ff9be071b4fd96249d  ooap.h
+sha256 16d52b3b50585983ef97ddced60589b0ddcfdea075a7b6ab08a8459d031406cb  ooap.inc
 sha256 92f3fa84ed8969a30a194503e3ef9c4e3c3259ba2781fe3fac77a9231bfdeb40  vectors/README.md
 sha256 0b30fd5d24be5bd23ba01b6e2bbd82079b1be92140b4582378b929c16c28fd95  vectors/SHA256SUMS
 sha256 85a6774e735454b7eaa75cbda67fc182afec4e3bc87665c2c34eebcd70efe4fe  vectors/basic/fadd-mbf-ieee32.vec

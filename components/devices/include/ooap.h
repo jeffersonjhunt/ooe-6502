@@ -9,9 +9,9 @@
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The card is the ooap repository's (its docs/spec.md and contracts/host.md, release ooap-0.1, vendored in
- * ooap/0.1/); this is its model's first step, APE1: the card's identity, its own registers, and a high-level engine
- * (HLE) for the scalar commands ooap-0.1's reference model covers, in integers only (ooap_math.h). The base
+ * The card is the ooap repository's (its docs/spec.md and contracts/host.md, release ooap-0.2, vendored in
+ * ooap/0.2/); this is its model's first step, APE1: the card's identity, its own registers, and a high-level engine
+ * (HLE) for the scalar commands ooap-0.2's reference model covers, in integers only (ooap_math.h). The base
  * (dp_card.h) is the rest: the rings, the handles over 256 KB of vector memory, the transfers.
  *
  *   $01 VER      $51's revision, 1, and the microcode's: 0, there is none yet

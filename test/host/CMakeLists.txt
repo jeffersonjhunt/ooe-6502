@@ -127,8 +127,8 @@ if(EMSCRIPTEN)
         # The tests put 64 KB buses on the stack; Emscripten's default stack is 64 KB in all.
         target_link_options(${name} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB)
     endforeach()
-    target_compile_definitions(test_ooap_scalar PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.1")
-    target_compile_definitions(test_ooap_fixed PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.1")
+    target_compile_definitions(test_ooap_scalar PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.2")
+    target_compile_definitions(test_ooap_fixed PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.2")
     target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
     target_compile_definitions(test_debugger PRIVATE
             EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
@@ -448,11 +448,11 @@ set(EMU_SLOW_test_oo2_diag
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12")
-# The OO-AP (ooap.h): ooap's vectors (ooap/0.1, vendored) through its registers, its registers, its time, and the
+# The OO-AP (ooap.h): ooap's vectors (ooap/0.2, vendored) through its registers, its registers, its time, and the
 # ROM's stage 11 on the kit's machine with the card put in.
-foreach(name test_ooap_scalar test_ooap_fixed test_ooap_regs test_ooap_timing)
+foreach(name test_ooap_scalar test_ooap_fixed test_ooap_gwbasic test_ooap_regs test_ooap_timing)
     emu_add_test(${name})
-    target_compile_definitions(${name} PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.1")
+    target_compile_definitions(${name} PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.2")
 endforeach()
 target_link_libraries(test_ooap_timing PRIVATE emu_test_api)
 emu_add_test(test_ooap_diag)
@@ -730,6 +730,7 @@ set(EMU_TEST_LABELS
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
     test_ooap_scalar            "emu dp ooap"
     test_ooap_fixed             "emu dp ooap"
+    test_ooap_gwbasic           "emu dp ooap"
     test_ooap_regs              "emu dp ooap"
     test_ooap_timing            "emu dp ooap"
     test_ooap_diag              "dp oo2 ooap"
