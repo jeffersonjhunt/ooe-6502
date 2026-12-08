@@ -42,7 +42,8 @@
  *   would open another, names the open transfer's handle or has FENCE waits, and the commands behind it with it.
  *   XDONE at its last byte, then XFERDONE; XABORT ends it at once (XFERDONE E_ABORTED). /DREQ while CTRL's DRQ
  *   is set, a transfer open and a byte to move.
- * - Handles chosen by the host (1-65,535) over card memory (DP_MEMSIZE x 64 KB), allocated in 256-byte units; an
+ * - Handles chosen by the host (1-65,535) over card memory (DP_MEMSIZE x 64 KB), allocated in the class's units (256
+ *   bytes; the OO-AP's slots, 8); an
  *   aperture's run (a video card's) for MAPPABLE handles, MEM_HOST giving one to the host until a command names
  *   it again. Memory a class still shows (class_holds()) is kept after a free or a move until the class lets go.
  * - The common commands $00-$18 and the errors $01-$3F; an unknown command E_UNKNOWN, skipped by its LEN; a LEN
@@ -63,7 +64,7 @@
  * READY, a transfer's end, the class's own moment, as video's VSYNC). The class's drawing takes no card time
  * (the emulator models no draw engine's speed).
  *
- * A class (video, later sound and the OO-AP) is a subclass: its identity, its own 128 bytes, its commands
+ * A class (video, sound, the OO-AP) is a subclass: its identity, its own 128 bytes, its commands
  * ($20-$EF) and errors ($40-$7F), what it shows of card memory, and its own time beside the base's.
  *
  * The split from sound revision 3 (batch 6's 12): revision 3's front end (sound_card3.h) and firmware
@@ -137,7 +138,6 @@ namespace ooe::emu
         using Tick = timebase::Tick;
         static constexpr uint32_t STARTUP_MS = 20; ///< power-on or FWRESTART to READY (the spec's limit: 250)
         static constexpr uint32_t FLASH_MS = 50;   ///< an image checked and written into its slot (FWBUSY)
-        static constexpr uint32_t UNIT = 0x100;    ///< the allocation unit and alignment
         static constexpr uint32_t FW_MAX = 0x400000; ///< the longest image FW_BEGIN takes (4 MB)
         /// The card's millisecond clock: DP_TIME and the events' stamps.
         static constexpr timebase::ClockDomain MS = *timebase::ClockDomain::rational({1000, 1});
@@ -158,6 +158,7 @@ namespace ooe::emu
             uint32_t run_base{0};          ///< the aperture's run in card memory (APBASE x 64 KB), when it has one
             uint32_t run_size{0};          ///< 0: no aperture
             uint32_t aperture_at{0};       ///< the aperture's host address (MEM_HOST's reply: this + the offset)
+            uint32_t unit{0x100};          ///< the handles' allocation unit and alignment, a power of 2
             uint32_t reserved{0};          ///< bytes at the top of card memory that are the card's own
         };
 
@@ -189,7 +190,7 @@ namespace ooe::emu
         struct Handle
         {
             uint32_t addr{0};   ///< card address
-            uint32_t size{0};   ///< bytes, a multiple of UNIT
+            uint32_t size{0};   ///< bytes, a multiple of the class's allocation unit
             uint16_t width{0}, height{0}; ///< a surface's; 0 for a plain handle
             uint8_t format{0};  ///< a surface's format (the class's), 0 a plain handle
             uint32_t pitch{0};  ///< a surface's row, in bytes
@@ -442,7 +443,7 @@ namespace ooe::emu
         /// Run what the command ring holds that can run now (after something a waiting command waited for).
         void pump();
         Handle *find_handle(uint16_t h);
-        /// A new handle `h` of `size` bytes (rounded up to UNIT), `flags` MEM_ALLOC's. @return 0 or an error
+        /// A new handle `h` of `size` bytes (rounded up to the class's unit), `flags` MEM_ALLOC's. @return 0 or an error
         uint8_t allocate(uint16_t h, uint32_t size, uint8_t flags, Handle *&out);
         /// Open a transfer of `spans` (`dir` X_IN or X_OUT) for the command `c`, naming handle `h`.
         void open_transfer(const Command &c, uint8_t dir, std::vector<Span> spans, uint16_t h);
