@@ -81,6 +81,8 @@ components/devices/*oo2_bridge*                 oo2 web
 components/devices/*dp_card*                    dp web
 components/devices/*dp_video*                   dp oo2 web
 components/devices/*dp_sound*                   dp oo2 sound web
+# The OO-AP (APE1), and the ooap release it is held to (its vectors and headers), below.
+components/devices/*ooap*                       ooap web
 components/devices/include/crc32.h              dp sound backplane web
 components/devices/*atecc608*                   rng bridge backplane web
 components/devices/*console_card*               console backplane web
@@ -118,7 +120,8 @@ components/devices/*video_card*                 video backplane web
 components/devices/*video_raster*               video dp backplane web
 components/devices/splash_rom.h                 video bios backplane web
 third_party/minimp3/                            sound backplane web
-licenses/                                       none
+# (the page's licenses.txt carries them: ui/scripts/copy-core.mjs)
+licenses/                                       web
 
 # --- the C API and the Mac app ------------------------------------------------------------------------
 # components/capi's CMakeLists.txt also lists the sources the Mac's Swift package must compile. The Mac app is
@@ -143,7 +146,8 @@ test/host/sid_known_failures.txt                test_sid_corpus
 test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
-test/host/oo2_diag.h                            test_oo2_diag oo2diagslow
+test/host/oo2_diag.h                            test_oo2_diag oo2diagslow test_ooap_diag
+test/host/ooap_vectors.h                        ooap
 # test_oo2_kit_04's cases run on oo2/0.5 to oo2/0.12 too, and test_oo2_kit_05's to _11's on the later kits,
 # by the later suites, which include them.
 test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried test_oo2_kit_06_carried test_oo2_kit_07_carried test_oo2_kit_08_carried test_oo2_kit_09_carried test_oo2_kit_11_carried test_oo2_kit_12_carried
@@ -220,7 +224,10 @@ oo2/0.11/                                       test_oo2_kit_11 test_oo2_kit_11_
 # (oo2diagslow): they run on the latest kit. The web build embeds it (apps/web/CMakeLists.txt, oo2.wasm), so `web`;
 # and the OO-2's page carries the font's licence (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
 oo2/0.12/LICENSE*                               web
-oo2/0.12/                                       test_oo2_kit_12 test_oo2_kit_12_carried test_oo2_diag oo2diagslow web
+oo2/0.12/                                       test_oo2_kit_12 test_oo2_kit_12_carried test_oo2_diag oo2diagslow test_ooap_diag web
+
+# --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
+ooap/                                           ooap
 
 # --- the emulator's prose and settings ---------------------------------------------------------------
 machines/apple1*                                apple1 web mac

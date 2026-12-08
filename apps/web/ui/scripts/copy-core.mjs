@@ -64,6 +64,7 @@ const oo1Notices = [
   ["The emulator's CPU core, derived from gianlucag/mos6502", "licenses/mos6502_LICENSE"],
   ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", "oo1/1.0/LICENSE-CC-BY-SA-4.0.txt"],
   ["The sound card's MP3 decoder, minimp3", "licenses/minimp3_LICENSE"],
+  ["The OO-AP's MBF arithmetic, derived from Microsoft GW-BASIC", "licenses/gwbasic_LICENSE"],
   ...fonts,
 ];
 const oo2Notices = [
@@ -71,6 +72,7 @@ const oo2Notices = [
   ["The emulator's 6502 core, derived from gianlucag/mos6502", "licenses/mos6502_LICENSE"],
   ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", `${OO2_KIT}/LICENSE-CC-BY-SA-4.0.txt`],
   ["The sound card's MP3 decoder, minimp3", "licenses/minimp3_LICENSE"],
+  ["The OO-AP's MBF arithmetic, derived from Microsoft GW-BASIC", "licenses/gwbasic_LICENSE"],
   ...fonts,
 ];
 const notices = oo2 ? oo2Notices : oo1Notices;

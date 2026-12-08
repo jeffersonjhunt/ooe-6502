@@ -359,7 +359,8 @@ are WDC's NOPs.
 
 MIT ([LICENSE](LICENSE)). The CPU core is derived from [gianlucag/mos6502](https://github.com/gianlucag/mos6502)
 (MIT, `licenses/mos6502_LICENSE`). The sound card's MP3 codec is [lieff/minimp3](https://github.com/lieff/minimp3),
-vendored unchanged in `third_party/minimp3` (CC0, `licenses/minimp3_LICENSE`). The kit's `bios.rom` holds the IBM
+vendored unchanged in `third_party/minimp3` (CC0, `licenses/minimp3_LICENSE`). The OO-AP's MBF
+arithmetic (`components/devices/ooap_math.cpp`) is derived from Microsoft GW-BASIC (1983; MIT, `licenses/gwbasic_LICENSE`). The kit's `bios.rom` holds the IBM
 VGA 8x16 font from VileR's Ultimate Oldschool PC Font Pack, under CC BY-SA 4.0
 ([oo1/1.0/LICENSE-CC-BY-SA-4.0.txt](oo1/1.0/LICENSE-CC-BY-SA-4.0.txt)); the demo card carries GW-BASIC, under
 Microsoft's MIT License ([oo1/1.0/LICENSE-gwbasic.txt](oo1/1.0/LICENSE-gwbasic.txt)). The One Off Endeavors

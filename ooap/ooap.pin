@@ -1,0 +1,7 @@
+b7a32cb6a665023493401a08ec5e7ec3f1f7a758
+release   ooap-0.2
+host      0.1
+firmware  -
+vectors   0.1
+gwbasic   0.1
+# the ooap release this repository uses (ooap's docs/plan.md, section 4): vendored in ooap/0.2/

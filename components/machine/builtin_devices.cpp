@@ -29,6 +29,7 @@
 #include "machine.h"
 #include "memory_devices.h"
 #include "oo2_bridge.h"
+#include "ooap.h"
 #include "pia6821.h"
 #include "ps2_keyboard.h"
 #include "sd_card.h"
@@ -549,6 +550,46 @@ namespace ooe::emu
                     return {};
                 }
                 return device(std::make_unique<DpSound>());
+            };
+            registry.add(std::move(t));
+        }
+
+        // The OO-2's math card, the OO-AP, on the device protocol (ooap.h): a module's whole 4 KB block, ID $51.
+        // `engine=hle`, the only one there is yet; `hz=` its own clock's rate.
+        {
+            DeviceType t;
+            t.keyword = "ooap";
+            t.unique = true;
+            t.options = {{"engine", ""}, {"hz", ""}};
+            t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
+                if (!ctx.machine.find<Oo2Bridge>() || line.space != Space::Io || size_of(line) != dp::BLOCK ||
+                    line.map.first % dp::BLOCK)
+                {
+                    error = "ooap: want a module's 4 KB block under northbridge oo2 (space=io n000-nFFF)";
+                    return {};
+                }
+                auto clock = timebase::ClockDomain::rational({Ooap::HZ, 1});
+                for (const auto &[key, value] : line.options)
+                {
+                    if (key == "engine")
+                    {
+                        if (value != "hle")
+                        {
+                            error = "ooap: engine= wants hle";
+                            return {};
+                        }
+                        continue;
+                    }
+                    const bool number = !value.empty() && value.size() <= 9 &&
+                                        value.find_first_not_of("0123456789") == std::string::npos;
+                    clock = timebase::ClockDomain::rational({number ? std::stoull(value) : 0, 1});
+                    if (!clock)
+                    {
+                        error = "ooap: hz= wants its clock's rate in Hz, no faster than the master tick";
+                        return {};
+                    }
+                }
+                return device(std::make_unique<Ooap>(*clock));
             };
             registry.add(std::move(t));
         }

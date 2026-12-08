@@ -1288,7 +1288,7 @@ namespace ooe::emu
             return dp::E_PARAM;
         if ((flags & dp::MA_MAPPABLE) && !id_.run_size)
             return dp::E_PARAM;
-        size = (size + UNIT - 1) & ~(UNIT - 1);
+        size = (size + id_.unit - 1) & ~(id_.unit - 1);
         const uint32_t limit = static_cast<uint32_t>(mem_.size()) - id_.reserved;
         const uint32_t run_lo = id_.run_base, run_hi = id_.run_base + id_.run_size;
         uint32_t at = 0;
