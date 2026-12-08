@@ -1,7 +1,13 @@
+// Derived from Microsoft GW-BASIC (1983): the MBF mode's arithmetic.
+// Copyright (c) Microsoft Corporation. MIT licence, see licenses/gwbasic_LICENSE.
+
 /**
  * @file ooap_math.cpp
  * @brief The OO-AP's scalar arithmetic, in integers (ooap_math.h).
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
+ *
+ * The MBF mode's FADD, FSUB, FMUL and FDIV follow the single-precision routines of Microsoft's GW-BASIC (MATH1.ASM and
+ * MATH2.ASM), by way of ooap's docs/ref.md and oodos's 6502 translation; the rest is the project's own.
  */
 
 #include "ooap_math.h"

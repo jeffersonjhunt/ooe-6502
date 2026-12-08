@@ -120,7 +120,8 @@ components/devices/*video_card*                 video backplane web
 components/devices/*video_raster*               video dp backplane web
 components/devices/splash_rom.h                 video bios backplane web
 third_party/minimp3/                            sound backplane web
-licenses/                                       none
+# (the page's licenses.txt carries them: ui/scripts/copy-core.mjs)
+licenses/                                       web
 
 # --- the C API and the Mac app ------------------------------------------------------------------------
 # components/capi's CMakeLists.txt also lists the sources the Mac's Swift package must compile. The Mac app is
