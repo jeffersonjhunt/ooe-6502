@@ -1,11 +1,12 @@
-# The OO-1 on a Mac (stage 3)
+# The OO-1 and the OO-2 on a Mac (stage 3)
 
-A SwiftUI app that runs the OO-1 1.0 kit (`oo1/1.0`) on ooe-6502's core: one window with the video card's
+A SwiftUI app that runs the OO-2 0.12 kit (`oo2/0.12`, with the latest OODOS 2.x: at launch) and the OO-1 1.0 kit
+(`oo1/1.0`) on ooe-6502's core: one window with the video card's
 screen, the USB keyboard, the sound card, an SD card image from a file, power, reset (START) and the web page's
 speeds, the machine's own list (its file's `speeds` line, else 1.02 MHz, the machine's own clock and Max: 1.1); the serial terminal, a second window on COM1
 (Machine ▸ Serial Terminal, ⇧⌘T, or the toolbar's Terminal); the debugger, a third (Machine ▸ Debugger, ⇧⌘D);
 the USB mouse and the joysticks; Apple II mode's ROMs and the Disk II; the disk catalog; the CRT look; the front
-panel (Machine ▸ Front Panel, ⇧⌘F); and the OO-2 (File ▸ OO-2: kit `oo2/0.11` with the OODOS 2.2 card). The terminal, the
+panel (Machine ▸ Front Panel, ⇧⌘F); and the OO-2 (at launch, and File ▸ OO-2 0.12 Kit: kit `oo2/0.12` with the latest OODOS card). The terminal, the
 debugger and the panel close with the machine's window, and the app quits with it: the machine never runs on
 without its screen. Closing the machine's window is quitting, and it stays open until the quit is confirmed:
 Don't Quit at the unsaved-changes prompt leaves it open and the machine running (`ScreenView.swift`'s
@@ -66,9 +67,10 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   checked against its sha256 and unzipped. An SD card from it is kept in the support folder (`Cards/`) and goes
   in from there, so its changes are saved like any card's; one already there asks whether to use that copy or a
   fresh one. Disks go into their drive; ROMs join the cartridge. (`.sid` tunes aren't played here yet.)
-- **The OO-2** (`OneOffEmulator/Machines.swift`, [docs/plans/oo2-mac.md](../../docs/plans/oo2-mac.md), M7): File ▸
-  OO-2 opens the OO-2 0.11 kit (`oo2/0.11`, in the bundle as the folder `0.11`, beside the OO-1's `1.0`: `oo-2.machine`, BIOS 0.11 and
-  its labels, `bios.rom.lbl`). File ▸ OO-1 1.0 Kit goes back (the default at launch, as ever), and Open Machine
+- **The OO-2** (`OneOffEmulator/Machines.swift`, [docs/plans/oo2-mac.md](../../docs/plans/oo2-mac.md), M7): the app
+  opens the OO-2 0.12 kit at launch (`oo2/0.12`, in the bundle as the folder `0.12`, beside the OO-1's `1.0`:
+  `oo-2.machine`, BIOS 0.12 and its labels, `bios.rom.lbl`; the owner, 2026-12-09), every time: which machine ran
+  last isn't kept. File ▸ OO-1 1.0 Kit opens the OO-1, File ▸ OO-2 0.12 Kit goes back, and Open Machine
   File… (⇧⌘O) opens any machine file, its images beside it and its labels if a `.lbl` of its name, or a kit's
   `bios.rom.lbl`, is there. The slot's card and the drives' disks are written back first. The OO-2's frames are
   the C API's video calls (its DpVideo card's), COM1 is the terminal (a console of OODOS's, as the keyboard is),
@@ -80,19 +82,36 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Mac's Caps Lock key turns it over (the Mac reports a state, so each change is a press). **Break** is the USB
   keyboard's Pause, OODOS 2.x's Break, which a Mac's keyboard hasn't got: Machine ▸ Break (⌘.) sends it, and so
   does F15 (a PC keyboard's Pause under macOS). Twice within a second is the ROM's monitor.
-- **The OODOS card** (`Kit/OO2Card.swift`, `OneOffEmulator/oo2-card.json`): the OO-2 opens with OODOS 2.2's card in
-  the slot. The JSON pins it: `https://assets.oneoffendeavors.com/oo-2/oodos/2.2/oodos2-2.2.img.gz` and two sha256s,
-  the gzip's and the image's (the website's own `apps/web/ui/src/oo2-card.json` names its card, for its own kit).
-  The first time, the app fetches it (a plain HTTPS GET, the catalog's generic User-Agent), checks the gzip's sum
-  before unzipping anything, then the image's, and keeps it in the support folder, `~/Library/Application
-  Support/One Off Emulator/Cards/oodos2-2.2.img`; the machine waits at its first cycle meanwhile, so the power-on
-  boots it. From then on that file goes in at once, its changes and all, with no fetch, and its changes are
-  written back to it as any card's are. No card is in the app or the repository. **Offline, or a sum that
-  doesn't match:** the slot stays empty, the machine goes on to the ROM's monitor (`boot: SD: no card`, then
-  `*`), and the window's subtitle says why. **Machine ▸ Fresh OODOS Card…** fetches it again (asking first if a
-  copy is kept, since its changes go), puts it in once both sums match and restarts the machine on it; a fetch
-  that fails leaves the card that was there. The catalog's SD cards are the OO-1's, so SD Card from the
-  Catalog… is disabled on the OO-2, as is the Apple II menu (the OO-2's Apple IIe mode isn't offered here yet).
+- **The OODOS card** (`Kit/OO2Card.swift`'s `latest`, `OneOffEmulator/oo2-card.json`; docs/plans/oo2-mac.md, "The
+  latest OODOS"): the OO-2 opens with the latest OODOS 2.x's card in the slot. The machine waits at its first cycle
+  while the app finds it, so the power-on boots it:
+  - **The pointer,** `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json`, names the latest card in the
+    shape of `oo2-card.json`: `version`, `kit` (the kit it needs, `oo2/0.12`), `url` and two sha256s, the gzip's and
+    the image's. The app reads it at each open of the OO-2 (a plain HTTPS GET, the catalog's generic User-Agent, 10
+    seconds' wait at most). `oodos-v2-latest.img.gz` beside it is for people; the app doesn't use it.
+  - **The card it names,** for the app's kit, goes in from the support folder, `~/Library/Application Support/One
+    Off Emulator/Cards/oodos2-2.4.img`, its changes and all, with no fetch. The first time, it is fetched, the
+    gzip's sum checked before anything is unzipped, then the image's, and kept there as a new file, with its
+    record beside it (`oodos2-2.4.img.json`, the pointer's JSON). Its changes are written back to it as any card's
+    are.
+  - **A new OODOS is a new file:** the cards kept before it stay in `Cards/` as they were, the machine's changes
+    to them and all; nothing of them is copied to the new card. The subtitle says so the first time, and
+    Machine ▸ Insert SD Card… puts an old one in.
+  - **Offline, or a pointer that can't be read or isn't a card's:** the newest card kept for the kit goes in (by
+    its record's version: 2.10 after 2.9); with none, the card `oo2-card.json` pins, OODOS 2.4's (the website's
+    own `apps/web/ui/src/oo2-card.json` names its card, for its own kit), kept or fetched. A card kept by the app
+    at 1.1 or before (OODOS 2.2's, for kit 0.11) has no record, so it isn't chosen: it stays in `Cards/`.
+  - **A pointer naming a kit the app hasn't got** (a later OODOS for a later kit): the newest card kept for the
+    app's own kit goes in (else `oo2-card.json`'s), and the subtitle says which OODOS needs which kit.
+  - **A pointer's card that can't be fetched, or whose sums don't match:** the same, and the subtitle says why.
+  - **No card to be had** (offline, none kept): the slot stays empty, the machine goes on to the ROM's monitor
+    (`boot: SD: no card`, then `*`), and the subtitle says why.
+  - **Machine ▸ Fresh OODOS Card…** fetches the card in use again (asking first if a copy is kept, since its
+    changes go), puts it in once both sums match and restarts the machine on it; a fetch that fails leaves the
+    card that was there.
+  - No card is in the app or the repository.
+
+  The catalog's SD cards are the OO-1's, so SD Card from the Catalog… is disabled on the OO-2, as is the Apple II menu (the OO-2's Apple IIe mode isn't offered here yet).
 - **The debugger for a 65816** (C API 0.4.0's `ooe_cpu`, `ooe_regs816`, `ooe_peek_long`,
   `ooe_disassemble_long`, `ooe_symbol_at_long`, `ooe_resolve_long`): C X Y S D DBR PBR P E and the PC as
   PBR:PC; the flags as native mode's (M, X) or emulation mode's; the disassembly from the PC at the CPU's
@@ -137,11 +156,13 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   text, and a card's file getting the machine's writes (a small program typed at the monitor writes sector 0);
   a disk's file getting them in its own format (`DiskFileTests`: the Disk II's native-mode switches read at the
   monitor write a half track, which a sector image survives, or wipe track 0, which it doesn't; no Apple PROM
-  needed); the OO-2 0.11 kit's banner, frame and monitor with no card, its 24-bit labels and one-instruction steps
+  needed); the OO-2 0.12 kit's banner, frame and monitor with no card, its 24-bit labels and one-instruction steps
   (`OO2Tests`); the OODOS card's check (the right bytes taken; a wrong gzip sum, a wrong image sum and a file
-  that isn't gzip refused, each saying so), a kept card used as it is and left by a failed fetch, and the real
-  card fetched from the site and booted to `SYSTEM:/>` (`OO2CardTests`: that one needs the network, and fails,
-  never skips, without it); and the OO-2's window's parts at its monitor (`OO2WindowTests`): `lights816()`'s A20
+  that isn't gzip refused, each saying so), a kept card used as it is and left by a failed fetch, the latest card (the pointer's
+  fetched as a new file, the cards kept staying as they were; offline or a bad pointer the newest kept for the
+  kit, else the app's own; another kit's pointer leaving the app's, saying so), the app's and the website's JSON
+  read by one parser, and the real card fetched from the site and booted to `SYSTEM:/>` (`OO2CardTests`: that one
+  needs the network, and fails, never skips, without it); and the OO-2's window's parts at its monitor (`OO2WindowTests`): `lights816()`'s A20
   after an EXAM at `$123456` (TOPRAM dark) and TOPRAM after one in the top megabyte with CTRL's bit, `usbLeds`'
   Caps Lock on from power-up and turned over by the Mac's key, `traceLong`'s bank on a ROM fetch, a breakpoint at
   `putc` (bank `$FF`) stopping the machine when the monitor echoes, an address above `$FFFFF` taken, and each
@@ -154,8 +175,10 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   off with the screen lit, ROMs and a disk show in the Apple II menu, and the catalog lists the site's cards
   (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
   refused at the unsaved-changes prompt leaving the machine's window open and running (⌘Q and the close
-  button), the OO-2 opened from the File menu, its card fetched and booted to `SYSTEM:/>` and `VER` answering
-  `OODOS 2.2` (`OOEOO2UITests`, which need the network for the card), Break (F15, then ⌘. twice) to the ROM's
+  button), the OO-2 opened at launch, its card fetched and booted to `SYSTEM:/>`, `VER` answering
+  `OODOS 2.4`, and File ▸ OO-1 1.0 Kit and OO-2 0.12 Kit switching; a pointer of the test's naming OODOS 2.3.1
+  booting that card at launch instead (`OOEOO2UITests`, which need the network for the card, and read no published
+  pointer), Break (F15, then ⌘. twice) to the ROM's
   monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
   changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
   fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and the CAPS lamp lit from
@@ -164,7 +187,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or
-  0: the look at the start) and `OOE_MACHINE` (`oo2`, or a machine file: the one to start with) for them.
+  0: the look at the start), `OOE_MACHINE` (`oo1`, `oo2`, or a machine file: the one to start with; the OO-1's
+  tests name `oo1`) and `OOE_OODOS_LATEST` (the pointer's URL, a `file:` one for a test; empty for none, as
+  offline) for them.
   The screenshot tests run only with `TEST_RUNNER_OOE_SHOTS=1`; their pictures are the result bundle's
   attachments.
 

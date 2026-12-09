@@ -49,12 +49,16 @@ those steps change the owner's Apple account or publish, and wait for the owner 
 
 - **The app** (`OOE6502.app`, shown and shipped as `One Off Emulator.app`; `com.oneoffendeavors.ooe6502`): the
   core, OOEKit and the SwiftUI app, one universal executable.
-- **The kits:** the OO-1 1.0 kit (`oo1/1.0`, as the folder `1.0`) and the OO-2 0.11 kit (`oo2/0.11`, as `0.11`),
+- **The kits:** the OO-1 1.0 kit (`oo1/1.0`, as the folder `1.0`) and the OO-2 0.12 kit (`oo2/0.12`, as `0.12`;
+  `oo2/0.11` until 1.1),
   byte for byte as the repository holds them (`tools/check_kit.py` holds them to their MANIFESTs). Nothing else of
   `oo1/`, `oo2/`, `test/` or any fixtures folder; no Apple ROM (Apple II mode takes the owner's own, as ever).
-- **The OODOS card isn't bundled:** `oo2-card.json` pins OODOS 2.2's
-  (`https://assets.oneoffendeavors.com/oo-2/oodos/2.2/oodos2-2.2.img.gz`, gzip sha256 `3de91a54…c2ff63e`, image
-  sha256 `8ec37b30…fc94671`; both checked against the published file on 2026-12-06), fetched at the first OO-2 start.
+- **The OODOS card isn't bundled:** the app runs the latest OODOS 2.x, which the pointer
+  `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json` names (apps/mac/README.md, "The OODOS card"), and
+  `oo2-card.json` pins the card it falls back on, OODOS 2.4's for kit `oo2/0.12`
+  (`https://assets.oneoffendeavors.com/oo-2/oodos/2.4/oodos2-2.4.img.gz`, gzip sha256 `ed8b3f45…12ebd7d3`, image
+  sha256 `7ac44033…5de54487`; both checked against the published file on 2026-12-09). Until 1.1 it pinned OODOS
+  2.2's, for kit `oo2/0.11`.
 - **The notices,** in the app's Resources and in the DMG: `LICENSE` (MIT), `LOGO-NOTICE.md` (the logo, all rights
   reserved: the boot splash the app draws), `licenses/mos6502_LICENSE` (the CPU core's origin, MIT),
   `licenses/minimp3_LICENSE` (CC0), and the kits' own `LICENSE-CC-BY-SA-4.0.txt` (the font in the ROMs) and
@@ -96,8 +100,8 @@ Fails the release on any of these:
 - no path in the bundle naming fixtures; no ROM, card, disk, tune or archive (`.rom .bin .machine .sparse .img .dsk
   .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON and
   the notices (and Xcode's own);
-- the kits: `Resources/1.0` and `Resources/0.11` identical to the checkout's `oo1/1.0` and `oo2/0.11`;
-- `oo2-card.json` naming OODOS 2.2's card;
+- the kits: `Resources/1.0` and `Resources/0.12` identical to the checkout's `oo1/1.0` and `oo2/0.12`;
+- `oo2-card.json` naming OODOS 2.4's card, for kit `oo2/0.12`;
 - the notices in the app, and the DMG's exact contents, its LICENSE and LOGO-NOTICE as the checkout's;
 - the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.

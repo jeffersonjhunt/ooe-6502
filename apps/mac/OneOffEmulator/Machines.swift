@@ -1,15 +1,16 @@
-// Machines.swift — which machine the window runs: the OO-1 1.0 kit (the default, as ever), the OO-2 0.11 kit, or a
-// machine file the owner opens (File ▸ OO-1 1.0 Kit, OO-2, Open Machine File…).
+// Machines.swift — which machine the window runs: the OO-2 0.12 kit (the default at launch, the owner, 2026-12-09),
+// the OO-1 1.0 kit, or a machine file the owner opens (File ▸ OO-1 1.0 Kit, OO-2 0.12 Kit, Open Machine File…).
+// The app starts on the OO-2 every time: which machine ran last isn't kept.
 //
 // The app carries two kits in its bundle, each a folder of its machine file, its BIOS and the BIOS's labels
-// (bios.rom.lbl): oo1/1.0 as 1.0, and oo2/0.11 as 0.11. The OO-2 opens with its OODOS card (Emulator's
+// (bios.rom.lbl): oo1/1.0 as 1.0, and oo2/0.12 as 0.12. The OO-2 opens with its OODOS card (Emulator's
 // OODOS card, OOEKit's OO2Card). A machine file of the owner's is opened as it is, its images beside it, and its
 // labels too if a .lbl of its name, or the kits' bios.rom.lbl, is there.
 //
 // Opening another machine is a new Session through the C API's ooe_open(): what was in the slot and the drives
 // comes out first, written back to its files (and asked about where it can't be, as eject asks), and the terminal
 // starts afresh. The window's title says which machine runs. For the UI tests, OOE_MACHINE picks the one to start
-// with: "oo2", or a machine file's path.
+// with: "oo1", "oo2" (as with none), or a machine file's path.
 
 import AppKit
 import OOEKit
@@ -22,6 +23,13 @@ struct MachineChoice: Equatable {
     var rom: URL?
     var symbols: URL?
 
+    /// The kits the app carries, as the File menu names them.
+    static let oo1Kit = "oo1/1.0", oo2Kit = "oo2/0.12"
+    static func menuTitle(_ kit: String) -> String {
+        let parts = kit.split(separator: "/")
+        return "\(parts.first?.uppercased().replacingOccurrences(of: "OO", with: "OO-") ?? kit) \(parts.last ?? "") Kit"
+    }
+
     /// The OO-1 1.0 kit, in the bundle as the folder 1.0.
     static var oo1: MachineChoice? {
         guard let kit = Bundle.main.url(forResource: "backplane", withExtension: "machine", subdirectory: "1.0") else { return nil }
@@ -29,9 +37,10 @@ struct MachineChoice: Equatable {
         return MachineChoice(title: "OO-1", file: kit, symbols: FileManager.default.fileExists(atPath: labels.path) ? labels : nil)
     }
 
-    /// The OO-2 0.11 kit, in the bundle as the folder 0.11; its OODOS card goes in when it opens.
+    /// The OO-2 0.12 kit, in the bundle as the folder 0.12; its OODOS card goes in when it opens.
     static var oo2: MachineChoice? {
-        guard let kit = Bundle.main.url(forResource: "oo-2", withExtension: "machine", subdirectory: "0.11") else { return nil }
+        let folder = String(oo2Kit.split(separator: "/").last ?? "")
+        guard let kit = Bundle.main.url(forResource: "oo-2", withExtension: "machine", subdirectory: folder) else { return nil }
         var choice = file(kit)
         choice.title = "OO-2"
         return choice
@@ -49,11 +58,11 @@ struct MachineChoice: Equatable {
                              symbols: labels.first { FileManager.default.fileExists(atPath: $0.path) })
     }
 
-    /// The one to start with: OOE_MACHINE's, else the kit.
+    /// The one to start with: OOE_MACHINE's, else the OO-2.
     static var starting: MachineChoice? {
         switch ProcessInfo.processInfo.environment["OOE_MACHINE"] ?? "" {
-        case "": return oo1
-        case "oo2": return oo2
+        case "", "oo2": return oo2
+        case "oo1": return oo1
         case let path: return file(URL(fileURLWithPath: path))
         }
     }
