@@ -101,6 +101,13 @@ final class OOEOO2UITests: XCTestCase {
         return (app, terminal)
     }
 
+    /// Machine ▸ Break's key, ⌘., twice in one go. OODOS takes two Breaks within a second (BREAK_MS) as the ROM's
+    /// monitor, and a typeKey alone can take XCUITest about a second (its look for interrupting elements, with the
+    /// debugger's window in front): two of them came 1.05 s apart, and OODOS rightly took each as a first.
+    private func breakTwice(_ app: XCUIApplication) {
+        app.perform(withKeyModifiers: .command) { app.typeText("..") }
+    }
+
     /// The terminal ends with the monitor's prompt, `*`, after `after`.
     private func atStar(_ app: XCUIApplication, after: String) -> Bool {
         let t = terminalText(app)
@@ -173,8 +180,7 @@ final class OOEOO2UITests: XCTestCase {
             return t.range(of: "OODOS: Break (another within a second", options: .backwards).map { t[$0.upperBound...].contains(self.prompt) } ?? false
         }, terminalText(app))
         // Machine ▸ Break's key, ⌘., twice within a second: the ROM's monitor.
-        app.typeKey(".", modifierFlags: .command)
-        app.typeKey(".", modifierFlags: .command)
+        breakTwice(app)
         XCTAssertTrue(eventually(20) { self.atStar(app, after: "OODOS: Break twice") }, terminalText(app))
     }
 
@@ -203,8 +209,7 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(5) { self.text(state) == "running" }, text(state))
 
         // To the ROM's monitor (Break twice), whose echo is the ROM's putc, in bank $FF: a breakpoint there.
-        app.typeKey(".", modifierFlags: .command)
-        app.typeKey(".", modifierFlags: .command)
+        breakTwice(app)
         XCTAssertTrue(eventually(20) { self.atStar(app, after: "OODOS: Break twice") }, terminalText(app))
         openDebugger(app, tab: "Breakpoints")
         let field = app.textFields["dbg-bp-field"]
