@@ -1,6 +1,6 @@
 #!/bin/bash
 # The Mac app's ROM scan (docs/mac-release.md, "The ROM scan"): tools/release/romscan.py over the app, against the
-# fixtures the site's pre-deploy scan takes (apple2e, disks, SIDs, rom_images: the protected ROMs, disks and tunes;
+# fixtures the web pages' scan takes (apple2e, disks, SIDs, rom_images: the protected ROMs, disks and tunes;
 # not the CPU test suites), with a control that must be found. Run where the fixtures are (the Mac build has none),
 # on the app copied from the DMG or the archive, with the archive's dSYM. Prints counts only: nothing from, and no
 # name of, a protected file.

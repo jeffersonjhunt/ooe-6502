@@ -1,5 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vitest/config";
 
 // base "./": the built page works from any directory (dist/ as plain files).
@@ -50,10 +53,44 @@ function oo2Html(): Plugin {
   };
 }
 
+/**
+ * Every page build is scanned for the owner's protected ROMs, disks and tunes where it's made, so the site only ever
+ * copies a scanned build (tools/release/web-romscan.sh, after Vite has written the build). The control is the kit ROM
+ * the page's core embeds: the OO-1 kit's, or EMU_OO2_KIT's (apps/web/CMakeLists.txt, copy-core.mjs's OO2_KIT). A
+ * match, or no fixtures to scan against, fails the build. OOE_ROMSCAN=off builds without the scan, saying so: such a
+ * build isn't for publishing.
+ */
+function romScan(): Plugin {
+  const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+  const control = join(repo, oo2 ? "oo2/0.12/bios.rom" : "oo1/1.0/bios.rom");
+  let outDir = "";
+  return {
+    name: "romscan",
+    apply: "build",
+    configResolved: (config) => {
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    closeBundle: () => {
+      if (process.env.OOE_ROMSCAN === "off") {
+        console.warn(`romscan: OOE_ROMSCAN=off: ${outDir} is NOT scanned for protected material; don't publish it`);
+        return;
+      }
+      const fixtures = process.env.OOE_FIXTURES || join(repo, "test/host/fixtures");
+      const r = spawnSync(join(repo, "tools/release/web-romscan.sh"), [outDir, fixtures, control], { stdio: "inherit" });
+      if (r.status !== 0)
+        throw new Error(
+          r.status === 2
+            ? "romscan: the build can't be scanned (above); fetch the fixtures, or OOE_ROMSCAN=off for a build not to publish"
+            : "romscan: the build holds protected material (above)",
+        );
+    },
+  };
+}
+
 export default defineConfig({
   base: "./",
   publicDir,
-  plugins: oo2 ? [oo2Html()] : [],
+  plugins: oo2 ? [oo2Html(), romScan()] : [romScan()],
   define: { "import.meta.env.VITE_CORE_VERSION": JSON.stringify(coreVersion()) },
   build: { target: "es2022", ...(oo2 ? { outDir: "dist-oo2" } : {}) },
   preview: oo2 ? { port: 4174 } : {},

@@ -103,7 +103,7 @@ Fails the release on any of these:
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.
 
 **The ROM scan** (`tools/release/mac-romscan.sh`): `tools/release/romscan.py --offsets` over the app against the
-fixtures the site's scan takes (apple2e, disks, SIDs, rom_images), with the OO-2 kit's `bios.rom` as the control,
+fixtures the web pages' scan takes (apple2e, disks, SIDs, rom_images), with the OO-2 kit's `bios.rom` as the control,
 which must be found; it prints counts only. The first build (2026-12-06) matched at four kinds of place in the
 executable, each a 64-80 byte run and none a ROM's code: computed tables and small constants. **The owner accepted
 them on 2026-12-06**, as the site's `oo1.wasm` hit was accepted:
