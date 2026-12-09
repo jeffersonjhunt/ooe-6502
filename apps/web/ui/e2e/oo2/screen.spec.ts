@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import { bootOodos, litRows, PROMPT, said, test } from "./oodos";
 
 // Display on the OO-2: the protocol video card's 640x480 frame, which W1's bindings give the page with its CTRL and
-// SPLASH (docs/plans/oo2-web.md, W3). The splash covers it at power-on; then the BIOS's text layer, where OODOS 2.2
+// SPLASH (docs/plans/oo2-web.md, W3). The splash covers it at power-on; then the BIOS's text layer, where OODOS 2.3
 // says what it says on COM1 too.
 
 test("power-on: the splash on Display, then OODOS's text on it, and what is typed and answered", async ({ page }) => {
@@ -21,7 +21,7 @@ test("power-on: the splash on Display, then OODOS's text on it, and what is type
   // VER and its two lines' answer: rows lit that weren't.
   await page.keyboard.type("ver");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(`${PROMPT}VER\nOODOS 2.2 build 21`, { timeout: 20_000 });
+  await expect(said(page)).toContainText(`${PROMPT}VER\nOODOS 2.3 build 39`, { timeout: 20_000 });
   await expect.poll(async () => lit(await litRows(page)), { timeout: 10_000 }).toBeGreaterThanOrEqual(lit(before) + 2);
   await page.screenshot({ path: `test-results/oo2-oodos-${test.info().project.name}.png` });
 });

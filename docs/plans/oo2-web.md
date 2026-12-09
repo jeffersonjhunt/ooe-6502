@@ -4,8 +4,8 @@
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
 `449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
 
-**Now (2026-12-07):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
-stops there) and boots the OODOS 2.2 card. The move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+**Now (2026-12-08):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
+stops there) and boots the OODOS 2.3 card ([S3](#s3-the-oodos-23-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
 labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
 as it was then.
 
@@ -445,6 +445,19 @@ release (Tab completion in the shell). Branch `feat/web-oo2-2.2`, then ooe-site'
 - **Gate:** the `web` steps and the OO-2 steps, as in each unit.
 - **Risk:** low. `EMU_OO2_KIT` is a cache variable: a build directory configured before S2 keeps `oo2/0.9` until
   it is reconfigured with `-DEMU_OO2_KIT=` or made afresh.
+
+### S3: the OODOS 2.3 card
+
+The owner's call (2026-12-08): the page boots OODOS 2.3's release (jobs, redirection, OOBASIC). The kit stays
+`oo2/0.12`, and the Mac app stays on 2.2's card. Branch `feat/web-oo2-2.3`, then ooe-site's `feat/oo2-site-2.3`.
+
+- **Files:** `apps/web/ui/src/oo2-card.json`: `https://assets.oneoffendeavors.com/oo-2/oodos/2.3/oodos2-2.3.img.gz`,
+  the gzip's sha256 `3e7ffe53c5ee652968b599dd2d100826d2e5b3245d91ff29cdfa936b2f2ff6ac`, the image's
+  `63221d30df7c76528bf6e40bbeea60318c5cfa86a691c7049730b0d425402e85`.
+- **What the tests see change:** `VER`, "OODOS 2.3 build 39; ROM BIOS 0.12; the shell 5" (`e2e/oo2/keys.spec.ts`,
+  `screen.spec.ts`). Nothing else.
+- **A returning visitor** gets the new card at their next load of the page: no card is kept in the browser, so
+  there is nothing to move over. A card they saved is a file of their own, which Insert… takes as before.
 
 ### Staging and prod (on the owner's word)
 
