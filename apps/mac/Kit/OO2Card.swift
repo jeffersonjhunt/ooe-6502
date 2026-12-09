@@ -218,8 +218,11 @@ public struct OO2Card: Equatable, Sendable {
             }
         }
         let card = newestKept ?? bundled
+        let fetched = !FileManager.default.fileExists(atPath: card.file(in: folder).path)
         let (file, why) = await have(card)
         guard let file else { throw why ?? CatalogError("the card couldn't be had") }
-        return Choice(card: card, file: file, note: note.map { "\($0): \(card.title) runs" })
+        if let note { return Choice(card: card, file: file, note: "\(note): \(card.title) runs") }
+        return Choice(card: card, file: file, note: fetched && others(than: card)
+            ? "\(card.title) is new: the cards before it are kept in Cards/, as they were" : nil)
     }
 }

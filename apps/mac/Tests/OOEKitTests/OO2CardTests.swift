@@ -115,9 +115,14 @@ private func latest(_ folder: URL, pointer: Data?, published: [OO2Card] = []) as
     defer { try? FileManager.default.removeItem(at: f) }
     // None kept, offline: the app's own card, which can't be fetched either: no card, saying why.
     await #expect(throws: CatalogError.self) { try await latest(f, pointer: nil) }
-    // None kept, a pointer that isn't a card's: the app's own, fetched.
+    // None kept but an older app's card (no record), a pointer that isn't a card's: the app's own, fetched, saying
+    // the old one is kept.
+    let legacy = f.appendingPathComponent("oodos2-2.2.img")
+    try Data("2.2".utf8).write(to: legacy)
     let first = try await latest(f, pointer: Data("{\"url\": 1}".utf8), published: [release("2.4")])
-    #expect(first.card == release("2.4") && first.note == nil)
+    #expect(first.card == release("2.4"))
+    #expect(first.note == "OODOS 2.4 is new: the cards before it are kept in Cards/, as they were")
+    #expect(try Data(contentsOf: legacy) == Data("2.2".utf8))
     // Kept: 2.4, 2.9, 2.10 and 2.3.1 for the kit, and 3.0 for another; offline, the newest for the kit.
     for v in ["2.9", "2.10", "2.3.1"] { try release(v).keep(smallImage, in: f) }
     try release("3.0", kit: "oo2/0.13").keep(smallImage, in: f)
