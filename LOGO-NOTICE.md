@@ -12,3 +12,18 @@ In this repository that covers:
 
 The code that draws the splash is MIT, as the rest of the repository; the logo it draws is not. A fork that wants a
 boot splash of its own replaces the logo and rebuilds the image.
+
+## The OOCS livery
+
+The OOCS livery (the One Off products' plates and icons, kept in the oocs repository's `livery/` folder) is
+likewise **not** under this repository's MIT licence. Copyright © Jefferson J. Hunt (One Off Endeavors). **All rights
+reserved.** No licence to use, copy, modify or distribute it, or any image made from it, is granted by the MIT
+licence or by anything else in this repository.
+
+In this repository that covers:
+
+- `apps/mac/OneOffEmulator/Assets.xcassets/AppIcon.appiconset/`, the Mac app's icon (the OOE-6502 plate);
+- `apps/web/ui/src/assets/livery/`, the web pages' favicons (the OOE-6502 plate),
+
+and any copy of them in a build. A fork replaces them with icons of its own.
+
