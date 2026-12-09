@@ -101,11 +101,14 @@ final class OOEOO2UITests: XCTestCase {
         return (app, terminal)
     }
 
-    /// Machine ▸ Break's key, ⌘., twice in one go. OODOS takes two Breaks within a second (BREAK_MS) as the ROM's
-    /// monitor, and a typeKey alone can take XCUITest about a second (its look for interrupting elements, with the
-    /// debugger's window in front): two of them came 1.05 s apart, and OODOS rightly took each as a first.
+    /// Machine ▸ Break's key, ⌘., twice, from the machine's own window. OODOS takes two Breaks within a second
+    /// (BREAK_MS) as the ROM's monitor, and with the debugger's window in front each typeKey took XCUITest about a
+    /// second (its look for interrupting elements): two came 1.05 s apart, and OODOS rightly took each as a first.
+    /// From the screen they come about 0.6 s apart. (Typing ".." with ⌘ held types the dots, not the shortcut.)
     private func breakTwice(_ app: XCUIApplication) {
-        XCUIElement.perform(withKeyModifiers: .command) { app.typeText("..") }
+        app.images["screen"].click()
+        app.typeKey(".", modifierFlags: .command)
+        app.typeKey(".", modifierFlags: .command)
     }
 
     /// The terminal ends with the monitor's prompt, `*`, after `after`.
