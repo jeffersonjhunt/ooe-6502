@@ -105,7 +105,7 @@ final class OOEOO2UITests: XCTestCase {
     /// monitor, and a typeKey alone can take XCUITest about a second (its look for interrupting elements, with the
     /// debugger's window in front): two of them came 1.05 s apart, and OODOS rightly took each as a first.
     private func breakTwice(_ app: XCUIApplication) {
-        app.perform(withKeyModifiers: .command) { app.typeText("..") }
+        XCUIElement.perform(withKeyModifiers: .command) { app.typeText("..") }
     }
 
     /// The terminal ends with the monitor's prompt, `*`, after `after`.
