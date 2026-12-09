@@ -221,7 +221,7 @@ final class OOEOO2UITests: XCTestCase {
         field.typeText("putc")
         app.buttons["dbg-bp-add"].click() // the newest is armed
         XCTAssertFalse(app.staticTexts["dbg-bp-error"].exists, text(app.staticTexts["dbg-bp-error"]))
-        terminal.click()
+        openTerminal(app).click() // to the front: breakTwice() put the machine's window over it
         terminal.typeText("A")
         XCTAssertTrue(eventually(10) { self.text(state) == "halted" }, text(state))
         let hit = app.staticTexts["dbg-hit"]
