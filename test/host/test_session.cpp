@@ -209,6 +209,28 @@ TEST(the_card_interrupt_ends_a_wai)
     CHECK(s->irq());                                        // nothing acknowledged it
 }
 
+TEST(a_step_on_a_wai_waits_for_the_interrupt_and_stops_on_the_next_instruction)
+{
+    // An idle OODOS 2.x sits in WAI: a step that ran one idle cycle left it there, its timer never due.
+    auto s = booted();
+    REQUIRE(s != nullptr);
+    s->send("300: CB DB\r300R\r");                          // WAI; STP (the BIOS has I set)
+    for (int i = 0; i < 5; ++i)
+        CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget); // waiting
+    s->set_panel(true, false);
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Halted);
+    s->press(ConsoleCard::CONT);                            // S INST
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget); // the step waits, the clock running
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);
+    s->card_write(ConsoleCard::IEN, 0x01);                  // (on before CONT, CONT's own press would end it)
+    s->press(ConsoleCard::LOAD_ADRS);                       // the card's interrupt ends the WAI
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Halted);
+    CHECK_EQ(s->regs().pc, 0x301);                          // on the STP, not past it
+    CHECK(!s->stopped());
+    s->press(ConsoleCard::CONT);                            // the next step is the STP
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Stopped);
+}
+
 TEST(lamps_glow_while_running_and_freeze_when_halted)
 {
     auto s = booted();

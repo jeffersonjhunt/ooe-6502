@@ -44,6 +44,8 @@
  *   LSTAT), but the CPU stops after that instruction; on the board RDY
  *   holds the cycle itself.
  * - S BUS CYCLE is readable in PANEL, but CONT still runs one instruction.
+ * - CONT on a CPU waiting in WAI lets it wait for its interrupt and stops on
+ *   the instruction after; the Session's run loop does that (step_wait_).
  * - Time stands still while halted, so EXAM and DEP take no bus cycle.
  *
  * On the 24-bit bus (hw/design.md, "The Console card on the 24-bit bus") its

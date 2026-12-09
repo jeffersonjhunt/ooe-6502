@@ -27,7 +27,11 @@
  * The panel goes through the card exactly as hw/design.md describes it:
  * the switches and keys are the card's inputs, and card_read()/card_write()
  * are its SPI header, which is what the ESP32 bridge will reach. So the
- * WebUI's Run, Halt and Step are the panel's HALT switch and CONT. A
+ * WebUI's Run, Halt and Step are the panel's HALT switch and CONT. A step
+ * on a CPU waiting in WAI waits with it, the clock running, until an
+ * interrupt ends the WAI, and stops on the instruction after (the handler's
+ * first, or the one after the WAI if I is set): one idle cycle would leave
+ * an idle OODOS where it was, its timer never due (step_wait_). A
  * machine without a `console` line has no panel: those calls do nothing,
  * card_read() returns $FF, and only STP and the budget stop a run.
  *
@@ -442,6 +446,9 @@ namespace ooe::emu
         std::unique_ptr<Cpu6502> cpu_;      ///< the CPU of a 6502 machine, else nullptr
         std::unique_ptr<Cpu65816> cpu816_;  ///< the CPU of a 65816 machine, else nullptr
         ConsoleCard *card_{nullptr};
+        /// A step (CONT while halted) was let through to a CPU in WAI: the run goes on, not asking the card, until
+        /// an interrupt ends the WAI; then the card, still halted, stops it on the next instruction.
+        bool step_wait_{false};
         /// The machine's cards the Session wraps, found by type (Machine::find<T>()) once per build: the run loop
         /// and the page's calls don't search. Each nullptr if the machine has none.
         struct Cards
