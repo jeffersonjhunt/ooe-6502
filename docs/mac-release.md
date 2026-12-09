@@ -1,6 +1,23 @@
 # The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
 
-## 1.1: per-machine speeds (the owner, 2026-12-07)
+## 1.2: the OO-2 at launch, the latest OODOS, Step on an idle machine, its own icon (the owner, 2026-12-09)
+
+The owner's word, 2026-12-09: "prepare the 1.2 release". Built on `release/mac-1.2`, from `main` with
+`feat/mac-oo2-latest` and `feat/livery-icons` merged.
+
+- **The OO-2 at launch**, kit `oo2/0.12` (in place of 0.11), every time: File ▸ OO-1 1.0 Kit opens the OO-1,
+  File ▸ OO-2 0.12 Kit goes back (README.md).
+- **The latest OODOS 2.x** by the pointer `oo-2/oodos/latest.json` on the assets site (`version`, `kit`, `url` and
+  the two sha256s, `oo2-card.json`'s shape): fetched and checked as a new file in `Cards/`, older cards kept as they
+  were. Offline, or a bad pointer, or one for another kit: the newest card kept for the kit, else the app's own,
+  OODOS 2.4's. Until the pointer is uploaded (a step of its own, on the owner's word) the app runs 2.4.
+- **Step on an idle machine:** an idle OODOS 2.3 or later waits in `WAI`, and the debugger's Step used to leave it
+  there. A step granted to a waiting CPU now runs until an interrupt ends the wait, then stops on the next
+  instruction (the owner's option (a)). The web page runs the same loop.
+- **Its own icon:** the OOE-6502 plate from the OOCS livery, in place of macOS's generic icon (all rights reserved:
+  `LOGO-NOTICE.md`, which the app and the DMG carry). The asset catalog's `Assets.car` and `AppIcon.icns` are the
+  only new files in Resources; the audit already allows them as Xcode's own.
+
 
 The owner's word, 2026-12-07: "do the mac app 1.1, drop 1.79 and 3.58 MHz". Built on `feat/speeds-1.1`.
 
