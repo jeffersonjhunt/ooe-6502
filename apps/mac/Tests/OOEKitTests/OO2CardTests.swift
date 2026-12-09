@@ -1,8 +1,11 @@
-// OO2CardTests.swift — the OO-2's OODOS card as the app gets it (OOEKit's OO2Card, docs/plans/oo2-mac.md, M7): the
-// check takes the right bytes and refuses a wrong gzip sum, a wrong image sum and a file that isn't gzip, each
-// saying so; a kept card is used as it is, and a failed fetch leaves it; and the real card, fetched from the site
-// by the app's own oo2-card.json, boots kit 0.11 to OODOS's prompt. That one needs the network, as the catalog's UI
-// test does, and fails saying so: it never skips.
+// OO2CardTests.swift — the OO-2's OODOS card as the app gets it (OOEKit's OO2Card, docs/plans/oo2-mac.md, M7 and
+// "The latest OODOS"): the check takes the right bytes and refuses a wrong gzip sum, a wrong image sum and a file that
+// isn't gzip, each saying so; a kept card is used as it is, and a failed fetch leaves it; the latest card: the
+// pointer's fetched as a new file beside the cards kept, which stay as they were; offline, or a pointer that isn't a
+// card, the newest kept for the kit, else the app's own; a pointer naming another kit leaving the newest for the
+// app's, saying so; and the real card, fetched from the site by the app's own oo2-card.json, boots kit 0.12 to
+// OODOS's prompt. That one needs the network, as the catalog's UI test does, and fails saying so: it never skips.
+// The pointer is never the published one here: each test hands `latest` its own bytes for it.
 
 import Foundation
 import Testing
@@ -69,12 +72,90 @@ private func folder() throws -> URL {
     #expect(try Data(contentsOf: first) == smallImage)
 }
 
+/// A card of OODOS `version` for `kit`, published as `small`.
+private func release(_ version: String, kit: String = "oo2/0.12") -> OO2Card {
+    OO2Card(url: URL(string: "https://assets.oneoffendeavors.com/oo-2/oodos/\(version)/oodos2-\(version).img.gz")!,
+            gzipSha256: Catalog.sha256(small), imageSha256: Catalog.sha256(smallImage), version: version, kit: kit)
+}
+
+private let pointerURL = URL(string: "https://assets.oneoffendeavors.com/oo-2/oodos/latest.json")!
+
+/// `latest` for kit 0.12 with the app's own card 2.4, the pointer's bytes `pointer` (nil: offline) and the cards
+/// published `published` (by URL; any other fetched is a failure).
+private func latest(_ folder: URL, pointer: Data?, published: [OO2Card] = []) async throws -> OO2Card.Choice {
+    let urls = Set(published.map(\.url))
+    return try await OO2Card.latest(pointer: pointerURL, kit: "oo2/0.12", bundled: release("2.4"), folder: folder,
+                                    readPointer: { _ in if let pointer { return pointer } else { throw URLError(.notConnectedToInternet) } },
+                                    get: { url in if urls.contains(url) { return small } else { throw CatalogError("not published: \(url)") } })
+}
+
+@Test func thePointersCardIsANewFileAndTheCardsKeptStayAsTheyWere() async throws {
+    let f = try folder()
+    defer { try? FileManager.default.removeItem(at: f) }
+    // 2.4 kept, with the machine's changes, and a card from before records were kept (the app's 2.2).
+    let old = try release("2.4").keep(smallImage, in: f)
+    try Data("CHANGED".utf8).write(to: old)
+    let legacy = f.appendingPathComponent("oodos2-2.2.img")
+    try Data("2.2".utf8).write(to: legacy)
+    let new = release("2.5")
+    let chosen = try await latest(f, pointer: new.json, published: [new])
+    #expect(chosen.card == new && chosen.file == new.file(in: f))
+    #expect(try Data(contentsOf: chosen.file) == smallImage)
+    #expect(chosen.note == "OODOS 2.5 is new: the cards before it are kept in Cards/, as they were")
+    #expect(try Data(contentsOf: old) == Data("CHANGED".utf8) && Data(contentsOf: legacy) == Data("2.2".utf8))
+    // Next time it is the kept file, changes and all, with no fetch and nothing to say.
+    try Data("2.5 CHANGED".utf8).write(to: chosen.file)
+    let again = try await latest(f, pointer: new.json)
+    #expect(again.file == chosen.file && again.note == nil)
+    #expect(try Data(contentsOf: again.file) == Data("2.5 CHANGED".utf8))
+}
+
+@Test func offlineOrABadPointerTheNewestKeptForTheKitElseTheAppsOwn() async throws {
+    let f = try folder()
+    defer { try? FileManager.default.removeItem(at: f) }
+    // None kept, offline: the app's own card, which can't be fetched either: no card, saying why.
+    await #expect(throws: CatalogError.self) { try await latest(f, pointer: nil) }
+    // None kept but an older app's card (no record), a pointer that isn't a card's: the app's own, fetched, saying
+    // the old one is kept.
+    let legacy = f.appendingPathComponent("oodos2-2.2.img")
+    try Data("2.2".utf8).write(to: legacy)
+    let first = try await latest(f, pointer: Data("{\"url\": 1}".utf8), published: [release("2.4")])
+    #expect(first.card == release("2.4"))
+    #expect(first.note == "OODOS 2.4 is new: the cards before it are kept in Cards/, as they were")
+    #expect(try Data(contentsOf: legacy) == Data("2.2".utf8))
+    // Kept: 2.4, 2.9, 2.10 and 2.3.1 for the kit, and 3.0 for another; offline, the newest for the kit.
+    for v in ["2.9", "2.10", "2.3.1"] { try release(v).keep(smallImage, in: f) }
+    try release("3.0", kit: "oo2/0.13").keep(smallImage, in: f)
+    let chosen = try await latest(f, pointer: nil)
+    #expect(chosen.card == release("2.10") && chosen.note == nil)
+}
+
+@Test func aPointerForAnotherKitLeavesTheNewestForTheAppsKitAndSaysSo() async throws {
+    let f = try folder()
+    defer { try? FileManager.default.removeItem(at: f) }
+    try release("2.4").keep(smallImage, in: f)
+    let other = release("3.0", kit: "oo2/0.13")
+    let chosen = try await latest(f, pointer: other.json, published: [other])
+    #expect(chosen.card == release("2.4"))
+    #expect(chosen.note == "OODOS 3.0 needs kit oo2/0.13, which this app hasn't got: OODOS 2.4 runs")
+    #expect(!FileManager.default.fileExists(atPath: other.file(in: f).path))
+}
+
 /// The app's own card: OneOffEmulator/oo2-card.json, as the bundle carries it.
 let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2-card.json")
 
+@Test func theAppsCardAndTheWebsitesAreReadByTheOneParser() throws {
+    let app = try OO2Card.pointer(Data(contentsOf: appCardJSON))
+    #expect(app.version == "2.4" && app.kit == "oo2/0.12" && app.name == "oodos2-2.4.img")
+    // The website's names no version or kit: a card, but not a pointer.
+    let web = try Data(contentsOf: repository.appendingPathComponent("apps/web/ui/src/oo2-card.json"))
+    #expect(try OO2Card.parse(web).url.scheme == "https")
+    #expect(throws: CatalogError.self) { try OO2Card.pointer(web) }
+}
+
 @Test func theRealCardIsFetchedCheckedAndBootsTheOO2ToOODOSsPrompt() async throws {
-    let c = try OO2Card.parse(Data(contentsOf: appCardJSON))
-    #expect(c.name == "oodos2-2.2.img")
+    let c = try OO2Card.pointer(Data(contentsOf: appCardJSON))
+    #expect(c.name == "oodos2-2.4.img")
     let f = try folder()
     defer { try? FileManager.default.removeItem(at: f) }
     let file: URL
@@ -87,5 +168,5 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
     let m = try openedOO2()
     try m.insertSd(Data(contentsOf: file), name: c.name)
     let said = run(m, until: "SYSTEM:/> ", frames: 1800)
-    #expect(said.contains("OODOS 2.2") && said.contains("SYSTEM:/> "), "\(said)")
+    #expect(said.contains("OODOS 2.4") && said.contains("SYSTEM:/> "), "\(said)")
 }

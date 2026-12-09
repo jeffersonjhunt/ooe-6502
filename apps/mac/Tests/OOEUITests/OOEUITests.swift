@@ -18,7 +18,8 @@ final class OOEUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
-        app.launchEnvironment = environment
+        // The OO-1: the app opens the OO-2 at launch (the owner, 2026-12-09), so these name the machine they drive.
+        app.launchEnvironment = ["OOE_MACHINE": "oo1"].merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app

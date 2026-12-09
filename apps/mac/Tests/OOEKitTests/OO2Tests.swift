@@ -1,6 +1,6 @@
-// OO2Tests.swift — the OO-2 0.11 kit through the C API's 65816 calls, as the app opens it (File ▸ OO-2): its machine
-// file and the BIOS's labels beside it. With no card, the BIOS's banner on COM1, a lit frame and the ROM's monitor;
-// a listing with the 24-bit labels; one instruction a step.
+// OO2Tests.swift — the OO-2 0.12 kit through the C API's 65816 calls, as the app opens it (at launch, and File ▸
+// OO-2 0.12 Kit): its machine file and the BIOS's labels beside it. With no card, the BIOS's banner on COM1, a lit
+// frame and the ROM's monitor; a listing with the 24-bit labels; one instruction a step.
 
 import Foundation
 import Testing
@@ -8,8 +8,8 @@ import Testing
 @testable import OOEKit
 
 let repository = kitMachine.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-let oo2Machine = repository.appendingPathComponent("oo2/0.11/oo-2.machine")
-let oo2Labels = repository.appendingPathComponent("oo2/0.11/bios.rom.lbl")
+let oo2Machine = repository.appendingPathComponent("oo2/0.12/oo-2.machine")
+let oo2Labels = repository.appendingPathComponent("oo2/0.12/bios.rom.lbl")
 
 /// The ROM's monitor's prompt, after its line (oo-2's BIOS 0.7 on).
 let oo2Monitor = "monitor: ? for its commands\r\n*"
@@ -26,7 +26,7 @@ func openedOO2() throws -> Machine {
     #expect(m.hasVideo && m.hasCard && m.hasUsb && m.hasSd)
     #expect(m.registers816.e) // out of reset in emulation mode
     let said = run(m, until: oo2Monitor, frames: 900)
-    #expect(said.contains("OO-2 BIOS 0.11"), "\(said)")
+    #expect(said.contains("OO-2 BIOS 0.12"), "\(said)")
     #expect(said.contains("boot: SD: no card\r\n") && said.contains(oo2Monitor), "\(said)")
     let lit = m.withVideoFrame { px in stride(from: 0, to: px.count, by: 4).contains { px[$0] | px[$0 + 1] | px[$0 + 2] != 0 } }
     #expect(lit == true)

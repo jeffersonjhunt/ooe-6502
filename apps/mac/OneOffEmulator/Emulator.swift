@@ -1,4 +1,4 @@
-// Emulator.swift — the app's machine: the OO-1 1.0 kit by default, or the OO-2 0.11 kit or a machine file
+// Emulator.swift — the app's machine: the OO-2 0.12 kit by default, or the OO-1 1.0 kit or a machine file
 // (Machines.swift), run a budget of cycles each display frame, as the web page runs it (apps/web/ui/src/port/
 // wasm-port.ts).
 //
@@ -20,11 +20,15 @@
 // resolved through its windows, the OO-2's a 24-bit one (OOEKit's Breakpoints, `wide`); each kept on its own
 // (BreakpointStore), so switching machines brings each its own list back.
 //
-// The OO-2 opens with its OODOS card (docs/plans/oo2-mac.md, M7): the card oo2-card.json pins, kept in the support
-// folder's Cards/ (OOEKit's OO2Card). The first time, it is fetched and checked while the machine waits at its first
-// cycle, so the power-on boots it; after that the kept file goes in at once, with its changes. Offline, or a sum
-// that doesn't match, leaves the slot empty: the machine goes on to the ROM's monitor ("boot: SD: no card") and the
-// window's subtitle says why. Machine ▸ Fresh OODOS Card… fetches it again and restarts the machine on it.
+// The OO-2 opens with the latest OODOS's card (docs/plans/oo2-mac.md, M7 and "The latest OODOS"), kept in the
+// support folder's Cards/ (OOEKit's OO2Card.latest). While the machine waits at its first cycle, so the power-on
+// boots what goes in, the app reads the pointer (oo-2/oodos/latest.json on the assets site; OOE_OODOS_LATEST names
+// another, empty for none): the card it names goes in, from its kept file with its changes, or fetched and checked
+// the first time as a new file beside the others. Offline, or a pointer that can't be read, the newest card kept for
+// the kit goes in; with none kept, the card oo2-card.json pins, fetched. A pointer naming another kit leaves the
+// newest card for this one in, and the subtitle says so. With no card to be had the slot stays empty: the machine
+// goes on to the ROM's monitor ("boot: SD: no card") and the subtitle says why. Machine ▸ Fresh OODOS Card… fetches
+// the card in use again and restarts the machine on it.
 //
 // The OO-2's keyboard (docs/plans/oo2-mac.md, M8): its USB card (firmware 1.1) keeps its own Caps Lock, on from
 // power-up, and lights its keyboard's light for it; the toolbar's CAPS lamp is that light (C API 0.5.0's
@@ -126,6 +130,8 @@ final class Emulator: ObservableObject {
     /// The OO-2 waits at its first cycle for its first card.
     private var waitingForCard = false
     private var cardTask: Task<Void, Never>?
+    /// The OODOS card the OO-2 opened with (the pointer's, the newest kept, or the app's own): Fresh OODOS Card…'s.
+    private var oodosInUse: OO2Card?
     @Published private(set) var sdName: String?
     @Published private(set) var sdBusy = false
     @Published private(set) var sdProtected = false
@@ -154,7 +160,7 @@ final class Emulator: ObservableObject {
         last = CACurrentMediaTime()
         ranUntil = last
         guard let start = MachineChoice.starting else {
-            failure = "The OO-1 1.0 kit is missing from the app (1.0/backplane.machine)."
+            failure = "The machine to start with is missing from the app."
             return
         }
         // A card from the start (the UI tests', or a script's): OOE_SD_IMAGE names its file, in place of the OO-2's.
@@ -187,6 +193,7 @@ final class Emulator: ObservableObject {
         cardFetching = false
         cardNote = nil
         waitingForCard = false
+        oodosInUse = nil
         do {
             try machine.open(machine: choice.file, rom: choice.rom, symbols: choice.symbols)
         } catch {
@@ -506,30 +513,66 @@ final class Emulator: ObservableObject {
 
     // MARK: the OO-2's OODOS card
 
-    /// The card the app's oo2-card.json pins.
+    /// The card the app's oo2-card.json pins: the one it opens with when no pointer can be read and none is kept.
     static let oodosCard: OO2Card? = Bundle.main.url(forResource: "oo2-card", withExtension: "json")
-        .flatMap { try? Data(contentsOf: $0) }.flatMap { try? OO2Card.parse($0) }
+        .flatMap { try? Data(contentsOf: $0) }.flatMap { try? OO2Card.pointer($0) }
     static var cardFolder: URL { supportFolder.appendingPathComponent("Cards", isDirectory: true) }
+    /// The pointer to the latest OODOS: the published one, or OOE_OODOS_LATEST's URL (a file: URL for the tests;
+    /// empty: none, as offline).
+    static var oodosPointer: URL? {
+        guard let named = ProcessInfo.processInfo.environment["OOE_OODOS_LATEST"] else {
+            return URL(string: "https://assets.oneoffendeavors.com/oo-2/oodos/latest.json")
+        }
+        return named.isEmpty ? nil : URL(string: named)
+    }
 
-    /// The OO-2 has opened: its card from the support folder, or fetched there first while the machine waits.
+    /// The OO-2 has opened: the latest card (the pointer's, or the newest kept, or the app's own), from the support
+    /// folder or fetched there first, while the machine waits.
     private func putOodosCard() {
-        guard let card = Self.oodosCard else {
+        guard let bundled = Self.oodosCard else {
             cardNote = "no OODOS card: the app's oo2-card.json is missing"
             return
         }
-        let kept = card.file(in: Self.cardFolder)
-        if FileManager.default.fileExists(atPath: kept.path) {
-            insertSd(from: kept)
-            return
-        }
         waitingForCard = true
-        fetchOodosCard(card, fresh: false)
+        cardFetching = true
+        cardNote = "looking for the latest OODOS…"
+        let opened = choice, pointer = Self.oodosPointer, folder = Self.cardFolder
+        cardTask = Task { [weak self] in
+            let result: Result<OO2Card.Choice, Error>
+            do {
+                // Read, fetched and checked off the main thread.
+                result = .success(try await OO2Card.latest(pointer: pointer, kit: MachineChoice.oo2Kit, bundled: bundled, folder: folder))
+            } catch {
+                result = .failure(error)
+            }
+            guard let self, !Task.isCancelled, self.choice == opened else { return }
+            self.oodosCardChosen(result, bundled: bundled)
+        }
+    }
+
+    /// The latest card found: put in (unless a card of the owner's went in meanwhile: it stays), or why there is none.
+    private func oodosCardChosen(_ result: Result<OO2Card.Choice, Error>, bundled: OO2Card) {
+        cardTask = nil
+        cardFetching = false
+        if waitingForCard {
+            waitingForCard = false
+            last = CACurrentMediaTime() // no catching up on the wait
+        }
+        switch result {
+        case .failure(let why):
+            oodosInUse = bundled
+            cardNote = "no OODOS card: \(why) (Machine ▸ Fresh OODOS Card… tries again)"
+        case .success(let chosen):
+            oodosInUse = chosen.card
+            if sd == nil { insertSd(from: chosen.file) }
+            cardNote = chosen.note
+        }
     }
 
     /// Machine ▸ Fresh OODOS Card…: asked first if a copy is kept (its changes go), then fetched; the machine
     /// restarts on it. A fetch that fails leaves the card there as it was.
     func freshOodosCard() {
-        guard choice?.isOO2 == true, !cardFetching, let card = Self.oodosCard else { return }
+        guard choice?.isOO2 == true, !cardFetching, let card = oodosInUse ?? Self.oodosCard else { return }
         let kept = card.file(in: Self.cardFolder)
         if FileManager.default.fileExists(atPath: kept.path) {
             let alert = NSAlert()
@@ -539,12 +582,12 @@ final class Emulator: ObservableObject {
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        fetchOodosCard(card, fresh: true)
+        fetchFreshOodosCard(card)
     }
 
-    private func fetchOodosCard(_ card: OO2Card, fresh: Bool) {
+    private func fetchFreshOodosCard(_ card: OO2Card) {
         cardFetching = true
-        cardNote = fresh ? "fetching a fresh OODOS card…" : "fetching the OODOS card…"
+        cardNote = "fetching a fresh OODOS card…"
         let opened = choice
         cardTask = Task { [weak self] in
             let result: Result<Data, Error>
@@ -554,26 +597,20 @@ final class Emulator: ObservableObject {
                 result = .failure(error)
             }
             guard let self, !Task.isCancelled, self.choice == opened else { return }
-            self.oodosCardCame(card, result, fresh: fresh)
+            self.freshOodosCardCame(card, result)
         }
     }
 
-    /// The fetch's end: the card kept and put in (a fresh one in place of the old, the machine restarted), or why not.
-    private func oodosCardCame(_ card: OO2Card, _ result: Result<Data, Error>, fresh: Bool) {
+    /// The fresh card's fetch's end: kept and put in in place of the old, the machine restarted, or why not.
+    private func freshOodosCardCame(_ card: OO2Card, _ result: Result<Data, Error>) {
         cardTask = nil
         cardFetching = false
-        defer {
-            if waitingForCard {
-                waitingForCard = false
-                last = CACurrentMediaTime() // no catching up on the wait
-            }
-        }
         let folder = Self.cardFolder, kept = card.file(in: folder)
         let image: Data
         switch result {
         case .success(let data): image = data
         case .failure(let why):
-            cardNote = (fresh ? "no fresh OODOS card: " : "no OODOS card: ") + "\(why) (Machine ▸ Fresh OODOS Card… tries again)"
+            cardNote = "no fresh OODOS card: \(why) (Machine ▸ Fresh OODOS Card… tries again)"
             return
         }
         // The card there first: the old OODOS card is replaced, unsaved; another card is written back.
@@ -582,11 +619,6 @@ final class Emulator: ObservableObject {
                 self.sd = nil
                 machine.ejectSd()
                 sdName = nil
-            } else if !fresh {
-                // A card of the owner's went in while it was fetched: it stays; the OODOS card is kept for next time.
-                cardNote = nil
-                _ = try? card.keep(image, in: folder)
-                return
             } else {
                 guard saveSd(doing: "The fresh OODOS card didn't go in:") else { return }
             }
@@ -599,7 +631,7 @@ final class Emulator: ObservableObject {
         }
         cardNote = nil
         insertSd(from: kept)
-        if fresh && powered {
+        if powered {
             setPower(false)
             setPower(true)
         }

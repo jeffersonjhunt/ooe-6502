@@ -1,4 +1,4 @@
-// OO2WindowTests.swift — the OO-2's window's parts through OOEKit, on kit 0.11 at the ROM's monitor (no card): the
+// OO2WindowTests.swift — the OO-2's window's parts through OOEKit, on kit 0.12 at the ROM's monitor (no card): the
 // C API 0.5.0 wrappers the window reads (lights816()'s A20-A23 and TOPRAM, usbLeds' Caps Lock, traceLong()'s bank),
 // and the 24-bit breakpoints (docs/plans/oo2-mac.md, M8): a label in the ROM's bank stops the machine there, an
 // address above $FFFFF is taken, and each kind of machine keeps its own saved list.
@@ -8,7 +8,7 @@ import Testing
 
 @testable import OOEKit
 
-/// Kit 0.11 at its ROM's monitor, with no card.
+/// Kit 0.12 at its ROM's monitor, with no card.
 func oo2AtTheMonitor() throws -> Machine {
     let m = try openedOO2()
     let said = run(m, until: oo2Monitor, frames: 900)

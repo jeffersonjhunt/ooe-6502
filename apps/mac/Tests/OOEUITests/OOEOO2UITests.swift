@@ -1,6 +1,7 @@
-// OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7 and M8): File ▸ OO-2 opens
-// the 0.11 kit, its OODOS card is fetched from the site into the run's own support folder and checked, and the machine
-// boots OODOS 2.2 to SYSTEM:/>, where VER answers; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
+// OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7, M8 and "The latest OODOS"):
+// the app opens the 0.12 kit at launch, its OODOS card is fetched from the site into the run's own support folder and
+// checked, and the machine boots OODOS 2.4 to SYSTEM:/>, where VER answers, and File ▸ OO-1 1.0 Kit and OO-2 0.12
+// Kit switch machines; a pointer naming OODOS 2.3.1 has that card fetched and booted at launch instead; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
 // halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
 // changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
 // card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
@@ -9,7 +10,8 @@
 //
 // The OODOS card is the real one, fetched by the app as a person's first run fetches it: those tests need the
 // network, as the catalog's does, and fail (never skip) without it. Each run has its own support folder
-// (OOE_SUPPORT_DIR), so each fetches afresh. The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment,
+// (OOE_SUPPORT_DIR), so each fetches afresh. No test reads the published pointer (OOE_OODOS_LATEST empty: the app's
+// own card, 2.4), so a later OODOS published doesn't change what they boot; the pointer's test writes its own. The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment,
 // -ApplePersistenceIgnoreState).
 
 import AppKit
@@ -37,7 +39,7 @@ final class OOEOO2UITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
-        app.launchEnvironment = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0"].merging(environment) { $1 }
+        app.launchEnvironment = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_OODOS_LATEST": ""].merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
@@ -99,6 +101,16 @@ final class OOEOO2UITests: XCTestCase {
         return (app, terminal)
     }
 
+    /// Machine ▸ Break's key, ⌘., twice, from the machine's own window. OODOS takes two Breaks within a second
+    /// (BREAK_MS) as the ROM's monitor, and with the debugger's window in front each typeKey took XCUITest about a
+    /// second (its look for interrupting elements): two came 1.05 s apart, and OODOS rightly took each as a first.
+    /// From the screen they come about 0.6 s apart. (Typing ".." with ⌘ held types the dots, not the shortcut.)
+    private func breakTwice(_ app: XCUIApplication) {
+        app.images["screen"].click()
+        app.typeKey(".", modifierFlags: .command)
+        app.typeKey(".", modifierFlags: .command)
+    }
+
     /// The terminal ends with the monitor's prompt, `*`, after `after`.
     private func atStar(_ app: XCUIApplication, after: String) -> Bool {
         let t = terminalText(app)
@@ -106,26 +118,50 @@ final class OOEOO2UITests: XCTestCase {
         return t[r.upperBound...].contains(monitor) && t.hasSuffix("*")
     }
 
-    func testFileOO2BootsOODOSFromItsFetchedCardToThePromptAndVERAnswers() {
-        let app = launch()
-        XCTAssertTrue(eventually { self.screen(app) == "lit" })
-        menu(app, "File", "OO-2")
-        let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        // The title, then the subtitle's clock and card.
-        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 ") }, main.title)
-        let terminal = atThePrompt(app)
-        XCTAssertTrue(terminalText(app).contains("OO-2 BIOS 0.11"), terminalText(app))
-        // The card was kept in the support folder, where it goes in from next time.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.2.img").path))
-        // VER at the prompt: COM1 is a console of OODOS's as the keyboard is (Caps types capitals).
+    /// VER at the prompt answers `version`: COM1 is a console of OODOS's as the keyboard is (Caps types capitals).
+    private func verAnswers(_ app: XCUIApplication, _ terminal: XCUIElement, _ version: String) {
         terminal.click()
         terminal.typeText("ver")
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually(20) {
             let t = self.terminalText(app)
-            return t.range(of: self.prompt + " VER", options: .backwards).map { t[$0.upperBound...].contains("OODOS 2.2") } ?? false
+            return t.range(of: self.prompt + " VER", options: .backwards).map { t[$0.upperBound...].contains(version) } ?? false
         }, terminalText(app))
+    }
+
+    func testTheAppOpensTheOO2AndBootsOODOSFromItsFetchedCardToThePromptAndVERAnswers() {
+        let app = launch()
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        // The title, then the subtitle's clock and card.
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 ") }, main.title)
+        let terminal = atThePrompt(app)
+        XCTAssertTrue(terminalText(app).contains("OO-2 BIOS 0.12"), terminalText(app))
+        // The card was kept in the support folder, with its record, where it goes in from next time.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.4.img").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.4.img.json").path))
+        verAnswers(app, terminal, "OODOS 2.4")
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
+        // File has the way to the OO-1, and back.
+        menu(app, "File", "OO-1 1.0 Kit")
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-1 ") }, main.title)
+        menu(app, "File", "OO-2 0.12 Kit")
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 ") }, main.title)
+    }
+
+    func testAPointerNamingAnotherOODOSHasItsCardFetchedAndBootedAtLaunch() throws {
+        // OODOS 2.3.1's card, as published (its own sha256 file, checked 2026-12-09), named by a pointer of the test's.
+        let pointer = support.appendingPathComponent("latest.json")
+        try Data("""
+            {"version": "2.3.1", "kit": "oo2/0.12",
+             "url": "https://assets.oneoffendeavors.com/oo-2/oodos/2.3.1/oodos2-2.3.1.img.gz",
+             "gzipSha256": "5a4dfaf8ba748a50fa16ad6d45b9131ee6e7ca0c9e3163ed651746dfdbf9f235",
+             "imageSha256": "fff061b92068d63d1c89873077b8b12355dd5221753f782329460d40caaef1ad"}
+            """.utf8).write(to: pointer)
+        let app = launch(["OOE_OODOS_LATEST": pointer.absoluteString])
+        let terminal = atThePrompt(app)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.3.1.img").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.4.img").path))
+        verAnswers(app, terminal, "OODOS 2.3.1")
     }
 
     /// The debugger's window open on a tab (CPU's by default).
@@ -147,8 +183,7 @@ final class OOEOO2UITests: XCTestCase {
             return t.range(of: "OODOS: Break (another within a second", options: .backwards).map { t[$0.upperBound...].contains(self.prompt) } ?? false
         }, terminalText(app))
         // Machine ▸ Break's key, ⌘., twice within a second: the ROM's monitor.
-        app.typeKey(".", modifierFlags: .command)
-        app.typeKey(".", modifierFlags: .command)
+        breakTwice(app)
         XCTAssertTrue(eventually(20) { self.atStar(app, after: "OODOS: Break twice") }, terminalText(app))
     }
 
@@ -177,8 +212,7 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(5) { self.text(state) == "running" }, text(state))
 
         // To the ROM's monitor (Break twice), whose echo is the ROM's putc, in bank $FF: a breakpoint there.
-        app.typeKey(".", modifierFlags: .command)
-        app.typeKey(".", modifierFlags: .command)
+        breakTwice(app)
         XCTAssertTrue(eventually(20) { self.atStar(app, after: "OODOS: Break twice") }, terminalText(app))
         openDebugger(app, tab: "Breakpoints")
         let field = app.textFields["dbg-bp-field"]
@@ -187,7 +221,7 @@ final class OOEOO2UITests: XCTestCase {
         field.typeText("putc")
         app.buttons["dbg-bp-add"].click() // the newest is armed
         XCTAssertFalse(app.staticTexts["dbg-bp-error"].exists, text(app.staticTexts["dbg-bp-error"]))
-        terminal.click()
+        openTerminal(app).click() // to the front: breakTwice() put the machine's window over it
         terminal.typeText("A")
         XCTAssertTrue(eventually(10) { self.text(state) == "halted" }, text(state))
         let hit = app.staticTexts["dbg-hit"]
@@ -279,7 +313,7 @@ final class OOEOO2UITests: XCTestCase {
         // No writing back while it runs (OOE_SD_AUTOSAVE 0): the card's file changes when it is saved or comes out.
         let app = launch(["OOE_MACHINE": "oo2", "OOE_SD_AUTOSAVE": "0"])
         let terminal = atThePrompt(app)
-        let kept = support.appendingPathComponent("Cards/oodos2-2.2.img")
+        let kept = support.appendingPathComponent("Cards/oodos2-2.4.img")
         let original = try Data(contentsOf: kept)
         typeCommand(app, terminal, "mkdir m8a")
         RunLoop.current.run(until: Date().addingTimeInterval(2))

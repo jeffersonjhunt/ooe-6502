@@ -1,5 +1,7 @@
 {
-  "url": "https://assets.oneoffendeavors.com/oo-2/oodos/2.2/oodos2-2.2.img.gz",
-  "gzipSha256": "3de91a5466f1a61a31a741e6db248a927e1eaf14762f97ce70a413510c2ff63e",
-  "imageSha256": "8ec37b30a699aceac8bc430d7eaf122d27c7805313d179341e240a60bfc94671"
+  "version": "2.4",
+  "kit": "oo2/0.12",
+  "url": "https://assets.oneoffendeavors.com/oo-2/oodos/2.4/oodos2-2.4.img.gz",
+  "gzipSha256": "ed8b3f458835372631c8e1540aa2b262df21e37fc21768770ad349d212ebd7d3",
+  "imageSha256": "7ac44033816a31baa1160c5315c9c48ba5de54487ba1b1f17d54469bfd2df1de"
 }

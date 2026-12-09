@@ -211,9 +211,12 @@ public enum Catalog {
         return out
     }
 
-    /// GET `url` with the generic User-Agent; `progress` told the bytes so far and the total (0 if unknown).
-    public static func fetch(_ url: URL, progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> Data {
+    /// GET `url` with the generic User-Agent; `progress` told the bytes so far and the total (0 if unknown); `timeout`
+    /// the seconds to wait for the server between bytes (nil: URLSession's own, a minute).
+    public static func fetch(_ url: URL, timeout: TimeInterval? = nil,
+                             progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> Data {
         var request = URLRequest(url: url)
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let loader = Loader(progress)

@@ -1,5 +1,5 @@
-// OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-1 1.0 kit (or the OO-2 0.11 kit with its
-// OODOS card, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
+// OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-2 0.12 kit with the latest OODOS's
+// card (or the OO-1 1.0 kit, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
 // to it), power, reset and the machine's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
 // too), the disk catalog and the CRT look; and two more windows, the serial terminal on COM1 and the debugger,
 // which close with the machine's. Closing the machine's window is quitting: the window stays until the quit is
@@ -66,8 +66,8 @@ struct MachineCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("OO-1 1.0 Kit") { emulator.switchMachine(to: .oo1) }
-            Button("OO-2") { emulator.switchMachine(to: .oo2) }
+            Button(MachineChoice.menuTitle(MachineChoice.oo2Kit)) { emulator.switchMachine(to: .oo2) }
+            Button(MachineChoice.menuTitle(MachineChoice.oo1Kit)) { emulator.switchMachine(to: .oo1) }
             Button("Open Machine File…") { emulator.choosingMachine = true }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
         }
@@ -234,7 +234,7 @@ struct ContentView: View {
                         .help("The debugger: registers, the disassembly, memory, breakpoints and the bus trace")
                 }
             }
-            .navigationTitle("One Off Emulator — " + (emulator.choice?.title ?? "OO-1"))
+            .navigationTitle("One Off Emulator — " + (emulator.choice?.title ?? "OO-2"))
             .navigationSubtitle(subtitle)
             .fileImporter(isPresented: $emulator.choosingCard, allowedContentTypes: [.data]) { result in
                 if case .success(let url) = result {

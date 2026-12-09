@@ -319,3 +319,19 @@ Each is an addition after this plan, not built:
 7. C API 0.5.0, additions only: `ooe_lights816()`, `ooe_usb_leds()`, `ooe_trace_long()`.
 
 Units M6, M7 and M8 in that order, each a branch merged on the owner's word. M6 started 2026-12-06.
+
+## The latest OODOS (the owner, 2026-12-09; branch `feat/mac-oo2-latest`)
+
+After M8, on the owner's word that day:
+
+1. **The latest OODOS 2.x, by a pointer.** `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json`, in the
+   shape of `oo2-card.json` with `version` and `kit`, names the newest card. At each open of the OO-2 the app reads
+   it: the card it names goes in, kept or fetched and checked as a new file in `Cards/` (old cards stay, with their
+   changes). Offline, or a pointer that can't be read or isn't a card's: the newest card kept for the app's kit,
+   else the one `oo2-card.json` pins (now OODOS 2.4's). A pointer naming a kit the app hasn't got: the newest card
+   for the app's own, and the subtitle says so. `oodos-v2-latest.img.gz` beside the pointer is for people, not the
+   app. The pointer is written last in an OODOS release, after its card is uploaded and checked.
+2. **The OO-2 at launch** (question 6's answer changed). File ▸ OO-1 1.0 Kit goes to the OO-1. The machine last
+   used still isn't kept.
+3. **Kit `oo2/0.12`** in the app, in place of 0.11 (which stays in the repository, frozen, for its suites).
+4. **The File menu** names each kit's version: OO-2 0.12 Kit, OO-1 1.0 Kit.

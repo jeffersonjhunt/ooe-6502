@@ -9,7 +9,7 @@
 #
 # A match is accepted only where the owner accepted that kind (tools/release/mac-romscan-exempt.txt): its 64 bytes
 # wholly inside one of those regions of the executable (tools/release/mac_regions.py). A match anywhere else, in any
-# file of the app, fails the scan. The control is the OO-2 0.11 kit's bios.rom, which the app carries, copied under
+# file of the app, fails the scan. The control is the OO-2 0.12 kit's bios.rom, which the app carries, copied under
 # a name of its own: the scan must find it, or it proves nothing.
 set -uo pipefail
 app=${1:?usage: mac-romscan.sh <app folder> <dwarf> <fixtures>}
@@ -21,7 +21,7 @@ exe=$(cd "$app" && find . -path '*/Contents/MacOS/OOE6502' -type f | sed 's|^\./
 [ -n "$exe" ] || { echo "no OOE6502.app/Contents/MacOS/OOE6502 under $app"; exit 2; }
 work=$(mktemp -d)
 trap 'rm -f "$work/list" "$work/out" "$work/at" "$work/ooe-scan-control.rom"; rmdir "$work"' EXIT
-cp "$here/../../oo2/0.11/bios.rom" "$work/ooe-scan-control.rom"
+cp "$here/../../oo2/0.12/bios.rom" "$work/ooe-scan-control.rom"
 { for d in apple2e disks SIDs rom_images; do [ -e "$fixtures/$d" ] && find -L "$fixtures/$d" -type f -print0; done
   printf '%s\0' "$work/ooe-scan-control.rom"; } > "$work/list"
 python3 -I "$here/romscan.py" "$work/list" "$app" --offsets > "$work/out"

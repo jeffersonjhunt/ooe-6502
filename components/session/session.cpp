@@ -576,15 +576,21 @@ namespace ooe::emu
                 r.why = Stop::Stopped;
                 break;
             }
-            bool may_run = true;
-            if constexpr (std::is_same_v<Cpu, Cpu65816>)
-                may_run = !card_ || card_->may_run_long(static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc);
-            else
-                may_run = !card_ || card_->may_run(cpu.regs().pc);
-            if (!may_run)
+            const bool waiting = cpu.state() == Cpu::State::Waiting;
+            if (!(step_wait_ && waiting)) // a step on a WAI waits out the interrupt: no fetch to hold until then
             {
-                r.why = Stop::Halted;
-                break;
+                step_wait_ = false;
+                bool may_run = true;
+                if constexpr (std::is_same_v<Cpu, Cpu65816>)
+                    may_run = !card_ || card_->may_run_long(static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc);
+                else
+                    may_run = !card_ || card_->may_run(cpu.regs().pc);
+                if (!may_run)
+                {
+                    r.why = Stop::Halted;
+                    break;
+                }
+                step_wait_ = waiting && card_ && card_->halted(); // CONT's one instruction, on a CPU in WAI
             }
             cpu.step();
             // Level-sensitive, sampled after every instruction, as the app does.
