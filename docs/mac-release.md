@@ -42,8 +42,9 @@ those steps change the owner's Apple account or publish, and wait for the owner 
 - **On the site:** one "Mac app" page, linked from both emulator pages (ooe-site, the next unit).
 - **Contents:** the app as it is today, with the OO-2 on the OODOS 2.2 card. The deferred items come in point
   releases (below).
-- **The icon:** 1.0 ships with macOS's generic app icon, by decision (the owner, 2026-12-06). An icon of its own is
-  a later item.
+- **The icon:** 1.0 and 1.1 shipped with macOS's generic app icon, by decision (the owner, 2026-12-06). From 1.2 the
+  app's icon is the OOE-6502 plate from the OOCS livery (`apps/mac/OneOffEmulator/Assets.xcassets`), all rights
+  reserved like the logo (`LOGO-NOTICE.md`).
 
 ## What's bundled
 

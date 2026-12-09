@@ -54,6 +54,8 @@ targets:
         PRODUCT_NAME: OOE6502
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: One Off Emulator
+        # The OOE-6502 plate from the OOCS livery (all rights reserved: LOGO-NOTICE.md), Assets.xcassets/AppIcon.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
         ENABLE_PREVIEWS: NO
         # Notarization needs the hardened runtime. No entitlements: the app isn't sandboxed (Developer ID), its
