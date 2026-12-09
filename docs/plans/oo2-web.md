@@ -5,7 +5,7 @@ each merged on the owner's word; nothing is deployed or uploaded until the owner
 `449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
 
 **Now (2026-12-08):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
-stops there) and boots the OODOS 2.3 card ([S3](#s3-the-oodos-23-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+stops there) and boots the OODOS 2.3.1 card ([S4](#s4-the-oodos-231-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
 labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
 as it was then.
 
@@ -458,6 +458,18 @@ The owner's call (2026-12-08): the page boots OODOS 2.3's release (jobs, redirec
   `screen.spec.ts`). Nothing else.
 - **A returning visitor** gets the new card at their next load of the page: no card is kept in the browser, so
   there is nothing to move over. A card they saved is a file of their own, which Insert… takes as before.
+
+### S4: the OODOS 2.3.1 card
+
+The owner's call (2026-12-08): the page boots OODOS 2.3.1, whose programs load fast (OOBASIC in 0.4 s, not 5). As S3:
+only the card and the words change, and the core's bytes don't. Branch `feat/web-oo2-2.3.1`, then ooe-site's
+`feat/oo2-site-2.3.1`.
+
+- **Files:** `apps/web/ui/src/oo2-card.json`:
+  `https://assets.oneoffendeavors.com/oo-2/oodos/2.3.1/oodos2-2.3.1.img.gz`, the gzip's sha256
+  `5a4dfaf8ba748a50fa16ad6d45b9131ee6e7ca0c9e3163ed651746dfdbf9f235`, the image's
+  `fff061b92068d63d1c89873077b8b12355dd5221753f782329460d40caaef1ad`.
+- **What the tests see change:** `VER`, "OODOS 2.3.1 build 41; ROM BIOS 0.12; the shell 5".
 
 ### Staging and prod (on the owner's word)
 
