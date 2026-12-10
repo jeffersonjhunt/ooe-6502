@@ -432,6 +432,9 @@ Microsoft's MIT License ([oo1/1.0/LICENSE-gwbasic.txt](oo1/1.0/LICENSE-gwbasic.t
 logo, in the video card's splash (`splash_rom.h`) and the OO-2 kits' flash page 8, is not MIT: all rights reserved
 ([LOGO-NOTICE.md](LOGO-NOTICE.md)).
 
+[THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party material here: what, from where, under which licence, in which
+folder.
+
 ## Links
 
 http://en.wikipedia.org/wiki/MOS_Technology_6502
