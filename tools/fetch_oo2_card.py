@@ -15,6 +15,8 @@ The file is written beside its final name and renamed into place once both sums 
 fetch leaves nothing a test would take for the card. It prints the path; with no network it says so and fails.
 """
 
+from __future__ import annotations  # `str | None` below, on the Python 3.9 macOS ships
+
 import argparse
 import gzip
 import hashlib
