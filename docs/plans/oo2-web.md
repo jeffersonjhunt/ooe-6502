@@ -4,8 +4,8 @@
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
 `449fbbe`, oo-2's `hw/` and the live site as of 2026-12-05.
 
-**Now (2026-12-08):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
-stops there) and boots the OODOS 2.4 card ([S5](#s5-the-oodos-24-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+**Now (2026-12-10):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
+stops there) and boots the OODOS 2.5 card ([S6](#s6-the-oodos-25-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
 labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
 as it was then.
 
@@ -462,6 +462,17 @@ OOBASIC's faster file writes). As S4: only the card and the words change, and th
   `7ac44033816a31baa1160c5315c9c48ba5de54487ba1b1f17d54469bfd2df1de`.
 - **What the tests see change:** `VER`, "OODOS 2.4 build 43; ROM BIOS 0.12; the shell 5". No test reads OOBASIC's
   bytes free.
+
+### S6: the OODOS 2.5 card
+
+The owner's call (2026-12-10): the page boots OODOS 2.5 (EDIT, a full-screen text editor; `-` switches the rule,
+MOUNT's and OOBASIC's `/` switches deprecated). As S4: only the card and the words change, and the core's bytes
+don't. Branch `feat/web-oodos-2.5`, then the site's unit. The kit stays `oo2/0.12`.
+
+- **Files:** `apps/web/ui/src/oo2-card.json`: `https://assets.oneoffendeavors.com/oo-2/oodos/2.5/oodos2-2.5.img.gz`,
+  the gzip's sha256 `9d80c543bc6ec8787bfc450ed69e1090ae7eab6d69e77e27b3917c712f7eba7a`, the image's
+  `1d605cd521f490ab5bd53c43a61baccefdd15299731cefe475552861a40f326c`.
+- **What the tests see change:** `VER`, "OODOS 2.5 build 44; ROM BIOS 0.12; the shell 5". No test opens EDIT.
 
 ### Staging and prod (on the owner's word)
 
