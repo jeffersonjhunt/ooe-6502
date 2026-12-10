@@ -191,9 +191,7 @@ namespace ooe::emu
 
     const std::array<uint8_t, 64> &DiskImage::code62()
     {
-        // On a 64-byte boundary, so the bytes before it in a build are padding: a neighbour (a type's name) can't
-        // run on into it and match a protected file's window (docs/mac-release.md, 1.2's ROM scan).
-        alignas(64) static const std::array<uint8_t, 64> table = [] {
+        static const std::array<uint8_t, 64> table = [] {
             std::array<uint8_t, 64> t{};
             size_t n = 0;
             for (unsigned b = 0x80; b < 0x100 && n < t.size(); ++b)
