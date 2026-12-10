@@ -2,7 +2,7 @@
 
 **Status: DRAFT for the owner (2026-12-06).** Each question below has a recommendation, marked PROPOSED. Nothing is
 built until the owner decides; then each unit is its own branch, merged on the owner's word. Written from ooe-6502
-main `cb9340a`, oodos main `f0cb684` (`oodos-2.1`), and the app built and run on macdev on 2026-12-06.
+main `cb9340a`, oodos main `f0cb684` (`oodos-2.1`), and the app built and run on the build Mac on 2026-12-06.
 
 ## The goal (the owner, 2026-12-05)
 
@@ -45,7 +45,7 @@ main `cb9340a`, oodos main `f0cb684` (`oodos-2.1`), and the app built and run on
     and the real OO-2's `Oo2Bridge` answers it (`components/session/include/session.h:387-392`). On the real OO-2
     the menu would be live, but Apple II mode there is unplanned on the Mac, as on the web (deferred).
   - SD Card from the Catalog… lists the OO-1's cards (`oo-1/catalogs/`), which can't boot the OO-2.
-- **The real kit already runs in today's app.** On macdev, on 2026-12-06, the app built at `cb9340a` was started with
+- **The real kit already runs in today's app.** On the build Mac, on 2026-12-06, the app built at `cb9340a` was started with
   `OOE_MACHINE=oo2/0.11/oo-2.machine` and `OOE_SD_IMAGE` set to the 2.1 card. The card was fetched from its public
   URL and both sums checked. The machine booted OODOS 2.1 to `SYSTEM:/>`:
   - "OODOS 2.1 build 19";
@@ -57,7 +57,7 @@ main `cb9340a`, oodos main `f0cb684` (`oodos-2.1`), and the app built and run on
   choosing, the card, and the 24-bit parts of the window. The one gap seen: Open Machine File… looks only for
   `oo-2.lbl` (`Machines.swift:41-44`), so the kit's labels, `bios.rom.lbl`, weren't loaded, and the window's title
   read "oo-2".
-- **Screenshots** were taken on macdev (Screen Recording works over SSH there now: `xc-doctor`, 2026-12-06): the
+- **Screenshots** were taken on the build Mac (Screen Recording works over SSH there now: `xc-doctor`, 2026-12-06): the
   proof machine as File ▸ opens it today, and kit 0.11 with the 2.1 card at `SYSTEM:/>`. They aren't committed. They
   are the owner's to see on request; a picture for the books or the site is a separate choice.
 
@@ -210,7 +210,7 @@ tests are replaced rather than added to.
 - **The gates:**
   - **On Linux,** `tools/check.sh changed main` for every unit. `apps/mac/` and `Package.swift` choose `mac`
     (`test_mac_sources`); `components/capi/` chooses `test_capi mac`.
-  - **On macdev,** `xc-build --adhoc` and `xc-test --adhoc` (the whole scheme, about 50 tests), as stage 3 ran. Each
+  - **On the build Mac,** `xc-build --adhoc` and `xc-test --adhoc` (the whole scheme, about 50 tests), as stage 3 ran. Each
     app launched is stopped (`xc-run --stop`).
 - **Measurements:** the OO-2's emulated MHz on the Mac is printed by the screenshot test, never asserted.
 
@@ -234,7 +234,7 @@ PROPOSED: **0.5.0, additions only** (as 0.2-0.4 were):
 
 ## The units
 
-Each unit is one branch off main, in its own worktree, with the Linux gate and, for the Swift, macdev's build and
+Each unit is one branch off main, in its own worktree, with the Linux gate and, for the Swift, the build Mac's build and
 tests. Each is merged on the owner's word before the next starts.
 
 ### M6: C API 0.5.0 (branch `feat/capi-0.5`)
@@ -243,7 +243,7 @@ tests. Each is merged on the owner's word before the next starts.
   - `components/capi/include/ooe_c.h`, `components/capi/ooe_c.cpp`: the three calls (question 7);
   - `test/host/test_capi.cpp`: their cases;
   - `apps/mac/Kit/Machine.swift`: Swift over them (`lights816()`, `usbLeds`, `traceLong()`).
-- **Tests:** `test_capi` on Linux, and a build with `xc-test` on macdev (no app change yet).
+- **Tests:** `test_capi` on Linux, and a build with `xc-test` on the build Mac (no app change yet).
 - **Risk:** low. Additions only, and no call that exists changes.
 
 ### M7: the kit and the card (branch `feat/mac-oo2`)
@@ -292,7 +292,7 @@ Each is an addition after this plan, not built:
 
 - **Apple IIe mode on the OO-2.** The core has it; the app would need the menu on the OO-2 and the owner's IIe ROM to
   test.
-- **An OO-2 catalog of cards.** It needs `oo-2/catalogs/` on the assets site (an ooe-site change) first.
+- **An OO-2 catalog of cards.** It needs `oo-2/catalogs/` on the assets site first.
 - **The USB card's four gamepads** to Mac game controllers.
 - **A Devices tab** in the debugger, for either machine.
 - **The website on kit 0.11 and the 2.1 card.** That is the website's own re-vendor unit, for the owner to call.

@@ -75,7 +75,7 @@ public struct CatalogError: Error, Equatable, CustomStringConvertible {
 }
 
 public enum Catalog {
-    /// The site's catalogs, as the website builds the page (ooe-site's vendor-emulator.sh).
+    /// The site's catalogs, as the website's build of the page uses them.
     public static let base = URL(string: "https://assets.oneoffendeavors.com/oo-1/catalogs/")!
     /// Who asks: a generic name, nothing of the person's.
     public static let userAgent = "OOE-Mac-Catalog/1"
