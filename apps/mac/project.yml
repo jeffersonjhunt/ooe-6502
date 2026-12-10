@@ -18,7 +18,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     # The version people download (docs/mac-release.md); a release's build number is the UTC time (apps/mac/Makefile).
-    MARKETING_VERSION: "1.1"
+    MARKETING_VERSION: "1.2"
     CURRENT_PROJECT_VERSION: "1"
 packages:
   OOE:
