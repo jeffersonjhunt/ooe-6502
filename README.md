@@ -226,7 +226,7 @@ TEXT takes escapes: `\r` Return, `\n`, `\t`, `\e` Esc, `\\` a backslash, `\xHH` 
 | `wait MS` | run MS milliseconds of machine time, then stop again |
 | `key [down\|up] SPEC...` | the USB keyboard: press and release each key (or only press, or only release) |
 | `type TEXT` | type TEXT on the USB keyboard, US layout (`\r` is Return) |
-| `mouse move DX DY`, `mouse to X Y` | the USB mouse: move it, or put it at X, Y (clamped to the card's limits) |
+| `mouse move DX DY`, `mouse to X Y` | the USB mouse: move it, or put the host's pointer at X, Y (in absolute mode the position, clamped to the card's limits; in relative mode the move from the last `to`) |
 | `mouse down [B]`, `mouse up [B]`, `mouse click [B]`, `mouse wheel N` | its buttons, 1-5 (1, the left, by default), and its wheel |
 | `screen FILE` | write the video card's last frame as a PPM |
 | `text [FILE]` | show the OO-2's text layer's characters, or write the whole dump, as `--screen-text` |

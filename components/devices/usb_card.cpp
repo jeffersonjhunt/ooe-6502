@@ -34,6 +34,8 @@ namespace ooe::emu
         next_report_ = 0;
         mctrl_ = mbtn_ = 0;
         sum_x_ = sum_y_ = sum_wheel_ = pos_x_ = pos_y_ = 0;
+        host_x_ = host_y_ = 0;
+        host_seen_ = false;
         max_x_ = 639;
         max_y_ = 479;
         latch_x_ = latch_y_ = 0;
@@ -61,6 +63,7 @@ namespace ooe::emu
         pos_x_ = clamp(pos_x_, max_x_);
         pos_y_ = clamp(pos_y_, max_y_);
         sum_x_ = sum_y_ = sum_wheel_ = 0;
+        host_seen_ = false; // relative again: the host's next point gives no jump
         latch_x_ = latch_y_ = 0;
         latch_wheel_ = 0;
         triggered_ = false;
@@ -235,6 +238,26 @@ namespace ooe::emu
 
     void UsbCard::mouse_to(int x, int y)
     {
+        if (!(mctrl_ & ABSOLUTE))
+        {
+            // Relative: the movement is the host's pointer's move from its last point. MAXX and MAXY are
+            // absolute mode's limits (a program in relative mode may leave them 0), so it is not held to them;
+            // the first point only says where the host's pointer starts. The position follows the point, as
+            // before, for a program that turns absolute mode on after it came.
+            const bool seen = host_seen_;
+            const int dx = x - host_x_, dy = y - host_y_;
+            host_x_ = x;
+            host_y_ = y;
+            host_seen_ = true;
+            pos_x_ = clamp(x, max_x_);
+            pos_y_ = clamp(y, max_y_);
+            if (!seen || (!dx && !dy))
+                return;
+            sum_x_ += dx;
+            sum_y_ += dy;
+            isr_ |= IRQ_MOUSE;
+            return;
+        }
         const int nx = clamp(x, max_x_), ny = clamp(y, max_y_);
         if (nx == pos_x_ && ny == pos_y_)
             return;
@@ -579,6 +602,8 @@ namespace ooe::emu
                 caps_ = (data & LK_CAPS) != 0;
             break;
         case MCTRL:
+            if ((data ^ mctrl_) & ABSOLUTE)
+                host_seen_ = false; // a change of mode: the host's next point gives no jump
             mctrl_ = data & ABSOLUTE;
             break;
         case MAXX:

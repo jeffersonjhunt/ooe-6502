@@ -4,8 +4,8 @@
  * @file usb_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's USB card (module ID B): keyboard, mouse, game port and speaker.
- * @version 0.5.0
- * @date 2026-12-05
+ * @version 0.5.1
+ * @date 2026-12-10
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -42,7 +42,14 @@
  * Mouse. Relative mode adds movement up; absolute mode (MCTRL bit 0) keeps a
  * position clamped to MAXX, MAXY (a new limit clamps it at once, on its
  * high byte's write: low byte first). Reading MX's low byte latches MX, MY and
- * MWHEEL together, and in relative mode starts the next sums at 0.
+ * MWHEEL together, and in relative mode starts the next sums at 0. A host
+ * that has only a pointer (a window's, a tablet's) gives points, mouse_to():
+ * in absolute mode the point is the position; in relative mode the move from
+ * the host's last point is the movement, not held to MAXX, MAXY, which are
+ * absolute mode's limits. The first point after power-on, /RESET or a change
+ * of mode only says where the host's pointer is: no jump from wherever the
+ * card was. In either mode the position follows the point, clamped, so a
+ * program that turns absolute mode on finds the pointer where the host has it.
  *
  * Game port. PTRIG starts the 558: each paddle's GAME bit is 1 for about
  * 11 us per count of its setting, in real time (the master tick). PADDLE0-3 are
@@ -218,7 +225,9 @@ namespace ooe::emu
         /// Stop a paste: drop what queue_key() holds, and let go of every key still down.
         void drop_queue();
         void mouse_move(int dx, int dy);
-        /// Absolute mode: where the pointer is now (clamped to MAXX, MAXY).
+        /// Where the host's pointer is now: the position (clamped to MAXX, MAXY), in either mode. Relative mode's
+        /// movement is the move from the host's last point, not clamped; the first point after power-on, /RESET
+        /// or a change of mode gives none.
         void mouse_to(int x, int y);
         void mouse_buttons(uint8_t buttons);
         void mouse_wheel(int steps);
@@ -299,6 +308,8 @@ namespace ooe::emu
         uint8_t mctrl_{0}, mbtn_{0};
         int sum_x_{0}, sum_y_{0}, sum_wheel_{0}; ///< relative: since the last latch
         int pos_x_{0}, pos_y_{0};
+        int host_x_{0}, host_y_{0}; ///< relative: mouse_to()'s last point
+        bool host_seen_{false};     ///< relative: host_x_, host_y_ hold one
         uint16_t max_x_{639}, max_y_{479};
         uint16_t latch_x_{0}, latch_y_{0};
         uint8_t latch_wheel_{0};

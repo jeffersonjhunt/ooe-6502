@@ -23,6 +23,7 @@
 #include <cmath>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ooe::test;
@@ -51,6 +52,20 @@ namespace
             key(usage, true);
             key(usage, false);
             return peek(KEY);
+        }
+        /// Latch the mouse (a read of MX): MX and MY as the program reads them, signed in relative mode.
+        std::pair<int, int> latch_mouse()
+        {
+            read(MX);
+            return {static_cast<int16_t>(peek(MX) | peek(MX + 1) << 8),
+                    static_cast<int16_t>(peek(MY) | peek(MY + 1) << 8)};
+        }
+        void set_limits(uint16_t x, uint16_t y)
+        {
+            write(MAXX, static_cast<uint8_t>(x));
+            write(MAXX + 1, static_cast<uint8_t>(x >> 8));
+            write(MAXY, static_cast<uint8_t>(y));
+            write(MAXY + 1, static_cast<uint8_t>(y >> 8));
         }
     };
 } // namespace
@@ -331,6 +346,57 @@ TEST(the_mouse_absolute_position_clamped_to_the_limits)
     c.read(UsbCard::MX);
     CHECK_EQ(c.peek(UsbCard::MX), 0);
     CHECK_EQ(c.peek(UsbCard::MY), 239);
+}
+
+// A host with only a pointer (the Mac app's window, the web page's canvas) gives points. A program in relative mode
+// that leaves MAXX and MAXY at 0, as OODOS 2.5's D-Flat does, must still get the pointer's movement.
+TEST(relative_mode_takes_the_hosts_points_as_movement_past_the_limits)
+{
+    using P = std::pair<int, int>;
+    Card c;
+    c.set_limits(0, 0);
+    c.mouse_to(200, 100);                         // the first point: where the host's pointer is, no jump from (0,0)
+    CHECK_EQ(c.peek(UsbCard::ISR) & UsbCard::IRQ_MOUSE, 0);
+    CHECK(c.latch_mouse() == P(0, 0));
+    c.mouse_to(150, 120);
+    CHECK_EQ(c.peek(UsbCard::ISR) & UsbCard::IRQ_MOUSE, UsbCard::IRQ_MOUSE);
+    CHECK(c.latch_mouse() == P(-50, 20));
+    c.mouse_to(160, 120);                         // summed until the program latches them
+    c.mouse_to(170, 110);
+    c.mouse_move(1, 1);
+    CHECK(c.latch_mouse() == P(21, -9));
+}
+
+TEST(a_change_of_mode_or_a_reset_starts_the_hosts_points_again)
+{
+    using P = std::pair<int, int>;
+    Card c;
+    c.set_limits(0, 0);
+    c.mouse_to(10, 10);
+    c.write(UsbCard::MCTRL, UsbCard::ABSOLUTE);   // absolute and back: the host's pointer starts again
+    c.set_limits(319, 239);
+    c.mouse_to(500, 300);                         // absolute mode still holds the point to MAXX, MAXY
+    CHECK(c.latch_mouse() == P(319, 239));
+    c.write(UsbCard::MCTRL, 0);
+    c.set_limits(0, 0);
+    c.mouse_to(200, 100);
+    CHECK(c.latch_mouse() == P(0, 0));
+    c.mouse_to(150, 120);
+    CHECK(c.latch_mouse() == P(-50, 20));
+    c.write(UsbCard::MCTRL, 0);                   // the same mode again: no change, the points run on
+    c.mouse_to(155, 120);
+    CHECK(c.latch_mouse() == P(5, 0));
+    c.bus_reset();                                // /RESET: relative mode, and the host's pointer starts again
+    c.mouse_to(400, 400);
+    CHECK(c.latch_mouse() == P(0, 0));
+    c.mouse_to(390, 401);
+    CHECK(c.latch_mouse() == P(-10, 1));
+    c.write(UsbCard::MCTRL, UsbCard::ABSOLUTE);   // the position followed the points: absolute mode finds it there
+    CHECK(c.latch_mouse() == P(390, 401));
+    c.write(UsbCard::MCTRL, 0);
+    c.reset();                                    // power-on: the same
+    c.mouse_to(20, 20);
+    CHECK(c.latch_mouse() == P(0, 0));
 }
 
 TEST(the_558_paddles_time_11_us_a_count_buttons_and_the_speaker)
