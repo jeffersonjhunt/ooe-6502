@@ -110,13 +110,19 @@ namespace ooe::emu
         /// line in the help, before `q`, ending in '\n'.
         void add_view(std::string name, std::string help, std::function<std::string()> show)
         {
-            views_.push_back(View{std::move(name), std::move(help), std::move(show), nullptr});
+            views_.push_back(View{std::move(name), std::move(help), std::move(show), nullptr, nullptr});
         }
         /// A command `name` given the words after it (none, or some); its reply is what `run` returns.
         void add_command(std::string name, std::string help,
                          std::function<std::string(const std::vector<std::string> &args)> run)
         {
-            views_.push_back(View{std::move(name), std::move(help), nullptr, std::move(run)});
+            views_.push_back(View{std::move(name), std::move(help), nullptr, std::move(run), nullptr});
+        }
+        /// A command `name` given the rest of its line as typed: after the name and one space, the newline
+        /// dropped (text whose spaces count, as the emulator's `type` and `until`).
+        void add_line_command(std::string name, std::string help, std::function<std::string(const std::string &rest)> run)
+        {
+            views_.push_back(View{std::move(name), std::move(help), nullptr, nullptr, std::move(run)});
         }
 
         /// Registers, flags and the next instruction.
@@ -150,6 +156,7 @@ namespace ooe::emu
             std::string name, help;
             std::function<std::string()> show;
             std::function<std::string(const std::vector<std::string> &)> run; ///< instead of show
+            std::function<std::string(const std::string &)> run_line;         ///< instead of either
         };
         std::vector<View> views_;
     };

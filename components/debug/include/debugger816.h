@@ -90,13 +90,18 @@ namespace ooe::emu
         /// A command `name` showing what `show` returns; `help` its line in the help, ending in '\n'.
         void add_view(std::string name, std::string help, std::function<std::string()> show)
         {
-            views_.push_back(View{std::move(name), std::move(help), std::move(show), nullptr});
+            views_.push_back(View{std::move(name), std::move(help), std::move(show), nullptr, nullptr});
         }
         /// A command `name` given the words after it.
         void add_command(std::string name, std::string help,
                          std::function<std::string(const std::vector<std::string> &args)> run)
         {
-            views_.push_back(View{std::move(name), std::move(help), nullptr, std::move(run)});
+            views_.push_back(View{std::move(name), std::move(help), nullptr, std::move(run), nullptr});
+        }
+        /// A command `name` given the rest of its line as typed (Debugger::add_line_command()).
+        void add_line_command(std::string name, std::string help, std::function<std::string(const std::string &rest)> run)
+        {
+            views_.push_back(View{std::move(name), std::move(help), nullptr, nullptr, std::move(run)});
         }
 
         /// Registers, flags and the next instruction (status65816()).
@@ -132,6 +137,7 @@ namespace ooe::emu
             std::string name, help;
             std::function<std::string()> show;
             std::function<std::string(const std::vector<std::string> &)> run;
+            std::function<std::string(const std::string &)> run_line;
         };
         std::vector<View> views_;
     };

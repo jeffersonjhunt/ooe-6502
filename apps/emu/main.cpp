@@ -11,7 +11,9 @@
  *            [--load FILE[@ADDR]]... [--symbols FILE]... [--trace FILE]
  *            [--break ADDR]... [--halt] [--screen FILE]
  *            [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...
- *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE] [rom]
+ *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]
+ *            [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS] [--end-on-eof]
+ *            [--screen-text FILE] [rom]
  *
  * The machine defaults to the built-in Apple-1 (machines/apple1.machine);
  * `rom` replaces its first ROM image (default ./ibasic.rom); without it, a machine file's images are found
@@ -35,8 +37,17 @@
  * - --break sets a breakpoint (hex or label); --halt starts at the
  *   debugger's prompt, like the console's system key at Step/Halt.
  * - Ctrl-] stops a running machine into the debugger ('h' for commands).
- * - --screen writes the video card's last frame (if the machine has one)
- *   to FILE as a PPM on the way out.
+ * - --screen writes the video card's last frame (if the machine has one,
+ *   the OO-1's or the OO-2's) to FILE as a PPM on the way out; --screen-text
+ *   the OO-2's text layer, its characters and each cell's code and
+ *   attribute (headless.h).
+ *
+ * Headless (headless.h, the README's "Running headless"): --until ends the
+ * run when COM1 prints TEXT (status 0), --exit-on when it prints one that
+ * means failure (status 3), --cycles and --timeout at a limit, --end-on-eof
+ * when stdin has ended and its keys are taken; a limit or any other end
+ * with an --until unmet is status 254. The debugger gains key, type, mouse
+ * (the USB card), wait, until, screen and text.
  * - `vram` at the debugger's prompt shows and writes the video
  *   card's own memory (hw/video-rev2.md), which the CPU reaches only
  *   through the aperture's slots.
@@ -65,6 +76,7 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <random>
@@ -81,8 +93,10 @@
 #include "debugger.h"
 #include "debugger816.h"
 #include "disk2_card.h"
+#include "dp_video.h"
 #include "emu_log.h"
 #include "emulator.h"
+#include "headless.h"
 #include "joystick_ports.h"
 #include "loader.h"
 #include "machine.h"
@@ -91,6 +105,7 @@
 #include "serial_card.h"
 #include "symbols.h"
 #include "terminal.h"
+#include "usb_card.h"
 #include "video_card.h"
 
 namespace
@@ -141,7 +156,8 @@ namespace
                              "                [--break ADDR]... [--halt] [--screen FILE]\n"
                              "                [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...\n"
                              "                [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]\n"
-                             "                [rom]\n");
+                             "                [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS]\n"
+                             "                [--end-on-eof] [--screen-text FILE] [rom]\n");
         return 2;
     }
 
@@ -184,10 +200,133 @@ namespace
     {
         const char *trace_path{nullptr};
         const char *screen_path{nullptr};
+        const char *screen_text_path{nullptr};
+        ooe::emu::Headless::Options headless;
         std::vector<std::string> loads, symbol_files, breaks;
         uint32_t clock_hz{1'000'000};
         bool start_halted{false};
     };
+
+    /// The debugger's headless commands (headless.h): the USB card's input, a wait in machine time, until COM1
+    /// prints a text, and the screen. Either CPU's debugger.
+    template <typename Debug>
+    void add_headless_commands(Debug &debugger, ooe::emu::Machine &machine, ooe::emu::Headless &headless,
+                               ooe::emu::Terminal &terminal)
+    {
+        using namespace ooe::emu;
+        using Args = std::vector<std::string>;
+        if (machine.find<UsbCard>())
+        {
+            debugger.add_command("key", "   key [down|up] SPEC...  USB keys: press and release each MOD+...+KEY (ctrl+c, $29)\n",
+                                 [&headless](const Args &args) { return headless.key(args); });
+            debugger.add_line_command("type", "   type TEXT           type TEXT on the USB keyboard (\\r Return, \\e Esc, \\xHH)\n",
+                                      [&headless](const std::string &text) { return headless.type(text); });
+            debugger.add_command("mouse", "   mouse ...           USB mouse: move DX DY, to X Y, down|up|click [B], wheel N\n",
+                                 [&headless](const Args &args) { return headless.mouse(args); });
+        }
+        debugger.add_command("wait", "   wait MS             run MS milliseconds of machine time, then stop here\n",
+                             [&headless, &debugger, &terminal](const Args &args) {
+                                 std::string reply;
+                                 if (!headless.wait(args, reply))
+                                     return reply;
+                                 terminal.hold_input(true); // the script's next lines are for the prompt
+                                 return debugger.command("r");
+                             });
+        debugger.add_line_command("until", "   until TEXT          run until COM1 prints TEXT, then stop here\n",
+                                  [&headless, &debugger, &terminal](const std::string &text) {
+                                      std::string reply;
+                                      if (!headless.until(text, reply))
+                                          return reply;
+                                      terminal.hold_input(true);
+                                      return debugger.command("r");
+                                  });
+        const VideoCard *video = machine.find<VideoCard>();
+        const DpVideo *dp = machine.find<DpVideo>();
+        if (video || dp)
+            debugger.add_command("screen", "   screen FILE         write the video card's last frame to FILE (PPM)\n",
+                                 [video, dp](const Args &args) -> std::string {
+                                     if (args.size() != 1)
+                                         return "screen FILE: the last frame, as a PPM\n";
+                                     const bool ok = video ? write_ppm(*video, args[0])
+                                                           : write_frame_ppm(dp->frame(), DpVideo::WIDTH,
+                                                                             DpVideo::HEIGHT, args[0]);
+                                     return ok ? "wrote " + args[0] + "\n" : "cannot write " + args[0] + "\n";
+                                 });
+        if (dp)
+            debugger.add_command("text", "   text [FILE]         the text layer: show it, or write it and its cells to FILE\n",
+                                 [dp](const Args &args) -> std::string {
+                                     if (args.size() > 1)
+                                         return "text [FILE]: the screen's text layer\n";
+                                     std::string error;
+                                     const std::string text = screen_text(*dp, error);
+                                     if (text.empty())
+                                         return "no text: " + error + "\n";
+                                     if (args.empty()) // the heading and the characters, not the cells
+                                         return text.substr(0, text.find("cells,"));
+                                     std::FILE *f = std::fopen(args[0].c_str(), "wb");
+                                     const bool ok = f && std::fwrite(text.data(), 1, text.size(), f) == text.size();
+                                     if (f && std::fclose(f) != 0)
+                                         return "cannot write " + args[0] + "\n";
+                                     return ok ? "wrote " + args[0] + "\n" : "cannot write " + args[0] + "\n";
+                                 });
+    }
+
+    /// The run loop's check after each slice (BasicEmulator::on_slice()): end the run, or stop at the prompt.
+    template <typename Cpu, typename Debug>
+    std::function<bool()> headless_slice(ooe::emu::Headless &headless, Cpu &cpu, Debug &debugger,
+                                         ooe::emu::Terminal &terminal)
+    {
+        return [&headless, &cpu, &debugger, &terminal] {
+            const ooe::emu::Headless::Next next = headless.poll(cpu.cycles(), terminal.input_done());
+            if (next == ooe::emu::Headless::Next::End)
+                return false;
+            if (next == ooe::emu::Headless::Next::Halt && !debugger.halted())
+                terminal.write("\n" + debugger.halt(headless.halt_reason()));
+            if (debugger.halted()) // by that, or a breakpoint, Ctrl-], the panel: stdin is the prompt's again
+            {
+                headless.cancel_stop();
+                terminal.hold_input(false);
+            }
+            return true;
+        };
+    }
+
+    /// --screen and --screen-text, on the way out. @return 1 if one couldn't be written, else 0
+    int write_screens(ooe::emu::Machine &machine, const Settings &settings)
+    {
+        using namespace ooe::emu;
+        int rc = 0;
+        const VideoCard *video = machine.find<VideoCard>();
+        const DpVideo *dp = machine.find<DpVideo>();
+        if (settings.screen_path)
+        {
+            const bool ok = video ? write_ppm(*video, settings.screen_path)
+                                  : dp && write_frame_ppm(dp->frame(), DpVideo::WIDTH, DpVideo::HEIGHT,
+                                                          settings.screen_path);
+            if (!ok)
+            {
+                std::fprintf(stderr, "emulator: --screen %s: %s\n", settings.screen_path,
+                             video || dp ? "cannot write it" : "the machine has no video card");
+                rc = 1;
+            }
+        }
+        if (settings.screen_text_path)
+        {
+            std::string error = "the machine has no OO-2 video card (dpvideo)";
+            const std::string text = dp ? screen_text(*dp, error) : "";
+            std::FILE *f = text.empty() ? nullptr : std::fopen(settings.screen_text_path, "wb");
+            bool ok = f && std::fwrite(text.data(), 1, text.size(), f) == text.size();
+            if (f && std::fclose(f) != 0)
+                ok = false;
+            if (!ok)
+            {
+                std::fprintf(stderr, "emulator: --screen-text %s: %s\n", settings.screen_text_path,
+                             text.empty() ? error.c_str() : "cannot write it");
+                rc = 1;
+            }
+        }
+        return rc;
+    }
 
     /**
      * @brief A 65816 machine (the OO-2's), on the same run loop (Emulator816) with the 65816's debugger
@@ -244,6 +383,10 @@ namespace
             Terminal terminal(console);
             Emulator816 emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.find<ConsoleCard>());
             emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
+            Headless headless(settings.headless, machine.bus(), machine.find<UsbCard>());
+            add_headless_commands(debugger, machine, headless, terminal);
+            terminal.on_output([&headless](uint8_t b) { headless.output(b); });
+            emulator.on_slice(headless_slice(headless, cpu, debugger, terminal));
             for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE})
                 on_signal(sig);
             machine.bus().reset();
@@ -254,6 +397,9 @@ namespace
                 terminal.write(debugger.halt("--halt"));
             emulator.run(run_signals);
             EMU_LOGI(TAG, "exiting");
+            rc = headless.status();
+            if (write_screens(machine, settings))
+                rc = 1;
         }
         cpu.set_observer(nullptr);
         if (trace_file)
@@ -339,6 +485,10 @@ namespace
             Terminal terminal(console);
             Emulator emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.find<ConsoleCard>());
             emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
+            Headless headless(settings.headless, machine.bus(), machine.find<UsbCard>());
+            add_headless_commands(debugger, machine, headless, terminal);
+            terminal.on_output([&headless](uint8_t b) { headless.output(b); });
+            emulator.on_slice(headless_slice(headless, cpu, debugger, terminal));
 
             for (const int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE})
                 on_signal(sig);
@@ -350,16 +500,9 @@ namespace
                 terminal.write(debugger.halt("--halt"));
             emulator.run(run_signals);
             EMU_LOGI(TAG, "exiting");
-            if (settings.screen_path)
-            {
-                const VideoCard *video = machine.find<VideoCard>();
-                if (!video || !write_ppm(*video, settings.screen_path))
-                {
-                    std::fprintf(stderr, "emulator: --screen %s: %s\n", settings.screen_path,
-                                 video ? "cannot write it" : "the machine has no video card");
-                    rc = 1;
-                }
-            }
+            rc = headless.status();
+            if (write_screens(machine, settings))
+                rc = 1;
         }
 
         cpu.set_observer(nullptr);
@@ -392,11 +535,12 @@ int main(int argc, char *argv[])
     {
         const std::string opt = argv[i];
         const bool repeatable = opt == "--load" || opt == "--symbols" || opt == "--break" || opt == "--apple-rom" ||
-                                opt == "--apple-chars";
-        static const char *const WITH_VALUE[] = {"--log",       "--machine",     "--clock",     "--load",
-                                                 "--symbols",   "--trace",       "--break",     "--screen",
-                                                 "--apple-rom", "--apple-chars", "--disk2-rom", "--disk",
-                                                 "--sd",        "--lpt"};
+                                opt == "--apple-chars" || opt == "--until" || opt == "--exit-on";
+        static const char *const WITH_VALUE[] = {"--log",       "--machine",     "--clock",       "--load",
+                                                 "--symbols",   "--trace",       "--break",       "--screen",
+                                                 "--apple-rom", "--apple-chars", "--disk2-rom",   "--disk",
+                                                 "--sd",        "--lpt",         "--until",       "--exit-on",
+                                                 "--cycles",    "--timeout",     "--screen-text"};
         const bool takes_value = std::any_of(std::begin(WITH_VALUE), std::end(WITH_VALUE),
                                              [&](const char *o) { return opt == o; });
         if (opt[0] != '-' || takes_value)
@@ -406,7 +550,9 @@ int main(int argc, char *argv[])
                 return usage(key + " given twice");
             given.push_back(key);
         }
-        if (takes_value && (i + 1 >= argc || argv[i + 1][0] == '-' || argv[i + 1][0] == '\0'))
+        // A text may start with '-' (--exit-on "-ERR"): only an empty one is missing.
+        const bool is_text = opt == "--until" || opt == "--exit-on";
+        if (takes_value && (i + 1 >= argc || (argv[i + 1][0] == '-' && !is_text) || argv[i + 1][0] == '\0'))
             return usage(opt + " needs a value");
         if (opt == "--log")
             log_path = argv[++i];
@@ -432,6 +578,33 @@ int main(int argc, char *argv[])
             settings.start_halted = true;
         else if (opt == "--screen")
             settings.screen_path = argv[++i];
+        else if (opt == "--screen-text")
+            settings.screen_text_path = argv[++i];
+        else if (opt == "--until" || opt == "--exit-on")
+        {
+            std::string text, error;
+            if (!unescape(argv[++i], text, error))
+                return usage(opt + " " + argv[i] + ": " + error);
+            (opt == "--until" ? settings.headless.until : settings.headless.exit_on).push_back(text);
+        }
+        else if (opt == "--cycles")
+        {
+            char *end = nullptr;
+            const unsigned long long n = std::strtoull(argv[++i], &end, 10);
+            if (*end != '\0' || n == 0 || argv[i][0] == '-')
+                return usage("--cycles N: a count of CPU cycles, 1 or more");
+            settings.headless.cycles = n;
+        }
+        else if (opt == "--timeout")
+        {
+            char *end = nullptr;
+            const double secs = std::strtod(argv[++i], &end);
+            if (*end != '\0' || !(secs > 0) || secs > 1e9)
+                return usage("--timeout SECONDS: more than 0");
+            settings.headless.timeout = secs;
+        }
+        else if (opt == "--end-on-eof")
+            settings.headless.end_on_eof = true;
         else if (opt == "--apple-rom" || opt == "--apple-chars")
         {
             std::string list = argv[++i];

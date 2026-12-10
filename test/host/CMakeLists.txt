@@ -625,6 +625,10 @@ if(Python3_FOUND)
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_app_eater.py"
                      $<TARGET_FILE:emulator> "${EMU_MACHINES_DIR}" "${EMU_TEST_ROMS}")
     set_tests_properties(test_app_eater PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    add_test(NAME test_app_headless # the OO-2 kit's machine run by a program: --until, the limits, the screen
+             COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_app_headless.py"
+                     $<TARGET_FILE:emulator> "${PROJECT_SOURCE_DIR}/oo2/0.12/oo-2.machine" "${EMU_TEST_ROMS}/a1mon.rom")
+    set_tests_properties(test_app_headless PROPERTIES TIMEOUT 120)
     add_test(NAME test_fetch_fixtures # a fake download into a scratch directory: never fixtures/
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_fetch_fixtures.py"
                      "${PROJECT_SOURCE_DIR}/tools/fetch_fixtures.py")
@@ -768,6 +772,7 @@ set(EMU_TEST_LABELS
     test_app_tty                "emu app apple1 debug pia"
     test_app_debug              "emu app apple1 debug backplane pia"
     test_app_eater              "emu app eater acia debug lcd via"
+    test_app_headless           "emu app debug oo2 cpu65816 serial usb video dp"
     test_fetch_fixtures         "tools"
     test_trace_diff             "debug"
     test_mksndfw                "sound tools"

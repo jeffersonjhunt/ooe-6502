@@ -31,6 +31,11 @@
  * resuming the debugger releases the card. Its /NMI requests are taken
  * after the instruction that made them, and START resets the machine.
  *
+ * A host can watch each slice (on_slice()): after every slice that ran, and
+ * the screen's update, it is called, and returning false ends the run. The
+ * headless options (headless.h) use it to end a run on a condition, to stop
+ * at the debugger after a wait, and to feed the USB card scripted input.
+ *
  * The loop is written once over either core (BasicEmulator<Cpu>): a
  * Cpu6502 (Emulator, with the Debugger) or the OO-2's Cpu65816
  * (Emulator816, with the Debugger816: its stepping, its register view, its
@@ -83,8 +88,10 @@ namespace ooe::emu
         /// Called when the machine's mode fixes a new clock (Apple II mode),
         /// or gives it back (a hard reset), for the cards.
         void on_clock_change(std::function<void(uint32_t)> f) { clock_changed_ = std::move(f); }
+        /// Called after each slice that ran and the screen's update; false ends the run.
+        void on_slice(std::function<bool()> f) { slice_ = std::move(f); }
         /// Run until Ctrl-C, the debugger's quit, end of input at its
-        /// prompt, or until `signals.quit` becomes true.
+        /// prompt, `signals.quit` becoming true, or on_slice()'s false.
         void run(RunSignals &signals);
 
     private:
@@ -115,6 +122,7 @@ namespace ooe::emu
         uint32_t base_hz_;  ///< --clock
         uint32_t clock_hz_; ///< what the loop paces by now
         std::function<void(uint32_t)> clock_changed_;
+        std::function<bool()> slice_;
         ConsoleCard *card_;
         bool stop_reported_{false};
     };

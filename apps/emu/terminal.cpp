@@ -13,6 +13,7 @@
 
 #include <poll.h>
 #include <signal.h>
+#include <sys/select.h>
 #include <unistd.h>
 
 #include "emu_log.h"
@@ -126,16 +127,28 @@ namespace ooe::emu
         // the prompt is printed but before the wait either is seen here or
         // ends the wait. A plain check-then-read() would miss it and block
         // until the next key. A stop and continue (Ctrl-Z) ends the wait
-        // too; with no quit it waits again.
+        // too; with no quit it waits again. macOS has no ppoll(): pselect()
+        // is the same step there (a system call of its own, as atomic), on
+        // the one descriptor.
         sigset_t all;
         sigset_t old;
         sigfillset(&all);
         sigprocmask(SIG_BLOCK, &all, &old);
+#if !defined(__APPLE__)
         struct pollfd in = {STDIN_FILENO, POLLIN, 0};
+#endif
         bool ready = false;
         while (!stop)
         {
-            if (ppoll(&in, 1, nullptr, &old) >= 0)
+#if defined(__APPLE__)
+            fd_set in;
+            FD_ZERO(&in);
+            FD_SET(STDIN_FILENO, &in);
+            const int waited = pselect(STDIN_FILENO + 1, &in, nullptr, nullptr, nullptr, &old);
+#else
+            const int waited = ppoll(&in, 1, nullptr, &old);
+#endif
+            if (waited >= 0)
             {
                 ready = true;
                 break;
@@ -198,12 +211,12 @@ namespace ooe::emu
         constexpr size_t MAX_BACKLOG = 1 << 20;
         uint8_t last = 0;
         bool debug = false;
-        if (input_.empty() && keys_.size() < MAX_BACKLOG)
+        if (!held_ && input_.empty() && keys_.size() < MAX_BACKLOG)
             fill(nullptr);
         // Keys go straight to keys_, so input_ only ever holds what follows
         // a Ctrl-]: a breakpoint's prompt never reads the machine's keys.
         size_t used = 0;
-        while (used < input_.size() && !debug)
+        while (!held_ && used < input_.size() && !debug)
         {
             const auto key = static_cast<uint8_t>(input_[used++]);
             if (key == DEBUG_KEY)
@@ -227,6 +240,8 @@ namespace ooe::emu
         bool printed = false;
         while (console_.output(ch))
         {
+            if (output_)
+                output_(ch);
             if (ch == '\n' && last_cr_)
             {
                 last_cr_ = false; // the LF of a CR LF: the CR already gave one
