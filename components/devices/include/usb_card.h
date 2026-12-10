@@ -51,6 +51,22 @@
  * card was. In either mode the position follows the point, clamped, so a
  * program that turns absolute mode on finds the pointer where the host has it.
  *
+ * MBTN holds only the buttons' state now, and the interrupt says only that
+ * something changed, so a program sees a change by reading MBTN after it. A
+ * host can send a press and its release with no machine time between them (a
+ * slow page runs the machine between frames, and both land in one gap): the
+ * machine would see only the release, and the click would be lost. A real
+ * mouse reports at most once a millisecond, so mouse_buttons() keeps the same
+ * guarantee: a change is made at once only if the machine has read MBTN since
+ * the last one and BUTTON_POLL_MS has passed since it; otherwise it waits in a
+ * queue, and the queue's changes are made in order, each with its interrupt,
+ * on the same terms. A change nobody reads holds the next back BUTTON_TAKE_MS
+ * at most, so a program that never reads MBTN still has the host's buttons at
+ * once at a person's pace. The queue holds BUTTONS_QUEUED states; past that,
+ * the newest takes the last one's place, so the card always ends with the
+ * host's buttons, and only clicks in between are lost. Movement and the wheel
+ * are summed as ever, at once: the latch (MX) is what keeps them.
+ *
  * Game port. PTRIG starts the 558: each paddle's GAME bit is 1 for about
  * 11 us per count of its setting, in real time (the master tick). PADDLE0-3 are
  * the settings themselves, as the RP2350 measures them. SPKR toggles the
@@ -229,7 +245,18 @@ namespace ooe::emu
         /// movement is the move from the host's last point, not clamped; the first point after power-on, /RESET
         /// or a change of mode gives none.
         void mouse_to(int x, int y);
+        /// The buttons' state (bits 0-4), as the host has them now. A change is made at once, unless the machine
+        /// hasn't read MBTN since the last one (or BUTTON_POLL_MS hasn't passed since it, or the queue holds some):
+        /// then it waits its turn (see the file's header), so a press and its release sent together are both seen.
         void mouse_buttons(uint8_t buttons);
+        /// The least time between two changes of MBTN: a USB mouse's polling interval at its fastest.
+        static constexpr unsigned BUTTON_POLL_MS = 1;
+        /// How long a change waits for the machine to read the last one, at most.
+        static constexpr unsigned BUTTON_TAKE_MS = 10;
+        /// Button states mouse_buttons() holds, at most.
+        static constexpr size_t BUTTONS_QUEUED = 8;
+        /// Button states mouse_buttons() holds, not yet in MBTN.
+        size_t buttons_queued() const { return buttons_.size(); }
         void mouse_wheel(int steps);
         void set_paddle(unsigned n, uint8_t value);
         void set_game_buttons(uint8_t buttons); ///< bits 0-2
@@ -313,6 +340,12 @@ namespace ooe::emu
         uint16_t max_x_{639}, max_y_{479};
         uint16_t latch_x_{0}, latch_y_{0};
         uint8_t latch_wheel_{0};
+        std::deque<uint8_t> buttons_;          ///< mouse_buttons()'s, not yet in MBTN
+        bool buttons_seen_{true};              ///< MBTN read since its last change
+        timebase::Tick next_buttons_{0};       ///< the last change + BUTTON_POLL_MS
+        timebase::Tick buttons_deadline_{0};   ///< the last change + BUTTON_TAKE_MS
+        void set_buttons(uint8_t buttons);     ///< MBTN changes now, with its interrupt
+        bool buttons_free() const;             ///< the last change done with: the next may be made
 
         // game port and speaker
         std::array<uint8_t, 4> paddles_{};

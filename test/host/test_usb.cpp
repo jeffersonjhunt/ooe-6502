@@ -60,6 +60,26 @@ namespace
             return {static_cast<int16_t>(peek(MX) | peek(MX + 1) << 8),
                     static_cast<int16_t>(peek(MY) | peek(MY + 1) << 8)};
         }
+        /// The mouse's interrupt handler, as OODOS's is, for `span`: about 50 us after ISR's mouse bit is set, it
+        /// clears the bit and reads MBTN (or, `read_first`, reads MBTN and then clears it). @return each MBTN read
+        std::vector<uint8_t> serve_mouse(timebase::Tick span, bool read_first = false)
+        {
+            std::vector<uint8_t> seen;
+            const timebase::Tick end = now() + span;
+            while (now() < end)
+            {
+                wait(us(10));
+                if (!(peek(ISR) & IRQ_MOUSE))
+                    continue;
+                wait(us(50));
+                if (!read_first)
+                    write(ISR, IRQ_MOUSE);
+                seen.push_back(read(MBTN));
+                if (read_first)
+                    wait(us(5)), write(ISR, IRQ_MOUSE);
+            }
+            return seen;
+        }
         void set_limits(uint16_t x, uint16_t y)
         {
             write(MAXX, static_cast<uint8_t>(x));
@@ -397,6 +417,114 @@ TEST(a_change_of_mode_or_a_reset_starts_the_hosts_points_again)
     c.reset();                                    // power-on: the same
     c.mouse_to(20, 20);
     CHECK(c.latch_mouse() == P(0, 0));
+}
+
+TEST(a_press_and_its_release_sent_together_are_both_seen)
+{
+    // A slow host can hand the card a press and its release with no machine time between them (both in one gap
+    // between runs): the machine must still see the press, then the release, each with its interrupt.
+    for (const bool read_first : {false, true})
+    {
+        Card c;
+        c.mouse_buttons(1);
+        c.mouse_buttons(0);
+        CHECK_EQ(c.peek(UsbCard::MBTN), 1);       // the press at once; the release waits its turn
+        CHECK_EQ(c.buttons_queued(), 1u);
+        CHECK_EQ(c.serve_mouse(UsbCard::ms(20), read_first), (std::vector<uint8_t>{1, 0}));
+        CHECK_EQ(c.buttons_queued(), 0u);
+    }
+    Card c;                                       // the release is made once MBTN is read and 1 ms has passed
+    c.mouse_buttons(1);
+    c.mouse_buttons(0);
+    c.wait(UsbCard::ms(2));
+    CHECK_EQ(c.peek(UsbCard::MBTN), 1);           // not read: held (up to 10 ms)
+    c.write(UsbCard::ISR, UsbCard::IRQ_MOUSE);
+    CHECK_EQ(c.read(UsbCard::MBTN), 1);
+    c.wait(1);
+    CHECK_EQ(c.peek(UsbCard::MBTN), 0);
+    CHECK_EQ(c.peek(UsbCard::ISR), UsbCard::IRQ_MOUSE);
+}
+
+TEST(quick_clicks_and_a_double_click_each_seen_in_order)
+{
+    Card c;
+    for (const int b : {1, 0, 1, 0})              // a double-click, all in one gap
+        c.mouse_buttons(static_cast<uint8_t>(b));
+    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{1, 0, 1, 0}));
+    for (const int b : {2, 0, 1, 0, 2, 0})        // three clicks 30 us apart: quicker than the handler
+    {
+        c.mouse_buttons(static_cast<uint8_t>(b));
+        c.wait(UsbCard::us(30));
+    }
+    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{2, 0, 1, 0, 2, 0}));
+    c.mouse_buttons(1);                           // a person's click, the last long seen: at once, both ways
+    CHECK_EQ(c.peek(UsbCard::MBTN), 1);
+    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{1}));
+    c.mouse_buttons(0);
+    CHECK_EQ(c.peek(UsbCard::MBTN), 0);
+}
+
+TEST(a_held_button_and_a_drag_are_as_the_host_has_them)
+{
+    Card c;
+    c.mouse_buttons(1);
+    CHECK_EQ(c.serve_mouse(UsbCard::ms(500)), (std::vector<uint8_t>{1})); // held: one change, MBTN stays
+    CHECK_EQ(c.peek(UsbCard::MBTN), 1);
+    for (int i = 0; i < 10; ++i)                  // dragged: movement at once, every time, the button held
+    {
+        c.mouse_move(3, -2);
+        CHECK_EQ(c.peek(UsbCard::ISR), UsbCard::IRQ_MOUSE);
+        CHECK_EQ(c.latch_mouse(), (std::pair<int, int>{3, -2}));
+        CHECK_EQ(c.serve_mouse(UsbCard::ms(5)), (std::vector<uint8_t>{1}));
+    }
+    c.mouse_buttons(0);                           // let go
+    CHECK_EQ(c.peek(UsbCard::MBTN), 0);
+    CHECK_EQ(c.buttons_queued(), 0u);
+    CHECK_EQ(c.serve_mouse(UsbCard::ms(5)), (std::vector<uint8_t>{0}));
+
+    c.mouse_buttons(1);                           // a press, a move and the release in one gap: the move is
+    c.mouse_move(4, 0);                           // summed at once, behind the press; the release waits
+    c.mouse_buttons(0);
+    CHECK_EQ(c.latch_mouse(), (std::pair<int, int>{4, 0}));
+    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{1, 0}));
+}
+
+TEST(a_program_that_never_reads_mbtn_has_the_buttons_after_10_ms)
+{
+    Card c;
+    c.mouse_buttons(1);
+    c.mouse_buttons(0);
+    c.wait(UsbCard::ms(10) - 1);
+    CHECK_EQ(c.peek(UsbCard::MBTN), 1);
+    c.wait(1);
+    CHECK_EQ(c.peek(UsbCard::MBTN), 0);           // nobody read the press: the release anyway
+    c.wait(UsbCard::ms(50));
+    c.mouse_buttons(1);                           // at a person's pace, at once each time
+    CHECK_EQ(c.peek(UsbCard::MBTN), 1);
+    c.wait(UsbCard::ms(50));
+    c.mouse_buttons(0);
+    CHECK_EQ(c.peek(UsbCard::MBTN), 0);
+}
+
+TEST(past_its_bound_the_queue_keeps_the_hosts_last_buttons)
+{
+    for (const uint8_t last : {uint8_t{0}, uint8_t{1}})
+    {
+        Card c;
+        c.mouse_buttons(1);                       // made at once; the rest queue
+        uint8_t b = 1;
+        for (int i = 0; i < 20; ++i)
+            c.mouse_buttons(b ^= 1);
+        c.mouse_buttons(last);
+        CHECK(c.buttons_queued() <= UsbCard::BUTTONS_QUEUED);
+        const std::vector<uint8_t> seen = c.serve_mouse(UsbCard::ms(50));
+        CHECK_EQ(c.buttons_queued(), 0u);
+        CHECK(seen.size() <= UsbCard::BUTTONS_QUEUED + 1);
+        CHECK_EQ(seen.back(), last);              // ends where the host's buttons are
+        CHECK_EQ(c.peek(UsbCard::MBTN), last);
+        for (size_t i = 1; i < seen.size(); ++i)
+            CHECK(seen[i] != seen[i - 1]);        // every one a change
+    }
 }
 
 TEST(the_558_paddles_time_11_us_a_count_buttons_and_the_speaker)

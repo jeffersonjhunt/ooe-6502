@@ -33,6 +33,9 @@ namespace ooe::emu
         pending_.clear();
         next_report_ = 0;
         mctrl_ = mbtn_ = 0;
+        buttons_.clear();
+        buttons_seen_ = true;
+        next_buttons_ = buttons_deadline_ = 0;
         sum_x_ = sum_y_ = sum_wheel_ = pos_x_ = pos_y_ = 0;
         host_x_ = host_y_ = 0;
         host_seen_ = false;
@@ -268,12 +271,50 @@ namespace ooe::emu
         isr_ |= IRQ_MOUSE;
     }
 
+    void UsbCard::set_buttons(uint8_t buttons)
+    {
+        if (buttons == mbtn_)
+            return;
+        mbtn_ = buttons;
+        isr_ |= IRQ_MOUSE;
+        buttons_seen_ = false;
+        next_buttons_ = now_ + ms(BUTTON_POLL_MS);
+        buttons_deadline_ = now_ + ms(BUTTON_TAKE_MS);
+    }
+
+    bool UsbCard::buttons_free() const
+    {
+        return (buttons_seen_ && now_ >= next_buttons_) || now_ >= buttons_deadline_;
+    }
+
     void UsbCard::mouse_buttons(uint8_t buttons)
     {
         buttons &= 0x1F;
-        if (buttons != mbtn_)
-            isr_ |= IRQ_MOUSE;
-        mbtn_ = buttons;
+        if (buttons_.empty())
+        {
+            if (buttons == mbtn_)
+                return; // no change: nothing
+            if (buttons_free())
+            {
+                set_buttons(buttons);
+                return;
+            }
+            buttons_.push_back(buttons);
+            return;
+        }
+        if (buttons == buttons_.back())
+            return;
+        if (buttons_.size() < BUTTONS_QUEUED)
+        {
+            buttons_.push_back(buttons);
+            return;
+        }
+        // Full: the newest state takes the last one's place, so the card still ends where the host's buttons
+        // are; the change that was last is lost (and, if the newest undoes it, the newest goes with it).
+        buttons_.pop_back();
+        const uint8_t before = buttons_.empty() ? mbtn_ : buttons_.back();
+        if (buttons != before)
+            buttons_.push_back(buttons);
     }
 
     void UsbCard::mouse_wheel(int steps)
@@ -351,6 +392,12 @@ namespace ooe::emu
             pending_.pop_front();
             key(usage, down);
             next_report_ = now_ + ms(POLL_MS);
+        }
+        if (!buttons_.empty() && buttons_free())
+        {
+            const uint8_t b = buttons_.front();
+            buttons_.pop_front();
+            set_buttons(b);
         }
         if (held_ && down_[held_] && now_ >= next_repeat_)
         {
@@ -458,6 +505,9 @@ namespace ooe::emu
         }
         case EVENT:
             return pop_event();
+        case MBTN:
+            buttons_seen_ = true; // the machine has this change: the next may come
+            return mbtn_;
         case MX: // latch all three
             if (mctrl_ & ABSOLUTE)
             {
