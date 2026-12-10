@@ -4,8 +4,8 @@
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
 `449fbbe`, oo-2's `hw/` and the live site as of 2026-12-05.
 
-**Now (2026-12-08):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
-stops there) and boots the OODOS 2.4 card ([S5](#s5-the-oodos-24-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+**Now (2026-12-10):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
+stops there) and boots the OODOS 2.5.1 card ([S6](#s6-the-oodos-251-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
 labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
 as it was then.
 
@@ -462,6 +462,24 @@ OOBASIC's faster file writes). As S4: only the card and the words change, and th
   `7ac44033816a31baa1160c5315c9c48ba5de54487ba1b1f17d54469bfd2df1de`.
 - **What the tests see change:** `VER`, "OODOS 2.4 build 43; ROM BIOS 0.12; the shell 5". No test reads OOBASIC's
   bytes free.
+
+### S6: the OODOS 2.5.1 card
+
+The owner's call (2026-12-10): the page boots OODOS 2.5.1. 2.5 brought EDIT, a full-screen text editor (`-` switches
+the rule, MOUNT's and OOBASIC's `/` switches deprecated); 2.5.1 puts the mouse in absolute mode, so the host's pointer
+moves EDIT's, shows D-Flat's busy signal as an hourglass pointer and a status message, makes the text cursor blink in
+the text's colour, and loads files over twice as fast. The page's production deploy waited for it. As S4: only the
+card and the words change, and the core's bytes are main's (with main's USB mouse fix, merged in). Branch
+`feat/web-oodos-2.5`, then the site's unit. The kit stays `oo2/0.12`.
+
+- **Files:** `apps/web/ui/src/oo2-card.json`:
+  `https://assets.oneoffendeavors.com/oo-2/oodos/2.5.1/oodos2-2.5.1.img.gz`, the gzip's sha256
+  `2806505d40e5287638de56f5e910022b31c56e8f6192cb96786c7f03ee10e66b`, the image's
+  `a6f17ec7758448f6d2c173cab9bfd7b6569c93ece3d3c5df27713119ebd4437b`.
+- **What the tests see change:** `VER`, "OODOS 2.5.1 build 45; ROM BIOS 0.12; the shell 5".
+- **The mouse in a program:** `e2e/oo2/mouse.spec.ts` opens EDIT and moves the host's pointer: EDIT's pointer follows
+  it, and a click on File opens the menu. Chromium only: at WebKit's slower speed a quick click can fall between two of
+  D-Flat's polls of the buttons, which it reads as state.
 
 ### Staging and prod (on the owner's word)
 
