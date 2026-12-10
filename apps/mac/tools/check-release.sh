@@ -30,6 +30,10 @@ check_app() {
 
   local v b; v=$(plutil -extract CFBundleShortVersionString raw "$info" 2>/dev/null); b=$(plutil -extract CFBundleVersion raw "$info" 2>/dev/null)
   [ "$v" = "$VERSION" ] && [ "$b" = "$build" ] && ok "version $v ($b)" || bad "version $v ($b), expected $VERSION ($build)"
+  # The About box's statement (project.yml's NSHumanReadableCopyright): the MIT License and the trademarks.
+  local c; c=$(plutil -extract NSHumanReadableCopyright raw "$info" 2>/dev/null)
+  case "$c" in *"Released under the MIT License."*"trademarks of One Off Endeavors, LLC"*) ok "the About box's statement" ;;
+    *) bad "NSHumanReadableCopyright isn't the products' statement: '$c'" ;; esac
 
   # Universal: the app's executable and every other Mach-O inside it.
   local archs; archs=$(lipo -archs "$exe" 2>/dev/null)
@@ -60,7 +64,7 @@ check_app() {
   for e in "$res"/*; do
     e=${e##*/}
     case "$e" in
-      1.0|0.12|licenses|LICENSE|LOGO-NOTICE.md|oo2-card.json|Assets.car|AppIcon.icns|*.bundle|*.lproj) ;;
+      1.0|0.12|licenses|LICENSE|TRADEMARKS.md|oo2-card.json|Assets.car|AppIcon.icns|*.bundle|*.lproj) ;;
       *) unknown="$unknown $e" ;;
     esac
   done
@@ -71,7 +75,7 @@ check_app() {
 
   # The notices.
   local n missing=""
-  for n in LICENSE LOGO-NOTICE.md licenses/mos6502_LICENSE licenses/minimp3_LICENSE 1.0/LICENSE-CC-BY-SA-4.0.txt \
+  for n in LICENSE TRADEMARKS.md licenses/mos6502_LICENSE licenses/minimp3_LICENSE 1.0/LICENSE-CC-BY-SA-4.0.txt \
            1.0/LICENSE-gwbasic.txt 0.12/LICENSE-CC-BY-SA-4.0.txt; do
     [ -s "$res/$n" ] || missing="$missing $n"
   done
@@ -101,15 +105,15 @@ check_dmg() {
   mnt=$(mktemp -d /tmp/ooe-dmg.XXXXXX)
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg" || { bad "can't attach $dmg"; rmdir "$mnt"; return; }
   local want got
-  want=$(printf '%s\n' "Applications" "LICENSE.txt" "LOGO-NOTICE.md" "One Off Emulator.app" "Third-Party Notices" \
+  want=$(printf '%s\n' "Applications" "LICENSE.txt" "TRADEMARKS.md" "One Off Emulator.app" "Third-Party Notices" \
     "Third-Party Notices/font_LICENSE-CC-BY-SA-4.0.txt" "Third-Party Notices/gwbasic_LICENSE.txt" \
     "Third-Party Notices/minimp3_LICENSE" "Third-Party Notices/mos6502_LICENSE" | sort)
   got=$(cd "$mnt" && find . -mindepth 1 -not -path './One Off Emulator.app/*' -not -name '.*' | sed 's|^\./||' | sort)
-  [ "$got" = "$want" ] && ok "the DMG: the app, Applications, LICENSE.txt, LOGO-NOTICE.md, Third-Party Notices (4)" \
+  [ "$got" = "$want" ] && ok "the DMG: the app, Applications, LICENSE.txt, TRADEMARKS.md, Third-Party Notices (4)" \
     || bad "the DMG holds: $(echo $got)"
   [ "$(readlink "$mnt/Applications")" = /Applications ] && ok "Applications links to /Applications" || bad "Applications isn't the link"
-  cmp -s "$mnt/LICENSE.txt" "$ROOT/LICENSE" && cmp -s "$mnt/LOGO-NOTICE.md" "$ROOT/LOGO-NOTICE.md" \
-    && ok "LICENSE.txt and LOGO-NOTICE.md as the checkout's" || bad "the DMG's LICENSE.txt or LOGO-NOTICE.md differs"
+  cmp -s "$mnt/LICENSE.txt" "$ROOT/LICENSE" && cmp -s "$mnt/TRADEMARKS.md" "$ROOT/TRADEMARKS.md" \
+    && ok "LICENSE.txt and TRADEMARKS.md as the checkout's" || bad "the DMG's LICENSE.txt or TRADEMARKS.md differs"
   check_app "$mnt/One Off Emulator.app" "$build"
   hdiutil detach -quiet "$mnt"; rmdir "$mnt" 2>/dev/null
   if [ "$SIGN" != adhoc ]; then

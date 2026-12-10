@@ -40,10 +40,15 @@ export function phosphorPicker(onPick: (p: Phosphor) => void): HTMLElement {
 
 const link = (href: string, text: string) => h("a", { href, target: "_blank", rel: "noopener" }, text);
 
+/** The products' statement (oocs docs/licensing.md), word for word: the owner's (2026-12-10). */
+export const STATEMENT =
+  "Third-party components are covered by their own licences, as stated in their source. All other code is Copyright (c) 2024–2026 Jefferson J. Hunt. Released under the MIT License. One Off Endeavors, OOCS, OO-1, OO-2, OODOS and One Off Emulator, and their logos, are trademarks of One Off Endeavors, LLC, used only with its written permission. Source: https://github.com/jeffersonjhunt";
+
 /**
  * The page's credits: whose the code is that the page and its demo card carry, under the MIT License, each notice's
  * text in licenses.txt beside the page (scripts/copy-core.mjs); and the fonts it carries say whose they are. The
- * OO-2's page carries no demo card, GW-BASIC or Woz Monitor (its ROM's monitor is its own).
+ * products' statement (STATEMENT) comes first. The OO-2's page carries no demo card, GW-BASIC or Woz Monitor (its
+ * ROM's monitor is its own).
  */
 export function credits(machine: MachineProfile = MACHINE): HTMLElement {
   const ofl = () => link("https://openfontlicense.org/", "SIL Open Font License 1.1");
@@ -69,6 +74,8 @@ export function credits(machine: MachineProfile = MACHINE): HTMLElement {
   return h(
     "div",
     { class: "credits", "data-testid": "credits" },
+    // The products' statement first, then the details: whose each part is, under which licence.
+    h("p", { "data-testid": "credits-statement" }, STATEMENT),
     h("p", { "data-testid": "credits-code" }, ...code),
     // The ROM's Woz Monitor (backplane/bios/wozmon.s): attribution only, the owner's line (2026-11-30).
     ...(oo1 ? [h("p", { "data-testid": "credits-woz" }, "Woz Monitor by Steve Wozniak (1976), as adapted by Ben Eater.")] : []),

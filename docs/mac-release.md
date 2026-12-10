@@ -15,8 +15,8 @@ The owner's word, 2026-12-09: "prepare the 1.2 release". Built on `release/mac-1
   there. A step granted to a waiting CPU now runs until an interrupt ends the wait, then stops on the next
   instruction (the owner's option (a)). The web page runs the same loop.
 - **Its own icon:** the OOE-6502 plate from the OOCS livery, in place of macOS's generic icon (all rights reserved:
-  `LOGO-NOTICE.md`, which the app and the DMG carry). The asset catalog's `Assets.car` and `AppIcon.icns` are the
-  only new files in Resources; the audit already allows them as Xcode's own.
+  `LOGO-NOTICE.md`, now `TRADEMARKS.md`, which the app and the DMG carry). The asset catalog's `Assets.car` and
+  `AppIcon.icns` are the only new files in Resources; the audit already allows them as Xcode's own.
 
 
 The owner's word, 2026-12-07: "do the mac app 1.1, drop 1.79 and 3.58 MHz". Built on `feat/speeds-1.1`.
@@ -61,7 +61,7 @@ those steps change the owner's Apple account or publish, and wait for the owner 
   releases (below).
 - **The icon:** 1.0 and 1.1 shipped with macOS's generic app icon, by decision (the owner, 2026-12-06). From 1.2 the
   app's icon is the OOE-6502 plate from the OOCS livery (`apps/mac/OneOffEmulator/Assets.xcassets`), all rights
-  reserved like the logo (`LOGO-NOTICE.md`).
+  reserved like the logo (`TRADEMARKS.md`).
 
 ## What's bundled
 
@@ -77,12 +77,14 @@ those steps change the owner's Apple account or publish, and wait for the owner 
   (`https://assets.oneoffendeavors.com/oo-2/oodos/2.4/oodos2-2.4.img.gz`, gzip sha256 `ed8b3f45…12ebd7d3`, image
   sha256 `7ac44033…5de54487`; both checked against the published file on 2026-12-09). Until 1.1 it pinned OODOS
   2.2's, for kit `oo2/0.11`.
-- **The notices,** in the app's Resources and in the DMG: `LICENSE` (MIT), `LOGO-NOTICE.md` (the logo, all rights
-  reserved: the boot splash the app draws), `licenses/mos6502_LICENSE` (the CPU core's origin, MIT),
-  `licenses/minimp3_LICENSE` (CC0), and the kits' own `LICENSE-CC-BY-SA-4.0.txt` (the font in the ROMs) and
-  `LICENSE-gwbasic.txt`.
+- **The notices,** in the app's Resources and in the DMG: `LICENSE` (MIT), `TRADEMARKS.md` (the names and logos
+  are One Off Endeavors, LLC's trademarks; the logo, in the boot splash the app draws, and the icon are all rights
+  reserved), `licenses/mos6502_LICENSE` (the CPU core's origin, MIT), `licenses/minimp3_LICENSE` (CC0), and the
+  kits' own `LICENSE-CC-BY-SA-4.0.txt` (the font in the ROMs) and `LICENSE-gwbasic.txt`.
+- **The About box** (NSHumanReadableCopyright, project.yml) carries the products' statement (oocs
+  docs/licensing.md): the third-party components' own licences, the MIT License for the rest, and the trademarks.
 - **The DMG** (`OneOffEmulator-1.0.dmg`, HFS+, UDZO, volume "One Off Emulator 1.0"): `One Off Emulator.app`, an
-  `Applications` link, `LICENSE.txt`, `LOGO-NOTICE.md`, and `Third-Party Notices/` (mos6502, minimp3, the font's
+  `Applications` link, `LICENSE.txt`, `TRADEMARKS.md`, and `Third-Party Notices/` (mos6502, minimp3, the font's
   CC BY-SA 4.0, GW-BASIC's MIT).
 - **Hardened runtime, no entitlements.** Not sandboxed (Developer ID doesn't need it). The app's network reads
   (the catalog, the OODOS card) need no entitlement outside the sandbox; it records no audio, loads no plug-ins and
@@ -118,7 +120,8 @@ Fails the release on any of these:
   the notices (and Xcode's own);
 - the kits: `Resources/1.0` and `Resources/0.12` identical to the checkout's `oo1/1.0` and `oo2/0.12`;
 - `oo2-card.json` naming OODOS 2.4's card, for kit `oo2/0.12`;
-- the notices in the app, and the DMG's exact contents, its LICENSE and LOGO-NOTICE as the checkout's;
+- the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks;
+- the notices in the app, and the DMG's exact contents, its LICENSE and TRADEMARKS.md as the checkout's;
 - the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.
 
