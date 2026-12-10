@@ -137,8 +137,8 @@ web pages' (the owner: it protected against nothing, and only caused problems). 
   signing keychain** (made from a CSR, as the skill's Apple Development identity was; only the Account Holder can
   create one), used for the app (`EXPORT_SIGNING=manual`: no provisioning profile, none needed without restricted
   entitlements) and the DMG. `notarytool` takes the same API key.
-- **The build Mac:** macdev has no `api.env`, no signing keychain and no identity (checked 2026-12-06): Solitaire
-  signs elsewhere. The signed steps run on whichever Mac has them, or macdev once it is given them.
+- **The build Mac:** it has no `api.env`, no signing keychain and no identity (checked 2026-12-06): Solitaire
+  signs elsewhere. The signed steps run on whichever Mac has them, or the build Mac once it is given them.
 
 ## The S3 path (needs the owner's word)
 

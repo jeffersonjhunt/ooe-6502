@@ -283,7 +283,7 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     /// The Caps Lock key itself can't be pressed from here: XCUITest's Caps Lock (typeKey(.capsLock), or as a
-    /// modifier) never reaches the app as a key or a flags change (tried on macdev, 2026-12-06). The key turning the
+    /// modifier) never reaches the app as a key or a flags change (tried on the build Mac, 2026-12-06). The key turning the
     /// light over is OO2WindowTests' (the app's UsbKeyboard to usbLeds); this is the lamp in the window.
     func testTheCapsLampIsTheMachinesCapsLockOnFromPowerUpDarkWithThePowerOff() throws {
         let (app, _) = try atTheMonitor()

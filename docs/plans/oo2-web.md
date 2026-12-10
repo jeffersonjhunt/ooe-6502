@@ -536,10 +536,10 @@ Each had a recommendation, marked PROPOSED; all eight were decided as recommende
    - The gate then needs the network once per checkout, and says so plainly if it can't fetch.
    - The other way: commit the 116 KB `.img.gz` beside the kit, held by `check_kit.py`, as the OO-1's demo card is
      committed (as a sparse dump). It works offline.
-5. **The launch image on the project page** (`EmulatorLaunch` needs one).
+5. **The launch image on the project page** (its launch block needs one).
    - PROPOSED, decided as recommended (the owner, 2026-12-05): **a screenshot of OODOS 2.0 at `SYSTEM:/> `** on
      Display, after `VER` and `DIR`, with the panel and no splash or logo, taken on staging.
-   - The other way is a launch block with no image (a small component change). The project card's `heroImage` is
+   - The other way is a launch block with no image (a small change on the website). The project card's image is
      optional, so it could be left off or use the same shot.
 6. **The kit the page embeds.**
    - PROPOSED, decided as recommended (the owner, 2026-12-05): **`oo2/0.9`**, the current one. A later kit is a
@@ -555,69 +555,9 @@ Each had a recommendation, marked PROPOSED; all eight were decided as recommende
 
 ## The draft project page
 
-Short, for the owner to edit. The frontmatter follows the OO-1's page's. The text is built from oo-2's
-`README.md`, `hw/kickoff.md`, `hw/design.md` and `hw/bios.md`, and from oodos's OODOS 2.x User's Guide.
-
-```mdx
----
-title: "OO-2: A 65C816 Backplane Computer"
-slug: "oo-2"
-tagline: "The OO-1's successor: a W65C816S, 16 MB of RAM, the same backplane and front panel"
-description: "The OO-2 (One Off Two) is the OO-1's successor: a W65C816S at 10.23 MHz with 16 MB of RAM in one flat 24-bit address space, the OO-1's backplane and cards, and a PDP-11-style front panel. The hardware is on paper; the emulator runs OODOS 2.0 in your browser."
-date: 2026-12-02
-status: "in-progress"
-number: 3
-showTitle: "OO-2 Backplane Computer"
-disciplines:
-  - Electronics
-  - Retro Computing
-  - Emulation
-  - Software
-specs:
-  CPU: "W65C816S at 10.23 MHz, in native mode"
-  Memory: "16 MB of RAM, one flat 24-bit address space, no banking windows"
-  Bus: "The OO-1's backplane: 24 address lines, cards by module ID, DMA, vectored interrupts"
-  Front Panel: "24 address switches and lights, EXAM and DEP anywhere, card registers included, breakpoints"
-  Video: "640×480 from 8 MB of its own, through a 512 KB aperture and draw commands"
-  Sound: "The OO-1's sound card on the same device protocol as the video card: SIDs, wavetable, streams, 8 MB"
-  Storage: "An SD card with a FAT volume, read by DMA"
-  Operating System: "OODOS 2.0"
-  Emulator: "C++17, compiled to WebAssembly"
-  License: "MIT"
-  Source: "github.com/jeffersonjhunt: oo-2, oodos, ooe-6502"
----
-
-import EmulatorLaunch from '../../components/EmulatorLaunch.astro';
-
-## The Idea
-
-The [OO-1](/projects/oo-1/) is finished, at 1.0: a 6502 with a megabyte, seen through windows. The OO-2 is what
-comes next, and a fresh start: a W65C816S, the 6502's 16-bit successor, at 10.23 MHz, with 16 MB of RAM the CPU
-reaches directly by its own bank byte. The backplane, the cards and the front panel carry over; the windows don't.
-The video and sound cards now speak one protocol, with memory of their own, so the CPU commands them rather than
-pokes them.
-
-## Try It
-
-The hardware is still on paper. The emulator runs the OO-2's ROM, its cards and OODOS 2.0 here in your browser.
-
-<EmulatorLaunch href="/projects/oo-2/emulator/" image="/projects/oo-2/oodos.jpg" alt="the OO-2 workbench" />
-
-The machine starts switched off. Turn the key to RUN. Its SD slot holds the OODOS 2.0 card, so after the ROM's
-checks it boots to the `SYSTEM:/>` prompt. Try `HELP`, `DIR`, `VER` and `STATUS`. Break (Pause, or the key under
-the screen) twice goes to the ROM's monitor, where `FF0000` examines the ROM and `?` lists the commands.
-
-## How It's Made
-
-In the open on GitHub: [oo-2](https://github.com/jeffersonjhunt/oo-2) (the design and the ROM),
-[oodos](https://github.com/jeffersonjhunt/oodos) (OODOS 2.0) and [ooe-6502](https://github.com/jeffersonjhunt/ooe-6502)
-(the emulator, now with a 65C816 core). Apple IIe mode, as the IIgs did it, is in the design and the ROM, and comes
-to this page later.
-
-## Follow Along
-
-Built live on [Twitch](https://www.twitch.tv/oneoffendeavors); talk about it on [Discord](https://discord.gg/ssX5TTaRz).
-```
+The OO-2 project page's text was drafted here for the owner to edit, from oo-2's `README.md`, `hw/kickoff.md`,
+`hw/design.md` and `hw/bios.md`, and oodos's OODOS 2.x User's Guide. It now lives on the website, at
+[oneoffendeavors.com/projects/oo-2/](https://oneoffendeavors.com/projects/oo-2/).
 
 ## Sizes
 
