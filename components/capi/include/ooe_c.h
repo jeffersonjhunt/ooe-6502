@@ -371,6 +371,9 @@ void ooe_usb_drop_keys(ooe_machine *m);
     move from the last point (the first after power-on, a reset or a change of mode gives none). */
 void ooe_usb_mouse_to(ooe_machine *m, int32_t x, int32_t y);
 void ooe_usb_mouse_move(ooe_machine *m, int32_t dx, int32_t dy);
+/** The buttons as the host has them now (bits 0-4), passed as they change: a mousedown, a mouseup. A press and its
+    release sent with no machine time between are both seen: the card makes a change once the machine has read the
+    last (MBTN) and 1 ms has passed, holding the rest in order, a few at most (UsbCard::mouse_buttons()). */
 void ooe_usb_mouse_buttons(ooe_machine *m, uint8_t buttons);
 void ooe_usb_mouse_wheel(ooe_machine *m, int32_t steps);
 /**
