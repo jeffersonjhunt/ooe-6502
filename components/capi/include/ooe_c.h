@@ -367,7 +367,8 @@ void ooe_usb_key(ooe_machine *m, uint8_t usage, bool down);
 /** Key changes still waiting (a paste typing). */
 uint32_t ooe_usb_queued(const ooe_machine *m);
 void ooe_usb_drop_keys(ooe_machine *m);
-/** Absolute, in the card's MAXX/MAXY. */
+/** The host's pointer at a point: in absolute mode the position, in the card's MAXX/MAXY; in relative mode the
+    move from the last point (the first after power-on, a reset or a change of mode gives none). */
 void ooe_usb_mouse_to(ooe_machine *m, int32_t x, int32_t y);
 void ooe_usb_mouse_move(ooe_machine *m, int32_t dx, int32_t dy);
 void ooe_usb_mouse_buttons(ooe_machine *m, uint8_t buttons);
