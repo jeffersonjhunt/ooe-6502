@@ -96,8 +96,8 @@ tools/web_build.sh          # build/web/apps/web/oo1.mjs + oo1.wasm, then ctest 
 The page that runs it is `apps/web/ui` (TypeScript and Vite; its own [README](apps/web/ui/README.md)): `npm ci`
 there, then `npm run dev`, `npm test` (vitest), `npm run build` and `npx playwright test` (e2e). It reaches the
 machine only through `MachinePort` ([docs/MACHINE_PORT.md](docs/MACHINE_PORT.md)), and puts the OODOS 1.0.1 demo card
-(`test/host/sd/demo.sparse`) in the SD slot. The site vendors the built page. Every build of it is scanned for
-protected material as it's made; the scan and the release tools are in [tools/release/](tools/release/README.md).
+(`test/host/sd/demo.sparse`) in the SD slot. The site vendors the built page. The release tools are in
+[tools/release/](tools/release/README.md).
 
 ## The Mac app
 

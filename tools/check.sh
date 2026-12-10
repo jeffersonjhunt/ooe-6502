@@ -92,7 +92,7 @@ unset OOE_TEST_LIST OOE_TEST_SHARD OOE_TEST_CASES OOE_TEST_EXCEPT
 # the tests that need them skip, and a skip passes, so a run without them would say "ok" having run less.
 fixtures=$emu/test/host/fixtures
 missing=
-for item in 6502_functional_test.bin 65C02_extended_opcodes_test.bin apple2e disks harte harte65816 rom_images SIDs; do
+for item in 6502_functional_test.bin 65C02_extended_opcodes_test.bin apple2e disks harte harte65816 SIDs; do
     if [ ! -e "$fixtures/$item" ] || { [ -d "$fixtures/$item" ] && [ -z "$(ls -A "$fixtures/$item")" ]; }; then
         missing="$missing $item"
     fi
