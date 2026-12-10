@@ -259,6 +259,7 @@ tools/release/                                  none
 AGENTS.md                                       none
 split/                                          none
 LICENSE                                         none
+THIRD-PARTY.md                                  none
 env.default                                     none
 .devcontainer/                                  none
 .gitignore                                      none
