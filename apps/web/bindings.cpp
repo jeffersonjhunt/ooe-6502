@@ -61,7 +61,7 @@
  * so the video card keeps 60 frames a second at any speed.
  *
  * The USB card's host side (usb_card.h): usbKey(usage, down) with HID usage
- * codes (queued at the keyboard's 8 ms polling pace), usbMouseTo(x, y) (absolute, in its MAXX/MAXY), usbMouseMove(dx, dy),
+ * codes (queued at the keyboard's 8 ms polling pace), usbMouseTo(x, y) (the host's pointer: absolute mode's position, in its MAXX/MAXY, or relative mode's move from the last point), usbMouseMove(dx, dy),
  * usbMouseButtons(bits), usbMouseWheel(steps); usbQueued() is how many key changes wait
  * (a paste typing), usbDropKeys() stops it. Without a card they do nothing.
  *
