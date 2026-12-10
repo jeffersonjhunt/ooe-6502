@@ -105,9 +105,7 @@ From a clean detached checkout at the release commit (a clone or worktree of its
 | 8 | `sha256` | `OneOffEmulator-1.0.dmg.sha256` beside the DMG. |
 
 `make release` runs 1-8. `make adhoc` runs 1, 3 and 4 ad-hoc signed (`SIGN=adhoc`): no Apple account, every
-check but the signature's authority and timestamp. Then, where the fixtures are (not on the build Mac), the ROM
-scan on the app, with the archive's dSYM (`OOE6502.xcarchive/dSYMs/OOE6502.app.dSYM/Contents/Resources/DWARF/OOE6502`)
-copied beside it: `tools/release/mac-romscan.sh <folder holding OOE6502.app> <that DWARF file> test/host/fixtures`.
+check but the signature's authority and timestamp.
 
 ### The audit (`apps/mac/tools/check-release.sh`)
 
@@ -124,27 +122,8 @@ Fails the release on any of these:
 - the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.
 
-**The ROM scan** (`tools/release/mac-romscan.sh`): `tools/release/romscan.py --offsets` over the app against the
-fixtures the web pages' scan takes (apple2e, disks, SIDs, rom_images), with the OO-2 kit's `bios.rom` as the control,
-which must be found; it prints counts only. The first build (2026-12-06) matched at four kinds of place in the
-executable, each a 64-80 byte run and none a ROM's code: computed tables and small constants. **The owner accepted
-them on 2026-12-06**, as the site's `oo1.wasm` hit was accepted:
-
-- `DiskImage::code62()`'s table, the Disk II's 6-and-2 disk bytes `$96-$FF`, which our code computes from the
-  encoding's rules: the same hit the site's scan has always found in `oo1.wasm`;
-- `Speed.allCases`, the speed menu's cases, and `Catalog`'s `roms`, its ROM slots: Swift constants of small integers
-  among zeros;
-- runs in `__LINKEDIT`, the linker's own tables (symbols, fixups, the signature).
-
-They are accepted **by where they are, not by count**. `tools/release/mac-romscan-exempt.txt` lists the regions, each
-with the decision and its date; `tools/release/mac_regions.py` finds them in each slice from the dSYM's symbol table
-(a symbol runs to the next symbol in its section, and on over the zero bytes after it: zeros carry nothing, and a
-window that starts in a small constant runs on into the zeroed slots after it, the runtime's caches) and from the
-segment's place in the file. A match is accepted only when all 64 of its bytes lie inside one region; a match
-anywhere else, in any file of the app, fails the scan. (1.0's; 1.1 has no static Speed list, and its lines are gone.) The Speed list is also outlined, byte for byte, in two more
-places, the toolbar's speed picker (`ContentView`) and Machine ▸ Speed (`MachineCommands`); the list names them too,
-as "the `Speed.allCases` constants" (confirmed by the owner, 2026-12-06). A symbol of the list missing
-from a build fails the scan: the list follows the code, and a rename means looking again.
+**The ROM scan** (1.0 to 1.1: the app against the owner's ROMs, disks and tunes) was dropped on 2026-12-09, with the
+web pages' (the owner: it protected against nothing, and only caused problems). The audit above is the release's check.
 
 ## Signing (what carries over from Solitaire, and what doesn't)
 

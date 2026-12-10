@@ -8,8 +8,7 @@
 #                                                        of the app from a quarantined copy, quit afterwards
 #
 # SIGN=adhoc (make adhoc) skips the signature's authority, its timestamp and the DMG's signature; everything else is
-# checked the same. The ROM scan against the fixtures (tools/release/romscan.py) runs where the fixtures are:
-# tools/release/mac-romscan.sh.
+# checked the same.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 VERSION=${VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)}

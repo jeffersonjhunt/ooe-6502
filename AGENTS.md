@@ -22,15 +22,10 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
   downloads and the owner's own ROMs, disks and tunes. It is never committed, and its contents are never listed,
   opened or named, in code, tests, logs, commit messages or reports: a suite reads what it needs and says only
   whether it found it. A worktree or a fresh clone gets them as one directory symlink per subfolder (`SIDs`,
-  `apple2e`, `disks`, `harte`, `rom_images`) and one per CPU test `.bin`, to the checkout that has them, never file
+  `apple2e`, `disks`, `harte`) and one per CPU test `.bin`, to the checkout that has them, never file
   by file (a per-file link breaks `test_sid_corpus`'s known-failures list). No page, gallery or screenshot shows
   third-party software or ROMs.
-- **The protected-material scan runs in every page build.** The web app's Vite build ends with
-  `tools/release/web-romscan.sh`, which looks for any 64-byte run of a protected fixture (`apple2e`, `disks`, `SIDs`,
-  `rom_images`) in what it built ([tools/release/README.md](tools/release/README.md)): a match outside the owner's
-  accepted runs, or no fixtures to scan against, fails the build. The site only copies a build made here, so it is
-  scanned before it ships. `OOE_ROMSCAN=off` builds without the scan, never for publishing. Prod deploys are the
-  owner's call, after staging.
+- **Prod deploys are the owner's call**, after staging.
 - **The house C++ style** (pinled's): `ooe::emu` namespaces, Doxygen file headers with the rationale,
   `snake_case()` methods and `member_` fields, `components/<name>/include`, the full warning set as errors
   (`emu_house_flags`), and tests on `test/host/harness.h`.
@@ -59,6 +54,6 @@ The owner's rule: test in proportion to the change. The testing effort is what l
 ## Releasing to the site
 
 The site (ooe-site) vendors the built page: its `make emulator` builds this repository's web app (`tools/web_build.sh`,
-then the page's Vite build, which runs the ROM scan) and records `ooe-6502 <sha>` in `version.txt`. Before staging:
+then the page's Vite build) and records `ooe-6502 <sha>` in `version.txt`. Before staging:
 `tools/check.sh quick`, then the e2e smoke set against staging. Pushes go to Gitea's `origin`
 (`git.tworivers`), never GitHub, which a daily job mirrors from Gitea.
