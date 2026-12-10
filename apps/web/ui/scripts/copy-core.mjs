@@ -3,7 +3,7 @@
 // A missing core is an error, never a page that silently has no machine.
 //
 // And licenses.txt, beside the page (public/, so dist/), which Settings' About links: the notices of what the page
-// and its demo card carry, each file's text as it is in the repository: the OO-1's MIT License, GW-BASIC's
+// and its demo card carry, each file's text as it is in the repository: the OO-1's MIT License, TRADEMARKS.md, GW-BASIC's
 // (Microsoft's MIT License), mos6502's (the CPU core's, MIT), the screen font's (CC BY-SA 4.0), minimp3's (CC0),
 // and the three page fonts' SIL Open Font License, each package's LICENSE from node_modules/@fontsource.
 //
@@ -12,7 +12,7 @@
 // whole, gzipped, for the page to unzip (DecompressionStream).
 //
 // That is the OO-1's page. VITE_MACHINE=oo2 (src/machine.ts) does the OO-2's instead, into public-oo2/ (its
-// publicDir, vite.config.ts): oo2.mjs and oo2.wasm in its core/, and its licences.txt: the MIT License, the screen
+// publicDir, vite.config.ts): oo2.mjs and oo2.wasm in its core/, and its licences.txt: the MIT License, TRADEMARKS.md, the screen
 // font's CC BY-SA from the OO-2 kit the core embeds (OO2_KIT, apps/web/CMakeLists.txt's EMU_OO2_KIT), mos6502's
 // (the 6502 core is linked too), minimp3's and the page fonts'. No GW-BASIC and no demo card: its card is fetched.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -60,6 +60,7 @@ const repo = resolve(ui, "../../..");
 const fonts = ["inter", "jetbrains-mono", "vt323"].map((f) => [`A page font bundled with the page: @fontsource/${f}`, `apps/web/ui/node_modules/@fontsource/${f}/LICENSE`]);
 const oo1Notices = [
   ["The OO-1: OODOS, the BIOS, the emulator and this page", "LICENSE"],
+  ["The names and logos: trademarks of One Off Endeavors, LLC", "TRADEMARKS.md"],
   ["GW-BASIC, on the demo card (its LICENSE.TXT there)", "oo1/1.0/LICENSE-gwbasic.txt"],
   ["The emulator's CPU core, derived from gianlucag/mos6502", "licenses/mos6502_LICENSE"],
   ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", "oo1/1.0/LICENSE-CC-BY-SA-4.0.txt"],
@@ -69,6 +70,7 @@ const oo1Notices = [
 ];
 const oo2Notices = [
   ["The OO-2: the BIOS, the emulator and this page", "LICENSE"],
+  ["The names and logos: trademarks of One Off Endeavors, LLC", "TRADEMARKS.md"],
   ["The emulator's 6502 core, derived from gianlucag/mos6502", "licenses/mos6502_LICENSE"],
   ["The screen font, IBM VGA 8x16 from VileR's Ultimate Oldschool PC Font Pack", `${OO2_KIT}/LICENSE-CC-BY-SA-4.0.txt`],
   ["The sound card's MP3 decoder, minimp3", "licenses/minimp3_LICENSE"],

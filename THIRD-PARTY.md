@@ -1,7 +1,7 @@
 # Third-party material
 
 Everything not listed here is the project's own, under [LICENSE](LICENSE) (MIT). The One Off Endeavors logo and the
-OOCS livery are not third party but are all rights reserved ([LOGO-NOTICE.md](LOGO-NOTICE.md)).
+OOCS livery are not third party but are all rights reserved ([TRADEMARKS.md](TRADEMARKS.md)).
 
 | What | From | Licence | Folder |
 |---|---|---|---|

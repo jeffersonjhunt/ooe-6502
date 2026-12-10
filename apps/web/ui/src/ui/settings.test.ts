@@ -2,7 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { h } from "./dom";
 import { PROFILES } from "../machine";
-import { credits, settingsPanel } from "./settings";
+import { STATEMENT, credits, settingsPanel } from "./settings";
 
 function make() {
   const joysticks = h("div", { class: "row-wrap" }, "the sticks");
@@ -31,6 +31,12 @@ describe("the Settings drawer", () => {
 });
 
 describe("About", () => {
+  test("on both machines, it carries the products' statement: the licences and the trademarks", () => {
+    for (const m of [PROFILES.oo1, PROFILES.oo2]) expect(credits(m).querySelector('[data-testid="credits-statement"]')?.textContent).toBe(STATEMENT);
+    expect(STATEMENT).toContain("Released under the MIT License.");
+    expect(STATEMENT).toContain("are trademarks of One Off Endeavors, LLC, used only with its written permission.");
+  });
+
   // The OO-2's page fetches its card from the site (W5): About says from where, and that it is checked; the OO-1's
   // About, whose card is the core's own, is as it was.
   test("on the OO-2, it says where OODOS's card comes from and that its sha256 is checked; the OO-1's says nothing of it", () => {

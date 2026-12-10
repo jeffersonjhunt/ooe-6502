@@ -430,10 +430,13 @@ VGA 8x16 font from VileR's Ultimate Oldschool PC Font Pack, under CC BY-SA 4.0
 ([oo1/1.0/LICENSE-CC-BY-SA-4.0.txt](oo1/1.0/LICENSE-CC-BY-SA-4.0.txt)); the demo card carries GW-BASIC, under
 Microsoft's MIT License ([oo1/1.0/LICENSE-gwbasic.txt](oo1/1.0/LICENSE-gwbasic.txt)). The One Off Endeavors
 logo, in the video card's splash (`splash_rom.h`) and the OO-2 kits' flash page 8, is not MIT: all rights reserved
-([LOGO-NOTICE.md](LOGO-NOTICE.md)).
+([TRADEMARKS.md](TRADEMARKS.md)).
 
 [THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party material here: what, from where, under which licence, in which
 folder.
+
+The One Off names and logos (One Off Emulator and the rest) are trademarks of One Off Endeavors, LLC, not under the
+licence: [TRADEMARKS.md](TRADEMARKS.md).
 
 ## Links
 

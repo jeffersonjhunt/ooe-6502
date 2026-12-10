@@ -119,13 +119,13 @@ else
 endif
 	$(CHECK) --app "$(APP)" $$(cat $(RELEASE_DIR)/build-number)
 
-dmg: ## The DMG: the app, Applications, LICENSE, LOGO-NOTICE.md and the third-party notices (signed unless adhoc)
+dmg: ## The DMG: the app, Applications, LICENSE, TRADEMARKS.md and the third-party notices (signed unless adhoc)
 	@test -d "$(APP)" || { echo "No $(APP): run make archive$(if $(filter adhoc,$(SIGN)),, export) first."; exit 1; }
 	rm -rf $(STAGE) $(DMG) && mkdir -p "$(STAGE)/Third-Party Notices"
 	ditto "$(APP)" "$(STAGE)/$(APP_NAME).app"
 	ln -s /Applications "$(STAGE)/Applications"
 	cp ../../LICENSE "$(STAGE)/LICENSE.txt"
-	cp ../../LOGO-NOTICE.md "$(STAGE)/LOGO-NOTICE.md"
+	cp ../../TRADEMARKS.md "$(STAGE)/TRADEMARKS.md"
 	cp ../../licenses/mos6502_LICENSE ../../licenses/minimp3_LICENSE "$(STAGE)/Third-Party Notices/"
 	cp ../../oo1/1.0/LICENSE-CC-BY-SA-4.0.txt "$(STAGE)/Third-Party Notices/font_LICENSE-CC-BY-SA-4.0.txt"
 	cp ../../oo1/1.0/LICENSE-gwbasic.txt "$(STAGE)/Third-Party Notices/gwbasic_LICENSE.txt"
