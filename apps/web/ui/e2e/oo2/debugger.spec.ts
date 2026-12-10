@@ -72,17 +72,34 @@ test("a fetch breakpoint at a 24-bit ROM address halts there; the hit, PC and th
   await expect(page.getByTestId("crt-text")).toHaveText(/\*A$/);
 });
 
+// The trace is the newest 64 cycles, live, so what it holds depends on when it's read. At the `*` the monitor touches
+// I/O only while the splash plays (its key loop asks the video card, by splash_poll, whether the splash is over);
+// after it, getc polls the key ring in RAM, which the interrupts fill, and a read finds no I/O cycle at all. So the
+// trace is read halted, at a write breakpoint on COM1's THR ($F86000, oo-2's backplane.inc): the echo of a typed key
+// stops in com1_putc ($FF0612) on its store to the serial card, those cycles the trace's newest, splash or not.
 test("Bus trace: the monitor's fetches as FF:xxxx, and the serial card's block in bank $F8 as I/O", async ({ page }) => {
   await atMonitor(page);
-  await page.locator('[data-tab="trace"]').click();
+  await page.locator('[data-tab="bps"]').click();
+  await page.getByTestId("bp-input").fill("F86000");
+  await page.getByTestId("bp-add").click();
+  const bp = page.getByTestId("bp-row");
+  await bp.locator('[data-flag="write"]').check(); // before unticking fetch: a comparator must match something
+  await bp.locator('[data-flag="fetch"]').uncheck();
+  await expect(bp).toHaveAttribute("data-armed", "true");
+  await page.locator('[data-tab="trace"]').click(); // recorded only while the tab is open
+  await onTerminal(page);
+  await page.keyboard.type("A"); // the monitor echoes it on COM1
+  await expect(page.getByTestId("status")).toHaveText(/HALTED/);
   const rows = page.getByTestId("trace-rows").locator("tr");
   await expect.poll(() => rows.count()).toBeGreaterThan(30);
-  const fetch = page.getByTestId("trace-rows").locator("tr.f").first();
+  const fetch = page.getByTestId("trace-rows").locator("tr.f").last(); // com1_putc's store
   await expect(fetch.locator("td").nth(2)).toHaveText(/^FF:[0-9A-F]{4}$/);
   await expect(fetch.locator("td").nth(1)).toHaveText(/^FF[0-9A-F]{4}$/); // six digits
-  const io = page.getByTestId("trace-rows").locator("tr.io").first();
-  await expect(io.locator("td").nth(2)).toHaveText(/^F8:[0-9A-F]{4}$/);
-  await expect(io.locator("td").nth(5)).toContainText(/I\/O m[0-9A-F]/);
+  const io = page.getByTestId("trace-rows").locator("tr.io").last(); // the store itself: "A" to the serial card
+  await expect(io.locator("td").nth(2)).toHaveText("F8:6000");
+  await expect(io.locator("td").nth(3)).toHaveText("41");
+  await expect(io.locator("td").nth(4)).toHaveText("W");
+  await expect(io.locator("td").nth(5)).toContainText("I/O m6");
 });
 
 test("the Devices tab names both protocol cards, the video card's 8 MB, the SD slot, the USB card and the clock", async ({ page }) => {
