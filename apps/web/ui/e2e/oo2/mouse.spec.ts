@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { bootOodos, litRows, test } from "./oodos";
 
-// The OO-2's mouse on Display, in a program that reads it: EDIT, OODOS 2.5.1's D-Flat editor. EDIT puts the USB card's
+// The OO-2's mouse on Display, in a program that reads it: EDIT, OODOS 2.x's D-Flat editor. EDIT puts the USB card's
 // mouse in absolute mode and draws its pointer, a sprite, where the card says the mouse is; the page gives the card the
 // host's pointer (main.ts, usbMouseTo), so the host's pointer moves EDIT's, and a click lands where it points. The
 // screen's rows are read as lit pixels (oodos.ts's litRows): EDIT's desktop is the same pattern on every row, so a row

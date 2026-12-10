@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import { bootOodos, PROMPT, said, test } from "./oodos";
 
-// The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.1, in kit oo2/0.12), into OODOS 2.5.1's
+// The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.1, in kit oo2/0.12), into OODOS 2.6's
 // shell; and the key strip's Break, OODOS 2.x's, which a Mac's keyboard has no key for (docs/plans/oo2-web.md, W3).
 
 test("typed on Display, OODOS's shell answers: Caps Lock is on from power-up, so ver comes as VER", { tag: "@smoke" }, async ({ page }) => {
@@ -9,7 +9,7 @@ test("typed on Display, OODOS's shell answers: Caps Lock is on from power-up, so
   await bootOodos(page);
   await page.keyboard.type("ver"); // no Shift: capitals, as the card's Caps Lock has them
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(`${PROMPT}VER\nOODOS 2.5.1 build 45; ROM BIOS 0.12; the shell 5`, { timeout: 20_000 });
+  await expect(said(page)).toContainText(`${PROMPT}VER\nOODOS 2.6 build 46; ROM BIOS 0.12; the shell 6`, { timeout: 20_000 });
   // Shift held gives the small letters (names are taken in either case).
   await page.keyboard.type("echo ");
   await page.keyboard.down("Shift");
@@ -35,7 +35,7 @@ test("Break under the screen ends the running shell, which starts again; twice w
   // The shell answers again, so the line was dropped.
   await page.keyboard.type("ver");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText("OODOS 2.5.1 build 45", { timeout: 20_000 });
+  await expect(said(page)).toContainText("OODOS 2.6 build 46", { timeout: 20_000 });
   // Twice within a second: the volumes synced, then the ROM's monitor.
   await brk.click();
   await brk.click();
