@@ -391,6 +391,9 @@ TEST(a_change_of_mode_or_a_reset_starts_the_hosts_points_again)
     CHECK(c.latch_mouse() == P(0, 0));
     c.mouse_to(390, 401);
     CHECK(c.latch_mouse() == P(-10, 1));
+    c.write(UsbCard::MCTRL, UsbCard::ABSOLUTE);   // the position followed the points: absolute mode finds it there
+    CHECK(c.latch_mouse() == P(390, 401));
+    c.write(UsbCard::MCTRL, 0);
     c.reset();                                    // power-on: the same
     c.mouse_to(20, 20);
     CHECK(c.latch_mouse() == P(0, 0));

@@ -48,7 +48,8 @@
  * the host's last point is the movement, not held to MAXX, MAXY, which are
  * absolute mode's limits. The first point after power-on, /RESET or a change
  * of mode only says where the host's pointer is: no jump from wherever the
- * card was.
+ * card was. In either mode the position follows the point, clamped, so a
+ * program that turns absolute mode on finds the pointer where the host has it.
  *
  * Game port. PTRIG starts the 558: each paddle's GAME bit is 1 for about
  * 11 us per count of its setting, in real time (the master tick). PADDLE0-3 are
@@ -224,9 +225,9 @@ namespace ooe::emu
         /// Stop a paste: drop what queue_key() holds, and let go of every key still down.
         void drop_queue();
         void mouse_move(int dx, int dy);
-        /// Where the host's pointer is now. Absolute mode: the position (clamped to MAXX, MAXY). Relative mode:
-        /// the move from the host's last point, as mouse_move(); the first point after power-on, /RESET or a
-        /// change of mode gives none.
+        /// Where the host's pointer is now: the position (clamped to MAXX, MAXY), in either mode. Relative mode's
+        /// movement is the move from the host's last point, not clamped; the first point after power-on, /RESET
+        /// or a change of mode gives none.
         void mouse_to(int x, int y);
         void mouse_buttons(uint8_t buttons);
         void mouse_wheel(int steps);

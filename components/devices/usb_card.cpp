@@ -240,16 +240,22 @@ namespace ooe::emu
     {
         if (!(mctrl_ & ABSOLUTE))
         {
-            // Relative: the host's pointer moved from its last point. MAXX and MAXY are absolute mode's limits
-            // (a program in relative mode may leave them 0), so the point is not held to them; the first one
-            // only says where the host's pointer starts.
+            // Relative: the movement is the host's pointer's move from its last point. MAXX and MAXY are
+            // absolute mode's limits (a program in relative mode may leave them 0), so it is not held to them;
+            // the first point only says where the host's pointer starts. The position follows the point, as
+            // before, for a program that turns absolute mode on after it came.
             const bool seen = host_seen_;
             const int dx = x - host_x_, dy = y - host_y_;
             host_x_ = x;
             host_y_ = y;
             host_seen_ = true;
-            if (seen)
-                mouse_move(dx, dy);
+            pos_x_ = clamp(x, max_x_);
+            pos_y_ = clamp(y, max_y_);
+            if (!seen || (!dx && !dy))
+                return;
+            sum_x_ += dx;
+            sum_y_ += dy;
+            isr_ |= IRQ_MOUSE;
             return;
         }
         const int nx = clamp(x, max_x_), ny = clamp(y, max_y_);
