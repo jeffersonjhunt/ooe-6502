@@ -53,7 +53,7 @@ The owner's rule: test in proportion to the change. The testing effort is what l
 
 ## Releasing to the site
 
-The site (ooe-site) vendors the built page: its `make emulator` builds this repository's web app (`tools/web_build.sh`,
-then the page's Vite build) and records `ooe-6502 <sha>` in `version.txt`. Before staging:
-`tools/check.sh quick`, then the e2e smoke set against staging. Pushes go to Gitea's `origin`
-(`git.tworivers`), never GitHub, which a daily job mirrors from Gitea.
+The website publishes this repository's web build, made from a commit on `main`: `tools/web_build.sh`, then the
+page's Vite build. The published page's `version.txt` names that commit. Before staging: `tools/check.sh quick`, then
+the e2e smoke set against staging. Production follows staging, and only on the owner's word. Pushes go to Gitea's
+`origin`, never GitHub, which a daily job mirrors from Gitea.

@@ -292,7 +292,7 @@ Each is an addition after this plan, not built:
 
 - **Apple IIe mode on the OO-2.** The core has it; the app would need the menu on the OO-2 and the owner's IIe ROM to
   test.
-- **An OO-2 catalog of cards.** It needs `oo-2/catalogs/` on the assets site (an ooe-site change) first.
+- **An OO-2 catalog of cards.** It needs `oo-2/catalogs/` on the assets site first.
 - **The USB card's four gamepads** to Mac game controllers.
 - **A Devices tab** in the debugger, for either machine.
 - **The website on kit 0.11 and the 2.1 card.** That is the website's own re-vendor unit, for the owner to call.

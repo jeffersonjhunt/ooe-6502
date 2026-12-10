@@ -2,7 +2,7 @@
 
 **Status: APPROVED by the owner (2026-12-05), with the eight questions decided as recommended.** Built unit by unit,
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
-`449fbbe`, ooe-site main `b12cfa9`, oo-2's `hw/` and the live site as of 2026-12-05.
+`449fbbe`, oo-2's `hw/` and the live site as of 2026-12-05.
 
 **Now (2026-12-08):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
 stops there) and boots the OODOS 2.4 card ([S5](#s5-the-oodos-24-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
@@ -11,9 +11,9 @@ as it was then.
 
 ## The owner's decisions (2026-12-05)
 
-1. **A new OO-2 project page** on ooe-site, `src/content/projects/003-oo-2.mdx`, with the emulator at
+1. **A new OO-2 project page** on the website, with the emulator at
    `/projects/oo-2/emulator/`, as the OO-1 has. The page's text is the owner's to write or approve: a short draft is
-   [below](#the-draft-project-page). It follows `002-oo-1.mdx`'s shape, but short. No logo or splash screenshots (the
+   [below](#the-draft-project-page). It follows the OO-1's page's shape, but short. No logo or splash screenshots (the
    logo is all rights reserved).
 2. **One WebUI source, one build per machine.** The machine is chosen at build time, so each page loads one WASM with
    one kit and shows only that machine's panels. **The OO-1's page stays exactly as it is.**
@@ -349,10 +349,10 @@ From W2 on, `tools/check.sh` gains the OO-2 page's steps beside them:
     "Break twice reaches the monitor" is `keys.spec.ts`'s (W3), and `?sd=empty`'s "SD: no card" is `boot.spec.ts`'s,
     which now also checks that the card isn't fetched. W2's and W4's specs that expect the monitor (`boot`,
     `debugger`, `sound`) go to `?sd=empty`. W3's `keys` and `screen` boot the page's own card, not a file input.
-  - **A correction:** the bucket's CORS (ooe-site `assets/setup-assets.sh`) lists seven origins: the site, www,
+  - **A correction:** the assets bucket's CORS lists seven origins: the site, www,
     staging, and `localhost`/`127.0.0.1` on 5173 and 4173. The OO-2's e2e page is on 4174 and astro's dev server on
     4321, which aren't listed. The e2e doesn't need them (the route), but a local preview of the OO-2 page on 4174
-    can't fetch the card. Adding them is an ooe-site assets change, for the owner.
+    can't fetch the card. Adding them is a change to the assets bucket, for the owner.
 
 ### W6: the OO-2 page's e2e suite rounded out
 
@@ -394,38 +394,18 @@ The units above each bring their own specs. W6 makes the OO-2's suite whole for 
   - **WebKit's smoke set** (`@smoke`): W2-W5's eight, and three from W6: the layout at the Retina Mac's size, the
     keyswitch, and the core's version (and, published, `version.txt`).
 
-### S1: the site (ooe-site)
+### S1: the site
 
-- **Files:**
-  - **Vendoring:** `scripts/vendor-emulator.sh` takes `MACHINE=oo1|oo2` (default `oo1`, so `make emulator` does
-    what it does now).
-    - For `oo2` it builds with `VITE_MACHINE=oo2`, `VITE_HOME_URL=/projects/oo-2/` and no catalog, into
-      `public/projects/oo-2/emulator/`.
-    - It checks `index.html`, `core/oo2.mjs`, `core/oo2.wasm` and the back link.
-    - It writes `version.txt`: the ooe-6502 sha, the kit (`oo2/0.9`, from its MANIFEST: oo-2 `958cb734`), and the
-      card (`oodos2-2.0.img.gz`, its sha256).
-  - **The Makefile:** `emulator-oo2`.
-  - **The project page:** `src/content/projects/003-oo-2.mdx` (the draft below, once the owner has edited it) and
-    `public/projects/oo-2/` for its launch image (question 5).
-  - **The OO-1's page:** `src/content/projects/002-oo-1.mdx` gets one line that links the OO-2 (where, the owner's
-    choice; proposed: the end of "The Idea", or a line above "Follow Along").
-  - **Privacy:** `src/pages/privacy.astro`'s emulator section names both emulators, and says the OO-2's keeps its
-    own settings (question 2) and fetches its card from `assets.oneoffendeavors.com`.
-- **Tests:**
-  - `npx astro build` (never `make build`, which apt-installs node) builds both projects;
-  - the vendor script's own checks;
-  - the OO-2 e2e against the built `dist` served locally (`OO2_BASE_URL`);
-  - `make asset-tests` is untouched.
-- **Gate:** ooe-site has no gate script; the checks above, run in the site worktree.
-- **Risk:** low.
-  - The vendor script's default must stay the OO-1's, byte for byte in what it writes.
-  - A deploy syncs `dist/` with `--delete`, so both emulator directories must be in `dist/` (they are, under
-    `public/`).
+The website's own unit, made outside this repository: the OO-2 project page (the draft below, once the owner has
+edited it), a line on the OO-1's page that links it, the privacy page's emulator section naming both emulators, and
+this repository's OO-2 build published at `/projects/oo-2/emulator/`, built with `VITE_MACHINE=oo2`,
+`VITE_HOME_URL=/projects/oo-2/` and no catalog. Its `version.txt` names the ooe-6502 commit, the kit and the card with
+its sha256. The OO-1's page stays as it is. The OO-2 e2e runs against the built site (`OO2_BASE_URL`).
 
 ### S2: kit oo2/0.11 and the OODOS 2.2 card
 
 The owner's call (2026-12-06): the page moves to the kit and card the Mac app's M7 moved to, with OODOS 2.2's
-release (Tab completion in the shell). Branch `feat/web-oo2-2.2`, then ooe-site's `feat/oo2-site-2.2`.
+release (Tab completion in the shell). Branch `feat/web-oo2-2.2`, then the site's unit.
 
 - **Files:**
   - `apps/web/CMakeLists.txt`'s `EMU_OO2_KIT` and `ui/scripts/copy-core.mjs`'s `OO2_KIT`: `oo2/0.11`.
@@ -433,7 +413,7 @@ release (Tab completion in the shell). Branch `feat/web-oo2-2.2`, then ooe-site'
     gzip's sha256 `3de91a5466f1a61a31a741e6db248a927e1eaf14762f97ce70a413510c2ff63e`, the image's
     `8ec37b30a699aceac8bc430d7eaf122d27c7805313d179341e240a60bfc94671`.
   - `tools/test-map.txt`: `web` moves from `oo2/0.9/` to `oo2/0.11/` (and its LICENSE).
-  - ooe-site's `scripts/vendor-emulator.sh` reads the kit from the checkout's `EMU_OO2_KIT`, so the two can't drift.
+  - The website's build reads the kit from the checkout's `EMU_OO2_KIT`, so the two can't drift.
 - **What the tests see change:**
   - the banner, "OO-2 BIOS 0.11";
   - `VER`, "OODOS 2.2 build 21; ROM BIOS 0.11; the shell 4";
@@ -449,7 +429,7 @@ release (Tab completion in the shell). Branch `feat/web-oo2-2.2`, then ooe-site'
 ### S3: the OODOS 2.3 card
 
 The owner's call (2026-12-08): the page boots OODOS 2.3's release (jobs, redirection, OOBASIC). The kit stays
-`oo2/0.12`, and the Mac app stays on 2.2's card. Branch `feat/web-oo2-2.3`, then ooe-site's `feat/oo2-site-2.3`.
+`oo2/0.12`, and the Mac app stays on 2.2's card. Branch `feat/web-oo2-2.3`, then the site's unit.
 
 - **Files:** `apps/web/ui/src/oo2-card.json`: `https://assets.oneoffendeavors.com/oo-2/oodos/2.3/oodos2-2.3.img.gz`,
   the gzip's sha256 `3e7ffe53c5ee652968b599dd2d100826d2e5b3245d91ff29cdfa936b2f2ff6ac`, the image's
@@ -462,8 +442,8 @@ The owner's call (2026-12-08): the page boots OODOS 2.3's release (jobs, redirec
 ### S4: the OODOS 2.3.1 card
 
 The owner's call (2026-12-08): the page boots OODOS 2.3.1, whose programs load fast (OOBASIC in 0.4 s, not 5). As S3:
-only the card and the words change, and the core's bytes don't. Branch `feat/web-oo2-2.3.1`, then ooe-site's
-`feat/oo2-site-2.3.1`.
+only the card and the words change, and the core's bytes don't. Branch `feat/web-oo2-2.3.1`, then the site's
+unit.
 
 - **Files:** `apps/web/ui/src/oo2-card.json`:
   `https://assets.oneoffendeavors.com/oo-2/oodos/2.3.1/oodos2-2.3.1.img.gz`, the gzip's sha256
@@ -475,7 +455,7 @@ only the card and the words change, and the core's bytes don't. Branch `feat/web
 
 The owner's call (2026-12-09): the page boots OODOS 2.4 (a `&` job that wants the screen or keys waits for `FG`;
 OOBASIC's faster file writes). As S4: only the card and the words change, and the core's bytes don't. Branch
-`feat/web-oo2-2.4`, then ooe-site's `feat/oo2-site-2.4`.
+`feat/web-oo2-2.4`, then the site's unit.
 
 - **Files:** `apps/web/ui/src/oo2-card.json`: `https://assets.oneoffendeavors.com/oo-2/oodos/2.4/oodos2-2.4.img.gz`,
   the gzip's sha256 `ed8b3f458835372631c8e1540aa2b262df21e37fc21768770ad349d212ebd7d3`, the image's
@@ -485,19 +465,10 @@ OOBASIC's faster file writes). As S4: only the card and the words change, and th
 
 ### Staging and prod (on the owner's word)
 
-As the OO-1's releases went (`ooe-site-emulator`):
-
-1. **Vendor** both machines from the merged ooe-6502 commit in a detached worktree. The OO-1's is re-vendored only
-   if its core's bytes changed: if `oo1.wasm` is unchanged, the OO-1's directory stays as it is.
-2. **The ROM scan** (`tools/release/romscan.py`) over `dist/`, as for every release, with the OO-2's `bios.rom` as
-   the control.
-3. **Staging:** `npx astro build`, then `aws s3 sync --delete` after `find dist -type f -exec touch {} +`, then
-   invalidate.
-4. **Check staging:** the OO-1's whole suite (`OO1_BASE_URL`) and the OO-2's (`OO2_BASE_URL`), Chromium whole and
-   WebKit smoke.
-5. **The rollback drill:** site main's `dist` and forward, each checked with its own build's smoke set.
-6. **Prod** only on the owner's "deploy to prod", synced from the main session, then the same e2e against prod.
-7. **Merge** the site branch after prod.
+As the OO-1's releases went: the website publishes both machines from the merged ooe-6502 commit (the OO-1's only if
+its core's bytes changed), to staging first. On staging, the OO-1's whole suite (`OO1_BASE_URL`) and the OO-2's
+(`OO2_BASE_URL`), Chromium whole and WebKit smoke, and a rollback drill. Production only on the owner's "deploy to
+prod", then the same e2e against production.
 
 ## Deferred and dropped
 
@@ -510,8 +481,8 @@ As the OO-1's releases went (`ooe-site-emulator`):
   - the monitor's `I` and switch 20 in the page's words;
   - its e2e (which needs the owner's IIe ROM, so the fixtures, as `iie.spec.ts` does).
 - **The catalog for OO-2 cards.** Deferred: an addition after. Blocked by two things:
-  - the catalog Lambda watches only `oo-1/catalogs/`, so it needs an `oo-2/catalogs/` prefix (an ooe-site assets
-    change: `setup-assets.sh`, the Lambda's trigger);
+  - the catalog Lambda watches only `oo-1/catalogs/`, so it needs an `oo-2/catalogs/` prefix (a change to the assets
+    bucket's setup and the Lambda's trigger);
   - the WebUI needs a catalog base per machine.
 
   An OO-1 card can't boot the OO-2, so the OO-2 page can't share the OO-1's catalog. The `.sid` catalog could be
@@ -584,7 +555,7 @@ Each had a recommendation, marked PROPOSED; all eight were decided as recommende
 
 ## The draft project page
 
-Short, for the owner to edit. The frontmatter follows `002-oo-1.mdx`'s schema. The text is built from oo-2's
+Short, for the owner to edit. The frontmatter follows the OO-1's page's. The text is built from oo-2's
 `README.md`, `hw/kickoff.md`, `hw/design.md` and `hw/bios.md`, and from oodos's OODOS 2.x User's Guide.
 
 ```mdx
@@ -650,7 +621,7 @@ Built live on [Twitch](https://www.twitch.tv/oneoffendeavors); talk about it on 
 
 ## Sizes
 
-**The OO-1, measured** (2026-12-05: the live site by HEAD, and the vendored build in ooe-site `b12cfa9`, ooe-6502
+**The OO-1, measured** (2026-12-05: the live site by HEAD, and the published build, ooe-6502
 `dc813e5`):
 
 | File | Bytes | gzip -9 |

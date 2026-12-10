@@ -56,7 +56,7 @@ those steps change the owner's Apple account or publish, and wait for the owner 
 - **Version:** 1.0 (`MARKETING_VERSION` in `apps/mac/project.yml`); the build number is the UTC time at archive
   (`yyyymmddHHMM`), as Solitaire's.
 - **Architectures:** universal, arm64 and x86_64. macOS 14 or later (the project's deployment target).
-- **On the site:** one "Mac app" page, linked from both emulator pages (ooe-site, the next unit).
+- **On the site:** one "Mac app" page, linked from both emulator pages (the next unit).
 - **Contents:** the app as it is today, with the OO-2 on the OODOS 2.2 card. The deferred items come in point
   releases (below).
 - **The icon:** 1.0 and 1.1 shipped with macOS's generic app icon, by decision (the owner, 2026-12-06). From 1.2 the
@@ -146,7 +146,7 @@ web pages' (the owner: it protected against nothing, and only caused problems). 
 `OneOffEmulator-<version>.dmg.sha256` beside it (plain path, outside `oo-1/catalogs/`, as release binaries go).
 Nothing is uploaded until the owner says so.
 
-## The website page (ooe-site, the next unit)
+## The website page (the next unit)
 
 One "Mac app" page, linked from the OO-1's and the OO-2's emulator pages: what the app is, macOS 14 or later,
 universal, the download link and its sha256, the notices, and how it differs from the web page (files, the serial

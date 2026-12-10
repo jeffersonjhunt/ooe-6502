@@ -85,7 +85,7 @@ same way on the real board.
 
 The page is published at
 [oneoffendeavors.com/projects/oo-1/emulator/](https://oneoffendeavors.com/projects/oo-1/emulator/);
-the site's `make emulator` builds it from this checkout. To build it for
+the website builds it from a commit of this repository. To build it for
 somewhere else:
 
 ```sh

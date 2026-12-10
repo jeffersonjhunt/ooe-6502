@@ -5,7 +5,7 @@
 Turns the Apple-1 emulator into one that can stand in for the real 6502
 backplane computer (`hw/modules.md`, `hw/console.md`) during bring-up, and
 brings it in line with the house C++ style used by `pinled`
-(`ooe-site/projects/001/firmware`).
+(project 001's firmware).
 
 The code as it stood before any of this is tagged **`beta`**.
 

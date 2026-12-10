@@ -65,7 +65,7 @@ test("served without the trailing slash, it goes to the slash and boots", async 
   await expect(said(page)).toContainText(BANNER, { timeout: 20_000 });
 });
 
-// version.txt is written by the site's vendor script (ooe-site, S1), so only a published page has it: this case is
+// version.txt is written when the website publishes the page (S1), so only a published page has it: this case is
 // defined only with OO2_BASE_URL, so a local run neither runs nor skips it (the gate counts skips).
 if (process.env.OO2_BASE_URL) {
   test("version.txt names the ooe-6502 commit, the kit and the card with its sha256", { tag: "@smoke" }, async ({ request }) => {
