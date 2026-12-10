@@ -7,7 +7,7 @@
 # tests rely on (test_app_tty uses LeakSanitizer to catch leaks at exit);
 # `release` is the optimised build to actually run.
 
-cmake_minimum_required(VERSION 3.18) # file(CONFIGURE)
+cmake_minimum_required(VERSION 3.19) # file(CONFIGURE) with a `<` in CONTENT, SOURCE_DIR read from an INTERFACE library
 project(emu CXX)
 
 set(CMAKE_CXX_STANDARD 17)

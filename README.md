@@ -12,7 +12,7 @@ Working on it? Read [AGENTS.md](AGENTS.md) first.
 
 ## Building
 
-Needs CMake (3.23 for the presets) and a C++17 compiler. Nothing else: the OO-1's ROM comes built, in the kit
+Needs CMake (3.23 for the presets, 3.19 without them) and a C++17 compiler. Nothing else: the OO-1's ROM comes built, in the kit
 ([below](#the-oo-1-10-kit)).
 
 ```
