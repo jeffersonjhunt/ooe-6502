@@ -33,6 +33,12 @@
  * keys queued it stops reading, so a long file waits for the machine
  * rather than being dropped.
  *
+ * A host can see each byte the machine sends (on_output()), before the CR
+ * into CR LF, to watch for text (headless.h); input_done() says stdin has
+ * ended and the machine has taken every key it brought. hold_input() keeps
+ * what stdin brings for the debugger's prompt while the debugger's `wait` or
+ * `until` runs the machine, so a script's next commands are not typed.
+ *
  * Ctrl-Z puts the terminal back before the process stops and raw again
  * when it continues (resumed() tells the run loop to re-base its clock).
  * restore() is for the app's last resort: signal handlers and a terminate
@@ -43,6 +49,7 @@
 #include <csignal>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -82,6 +89,14 @@ namespace ooe::emu
         bool read_line(const char *prompt, std::string &line, const volatile std::sig_atomic_t &stop);
         /// Print debugger output.
         void write(const std::string &text);
+        /// Called with each byte the machine sends, as update_screen() prints it.
+        void on_output(std::function<void(uint8_t)> f) { output_ = std::move(f); }
+        /// stdin has ended, and the machine has taken every key it brought.
+        bool input_done() const { return eof_ && input_.empty() && keys_.empty(); }
+        /// While held, what stdin brings waits for the debugger's prompt instead of going to the machine as keys
+        /// (the debugger's `wait` and `until`, so a script's next commands wait for the stop). Keys already queued
+        /// are still offered.
+        void hold_input(bool hold) { held_ = hold; }
 
         /// True once after the process continues from a stop (Ctrl-Z, SIGSTOP).
         static bool resumed();
@@ -103,6 +118,8 @@ namespace ooe::emu
         bool eof_{false};
         std::deque<uint8_t> keys_; ///< keys the machine has yet to take
         bool last_cr_{false};
+        std::function<void(uint8_t)> output_;
+        bool held_{false};
         std::vector<std::string> lcd_rows_;
         bool lcd_dirty_{false};
         bool lcd_on_screen_{false}; ///< the box is the last thing printed

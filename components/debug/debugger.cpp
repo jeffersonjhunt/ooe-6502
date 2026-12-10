@@ -44,6 +44,21 @@ namespace ooe::emu
             return w;
         }
 
+        /// What follows a line's first word and the one space or tab after it, without the line's end.
+        std::string rest_of(const std::string &line)
+        {
+            size_t at = line.find_first_not_of(" \t");
+            at = at == std::string::npos ? line.size() : line.find_first_of(" \t\r\n", at);
+            if (at == std::string::npos)
+                return "";
+            if (line[at] == ' ' || line[at] == '\t')
+                ++at;
+            std::string rest = line.substr(at);
+            while (!rest.empty() && (rest.back() == '\n' || rest.back() == '\r'))
+                rest.pop_back();
+            return rest;
+        }
+
         bool parse_hex(std::string s, unsigned max, unsigned &value)
         {
             if (!s.empty() && s[0] == '$')
@@ -265,6 +280,8 @@ namespace ooe::emu
         {
             if (cmd != v.name)
                 continue;
+            if (v.run_line)
+                return v.run_line(rest_of(line));
             if (v.run)
                 return v.run(std::vector<std::string>(w.begin() + 1, w.end()));
             return w.size() == 1 ? v.show() : bad;

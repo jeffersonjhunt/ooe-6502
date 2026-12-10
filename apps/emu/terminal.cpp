@@ -211,12 +211,12 @@ namespace ooe::emu
         constexpr size_t MAX_BACKLOG = 1 << 20;
         uint8_t last = 0;
         bool debug = false;
-        if (input_.empty() && keys_.size() < MAX_BACKLOG)
+        if (!held_ && input_.empty() && keys_.size() < MAX_BACKLOG)
             fill(nullptr);
         // Keys go straight to keys_, so input_ only ever holds what follows
         // a Ctrl-]: a breakpoint's prompt never reads the machine's keys.
         size_t used = 0;
-        while (used < input_.size() && !debug)
+        while (!held_ && used < input_.size() && !debug)
         {
             const auto key = static_cast<uint8_t>(input_[used++]);
             if (key == DEBUG_KEY)
@@ -240,6 +240,8 @@ namespace ooe::emu
         bool printed = false;
         while (console_.output(ch))
         {
+            if (output_)
+                output_(ch);
             if (ch == '\n' && last_cr_)
             {
                 last_cr_ = false; // the LF of a CR LF: the CR already gave one

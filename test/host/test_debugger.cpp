@@ -466,3 +466,31 @@ int main()
 {
     return run_all();
 }
+
+// A line command (add_line_command(): the app's `type` and `until`) gets the rest of its line as typed, its spaces
+// kept and its newline dropped, on either CPU's debugger; `h` lists it.
+TEST(a_line_command_gets_the_rest_of_its_line_as_typed)
+{
+    Rig r;
+    Debugger d(r.cpu, r.bus, r.symbols);
+    std::string got;
+    d.add_line_command("say", "   say TEXT\n", [&got](const std::string &rest) {
+        got = rest;
+        return std::string("said\n");
+    });
+    CHECK_EQ(d.command("say  two  spaces \n"), std::string("said\n"));
+    CHECK_EQ(got, std::string(" two  spaces "));
+    CHECK_EQ(d.command("say\r\n"), std::string("said\n"));
+    CHECK_EQ(got, std::string());
+    CHECK(contains(d.command("h"), "   say TEXT\n"));
+
+    Cpu65816 cpu(r.bus);
+    Debugger816 d816(cpu, r.bus, r.symbols);
+    d816.add_line_command("say", "   say TEXT\n", [&got](const std::string &rest) {
+        got = rest;
+        return std::string("said\n");
+    });
+    CHECK_EQ(d816.command("say a\tb\n"), std::string("said\n"));
+    CHECK_EQ(got, std::string("a\tb"));
+    CHECK(contains(d816.command("h"), "   say TEXT\n"));
+}

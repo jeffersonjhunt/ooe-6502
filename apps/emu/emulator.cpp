@@ -72,6 +72,8 @@ namespace ooe::emu
             if (!halted())
                 run_slice();
             terminal_.update_screen();
+            if (slice_ && !slice_())
+                break;
             const bool new_rate = update_clock();
             if (Terminal::resumed() || new_rate)
             {

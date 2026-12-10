@@ -185,7 +185,72 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   format the ESP32 bus spy is to use (`docs/BUS_TRACE.md`);
   `tools/trace_diff.py` finds the first cycle where two traces differ.
 - `--screen FILE` writes the video card's last frame, 640x480, as a PPM when
-  the emulator exits (a machine with a `video` line; see below).
+  the emulator exits (a machine with a `video` line, the OO-1's, or a `dpvideo` line, the OO-2's; see below).
+
+## Running headless
+
+A program can run the emulator with no one at it, as the OO-2's SDK tests its programs: keys on stdin, COM1's
+output on stdout, and an exit status that says how the run ended. Every option here is off unless given, and
+without them a run behaves as it always has.
+
+```
+emulator --machine oo2/0.12/oo-2.machine --clock 0 --sd card.img --until 'PASS' --exit-on 'FAIL' \
+         --timeout 60 --screen end.ppm --screen-text end.txt < keys.txt
+```
+
+- `--until TEXT` ends the run when COM1 prints TEXT: status **0**. Give it more than once for any of several.
+- `--exit-on TEXT` ends the run when COM1 prints TEXT, a failure: status **3**. Whichever text is complete first
+  wins. Both read the bytes as the machine sends them (CR LF, before the terminal's own line ends).
+- `--cycles N` ends the run once the CPU has run N cycles since power-on (checked every 64 cycles or so), and
+  `--timeout SECONDS` after that much wall-clock time.
+- `--end-on-eof` ends the run once stdin has ended, the machine has taken every key it brought, and the USB input
+  queued by the debugger (below) has been sent. It is an option, not the default, because a pipe that ends early
+  (`printf 'RUN\r' | emulator ...`) has always left the machine running, and scripts rely on that. It can't end
+  an interactive session: a terminal in raw mode has no end of input. Use it when a driver holds stdin open for
+  the whole run (`oo2-test`), so the emulator ends with its driver; with a short pipe, use `--until` and a limit
+  instead, since the input ends long before the machine has answered it.
+- The status when the run ends any other way (a limit, end of input, `q`, Ctrl-C): **254** if an `--until` was
+  given and never met, else 0. 1 is an error (a file that can't be read or written), 2 a usage error.
+- `--screen-text FILE` writes the OO-2's text layer as the emulator exits: a heading, its 30 rows of 80
+  characters (any code outside `$20`-`$7E` as `.`), then the same rows as cells, `CCAA` each (the code and its
+  attribute in hex), so a test can check the screen without comparing images.
+
+TEXT takes escapes: `\r` Return, `\n`, `\t`, `\e` Esc, `\\` a backslash, `\xHH` any byte.
+
+**The debugger, scripted.** With `--halt`, stdin's lines go to the `debug>` prompt first, and these commands
+(listed by `h` where the machine has the card they need) drive the machine from one script:
+
+| Command | What it does |
+|---|---|
+| `until TEXT` | run until COM1 prints TEXT (escapes as above; its spaces kept), then stop at the prompt again |
+| `wait MS` | run MS milliseconds of machine time, then stop again |
+| `key [down\|up] SPEC...` | the USB keyboard: press and release each key (or only press, or only release) |
+| `type TEXT` | type TEXT on the USB keyboard, US layout (`\r` is Return) |
+| `mouse move DX DY`, `mouse to X Y` | the USB mouse: move it, or put it at X, Y (clamped to the card's limits) |
+| `mouse down [B]`, `mouse up [B]`, `mouse click [B]`, `mouse wheel N` | its buttons, 1-5 (1, the left, by default), and its wheel |
+| `screen FILE` | write the video card's last frame as a PPM |
+| `text [FILE]` | show the OO-2's text layer's characters, or write the whole dump, as `--screen-text` |
+
+While `until` or `wait` runs, what comes on stdin waits for the next prompt: it isn't typed. Anything that stops
+the machine (a breakpoint, Ctrl-], the panel) ends the wait. After `r`, stdin is the machine's keys on COM1 again,
+until a Ctrl-].
+
+A key SPEC is `MOD+...+KEY`: a MOD is `ctrl`, `shift`, `alt`, `gui` (the left ones) or `rctrl`, `rshift`, `ralt`,
+`rgui`; a KEY is a name (`a`-`z`, `0`-`9`, `enter`, `esc`, `backspace`, `tab`, `space`, `capslock`, `f1`-`f12`,
+`printscreen`, `scrolllock`, `pause`, `insert`, `home`, `pgup`, `delete`, `end`, `pgdn`, `right`, `left`, `down`,
+`up`, `numlock`, or a modifier's name), one printable character (shifted where the US layout needs it: `key A` is
+Shift and A), or a HID usage in hex, `$HH`. So `key ctrl+c`, `key shift+tab`, `key down shift`, `key $29`.
+
+The USB input goes as the keyboard and mouse would send it, in machine time: one key change each 8 ms poll, a
+character held back until the program has taken the last one, and each mouse change 8 ms after the one before, so
+a click's press and release are two reports a program sees. It is sent as the machine runs, not while it is
+stopped. This is what a program reading OODOS's input events (`IN_READ`) sees; COM1's keys are the console's.
+
+```
+printf '%s\n' 'until monitor: ? for its commands\r\n*' 'type 1000.100F\r' 'until 001000:' \
+    'key ctrl+c' 'mouse click' 'wait 100' 'text screen.txt' 'screen screen.ppm' 'q' |
+  emulator --machine oo2/0.12/oo-2.machine --clock 0 --halt
+```
 
 ## Ben Eater's board
 
