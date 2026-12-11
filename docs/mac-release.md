@@ -143,6 +143,41 @@ web pages' (the owner: it protected against nothing, and only caused problems). 
 - **The build Mac:** it has no `api.env`, no signing keychain and no identity (checked 2026-12-06): Solitaire
   signs elsewhere. The signed steps run on whichever Mac has them, or the build Mac once it is given them.
 
+## An OODOS card in the real app (oocs docs/releases.md, step 6)
+
+An OODOS release's candidate card is run in the app's window before it goes out: OODOS 2.6 passed every headless
+suite and still misbehaved in the app 1.2 (the app read the USB card's mouse registers at the OO-1's addresses, so
+on the OO-2 every point went to the picture's corner). `OOEOO2CardUITests` (`apps/mac/Tests/OOEUITests`) boots the
+OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's own pointer and keys:
+
+1. the OO-2's pointer follows the Mac's (hovered over three cells, it is drawn at each);
+2. a click lands where the Mac's pointer is (on File the menu opens; in the text the cursor goes there);
+3. Alt+F opens File, Escape closes it and a typed key lands, after the moves and after the click;
+4. a click in the text doesn't redraw the screen (the menu bar and the status line stay as they were);
+5. each typed key and cursor move is timed to the first screenshot showing it, against a limit of 2.5 s that only
+   catches gross regressions (the times are reported in the result, not pinned);
+6. with `BASIC.APP` on the card (OODOS 2.7 on): two lines typed, F5, a key back, then 1 to 4 again in BASIC.
+
+Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
+result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test
+(`main`, or the release's commit), with the candidate's file and its sha256 (the `.sha256` beside it):
+
+    TEST_RUNNER_OOE_UI_CARD=/path/to/oodos2-<v>.img.gz TEST_RUNNER_OOE_UI_CARD_SHA256=<that file's sha256> \
+      python3 $X/xc-test.py --project-dir apps/mac --platform macos --adhoc --scheme OODOSCard
+    xcrun xcresulttool export attachments --path apps/mac/build/xc/results/<newest>.xcresult --output-path <folder>
+
+- `OOE_UI_CARD` is a path or a URL (`file:` or `https:`) of the card, `.img` or `.img.gz`; the test checks the sum,
+  unzips a gzip, and puts a copy in, so the file named is never written. Without it the card is the one the app opens
+  with for a person, the published pointer's (the app's own pin, OODOS 2.4, has no EDIT): that run needs the network.
+- `TEST_RUNNER_OOE_UI_APP=/path/to/One\ Off\ Emulator.app` drives that app in place of the one built (the release
+  people have), with the same tests.
+- The scheme `OODOSCard` runs only these tests, on a Release build, as people have the app: under a Debug core the
+  OO-2 runs too slowly for them (keys lag by seconds and some are lost), so the app's own scheme leaves them out.
+- Run on today's `main` (the app reading the USB card's mouse registers at the OO-1's addresses), checks 1 to 4 fail
+  and say so: the OO-2's pointer stays where it was, a click on File opens nothing, a click in the text redraws the
+  whole screen, and after it Alt+F and typed keys do nothing.
+- The Mac app is stopped when the tests end (XCUITest terminates it).
+
 ## The S3 path (needs the owner's word)
 
 `s3://assets.oneoffendeavors.com/ooe/mac/<version>/OneOffEmulator-<version>.dmg`, with

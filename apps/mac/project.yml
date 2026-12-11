@@ -83,4 +83,19 @@ schemes:
     test:
       targets:
         - package: OOE/OOEKitTests
-        - OOEUITests
+        # OOEOO2CardUITests is OODOSCard's, below: it needs a Release build.
+        - name: OOEUITests
+          skippedTests: [OOEOO2CardUITests]
+  # An OODOS card's full-screen programs driven with the Mac's mouse and keys (OOEOO2CardUITests) and nothing else:
+  # a release's candidate card, named by TEST_RUNNER_OOE_UI_CARD (docs/mac-release.md, "An OODOS card in the real app").
+  OODOSCard:
+    build:
+      targets:
+        OneOffEmulator: all
+    # Release, as people have it: under a Debug core the OO-2 runs too slowly for these checks (keys lag seconds and
+    # some are lost), so the app's own scheme, Debug, leaves them out.
+    test:
+      config: Release
+      targets:
+        - name: OOEUITests
+          selectedTests: [OOEOO2CardUITests]

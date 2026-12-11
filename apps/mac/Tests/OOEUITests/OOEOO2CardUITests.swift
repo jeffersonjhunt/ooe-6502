@@ -1,0 +1,632 @@
+// OOEOO2CardUITests.swift — an OODOS card's full-screen programs driven through the app's window with the Mac's own
+// mouse and keys (oocs docs/releases.md, step 6, "The real Mac app"; docs/mac-release.md, "An OODOS card in the real
+// app"). The OO-2 boots the card; EDIT opens a file of the test's making, and the checks run, each numbered in its
+// failures and its screenshots:
+//
+//   1. the pointer follows the Mac's: hovered over three cells, the OO-2's pointer is drawn at each;
+//   2. a click lands where the Mac's pointer is: on File, the menu opens; in the text, the cursor goes there (the
+//      character typed next is at that cell);
+//   3. the shortcuts after the mouse: after the moves and after the click, Alt+F opens File, Escape closes it, and
+//      a typed key lands (the status line's Line and Col change);
+//   4. a click in the text doesn't redraw the screen: the menu bar and the status line's left end stay as they were
+//      in every screenshot for 2.5 s after it;
+//   5. the time per key, reported: from a typed key, and from a cursor move, to the first screenshot showing it,
+//      against a limit (`keyLimit`, below) that only catches gross regressions;
+//   6. with BASIC.APP on the card (OODOS 2.7 on): BASIC, two lines typed, F5, a key back, and checks 1 to 4 there.
+//
+// The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
+// makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
+// in (OOE_SD_IMAGE, from the run's own support folder, so the file named is never written). With none, the card the
+// app opens with for a person, the published pointer's (the app's own pin, OODOS 2.4, has no EDIT): that needs the
+// network. OOE_UI_APP may name another app bundle to drive in place of the one built (the release people have).
+// From xcodebuild each is passed with TEST_RUNNER_ in front (TEST_RUNNER_OOE_UI_CARD=...).
+//
+// The OO-2's picture is read from the screen's screenshots, at its own 640 x 480 in 8 x 16 cells (80 x 30): what
+// changes between two, cell by cell. The cells that change at rest (the text cursor's blink, the clock's colon) are
+// found first and left out. No pixel is pinned: each check compares the program with itself, before and after.
+//
+// They run in the scheme OODOSCard, a Release build (the app's own scheme, Debug, skips them: under a Debug core the
+// OO-2 runs too slowly, its keys lagging by seconds and some lost). The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState), and
+// the Mac must be awake, unlocked and idle (Automation Mode on).
+
+import AppKit
+import CryptoKit
+import XCTest
+
+/// A cell of the OO-2's 80 x 30 text screen.
+struct Cell: Hashable, CustomStringConvertible {
+    var col: Int, row: Int
+    init(_ col: Int, _ row: Int) { self.col = col; self.row = row }
+    var description: String { "(\(col),\(row))" }
+}
+
+/// A frame of the OO-2's picture, from a screenshot of the app's screen, at the picture's own 640 x 480.
+struct Picture {
+    static let width = 640, height = 480, cols = 80, rows = 30
+    let shot: XCUIScreenshot
+    let rgba: [UInt8]
+    /// When the screenshot was taken, in seconds since the test's clock started.
+    let at: Double
+
+    @MainActor
+    init(_ shot: XCUIScreenshot, at: Double) {
+        self.shot = shot
+        self.at = at
+        var px = [UInt8](repeating: 0, count: Self.width * Self.height * 4)
+        if let cg = shot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            // The picture is the largest 4:3 rectangle in the screen's view, letterboxed (README.md, "The screen").
+            let w = CGFloat(cg.width), h = CGFloat(cg.height)
+            let pw = min(w, h * 4 / 3), ph = pw * 3 / 4
+            let ox = (w - pw) / 2, oy = (h - ph) / 2, k = CGFloat(Self.width) / pw
+            px.withUnsafeMutableBytes { buf in
+                guard let ctx = CGContext(data: buf.baseAddress, width: Self.width, height: Self.height, bitsPerComponent: 8,
+                                          bytesPerRow: Self.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                ctx.interpolationQuality = .none
+                ctx.draw(cg, in: CGRect(x: -ox * k, y: -(h - oy - ph) * k, width: w * k, height: h * k))
+            }
+        }
+        rgba = px
+    }
+
+    /// The cells in `rows` x `cols` where this and `other` differ (a few pixels at least), less `ignoring`.
+    func changed(from other: Picture, rows: ClosedRange<Int> = 0...29, cols: ClosedRange<Int> = 0...79,
+                 ignoring: Set<Cell> = []) -> Set<Cell> {
+        var out = Set<Cell>()
+        rgba.withUnsafeBufferPointer { a in
+            other.rgba.withUnsafeBufferPointer { b in
+                for row in rows {
+                    for col in cols where !ignoring.contains(Cell(col, row)) {
+                        var n = 0
+                        for y in row * 16..<row * 16 + 16 {
+                            var i = (y * Self.width + col * 8) * 4
+                            for _ in 0..<8 {
+                                if abs(Int(a[i]) - Int(b[i])) > 40 || abs(Int(a[i + 1]) - Int(b[i + 1])) > 40
+                                    || abs(Int(a[i + 2]) - Int(b[i + 2])) > 40 { n += 1 }
+                                i += 4
+                            }
+                        }
+                        if n >= 2 { out.insert(Cell(col, row)) }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The share of the row's pixels that aren't black (a full-screen program's title and status lines are lit).
+    func lit(row: Int) -> Double {
+        var n = 0
+        for y in row * 16..<row * 16 + 16 {
+            for x in 0..<Self.width {
+                let i = (y * Self.width + x) * 4
+                if Int(rgba[i]) + Int(rgba[i + 1]) + Int(rgba[i + 2]) > 60 { n += 1 }
+            }
+        }
+        return Double(n) / Double(Self.width * 16)
+    }
+}
+
+/// A test's own failure, saying why.
+struct CardTestError: Error, CustomStringConvertible {
+    let description: String
+    init(_ s: String) { description = s }
+}
+
+@MainActor
+final class OOEOO2CardUITests: XCTestCase {
+    private var support: URL!
+    private var clock0 = Date()
+    /// What each check found, attached to the result as text at the end (and printed to the log).
+    private var notes: [String] = []
+
+    private let prompt = "SYSTEM:/>"
+    /// The menu bar's File, its first item (both D-Flat programs' bars start "File" at the fifth column).
+    private let fileMenu = Cell(5, 1)
+    /// Where the File menu drops: below the bar, at its left.
+    private let menuArea = (rows: 2...12, cols: 2...30)
+    /// The status line's left end, "F1=Help" and the like: it changes only when the program redraws it.
+    private let statusLeft = (row: 29, cols: 0...20)
+    /// The status line without its clock (Line and Col are in it: BASIC's Col reaches column 68).
+    private let statusLine = (row: 29, cols: 0...69)
+    /// The clock's cells, at the status line's right end (from column 71 in both): the minute can turn over during
+    /// any check.
+    private let clockCells = Set((70...79).map { Cell($0, 29) })
+    /// The limit on a key's time to the screen (check 5), in seconds. The investigation (2026-12-10, the app 1.2 with
+    /// OODOS 2.6) saw XCUITest's typeKey take about 0.31 s a key, a screenshot about 0.45 s, and a 30-key burst on the
+    /// screen 0.42 s after the last was sent: a key's time to the first screenshot showing it is under 1 s. The limit
+    /// is 2.5 times that, for gross regressions only; the times are reported, not pinned.
+    private let keyLimit = 2.5
+
+    override func setUp() async throws {
+        support = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: support)
+    }
+
+    // MARK: the card and the app
+
+    private func now() -> Double { Date().timeIntervalSince(clock0) }
+
+    private func note(_ s: String) {
+        let line = String(format: "%7.2f ", now()) + s
+        notes.append(line)
+        print("OOE-UI " + line)
+    }
+
+    private func keepNotes(_ name: String) {
+        let a = XCTAttachment(string: notes.joined(separator: "\n"))
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    private static func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// A gzip file's contents (RFC 1952: its header, then raw DEFLATE, then CRC and length).
+    private static func gunzip(_ gz: Data) throws -> Data {
+        let b = [UInt8](gz)
+        guard b.count > 18, b[0] == 0x1F, b[1] == 0x8B, b[2] == 8 else { throw CardTestError("not a gzip file") }
+        let flags = b[3]
+        var i = 10
+        if flags & 4 != 0 { i += 2 + (Int(b[i]) | Int(b[i + 1]) << 8) }
+        if flags & 8 != 0 { while i < b.count && b[i] != 0 { i += 1 }; i += 1 }
+        if flags & 16 != 0 { while i < b.count && b[i] != 0 { i += 1 }; i += 1 }
+        if flags & 2 != 0 { i += 2 }
+        guard i < b.count - 8 else { throw CardTestError("a gzip file with no data") }
+        let out = try (Data(b[i..<(b.count - 8)]) as NSData).decompressed(using: .zlib) as Data
+        let size = b[(b.count - 4)...].reversed().reduce(0) { $0 << 8 | Int($1) }
+        guard out.count & 0xFFFF_FFFF == size else { throw CardTestError("the gzip's length doesn't match") }
+        return out
+    }
+
+    /// OOE_UI_CARD's image, its sum checked, in the support folder; nil with none named (the app's own choice).
+    private func namedCard() throws -> URL? {
+        let env = ProcessInfo.processInfo.environment
+        guard let named = env["OOE_UI_CARD"], !named.isEmpty else { return nil }
+        guard let sum = env["OOE_UI_CARD_SHA256"]?.lowercased(),
+              sum.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+            throw CardTestError("OOE_UI_CARD needs OOE_UI_CARD_SHA256, the sha256 of \(named)")
+        }
+        guard let url = named.contains("://") ? URL(string: named) : URL(fileURLWithPath: named) else {
+            throw CardTestError("OOE_UI_CARD isn't a path or a URL: \(named)")
+        }
+        let bytes: Data
+        do { bytes = try Data(contentsOf: url) } catch { throw CardTestError("can't read \(named): \(error.localizedDescription)") }
+        guard Self.sha256(bytes) == sum else { throw CardTestError("\(named)'s sha256 isn't OOE_UI_CARD_SHA256") }
+        var name = url.lastPathComponent
+        var image = bytes
+        if name.lowercased().hasSuffix(".gz") {
+            image = try Self.gunzip(bytes)
+            name = String(name.dropLast(3))
+        }
+        let file = support.appendingPathComponent(name)
+        try image.write(to: file)
+        note("card: \(named), sha256 \(sum) checked; \(image.count) bytes in")
+        return file
+    }
+
+    private func launch() throws -> XCUIApplication {
+        continueAfterFailure = true
+        clock0 = Date()
+        let env = ProcessInfo.processInfo.environment
+        let app = env["OOE_UI_APP"].flatMap { $0.isEmpty ? nil : XCUIApplication(url: URL(fileURLWithPath: $0)) } ?? XCUIApplication()
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        var setup = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_MACHINE": "oo2"]
+        if let card = try namedCard() {
+            setup["OOE_SD_IMAGE"] = card.path
+            setup["OOE_OODOS_LATEST"] = "" // nothing fetched
+        } else {
+            note("card: the one the app opens with (the published pointer's)")
+        }
+        app.launchEnvironment = setup
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        return app
+    }
+
+    private func pause(_ s: Double) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
+
+    private func eventually(_ timeout: Double = 20, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            pause(0.25)
+        }
+        return condition()
+    }
+
+    private func menu(_ app: XCUIApplication, _ bar: String, _ item: String) {
+        let m = app.menuBars.menuBarItems[bar]
+        m.click()
+        let i = m.menuItems[item]
+        XCTAssertTrue(i.waitForExistence(timeout: 5), "no menu item \(item)")
+        i.click()
+    }
+
+    private func terminalText(_ app: XCUIApplication) -> String { app.textViews["terminal"].value as? String ?? "" }
+
+    /// `command` typed at the shell's prompt on the terminal (COM1); what it printed before the next prompt.
+    private func shell(_ app: XCUIApplication, _ command: String) -> String {
+        let terminal = app.textViews["terminal"]
+        terminal.click()
+        terminal.typeText(command)
+        terminal.typeKey(.return, modifierFlags: [])
+        var out = ""
+        _ = eventually(20) {
+            let t = self.terminalText(app)
+            guard let r = t.range(of: self.prompt + " " + command.uppercased(), options: .backwards),
+                  let end = t[r.upperBound...].range(of: self.prompt) else { return false }
+            out = String(t[r.upperBound..<end.lowerBound])
+            return true
+        }
+        return out
+    }
+
+    /// What the card has, from its shell: (VER's answer, EDIT.APP there, BASIC.APP there).
+    private struct CardHas { var version: String; var edit: Bool; var basic: Bool }
+
+    /// The app launched on the card and at OODOS's prompt; the card's programs listed; then the machine's window to
+    /// the front, the keys to its picture, and the Mac's pointer off the picture.
+    private func boot() throws -> (XCUIApplication, XCUIElement, CardHas) {
+        let app = try launch()
+        let screen = app.images["screen"]
+        XCTAssertTrue(screen.waitForExistence(timeout: 20), "no screen")
+        app.activate()
+        menu(app, "Machine", "Serial Terminal")
+        if !app.textViews["terminal"].waitForExistence(timeout: 10) {
+            // Once more: XCUITest's first launch of a run can leave the app behind another, its menu not taken.
+            app.activate()
+            menu(app, "Machine", "Serial Terminal")
+        }
+        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "no terminal")
+        guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
+            throw CardTestError("no OODOS prompt (the published card needs the network): \(terminalText(app).suffix(400))")
+        }
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        note("at the prompt: \(main.title)")
+        pause(2) // the shell settled before the commands
+        let version = shell(app, "ver").trimmingCharacters(in: .whitespacesAndNewlines)
+        let commands = shell(app, "dir /system/commands").uppercased()
+        let has = CardHas(version: version, edit: commands.contains("EDIT.APP"), basic: commands.contains("BASIC.APP"))
+        note("VER: \(version.replacingOccurrences(of: "\n", with: " ")); EDIT.APP \(has.edit ? "on the card" : "not on it"); BASIC.APP \(has.basic ? "on the card" : "not on it")")
+        // The terminal closed; the machine's window to the front by its title bar; a click on the picture at the
+        // shell's prompt, so the picture has the keys; the pointer off it, above, before a program starts.
+        let tw = app.windows["terminal"]
+        if tw.exists { tw.buttons[XCUIIdentifierCloseWindow].click() }
+        pause(1)
+        main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
+        pause(0.5)
+        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        pause(0.5)
+        offThePicture(app)
+        return (app, screen, has)
+    }
+
+    private func offThePicture(_ app: XCUIApplication) {
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        main.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0)).withOffset(CGVector(dx: 0, dy: 30)).hover()
+        pause(0.5)
+    }
+
+    // MARK: the picture
+
+    private func picture(_ screen: XCUIElement) -> Picture {
+        let t = now()
+        return Picture(screen.screenshot(), at: t)
+    }
+
+    /// The screen once two screenshots in a row agree (outside `noise`), or after `timeout` seconds.
+    private func settled(_ screen: XCUIElement, noise: Set<Cell>, timeout: Double = 6) -> Picture {
+        var last = picture(screen)
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            pause(0.25)
+            let next = picture(screen)
+            if next.changed(from: last, ignoring: noise).isEmpty { return next }
+            last = next
+        }
+        return last
+    }
+
+    /// The cells that change with nothing happening (the cursor's blink, the clock), over about 3 s, with the clock's.
+    private func noise(_ screen: XCUIElement) -> Set<Cell> {
+        var shots = [picture(screen)]
+        for _ in 0..<6 {
+            pause(0.2)
+            shots.append(picture(screen))
+        }
+        var cells = clockCells
+        for s in shots.dropFirst() { cells.formUnion(s.changed(from: shots[0])) }
+        for (a, b) in zip(shots, shots.dropFirst()) { cells.formUnion(b.changed(from: a)) }
+        return cells
+    }
+
+    private func keep(_ p: Picture, _ name: String) {
+        let a = XCTAttachment(screenshot: p.shot)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    /// A cell's middle on the screen element, as XCUITest's normalized offset (the picture letterboxed in the view).
+    private func at(_ screen: XCUIElement, _ cell: Cell) -> XCUICoordinate {
+        let f = screen.frame
+        let pw = min(f.width, f.height * 4 / 3), ph = pw * 3 / 4
+        let x = ((f.width - pw) / 2 + (CGFloat(cell.col * 8) + 4) * pw / 640) / f.width
+        let y = ((f.height - ph) / 2 + (CGFloat(cell.row * 16) + 8) * ph / 480) / f.height
+        return screen.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+    }
+
+    /// The cells a pointer at `cell` covers: an arrow from the cell's middle, right and down.
+    private func pointerBox(_ cell: Cell) -> Set<Cell> {
+        var s = Set<Cell>()
+        for r in (cell.row - 1)...(cell.row + 2) { for c in (cell.col - 1)...(cell.col + 2) { s.insert(Cell(c, r)) } }
+        return s
+    }
+
+    /// A program started by name at the shell, from the picture's keys; its screen up (the title and status lines lit
+    /// and settled).
+    private func start(_ app: XCUIApplication, _ screen: XCUIElement, _ command: String, _ name: String) throws {
+        app.typeText(command)
+        app.typeKey(.return, modifierFlags: [])
+        let up = eventually(40) {
+            let p = self.picture(screen)
+            return p.lit(row: 0) > 0.6 && p.lit(row: 29) > 0.6
+        }
+        let p = settled(screen, noise: clockCells, timeout: 8)
+        keep(p, "\(name)-0-up")
+        note("\(name) up: \(app.windows.containing(.image, identifier: "screen").firstMatch.title)")
+        guard up else { throw CardTestError("\(name) didn't come up on the screen") }
+    }
+
+    /// Lines typed into the program, each ended with Return.
+    private func typeLines(_ app: XCUIApplication, _ lines: [String]) {
+        for l in lines {
+            app.typeText(l)
+            app.typeKey(.return, modifierFlags: [])
+        }
+        pause(1.5)
+    }
+
+    /// The File menu open in `after` and not in `before` (many cells changed where it drops).
+    private func menuOpen(_ before: Picture, _ after: Picture, noise: Set<Cell>) -> Int {
+        after.changed(from: before, rows: menuArea.rows, cols: menuArea.cols, ignoring: noise).count
+    }
+
+    /// The status line (Line and Col, without the clock) changed: the program took a key.
+    private func statusChanged(_ before: Picture, _ after: Picture, noise: Set<Cell>) -> Bool {
+        !after.changed(from: before, rows: statusLine.row...statusLine.row, cols: statusLine.cols, ignoring: noise).isEmpty
+    }
+
+    /// Check 3's shortcuts: Alt+F opens File, Escape closes it, and a typed key lands. The pointer stays where it is.
+    private func shortcuts(_ app: XCUIApplication, _ screen: XCUIElement, _ name: String, _ check: String, noise: inout Set<Cell>) {
+        let before = settled(screen, noise: noise)
+        app.typeKey("f", modifierFlags: .option)
+        let open = settled(screen, noise: noise)
+        keep(open, "\(name)-\(check)-alt-f")
+        let opened = menuOpen(before, open, noise: noise)
+        XCTAssertGreaterThanOrEqual(opened, 12, "[\(check)] \(name): Alt+F didn't open the File menu (\(opened) cells changed where it drops)")
+        app.typeKey(.escape, modifierFlags: [])
+        let closed = settled(screen, noise: noise)
+        keep(closed, "\(name)-\(check)-escape")
+        let left = menuOpen(before, closed, noise: noise)
+        XCTAssertEqual(left, 0, "[\(check)] \(name): Escape didn't close the File menu (\(left) cells still changed)")
+        app.typeText("a")
+        let typed = settled(screen, noise: noise)
+        keep(typed, "\(name)-\(check)-typed")
+        let landed = statusChanged(closed, typed, noise: noise)
+        XCTAssertTrue(landed, "[\(check)] \(name): a typed key didn't land (the status line's Line and Col didn't change)")
+        note("[\(check)] \(name): Alt+F changed \(opened) cells where File drops; after Escape \(left); a typed key \(landed ? "landed" : "didn't land")")
+        noise = self.noise(screen) // the cursor has moved: its blink is elsewhere
+    }
+
+    /// Checks 1 to 4 in a program whose text holds the lines typed (rows 3 on, 40 columns at least).
+    private func mouseChecks(_ app: XCUIApplication, _ screen: XCUIElement, _ name: String) {
+        var noise = self.noise(screen)
+        let rest = settled(screen, noise: noise)
+        keep(rest, "\(name)-0-rest")
+        note("\(name): the cells that change at rest: \(noise.subtracting(clockCells).sorted { ($0.row, $0.col) < ($1.row, $1.col) })")
+
+        // Before the mouse: Alt+F and Escape, for comparison.
+        shortcuts(app, screen, name, "0", noise: &noise)
+
+        // 1. The pointer follows the Mac's.
+        XCTContext.runActivity(named: "\(name) 1: the pointer follows the Mac's") { _ in
+            let cells = [Cell(30, 14), Cell(60, 20), Cell(12, 24)]
+            var shots: [Picture] = []
+            for c in cells {
+                at(screen, c).hover()
+                pause(0.6)
+                let p = settled(screen, noise: noise)
+                keep(p, "\(name)-1-pointer-at-\(c.col)x\(c.row)")
+                shots.append(p)
+            }
+            for i in cells.indices {
+                let j = (i + 1) % cells.count
+                let diff = shots[i].changed(from: shots[j], rows: 3...28, ignoring: noise)
+                let here = diff.intersection(pointerBox(cells[i])), there = diff.intersection(pointerBox(cells[j]))
+                let elsewhere = diff.subtracting(pointerBox(cells[i])).subtracting(pointerBox(cells[j]))
+                note("[1] \(name): hovered at \(cells[i]), then \(cells[j]): \(diff.count) cells changed, \(here.count) at the first, \(there.count) at the second, \(elsewhere.count) elsewhere \(elsewhere.sorted { ($0.row, $0.col) < ($1.row, $1.col) }.prefix(8))")
+                XCTAssertFalse(here.isEmpty, "[1] \(name): the OO-2's pointer isn't at \(cells[i]) when the Mac's is (nothing there changed as the Mac's moved on to \(cells[j]))")
+                XCTAssertTrue(elsewhere.isEmpty, "[1] \(name): with the Mac's pointer moving from \(cells[i]) to \(cells[j]), cells changed elsewhere: \(elsewhere.sorted { ($0.row, $0.col) < ($1.row, $1.col) }.prefix(12))")
+            }
+        }
+
+        // 3, after the moves.
+        XCTContext.runActivity(named: "\(name) 3: the shortcuts after the mouse moves") { _ in
+            shortcuts(app, screen, name, "3a", noise: &noise)
+        }
+
+        // 2. A click on File opens the menu.
+        XCTContext.runActivity(named: "\(name) 2: a click on File opens it") { _ in
+            at(screen, fileMenu).hover()
+            pause(0.6)
+            let before = settled(screen, noise: noise)
+            keep(before, "\(name)-2-before-file-click")
+            at(screen, fileMenu).click()
+            let open = settled(screen, noise: noise)
+            keep(open, "\(name)-2-file-clicked")
+            let opened = menuOpen(before, open, noise: noise)
+            note("[2] \(name): a click on File \(fileMenu) changed \(opened) cells where its menu drops")
+            XCTAssertGreaterThanOrEqual(opened, 12, "[2] \(name): a click on File \(fileMenu) didn't open its menu (\(opened) cells changed where it drops)")
+            app.typeKey(.escape, modifierFlags: [])
+            let closed = settled(screen, noise: noise)
+            XCTAssertEqual(menuOpen(before, closed, noise: noise), 0, "[2] \(name): Escape didn't close the menu the click opened")
+        }
+
+        // 2 and 4. A click in the text: no redraw, and the cursor there. The cursor's blink moves with it: the cells
+        // at rest are found again after the click, and the typed key's check keeps the ones from before it, so the
+        // clicked cell counts.
+        let target = Cell(20, 5)
+        let noiseBeforeClick = noise
+        XCTContext.runActivity(named: "\(name) 4: a click in the text doesn't redraw the screen") { _ in
+            at(screen, target).hover()
+            pause(0.6)
+            let before = settled(screen, noise: noise)
+            keep(before, "\(name)-4-before-text-click")
+            at(screen, target).click()
+            let t0 = now()
+            var redrawn: [(Double, Int)] = []
+            var worst: Picture?
+            while now() - t0 < 2.5 {
+                let p = picture(screen)
+                let bars = p.changed(from: before, rows: 0...1, ignoring: noise)
+                    .union(p.changed(from: before, rows: statusLeft.row...statusLeft.row, cols: statusLeft.cols, ignoring: noise))
+                if !bars.isEmpty {
+                    redrawn.append((p.at - t0, bars.count))
+                    if worst == nil { worst = p }
+                }
+            }
+            if let worst { keep(worst, "\(name)-4-redrawn") }
+            keep(settled(screen, noise: noise), "\(name)-4-after-text-click")
+            noise = self.noise(screen)
+            note("[4] \(name): after a click in the text at \(target), the menu bar and status line changed in \(redrawn.count) screenshots \(redrawn.map { String(format: "%.2fs:%d", $0.0, $0.1) })")
+            XCTAssertTrue(redrawn.isEmpty, "[4] \(name): a click in the text redrew the screen: the menu bar or the status line's left end changed (\(redrawn.count) screenshots in 2.5 s, up to \(redrawn.map(\.1).max() ?? 0) cells)")
+        }
+
+        // 3, after the click.
+        XCTContext.runActivity(named: "\(name) 3: the shortcuts after a click in the text") { _ in
+            // Alt+F and Escape only: the typed key is the cursor's check, below.
+            let before = settled(screen, noise: noise)
+            app.typeKey("f", modifierFlags: .option)
+            let open = settled(screen, noise: noise)
+            keep(open, "\(name)-3b-alt-f")
+            let opened = menuOpen(before, open, noise: noise)
+            XCTAssertGreaterThanOrEqual(opened, 12, "[3] \(name): after a click in the text, Alt+F didn't open the File menu (\(opened) cells)")
+            app.typeKey(.escape, modifierFlags: [])
+            let closed = settled(screen, noise: noise)
+            let left = menuOpen(before, closed, noise: noise)
+            XCTAssertEqual(left, 0, "[3] \(name): after a click in the text, Escape didn't close the File menu (\(left) cells)")
+            note("[3b] \(name): after the click, Alt+F changed \(opened) cells; after Escape \(left)")
+        }
+
+        // 2 and 3. The key typed after the click lands at the clicked cell.
+        XCTContext.runActivity(named: "\(name) 2: the cursor is where the click was") { _ in
+            let away = Cell(70, 24)
+            at(screen, away).hover()
+            pause(0.6)
+            let before = settled(screen, noise: noise)
+            app.typeText("#")
+            let after = settled(screen, noise: noise)
+            keep(after, "\(name)-2-typed-after-click")
+            let text = after.changed(from: before, rows: 3...28, ignoring: noiseBeforeClick.union(pointerBox(away)))
+            let first = text.min { ($0.row, $0.col) < ($1.row, $1.col) }
+            let rows = Set(text.map(\.row))
+            note("[2] \(name): a key typed after the click at \(target) changed \(text.count) text cells, the first \(first.map { "\($0)" } ?? "none"), on rows \(rows.sorted()); the status line \(statusChanged(before, after, noise: noise) ? "changed" : "didn't change")")
+            XCTAssertEqual(first, target, "[2] \(name): the key typed after a click at \(target) landed at \(first.map { "\($0)" } ?? "no cell"), not there")
+            XCTAssertEqual(rows, [target.row], "[2] \(name): the key typed after the click changed rows \(rows.sorted()), not just \(target.row)")
+            XCTAssertTrue(statusChanged(before, after, noise: noise), "[3] \(name): after a click in the text, a typed key didn't land (the status line didn't change)")
+        }
+    }
+
+    /// Lines of the test's own, 40 columns and more, so the clicks land in text whatever the card's files hold.
+    private func lines(_ n: Int, numbered: Bool) -> [String] {
+        (1...n).map { numbered ? "\($0)0 REM the quick brown fox jumps over the lazy dog" : "line \($0): the quick brown fox jumps over the lazy dog" }
+    }
+
+    // MARK: the tests
+
+    /// Checks 1 to 4 in EDIT, on a file of the test's naming (new: it is never saved).
+    func testEditFollowsTheMouseAndKeepsItsKeysAfterIt() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("EDIT-notes") }
+        guard has.edit else { throw CardTestError("the card has no EDIT.APP (OODOS 2.5 or later has)") }
+        try start(app, screen, "edit uitest.txt", "EDIT")
+        typeLines(app, lines(6, numbered: false))
+        mouseChecks(app, screen, "EDIT")
+    }
+
+    /// Check 5: each key's time from being sent to the first screenshot showing it, typed and cursor moves, the mouse
+    /// never over the picture.
+    func testEditTimePerKey() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("EDIT-timing") }
+        guard has.edit else { throw CardTestError("the card has no EDIT.APP (OODOS 2.5 or later has)") }
+        try start(app, screen, "edit uitest.txt", "EDIT")
+        typeLines(app, lines(7, numbered: false)) // the cursor on line 8: five Ups stay in the text
+        var noise = self.noise(screen)
+        func timed(_ what: String, _ send: () -> Void) -> (send: Double, screen: Double) {
+            let before = settled(screen, noise: noise)
+            let t0 = now()
+            send()
+            let sent = now() - t0
+            var seen = Double.infinity
+            while now() - t0 < 10 {
+                let p = picture(screen)
+                if statusChanged(before, p, noise: noise) {
+                    seen = now() - t0
+                    break
+                }
+            }
+            noise = self.noise(screen)
+            return (sent, seen)
+        }
+        var typed: [(send: Double, screen: Double)] = [], moves: [(send: Double, screen: Double)] = []
+        for ch in ["x", "y", "z", "x", "y"] { typed.append(timed("key \(ch)") { app.typeKey(ch, modifierFlags: []) }) }
+        for _ in 0..<5 { moves.append(timed("up") { app.typeKey(.upArrow, modifierFlags: []) }) }
+        keep(settled(screen, noise: noise), "EDIT-5-after-keys")
+        func fmt(_ t: [(send: Double, screen: Double)]) -> String {
+            t.map { String(format: "%.2f (sent %.2f)", $0.screen, $0.send) }.joined(separator: ", ")
+        }
+        note("[5] EDIT: a typed key to the screen, s: \(fmt(typed)); max \(String(format: "%.2f", typed.map(\.screen).max() ?? 0)); limit \(keyLimit)")
+        note("[5] EDIT: a cursor move (Up) to the screen, s: \(fmt(moves)); max \(String(format: "%.2f", moves.map(\.screen).max() ?? 0)); limit \(keyLimit)")
+        for (i, t) in typed.enumerated() {
+            XCTAssertLessThanOrEqual(t.screen, keyLimit, "[5] EDIT: typed key \(i + 1) took \(t.screen) s to reach the screen (limit \(keyLimit) s)")
+        }
+        for (i, t) in moves.enumerated() {
+            XCTAssertLessThanOrEqual(t.screen, keyLimit, "[5] EDIT: cursor move \(i + 1) took \(t.screen) s to reach the screen (limit \(keyLimit) s)")
+        }
+    }
+
+    /// Check 6: BASIC, from OODOS 2.7: two lines typed, F5 runs them on OOBASIC's screen, a key comes back, and
+    /// checks 1 to 4 there.
+    func testBasicRunsAProgramAndFollowsTheMouse() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("BASIC-notes") }
+        guard has.basic else { throw XCTSkip("the card has no BASIC.APP (OODOS 2.7 and later have): \(has.version)") }
+        try start(app, screen, "basic", "BASIC")
+        // Two lines to run, then REM lines for the clicks (40 columns and more, rows 3 on).
+        typeLines(app, ["10 PRINT \"HELLO FROM THE MAC\"", "20 PRINT 6*7"] + (3...8).map { "\($0)0 REM the quick brown fox jumps over the lazy dog" })
+        let noise = self.noise(screen)
+        let before = settled(screen, noise: noise)
+        keep(before, "BASIC-6-program")
+        app.typeKey(.F5, modifierFlags: [])
+        let ran = eventually(20) { self.picture(screen).changed(from: before, ignoring: noise).count > 200 }
+        let run = settled(screen, noise: clockCells, timeout: 8)
+        keep(run, "BASIC-6-run")
+        XCTAssertTrue(ran, "[6] BASIC: F5 didn't give the screen to OOBASIC")
+        app.typeKey(.space, modifierFlags: [])
+        let back = eventually(20) { self.picture(screen).changed(from: before, rows: 0...28, ignoring: noise).count < 12 }
+        let after = settled(screen, noise: noise)
+        keep(after, "BASIC-6-back")
+        note("[6] BASIC: F5 \(ran ? "ran the program on OOBASIC's screen" : "didn't run it"); a key \(back ? "came back to the IDE" : "didn't come back")")
+        XCTAssertTrue(back, "[6] BASIC: a key after the run didn't bring the IDE back as it was")
+        mouseChecks(app, screen, "BASIC")
+    }
+}
