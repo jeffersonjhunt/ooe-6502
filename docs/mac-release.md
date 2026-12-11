@@ -18,6 +18,16 @@ the owner to try before release, which waits for the owner's word.
 - **The trademarks:** the About box carries the products' statement (oocs docs/licensing.md: the MIT License, and
   the OOCS names and logos as One Off Endeavors, LLC's trademarks), which the audit checks; `TRADEMARKS.md` replaces
   `LOGO-NOTICE.md` in the app and the DMG.
+- **The OO-2's Caps Lock follows the Mac's:** its USB card's is on from power-up (the hardware's), and 1.2 and the
+  first 1.3 candidate sent each change of the Mac's key as a press, so the two started apart and stayed apart (the
+  owner: Caps Lock on in the Mac and off in the emulator). Now one press goes only when the card's light differs
+  from the Mac's Caps Lock: at power on and START, when the screen takes the keys and when the Mac's key changes.
+  With the Mac's off, the CAPS lamp is dark and typing is lowercase. The OO-1's card has no light to compare: there
+  the key turns it over, as before.
+- **The About box** is titled One Off Emulator and shows the statement whole, its source a link. The first 1.3
+  candidate (build 202612110227), as 1.2, was titled OOE6502 (the bundle name) and cut the statement off after
+  "trademarks of One Off Endeavors, LLC,": the standard panel gives its copyright line a fixed space. The panel now
+  takes the display name as its title and the statement as its credits, which scroll; the bundle name stays.
 - **Step 6 for an OODOS card** (oocs docs/releases.md): the `OODOSCard` scheme and `OOEOO2CardUITests`, below,
   "An OODOS card in the real app". Not in the app; how a release checks a card in it.
 
@@ -104,6 +114,9 @@ those steps change the owner's Apple account or publish, and wait for the owner 
   kits' own `LICENSE-CC-BY-SA-4.0.txt` (the font in the ROMs) and `LICENSE-gwbasic.txt`.
 - **The About box** (NSHumanReadableCopyright, project.yml) carries the products' statement (oocs
   docs/licensing.md): the third-party components' own licences, the MIT License for the rest, and the trademarks.
+  From 1.3 the standard panel shows it whole as its credits (they scroll), under the title One Off Emulator
+  (CFBundleDisplayName); the bundle name, `OOE6502`, is the executable's. The support folder (`One Off Emulator`,
+  named in the code) and the defaults (the bundle identifier's) don't depend on either name.
 - **The DMG** (`OneOffEmulator-1.0.dmg`, HFS+, UDZO, volume "One Off Emulator 1.0"): `One Off Emulator.app`, an
   `Applications` link, `LICENSE.txt`, `TRADEMARKS.md`, and `Third-Party Notices/` (mos6502, minimp3, the font's
   CC BY-SA 4.0, GW-BASIC's MIT).
@@ -141,7 +154,8 @@ Fails the release on any of these:
   the notices (and Xcode's own);
 - the kits: `Resources/1.0` and `Resources/0.12` identical to the checkout's `oo1/1.0` and `oo2/0.12`;
 - `oo2-card.json` naming OODOS 2.4's card, for kit `oo2/0.12`;
-- the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks;
+- the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks,
+  and ending with its source; its title, CFBundleDisplayName, One Off Emulator;
 - the notices in the app, and the DMG's exact contents, its LICENSE and TRADEMARKS.md as the checkout's;
 - the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.

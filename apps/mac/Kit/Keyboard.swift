@@ -11,6 +11,9 @@
 
 /// Virtual key code to HID usage: the page's table, through the code a browser gives each Mac key.
 public enum KeyMap {
+    /// HID Caps Lock.
+    public static let capsLock: UInt8 = 0x39
+
     static let usages: [UInt16: UInt8] = [
         // letters (kVK_ANSI_A... are by position, not in order)
         0x00: 0x04, 0x0B: 0x05, 0x08: 0x06, 0x02: 0x07, 0x0E: 0x08, 0x03: 0x09, 0x05: 0x0A, 0x04: 0x0B,
@@ -120,6 +123,20 @@ public final class UsbKeyboard {
         } else if !isDown, held.remove(usage) != nil {
             send(usage, false)
         }
+    }
+
+    /// Caps Lock brought in step with the Mac's, on a machine whose card keeps its own and lights it (the OO-2's,
+    /// firmware 1.1: on from power-up, where the Mac's is likely off). One press and release if the card's light
+    /// differs from the Mac's Caps Lock, none if they agree. Only with no keys queued: a press still in the card's
+    /// queue hasn't turned its light yet, so comparing then would press again. A press per change of the Mac's would
+    /// drift instead: the two start apart. @return nil to ask again (keys queued), else whether a press went
+    @discardableResult
+    public func syncCaps(mac: Bool, machine: Bool, queued: UInt32) -> Bool? {
+        guard queued == 0 else { return nil }
+        guard mac != machine else { return false }
+        send(KeyMap.capsLock, true)
+        send(KeyMap.capsLock, false)
+        return true
     }
 
     /// A Command shortcut sent as a Control key (CommandKeys.swift), as a real Control press: Shift, Option and

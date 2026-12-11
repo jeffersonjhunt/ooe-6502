@@ -5,8 +5,8 @@
 // halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
 // changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
 // card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
-// $123456 (A20 lit, TOPRAM dark) seen by the monitor, and the CAPS lamp, the machine's own Caps Lock light, on from
-// power-up and dark with the power off.
+// $123456 (A20 lit, TOPRAM dark) seen by the monitor, the CAPS lamp, the machine's own Caps Lock light, following
+// the Mac's from power-up and dark with the power off, and a letter typed on the screen coming in the Mac's case.
 //
 // The OODOS card is the real one, fetched by the app as a person's first run fetches it: those tests need the
 // network, as the catalog's does, and fail (never skip) without it. Each run has its own support folder
@@ -283,19 +283,22 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     /// The Caps Lock key itself can't be pressed from here: XCUITest's Caps Lock (typeKey(.capsLock), or as a
-    /// modifier) never reaches the app as a key or a flags change (tried on the build Mac, 2026-12-06). The key turning the
-    /// light over is OO2WindowTests' (the app's UsbKeyboard to usbLeds); this is the lamp in the window.
-    func testTheCapsLampIsTheMachinesCapsLockOnFromPowerUpDarkWithThePowerOff() throws {
+    /// modifier) never reaches the app as a key or a flags change (tried on the build Mac, 2026-12-06). The rule of
+    /// the press is OO2WindowTests' (UsbKeyboard.syncCaps() to usbLeds); this is the lamp in the window. The card's
+    /// Caps Lock is on from power-up; the machine's follows the Mac's (1.3), so the lamp shows the Mac's at launch and
+    /// after a cold start, and is dark with the power off.
+    func testTheCapsLampFollowsTheMacsCapsLockFromPowerUpAndIsDarkWithThePowerOff() throws {
+        let mac = NSEvent.modifierFlags.contains(.capsLock) ? "on" : "off"
         let (app, _) = try atTheMonitor()
         let caps = app.descendants(matching: .any)["caps-lamp"]
         XCTAssertTrue(caps.waitForExistence(timeout: 10))
         // "CAPS on" or "CAPS off": the label (the toolbar's item doesn't pass its value on).
         let lit = { String(caps.label.split(separator: " ").last ?? "") }
-        XCTAssertTrue(eventually(5) { lit() == "on" }, caps.label)
+        XCTAssertTrue(eventually(5) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
         menu(app, "Machine", "Power Off")
         XCTAssertTrue(eventually(5) { lit() == "off" }, caps.label)
-        menu(app, "Machine", "Power On") // a cold start: the USB card's Caps Lock on again
-        XCTAssertTrue(eventually(10) { lit() == "on" }, caps.label)
+        menu(app, "Machine", "Power On") // a cold start: the USB card's Caps Lock on, then the Mac's again
+        XCTAssertTrue(eventually(10) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
     }
 
     /// A program at $10000, run by the monitor's C: BIOS_GETC (wait for a key), BIOS_PUTHEX (the key's code in hex),
@@ -367,6 +370,18 @@ final class OOEOO2UITests: XCTestCase {
         app.typeKey("q", modifierFlags: [])
         XCTAssertTrue(eventually(10) { self.keyCode(app) != nil }, terminalText(app))
         XCTAssertTrue(["51", "71"].contains(keyCode(app) ?? ""), "the first key wasn't Q: \(keyCode(app) ?? "none")")
+    }
+
+    /// A letter typed on the OO-2's screen comes in the Mac's case: Q as $71 with the Mac's Caps Lock off, $51 with it
+    /// on (the card's Caps Lock, on from power-up, follows the Mac's; 1.3's first candidate typed capitals).
+    func testALetterOnTheScreenComesInTheMacsCase() throws {
+        let code = NSEvent.modifierFlags.contains(.capsLock) ? "51" : "71"
+        let (app, terminal) = try atTheMonitor()
+        keyCodeProgram(app, terminal)
+        app.images["screen"].click()
+        app.typeKey("q", modifierFlags: [])
+        XCTAssertTrue(eventually(10) { self.keyCode(app) != nil }, terminalText(app))
+        XCTAssertEqual(keyCode(app), code, "Q with the Mac's Caps Lock \(code == "51" ? "on" : "off")")
     }
 
     /// The prompt again after `command`, typed at it.
