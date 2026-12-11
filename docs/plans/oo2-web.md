@@ -5,7 +5,7 @@ each merged on the owner's word; nothing is deployed or uploaded until the owner
 `449fbbe`, oo-2's `hw/` and the live site as of 2026-12-05.
 
 **Now (2026-12-10):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
-stops there) and boots the OODOS 2.5.1 card ([S6](#s6-the-oodos-251-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+stops there) and boots the OODOS 2.6.1 card ([S8](#s8-the-oodos-261-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
 labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
 as it was then.
 
@@ -480,6 +480,41 @@ card and the words change, and the core's bytes are main's (with main's USB mous
 - **The mouse in a program:** `e2e/oo2/mouse.spec.ts` opens EDIT and moves the host's pointer: EDIT's pointer follows
   it, and a click on File opens the menu. Chromium only: at WebKit's slower speed a quick click can fall between two of
   D-Flat's polls of the buttons, which it reads as state.
+
+### S7: the OODOS 2.6 card
+
+The owner's call (2026-12-10): the page boots OODOS 2.6. 2.6 gives MOUNT and OOBASIC `-` switches beside their `/`
+ones (removed in 2.7), writes files faster, has room for 12 programs at once where 2.5.1 had 10, and fixes two of
+D-Flat's, so EDIT's: a click on a dialog's button no longer holds the program, and a program that hands over the
+console and comes back shows the cursor and the pointer at once. As S4: only the card and the words change, and the
+core's bytes are main's (with the USB card's click pacing, merged in at `456d258`). Branch `feat/web-oodos-2.6`, then
+the site's unit. The kit stays `oo2/0.12`.
+
+- **Files:** `apps/web/ui/src/oo2-card.json`:
+  `https://assets.oneoffendeavors.com/oo-2/oodos/2.6/oodos2-2.6.img.gz`, the gzip's sha256
+  `a863fd88dbdff35afbafb83e9e3e943f9499bfa89fdfc512561919dff0924e1c`, the image's
+  `1786b8f8e378957afc751934da0f95becad9ff2b8fdcee3bc3c15b31b8157454`.
+- **What the tests see change:** `VER`, "OODOS 2.6 build 46; ROM BIOS 0.12; the shell 6".
+- **No new browser test.** What 2.6 changes is OODOS's own behaviour, and oodos's suites test it (`test_oo2_dflat`
+  clicks a dialog's button through the USB card); the page passes the mouse to the card as before, which
+  `e2e/oo2/mouse.spec.ts` already checks.
+
+### S8: the OODOS 2.6.1 card
+
+The owner's call (2026-12-10): the page boots OODOS 2.6.1, the patch release after 2.6. New in 2.6.1, all in EDIT and
+D-Flat: EDIT acts on a key about four times sooner, a held key stops when it is let go, the keys work again after the
+resize corner is clicked (the focus goes back to the top document window), and Ctrl+Down no longer opens the Window
+menu. The kernel, the shell and the interfaces are 2.6's, so the shell is still 6. S7 was not merged on its own: branch
+`feat/web-oodos-2.6.1` is main (with the Mac app's mouse fix, C API 0.7.0, and the USB card's relative mode and click
+pacing) with S7 merged in, then the card moved on. As S4: only the card and the words change. The kit stays `oo2/0.12`.
+
+- **Files:** `apps/web/ui/src/oo2-card.json`:
+  `https://assets.oneoffendeavors.com/oo-2/oodos/2.6.1/oodos2-2.6.1.img.gz`, the gzip's sha256
+  `0d1629e845e055c8a87f3a7a6d312251b342969f9131f78004bcde15224ce899`, the image's
+  `35b49c7afa8f326953529f831252e69617e9bd48cf92de0ed7dad86729553978` (both checked against the published `.sha256`).
+- **What the tests see change:** `VER`, "OODOS 2.6.1 build 47; ROM BIOS 0.12; the shell 6".
+- **No new browser test.** What 2.6.1 changes is EDIT's own behaviour, which oodos's suites test; the page passes keys
+  and the mouse to the card as before, which `e2e/oo2/keys.spec.ts` and `e2e/oo2/mouse.spec.ts` already check.
 
 ### Staging and prod (on the owner's word)
 
