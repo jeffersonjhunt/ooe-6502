@@ -28,6 +28,8 @@ targets:
     type: application
     supportedDestinations: [macOS]
     sources:
+      # Its en.lproj/InfoPlist.strings (a localised resource) names the app One Off Emulator in the menu bar and the
+      # Finder: the generated Info.plist's CFBundleName is PRODUCT_NAME's, OOE6502, which a partial Info.plist can't override.
       - path: OneOffEmulator
       - path: ../../oo1/1.0
         type: folder

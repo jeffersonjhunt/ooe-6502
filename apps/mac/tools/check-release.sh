@@ -37,6 +37,12 @@ check_app() {
     *) bad "NSHumanReadableCopyright isn't the products' statement: '$c'" ;; esac
   local n; n=$(plutil -extract CFBundleDisplayName raw "$info" 2>/dev/null)
   [ "$n" = "One Off Emulator" ] && ok "the About box's title: $n" || bad "CFBundleDisplayName is '$n', not One Off Emulator"
+  # The menu bar's app menu title: the bundle name, localised (en.lproj/InfoPlist.strings), since the generated
+  # CFBundleName is PRODUCT_NAME's, OOE6502.
+  local strs="$res/en.lproj/InfoPlist.strings" sn sd
+  sn=$(plutil -extract CFBundleName raw "$strs" 2>/dev/null); sd=$(plutil -extract CFBundleDisplayName raw "$strs" 2>/dev/null)
+  [ "$sn" = "One Off Emulator" ] && [ "$sd" = "One Off Emulator" ] && ok "the menu bar's name: $sn (en.lproj)" \
+    || bad "en.lproj/InfoPlist.strings names the app '$sn' / '$sd', not One Off Emulator"
 
   # Universal: the app's executable and every other Mach-O inside it.
   local archs; archs=$(lipo -archs "$exe" 2>/dev/null)
@@ -67,11 +73,17 @@ check_app() {
   for e in "$res"/*; do
     e=${e##*/}
     case "$e" in
-      1.0|0.12|licenses|LICENSE|TRADEMARKS.md|oo2-card.json|Assets.car|AppIcon.icns|*.bundle|*.lproj) ;;
+      1.0|0.12|licenses|LICENSE|TRADEMARKS.md|oo2-card.json|Assets.car|AppIcon.icns|*.bundle|en.lproj) ;;
       *) unknown="$unknown $e" ;;
     esac
   done
-  [ -z "$unknown" ] && ok "Resources: the kits, the card's JSON, the notices only" || { bad "Resources has more: $(echo $unknown)"; }
+  # en.lproj: the app's localised name, nothing else.
+  for e in "$res"/en.lproj/*; do
+    [ -e "$e" ] || continue
+    e=${e##*/}
+    [ "$e" = InfoPlist.strings ] || unknown="$unknown en.lproj/$e"
+  done
+  [ -z "$unknown" ] && ok "Resources: the kits, the card's JSON, the notices, the localised name only" || { bad "Resources has more: $(echo $unknown)"; }
   # The card the app falls back on: OODOS 2.4's, for the kit it carries.
   grep -q 'oodos2-2.4.img.gz' "$res/oo2-card.json" 2>/dev/null && grep -q '"kit": "oo2/0.12"' "$res/oo2-card.json" \
     && ok "the OODOS card: 2.4, for kit oo2/0.12" || bad "oo2-card.json doesn't name OODOS 2.4's card for kit oo2/0.12"

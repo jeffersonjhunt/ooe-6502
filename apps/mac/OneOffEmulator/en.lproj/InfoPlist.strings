@@ -1,0 +1,6 @@
+/* InfoPlist.strings — the app's name as people see it, in English (the development region): the menu bar's
+   app menu title and the Finder's name. The bundle's own name stays OOE6502 (PRODUCT_NAME: the executable, the
+   generated CFBundleName), so nothing a build, a script or a saved setting finds by it moves; macOS shows these
+   localised values in its place. The audit (tools/check-release.sh) checks they hold the name. */
+CFBundleName = "One Off Emulator";
+CFBundleDisplayName = "One Off Emulator";
