@@ -16,7 +16,11 @@
 //   7. the Mac's Command shortcuts as EDIT's Control keys (Settings ▸ Keyboard, on): ⌘F opens Find, Escape closes it;
 //   8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
 //      (Ctrl+Z and Ctrl+Y: Undo and Redo of many steps), then ⌘F finds the first line's word from the end, round the
-//      top (the Wrap around box, on at first): the status line's left end says so.
+//      top (the Wrap around box, on at first): the status line's left end says so;
+//   9. the Mac's Command- and Option-arrows in EDIT (Settings ▸ Keyboard, all on by default): on a line of text, ⌘→
+//      moves the cursor to the line's end and ⌘← back to its start, each as the real End and Home keys do (the
+//      status line's Line and Col the same); ⌥→ a word right and ⌥← back; ⇧⌘→ selects to the end as Shift+End does;
+//      ⌘↑ and ⌘↓ do what Page Up and Page Down do.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -604,6 +608,19 @@ final class OOEOO2CardUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(said, 12, "[8] \(name): finding \"\(word)\" from the end said nothing on the status line (\(said) cells): no wrap")
     }
 
+    /// The status line's Line and Col (without the clock) are the same in both: the cursor is in the same place.
+    private func sameStatus(_ a: Picture, _ b: Picture) -> Bool { !statusChanged(a, b, noise: clockCells) }
+
+    /// A key typed to the picture, the screen settled after it, kept as `name`.
+    private func after(_ app: XCUIApplication, _ screen: XCUIElement, _ key: XCUIKeyboardKey,
+                       _ mods: XCUIElement.KeyModifierFlags, _ name: String) -> Picture {
+        app.typeKey(key, modifierFlags: mods)
+        pause(1) // the key on the screen (well under 1 s, check 5), then the cursor's blink where it now is left out
+        let p = settled(screen, noise: noise(screen))
+        keep(p, "EDIT-9-\(name)")
+        return p
+    }
+
     /// Lines of the test's own, 40 columns and more, so the clicks land in text whatever the card's files hold.
     private func lines(_ n: Int, numbered: Bool) -> [String] {
         (1...n).map { numbered ? "\($0)0 REM the quick brown fox jumps over the lazy dog" : "line \($0): the quick brown fox jumps over the lazy dog" }
@@ -643,6 +660,56 @@ final class OOEOO2CardUITests: XCTestCase {
         let left = closed.changed(from: before, rows: 3...27, ignoring: noise).count
         XCTAssertLessThan(left, 4, "[7] EDIT: Escape didn't close Find (\(left) cells still changed)")
         note("[7] EDIT: ⌘F changed \(opened) cells (Find); after Escape \(left)")
+    }
+
+    /// Check 9: the Command- and Option-arrows (Settings ▸ Keyboard's defaults) in EDIT, each compared with the key
+    /// it stands for, by the status line's Line and Col, on a line of text (line 7, 51 characters).
+    func testEditTakesCommandAndOptionArrowsAsHomeEndAndThePageKeys() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("EDIT-arrows") }
+        guard has.edit else { throw CardTestError("the card has no EDIT.APP (OODOS 2.5 or later has)") }
+        try start(app, screen, "edit uitest.txt", "EDIT")
+        typeLines(app, lines(7, numbered: false))
+        let start = after(app, screen, .upArrow, [], "start") // line 7, column 1
+
+        let cmdRight = after(app, screen, .rightArrow, .command, "cmd-right")
+        XCTAssertFalse(sameStatus(start, cmdRight), "[9] EDIT: ⌘→ didn't move the cursor (Line and Col as before)")
+        let cmdLeft = after(app, screen, .leftArrow, .command, "cmd-left")
+        XCTAssertTrue(sameStatus(start, cmdLeft), "[9] EDIT: ⌘← didn't bring the cursor back to the line's start")
+        let end = after(app, screen, .end, [], "end")
+        XCTAssertTrue(sameStatus(cmdRight, end), "[9] EDIT: ⌘→ and End left the cursor in different places")
+        let home = after(app, screen, .home, [], "home")
+        XCTAssertTrue(sameStatus(start, home), "[9] EDIT: Home didn't bring the cursor back to the line's start")
+        note("[9] EDIT: ⌘→ \(sameStatus(cmdRight, end) ? "as End" : "not as End"); ⌘← \(sameStatus(start, cmdLeft) ? "as Home" : "not as Home")")
+
+        let word = after(app, screen, .rightArrow, .option, "opt-right")
+        XCTAssertFalse(sameStatus(start, word), "[9] EDIT: ⌥→ didn't move the cursor")
+        XCTAssertFalse(sameStatus(cmdRight, word), "[9] EDIT: ⌥→ went to the line's end, not a word right")
+        let wordBack = after(app, screen, .leftArrow, .option, "opt-left")
+        XCTAssertTrue(sameStatus(start, wordBack), "[9] EDIT: ⌥← didn't come back a word, to the line's start")
+        note("[9] EDIT: ⌥→ \(sameStatus(start, word) || sameStatus(cmdRight, word) ? "didn't move a word" : "moved a word"); ⌥← \(sameStatus(start, wordBack) ? "came back" : "didn't come back")")
+
+        // ⇧⌘→ selects to the end as Shift+End does: many cells of line 7 change, the same as Shift+End's.
+        let selected = after(app, screen, .rightArrow, [.command, .shift], "shift-cmd-right")
+        let lit = selected.changed(from: start, rows: 3...27, ignoring: noise(screen)).count
+        XCTAssertGreaterThanOrEqual(lit, 20, "[9] EDIT: ⇧⌘→ selected nothing (\(lit) cells changed)")
+        XCTAssertTrue(sameStatus(cmdRight, selected), "[9] EDIT: ⇧⌘→ didn't leave the cursor at the line's end")
+        _ = after(app, screen, .home, [], "home-again")
+        let shiftEnd = after(app, screen, .end, .shift, "shift-end")
+        let differ = shiftEnd.changed(from: selected, rows: 3...27, ignoring: noise(screen)).count
+        XCTAssertLessThanOrEqual(differ, 2, "[9] EDIT: ⇧⌘→ and Shift+End selected differently (\(differ) cells differ)")
+        note("[9] EDIT: ⇧⌘→ changed \(lit) cells of the text; \(differ) differ from Shift+End's")
+        _ = after(app, screen, .home, [], "home-last")
+
+        // ⌘↑ and ⌘↓ as Page Up and Page Down: each pair from where the last left the cursor, the same places.
+        let cmdUp = after(app, screen, .upArrow, .command, "cmd-up")
+        let cmdDown = after(app, screen, .downArrow, .command, "cmd-down")
+        let pageUp = after(app, screen, .pageUp, [], "page-up")
+        let pageDown = after(app, screen, .pageDown, [], "page-down")
+        XCTAssertTrue(sameStatus(cmdUp, pageUp), "[9] EDIT: ⌘↑ and Page Up left the cursor in different places")
+        XCTAssertTrue(sameStatus(cmdDown, pageDown), "[9] EDIT: ⌘↓ and Page Down left the cursor in different places")
+        note("[9] EDIT: ⌘↑ \(sameStatus(cmdUp, pageUp) ? "as" : "not as") Page Up (it \(sameStatus(home, cmdUp) ? "didn't move" : "moved") the cursor); ⌘↓ \(sameStatus(cmdDown, pageDown) ? "as" : "not as") Page Down (it \(sameStatus(cmdUp, cmdDown) ? "didn't move" : "moved") the cursor)")
+        keepWindow(app, "EDIT-9-window")
     }
 
     /// Check 5: each key's time from being sent to the first screenshot showing it, typed and cursor moves, the mouse

@@ -1,6 +1,8 @@
 // CommandKeysTests.swift — Settings ▸ Keyboard's table (OOEKit's CommandKeyMap) and its Control press (UsbKeyboard's
 // control): the defaults, a shortcut turned off or the master switch off leaving ⌘ to the app as before, the app's
-// own shortcuts never mapped, what is kept in UserDefaults, and the press the USB card is sent.
+// own shortcuts never mapped, what is kept in UserDefaults, and the press the USB card is sent. And the arrows
+// (ArrowKeyMap, UsbKeyboard's arrow): ⌘-arrows as Home, End, Page Up and Page Down and ⌥← and ⌥→ as Ctrl+← and →, all on
+// by default, Shift passed through, one turned off as before, kept in UserDefaults, and the presses sent.
 
 import Foundation
 import Testing
@@ -118,4 +120,104 @@ private let cmd: KeyModifiers = .command
     #expect(sent.isEmpty, "\(sent)")
     #expect(!kb.control("1"))
     #expect(KeyMap.usage(forLetter: "a") == 0x04 && KeyMap.usage(forLetter: "Z") == 0x1D)
+}
+
+// MARK: the arrows
+
+private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: UInt16 = 0x7E
+
+@Test func theArrowsSendHomeEndThePageKeysAndControlArrowsByDefault() {
+    let map = ArrowKeyMap.defaults
+    let want: [(UInt16, KeyModifiers, ArrowPress)] = [
+        (left, cmd, ArrowPress(usage: 0x4A)), (right, cmd, ArrowPress(usage: 0x4D)),
+        (up, cmd, ArrowPress(usage: 0x4B)), (down, cmd, ArrowPress(usage: 0x4E)),
+        (left, .option, ArrowPress(usage: 0x50, control: true)), (right, .option, ArrowPress(usage: 0x4F, control: true)),
+    ]
+    for (code, mods, press) in want {
+        #expect(map.press(keyCode: code, modifiers: mods) == press, "\(code) \(mods.rawValue)")
+        // With Shift: the same key, Shift kept (⇧⌘← is Shift+Home).
+        var shifted = press
+        shifted.shift = true
+        #expect(map.press(keyCode: code, modifiers: mods.union(.shift)) == shifted, "⇧ \(code) \(mods.rawValue)")
+    }
+    // The real keys are KeyMap's, as before: Home, Page Up, End, Page Down.
+    #expect([0x73, 0x74, 0x77, 0x79].map { KeyMap.usage(forKeyCode: $0) } == [0x4A, 0x4B, 0x4D, 0x4E])
+}
+
+@Test func onlyAnArrowWithItsOwnModifierIsMapped() {
+    let map = ArrowKeyMap.defaults
+    for code in [left, right, up, down] {
+        #expect(map.press(keyCode: code, modifiers: []) == nil) // a plain arrow is the keyboard's
+        #expect(map.press(keyCode: code, modifiers: .shift) == nil)
+        #expect(map.press(keyCode: code, modifiers: .control) == nil)
+        #expect(map.press(keyCode: code, modifiers: [.command, .option]) == nil)
+        #expect(map.press(keyCode: code, modifiers: [.command, .control]) == nil)
+        #expect(map.press(keyCode: code, modifiers: [.option, .control]) == nil)
+    }
+    // ⌥↑ and ⌥↓ aren't offered: Alt with the arrow, as before.
+    #expect(map.press(keyCode: up, modifiers: .option) == nil)
+    #expect(map.press(keyCode: down, modifiers: .option) == nil)
+    // Nor is any other key with Command or Option.
+    #expect(map.press(keyCode: 0x73, modifiers: cmd) == nil)
+    #expect(map.press(keyCode: 0x00, modifiers: .option) == nil)
+}
+
+@Test func anArrowTurnedOffIsAsBefore() {
+    var map = ArrowKeyMap.defaults
+    map.setOn(.commandUp, false)
+    map.setOn(.optionRight, false)
+    #expect(map.press(keyCode: up, modifiers: cmd) == nil)
+    #expect(map.press(keyCode: right, modifiers: .option) == nil)
+    #expect(map.press(keyCode: down, modifiers: cmd) == ArrowPress(usage: 0x4E))
+    #expect(map.press(keyCode: left, modifiers: .option) == ArrowPress(usage: 0x50, control: true))
+    #expect(ArrowChord.allCases.map(\.title) == ["⌘←", "⌘→", "⌘↑", "⌘↓", "⌥←", "⌥→"])
+}
+
+@Test func theArrowsAreKeptInUserDefaults() throws {
+    let suite = "ooe-arrow-keys-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    #expect(ArrowKeyMap(defaults: defaults) == .defaults) // nothing kept: all on
+    var map = ArrowKeyMap.defaults
+    map.setOn(.commandDown, false)
+    map.setOn(.optionLeft, false)
+    map.save(to: defaults)
+    #expect(ArrowKeyMap(defaults: defaults) == map)
+    map.setOn(.commandDown, true)
+    map.save(to: defaults)
+    #expect(ArrowKeyMap(defaults: defaults) == map)
+    // An id it doesn't know is ignored.
+    defaults.set(["cmd-left": false, "opt-up": false], forKey: ArrowKeyMap.mapKey)
+    let read = ArrowKeyMap(defaults: defaults)
+    #expect(!read.isOn(.commandLeft) && read.isOn(.commandRight))
+}
+
+@Test func anArrowIsSentAsAWholePressWithShiftKept() {
+    var sent: [(UInt8, Bool)] = []
+    let kb = UsbKeyboard { sent.append(($0, $1)) }
+    // ⇧⌘→ (Shift+End): the machine has Command (flagsChanged) and Shift (with an earlier key).
+    kb.modifier(keyCode: 0x37, isDown: true)
+    kb.down(keyCode: 0x00, modifiers: [.shift])
+    kb.up(keyCode: 0x00)
+    sent.removeAll()
+    #expect(kb.arrow(ArrowPress(usage: 0x4D, shift: true)))
+    var want: [(UInt8, Bool)] = [(0xE3, false), (0x4D, true), (0x4D, false)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
+    // ⌘→ with Shift let go on the Mac but still the machine's: Shift goes up first.
+    sent.removeAll()
+    kb.arrow(ArrowPress(usage: 0x4D))
+    want = [(0xE1, false), (0x4D, true), (0x4D, false)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
+    // ⌥← (Ctrl+←): Option let go, Control round the arrow; Shift pressed when held.
+    sent.removeAll()
+    kb.modifier(keyCode: 0x3A, isDown: true)
+    kb.arrow(ArrowPress(usage: 0x50, control: true, shift: true))
+    want = [(0xE2, true), (0xE2, false), (0xE1, true), (0xE0, true), (0x50, true), (0x50, false), (0xE0, false)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
+    // The Mac's Option and Shift let go: Option was already up on the machine, Shift goes up.
+    sent.removeAll()
+    kb.modifier(keyCode: 0x3A, isDown: false)
+    kb.modifier(keyCode: 0x38, isDown: false)
+    want = [(0xE1, false)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
 }

@@ -1,10 +1,12 @@
-// SettingsView.swift — the app's Settings (⌘,): the Keyboard pane, the Command shortcuts sent to the machine as
-// Control keys (OOEKit's CommandKeyMap; ScreenView.swift sends them).
+// SettingsView.swift — the app's Settings (⌘,): the Keyboard pane, the Command- and Option-arrows sent to the machine
+// as Home, End, Page Up, Page Down and Ctrl+← and → (OOEKit's ArrowKeyMap), and the Command shortcuts sent to it as
+// Control keys (OOEKit's CommandKeyMap; ScreenView.swift sends both).
 //
-// A master switch, then a row for each Command shortcut the app doesn't use (the defaults first): on or off, and
+// First the arrows: a switch for each, all on by default, apart from the Command shortcuts' master switch. Then a
+// master switch, then a row for each Command shortcut the app doesn't use (the defaults first): on or off, and
 // the Control key it sends (Ctrl+A to Ctrl+Z). Below, the app's own shortcuts, greyed: they stay the app's. Each change is kept at once
 // (Emulator.commandKeys). The rows' identifiers are for the UI tests: `cmdkeys-on`, `cmdkey-<id>` (the shortcut's
-// switch: `cmdkey-z`, `cmdkey-shift-z`) and `cmdkey-<id>-sends` (its picker).
+// switch: `cmdkey-z`, `cmdkey-shift-z`) and `cmdkey-<id>-sends` (its picker); `arrowkey-<id>` for an arrow's switch (`arrowkey-cmd-left`).
 
 import OOEKit
 import SwiftUI
@@ -17,7 +19,7 @@ struct SettingsView: View {
             KeyboardSettings(emulator: emulator)
                 .tabItem { Label("Keyboard", systemImage: "keyboard") }
         }
-        .frame(width: 520, height: 600)
+        .frame(width: 520, height: 720)
     }
 }
 
@@ -34,6 +36,8 @@ struct KeyboardSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            arrows
+            Divider().padding(.vertical, 2)
             Toggle("Send Command shortcuts to the machine as Control keys",
                    isOn: Binding(get: { emulator.commandKeys.on }, set: { emulator.commandKeys.on = $0 }))
                 .accessibilityIdentifier("cmdkeys-on")
@@ -65,11 +69,42 @@ struct KeyboardSettings: View {
             }
             HStack {
                 Spacer()
-                Button("Restore Defaults") { emulator.commandKeys = .defaults }
+                Button("Restore Defaults") {
+                    emulator.arrowKeys = .defaults
+                    emulator.commandKeys = .defaults
+                }
                     .accessibilityIdentifier("cmdkeys-defaults")
             }
         }
         .padding(16)
+    }
+
+    /// The arrows: ⌘← ⌘→ ⌥← in the first column, ⌘↑ ⌘↓ ⌥→ in the second, each with the key it sends.
+    private var arrows: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Arrows as Home, End and Page keys").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 4) {
+                GridRow { arrow(.commandLeft); arrow(.commandUp) }
+                GridRow { arrow(.commandRight); arrow(.commandDown) }
+                GridRow { arrow(.optionLeft); arrow(.optionRight) }
+            }
+            Text("While the machine's screen has the keys, each that is on goes to the machine as the key beside it, with Shift if it is held (⇧⌘← is Shift+Home: selecting in EDIT). The keyboard's own Home, End and Page keys work as ever. On a Mac ⌘↑ and ⌘↓ usually mean the top and bottom of a document; fn+↑ and fn+↓ are Page Up and Page Down, and still are.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func arrow(_ chord: ArrowChord) -> some View {
+        Toggle(isOn: Binding(get: { emulator.arrowKeys.isOn(chord) }, set: { emulator.arrowKeys.setOn(chord, $0) })) {
+            HStack(spacing: 6) {
+                Text(chord.title).frame(width: 28, alignment: .leading)
+                Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                Text(chord.sends)
+            }
+        }
+        .frame(width: 200, alignment: .leading)
+        .accessibilityIdentifier("arrowkey-\(chord.id)")
     }
 
     private func row(_ chord: CommandChord) -> some View {

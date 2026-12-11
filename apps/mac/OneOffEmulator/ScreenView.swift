@@ -16,7 +16,8 @@
 // the joysticks' keys while they are on and the key is theirs, else to the USB keyboard (OOEKit's UsbKeyboard,
 // mapped as the page maps them). Command with a key is left to the menus, but for the Command shortcuts Settings ▸
 // Keyboard sends to the machine as Control keys (OOEKit's CommandKeyMap): while this view has the keys, a local
-// monitor takes those before the menus see them, so ⌘Z is the machine's Ctrl+Z; anywhere else (the terminal, the
+// monitor takes those before the menus see them, so ⌘Z is the machine's Ctrl+Z, and with them the ⌘- and ⌥-arrows
+// it sends as Home, End, Page Up, Page Down and Ctrl+← and → (OOEKit's ArrowKeyMap); anywhere else (the terminal, the
 // debugger, Settings) the menus have them as before, and the app's own shortcuts are never mapped. The mouse over the picture goes to
 // the USB card (Input.swift). A display link (vsync) drives the emulator's frames. For the UI tests the view is
 // an accessibility image, "screen", whose value is "off", "dark" (on, nothing drawn) or "lit", and whose label
@@ -272,7 +273,8 @@ final class ScreenNSView: NSView {
     }
 
     /// A Command shortcut Settings ▸ Keyboard sends to the machine, while this view has the keys: sent as that
-    /// Control key (a repeat too, as another press). @return true if the machine took it (the menus don't see it)
+    /// Control key (a repeat too, as another press); or a Command- or Option-arrow it sends as Home, End, Page Up,
+    /// Page Down or Ctrl+← and →, Shift kept. @return true if the machine took it (the menus don't see it)
     private func commandKey(_ event: NSEvent) -> Bool {
         guard let window, event.window === window, window.isKeyWindow, window.firstResponder === self,
               let emulator, emulator.powered else { return false }
@@ -282,6 +284,9 @@ final class ScreenNSView: NSView {
         if flags.contains(.control) { mods.insert(.control) }
         if flags.contains(.option) { mods.insert(.option) }
         if flags.contains(.command) { mods.insert(.command) }
+        if let press = emulator.arrowKeys.press(keyCode: event.keyCode, modifiers: mods) {
+            return emulator.keyboard.arrow(press)
+        }
         guard let letter = emulator.commandKeys.control(for: event.charactersIgnoringModifiers, modifiers: mods) else { return false }
         return emulator.keyboard.control(letter)
     }
