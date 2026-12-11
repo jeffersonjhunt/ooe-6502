@@ -98,17 +98,18 @@ unset OOE_TEST_LIST OOE_TEST_SHARD OOE_TEST_CASES OOE_TEST_EXCEPT
 # changed: the base (origin/main, fetched, by default), then the paths that differ, into $logs/paths.
 changed_paths() {
     if [ -z "$base" ]; then
-        if GIT_TERMINAL_PROMPT=0 git -c safe.directory='*' -C "$repo" fetch -q origin main </dev/null; then
+        if GIT_TERMINAL_PROMPT=0 git -c safe.directory='*' -C "$repo" fetch -q origin main </dev/null 2>/dev/null; then
             fetched="fetched now"
         else
-            fetched="not fetched: as last fetched"
-            echo "tools/check.sh changed: could not fetch origin (offline?): origin/main as last fetched"
+            fetched="not fetched (offline?), as last fetched"
         fi
         if git -c safe.directory='*' -C "$repo" rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
             base=origin/main
+            [ "$fetched" = "fetched now" ] ||
+                echo "tools/check.sh changed: could not fetch origin: origin/main as last fetched"
         else
             base=main fetched="no origin/main"
-            echo "tools/check.sh changed: no origin/main here: the local main, which may be behind Gitea's"
+            echo "tools/check.sh changed: no origin/main here: comparing with the local main, which may be behind"
         fi
     fi
     at=$(git -c safe.directory='*' -C "$repo" rev-parse --short=10 "$base^{commit}") || {
