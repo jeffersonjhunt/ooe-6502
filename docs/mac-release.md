@@ -1,5 +1,26 @@
 # The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
 
+## 1.3: the OO-2's mouse, Command shortcuts as Control keys, the trademarks (the owner, 2026-12-10)
+
+The owner approved a 1.3 candidate on 2026-12-10. Built on `release/mac-1.3`, from `main` at 0604587 (with
+`fix/mac-oo2-mouse`, `feat/mac-cmd-keys`, `docs/trademarks` and the USB mouse fixes merged). A candidate: it goes to
+the owner to try before release, which waits for the owner's word.
+
+- **The OO-2's mouse works** (C API 0.7.0, `ooe_usb_mouse_mode`): 1.2 read the USB card's mouse mode and limits at
+  the OO-1's addresses, so on the OO-2 every point went to the picture's corner. Now EDIT's pointer follows the
+  Mac's, a click lands where it is, and Alt+F and typed keys work after a click. The core's USB mouse also moves a
+  program in relative mode, and holds a button change until the machine has read the last, so quick clicks aren't
+  lost.
+- **Command shortcuts as Control keys** (Settings ▸ Keyboard, ⌘,): ⌘Z, ⇧⌘Z and ⌘Y, ⌘X, ⌘C, ⌘V, ⌘A, ⌘F and ⌘N reach
+  the machine as Ctrl+Z, Ctrl+Y, Ctrl+X and so on (EDIT's and the BASIC IDE's Undo, Redo, Cut, Copy, Paste, Find
+  and New), only while the machine's screen has the keys. A master switch, a switch per shortcut and the Control
+  key each sends; the app's own shortcuts (⌘S, ⌘O, ⌘E, ⌘., ⌘, and the Mac's) win and aren't offered.
+- **The trademarks:** the About box carries the products' statement (oocs docs/licensing.md: the MIT License, and
+  the OOCS names and logos as One Off Endeavors, LLC's trademarks), which the audit checks; `TRADEMARKS.md` replaces
+  `LOGO-NOTICE.md` in the app and the DMG.
+- **Step 6 for an OODOS card** (oocs docs/releases.md): the `OODOSCard` scheme and `OOEOO2CardUITests`, below,
+  "An OODOS card in the real app". Not in the app; how a release checks a card in it.
+
 ## 1.2: the OO-2 at launch, the latest OODOS, Step on an idle machine, its own icon (the owner, 2026-12-09)
 
 The owner's word, 2026-12-09: "prepare the 1.2 release". Built on `release/mac-1.2`, from `main` with
@@ -173,7 +194,7 @@ result bundle's attachments. On the build Mac, awake, unlocked and idle, from a 
   people have), with the same tests.
 - The scheme `OODOSCard` runs only these tests, on a Release build, as people have the app: under a Debug core the
   OO-2 runs too slowly for them (keys lag by seconds and some are lost), so the app's own scheme leaves them out.
-- Run on today's `main` (the app reading the USB card's mouse registers at the OO-1's addresses), checks 1 to 4 fail
+- Run against the app 1.2 (which read the USB card's mouse registers at the OO-1's addresses), checks 1 to 4 fail
   and say so: the OO-2's pointer stays where it was, a click on File opens nothing, a click in the text redraws the
   whole screen, and after it Alt+F and typed keys do nothing.
 - The Mac app is stopped when the tests end (XCUITest terminates it).
