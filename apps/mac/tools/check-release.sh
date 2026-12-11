@@ -37,6 +37,9 @@ check_app() {
     *) bad "NSHumanReadableCopyright isn't the products' statement: '$c'" ;; esac
   local n; n=$(plutil -extract CFBundleDisplayName raw "$info" 2>/dev/null)
   [ "$n" = "One Off Emulator" ] && ok "the About box's title: $n" || bad "CFBundleDisplayName is '$n', not One Off Emulator"
+  # The pre-release label (project.yml's OOE_PRERELEASE): said, so a beta built for trying and a release are told apart.
+  local pre; pre=$(plutil -extract OOEPrerelease raw "$info" 2>/dev/null)
+  [ -n "$pre" ] && ok "a pre-release: labelled '$pre' (the title and the About box say so)" || ok "no pre-release label: a release"
   # The menu bar's app menu title: the bundle name, localised (en.lproj/InfoPlist.strings), since the generated
   # CFBundleName is PRODUCT_NAME's, OOE6502.
   local strs="$res/en.lproj/InfoPlist.strings" sn sd
