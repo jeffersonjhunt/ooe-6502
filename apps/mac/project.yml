@@ -22,7 +22,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     # The pre-release label (oocs docs/releases.md, "Pre-release versions"; Kit/AppVersion.swift): "beta" on a build
     # handed out before its release, shown in the window's title and the About panel; empty on main and in a release.
-    OOE_PRERELEASE: ""
+    OOE_PRERELEASE: "beta"
 packages:
   OOE:
     path: ../..

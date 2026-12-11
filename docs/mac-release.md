@@ -3,8 +3,10 @@
 ## 1.3.1: Caps Lock after a program sets it (an acceptance build, 2026-12-11)
 
 The owner approved an acceptance build of 1.3.1 on 2026-12-11, to try with OODOS 2.7's second acceptance card. Built
-on `release/mac-1.3.1-uat`, from `main` at 3adca71: only the version differs from `main`. Nothing is released from
-this branch; the release waits for the owner's acceptance and word.
+on `release/mac-1.3.1-uat`, from `main` at 3adca71: the version, and the pre-release label (`feat/mac-prerelease-label`,
+merged in) set to "beta", differ from `main`. The build says so: its window "One Off Emulator beta — OO-2", its About
+panel "Version 1.3.1 beta (<build>)". Nothing is released from this branch; the release, prepared afresh, drops the
+label, and waits for the owner's acceptance and word.
 
 - **The OO-2's Caps Lock follows the Mac's at every frame** (`fix/mac-caps-lock`): in 1.3, OOBASIC turning the card's
   Caps Lock on as it starts (BASIC's F5, or BASIC itself) left the lamp lit and typing in capitals with the Mac's off,
