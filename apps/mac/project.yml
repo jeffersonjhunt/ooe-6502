@@ -82,3 +82,13 @@ schemes:
       targets:
         - package: OOE/OOEKitTests
         - OOEUITests
+  # An OODOS card's full-screen programs driven with the Mac's mouse and keys (OOEOO2CardUITests) and nothing else:
+  # a release's candidate card, named by TEST_RUNNER_OOE_UI_CARD (docs/mac-release.md, "An OODOS card in the real app").
+  OODOSCard:
+    build:
+      targets:
+        OneOffEmulator: all
+    test:
+      targets:
+        - name: OOEUITests
+          selectedTests: [OOEOO2CardUITests]
