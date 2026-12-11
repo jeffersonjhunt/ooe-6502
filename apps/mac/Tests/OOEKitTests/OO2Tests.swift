@@ -1,6 +1,7 @@
 // OO2Tests.swift — the OO-2 0.12 kit through the C API's 65816 calls, as the app opens it (at launch, and File ▸
 // OO-2 0.12 Kit): its machine file and the BIOS's labels beside it. With no card, the BIOS's banner on COM1, a lit
-// frame and the ROM's monitor; a listing with the 24-bit labels; one instruction a step.
+// frame and the ROM's monitor; a listing with the 24-bit labels; one instruction a step; the USB card's mouse, its
+// mode read from the card and a picture point put where the program reads it.
 
 import Foundation
 import Testing
@@ -58,4 +59,24 @@ func openedOO2() throws -> Machine {
         #expect(m.cycles > cycles && m.lastCycles <= 16)
         #expect(m.registers816.pc >> 16 == UInt32(m.registers816.pbr))
     }
+}
+
+@Test func onTheOO2APicturePointIsTheCardsAndTheMacsPointerShowsAtTheMonitor() throws {
+    // The OO-2's USB card is at $F8B000. App 1.2 read the mouse's mode at the OO-1's I/O offsets ($590-$59A), which
+    // are nothing on the OO-2 and read $FF: absolute mode with limits of 65535, so it hid the Mac's pointer for every
+    // program and every point landed in the corner, (639,479). The card's own registers, by C API 0.7.0, instead.
+    let m = try openedOO2()
+    _ = run(m, until: oo2Monitor, frames: 900)
+    let mode = m.usbMouseMode
+    #expect(!mode.absolute && mode.maxX == 639 && mode.maxY == 479) // relative, as the BIOS leaves it
+    #expect(!m.programDrawsPointer) // so the Mac's pointer shows over the picture
+
+    // Absolute mode, as EDIT sets it, by the monitor through the bus: the picture's middle is the card's.
+    m.send("F8B010: 01\r")
+    _ = run(m, until: "\r\n*", frames: 60)
+    #expect(m.usbMouseAbsolute && m.programDrawsPointer)
+    m.usbMouseAt(pictureX: 320, y: 240)
+    m.send("F8B012.F8B015\r") // MX, MY: read by the machine, latched as a program reads them
+    let said = run(m, until: "\r\n*", frames: 60)
+    #expect(said.contains("F8B012: 40 01 F0 00"), "\(said)")
 }

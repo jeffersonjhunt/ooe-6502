@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.6.0
- * @date 2026-12-07
+ * @version 0.7.0
+ * @date 2026-12-10
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -47,6 +47,11 @@
  * 0.6.0 added ooe_speeds(), at the end of the clock's group: the speeds the machine's file offers (its `speeds`
  * line, else 1.02 MHz, Native and Max), which the Mac app's Speed menu is built from (the owner, 2026-12-07).
  * Additions only: every 0.5 call is as it was.
+ *
+ * 0.7.0 added ooe_usb_mouse_mode(), at the end of the USB card's group: the mouse's mode and limits from the card
+ * itself, wherever the machine has it (the OO-1's at $C580, the OO-2's at $F8B000), for a host that scales its
+ * pointer to them. ooe_peek_io() reaches only the OO-1's I/O space ($000-$FFF). Additions only: every 0.6 call is
+ * as it was.
  */
 
 #include <stdbool.h>
@@ -58,7 +63,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 6
+#define OOE_C_VERSION_MINOR 7
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
@@ -383,6 +388,13 @@ void ooe_usb_mouse_wheel(ooe_machine *m, int32_t steps);
  * program's alone: 0 until it writes LEDS, whatever Caps Lock does.
  */
 int ooe_usb_leds(const ooe_machine *m);
+/**
+ * The mouse as the program has set the USB card (0.7.0), read from the card with no bus cycle, on any machine:
+ * `absolute` is MCTRL bit 0 (the program keeps a position and draws its own pointer), `max_x` and `max_y` are MAXX
+ * and MAXY (absolute mode's limits; 639 and 479 from power-up). A host scales its points to them in absolute mode
+ * (ooe_usb_mouse_to()). Any pointer may be NULL. @return false without the USB card (absolute false, the limits 0)
+ */
+bool ooe_usb_mouse_mode(const ooe_machine *m, bool *absolute, uint16_t *max_x, uint16_t *max_y);
 
 /* --- the serial card's joysticks --------------------------------------------------------------------- */
 
