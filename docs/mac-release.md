@@ -194,9 +194,12 @@ result bundle's attachments. On the build Mac, awake, unlocked and idle, from a 
   people have), with the same tests.
 - The scheme `OODOSCard` runs only these tests, on a Release build, as people have the app: under a Debug core the
   OO-2 runs too slowly for them (keys lag by seconds and some are lost), so the app's own scheme leaves them out.
-- Run against the app 1.2 (which read the USB card's mouse registers at the OO-1's addresses), checks 1 to 4 fail
-  and say so: the OO-2's pointer stays where it was, a click on File opens nothing, a click in the text redraws the
-  whole screen, and after it Alt+F and typed keys do nothing.
+- Run against the app 1.2 (which read the USB card's mouse registers at the OO-1's addresses), the checks fail and
+  say so. With OODOS 2.6.1's candidate card (2026-12-10): 1 (the OO-2's pointer stays where it was), 2 (a click on
+  File opens nothing, and a key typed after a click in the text lands at the old cursor), 4 (a click in the text
+  redraws the menu bar and the status line) and 7 (1.2 has no Settings ▸ Keyboard); 3 passed there (Alt+F, Escape
+  and a typed key worked after the click) and 5 within its limit. The 1.3 candidate passed 1 to 5 and 7 on the same
+  card (6 skipped: 2.6.1 has no BASIC.APP).
 - The Mac app is stopped when the tests end (XCUITest terminates it).
 
 ## The S3 path (needs the owner's word)
