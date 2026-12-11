@@ -3,6 +3,7 @@
 # release whose emulator C++ changed.
 #
 #   tools/check.sh changed [BASE]     # what the branch's changes touch: before review and merge
+#   tools/check.sh changed --list     # only the paths that differ, and the base: nothing built or run
 #   tools/check.sh quick              # a few minutes: before staging
 #   tools/check.sh full               # before a release whose emulator C++ changed
 #   tools/check.sh quick --url URL    # and the e2e smoke set against URL
@@ -10,8 +11,11 @@
 #   tools/check.sh full --jobs 4      # the sanitizer tests 4 at once, not one a CPU (a shared host)
 #   tools/check.sh full --exclude test_app_tty   # a native suite left out (e.g. no terminal for Ctrl-Z)
 #
-# changed: the paths that differ between BASE (main by default) and the working tree, from their merge
-#   base (git diff --no-renames: committed or not, but tracked: commit or add a new file first), mapped
+# changed: the paths that differ between BASE and the working tree, from their merge base (git diff
+#   --no-renames: committed or not, but tracked: commit or add a new file first). BASE is by default
+#   Gitea's main as it is now: origin/main, fetched first (a local main is often far behind, and then
+#   nearly every path differs); if the fetch fails, origin/main as last fetched; with no origin/main, the
+#   local main; either way it says so, and the line naming the base gives its commit. The paths are mapped
 #   to labels by tools/test-map.txt (tools/test_map.py); it prints which path chose which labels and
 #   suites. Then the OO-1 kit's and the test ROMs' sums (tools/check_kit.py), the fast build and the
 #   suites chosen (ctest, the `fast` preset); the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and
@@ -47,7 +51,8 @@ set -u
 tier=${1:-}
 url= jobs= # the sanitizer tests: full, one a CPU; changed, 4 at once; on a host shared with other work, --jobs 4
 exclude= # --exclude NAME: native suites left out (ctest -E); the summary names them
-base=main allow_empty= allow_untracked= # changed: the branch's BASE; whether an empty diff, untracked files pass
+base= fetched= allow_empty= allow_untracked= list= # changed: the branch's BASE (none: origin/main, fetched); whether an
+# empty diff, untracked files pass; --list: the paths only
 [ $# -gt 0 ] && shift
 if [ "$tier" = changed ] && [ $# -gt 0 ]; then
     case $1 in -*) ;; *) base=$1; shift ;; esac
@@ -59,6 +64,7 @@ while [ $# -gt 0 ]; do
     --exclude) exclude="${exclude:+$exclude|}${2:?--exclude needs a suite}"; shift ;;
     --allow-empty) [ "$tier" = changed ] && allow_empty=1 || tier=bad ;;
     --allow-untracked) [ "$tier" = changed ] && allow_untracked=1 || tier=bad ;;
+    --list) [ "$tier" = changed ] && list=1 || tier=bad ;;
     *) tier=bad ;;
     esac
     shift
@@ -70,6 +76,7 @@ case $tier in
 quick | full | changed) ;;
 *)
     echo "usage: tools/check.sh changed [BASE] [--allow-empty] [--allow-untracked] [--jobs N|all] [--exclude SUITE]..." >&2
+    echo "       tools/check.sh changed [BASE] --list" >&2
     echo "       tools/check.sh quick|full [--url URL] [--jobs N|all] [--exclude SUITE]..." >&2
     exit 2
     ;;
@@ -87,6 +94,56 @@ unset OO1_BASE_URL OO2_BASE_URL # the local builds unless --url (the OO-1's)
 # The harness's case selection (harness.h): exported by hand, it would make every suite list its cases, or
 # run a share of them, and pass. The CTest entries set them too; this is for everything else run here.
 unset OOE_TEST_LIST OOE_TEST_SHARD OOE_TEST_CASES OOE_TEST_EXCEPT
+
+# changed: the base (origin/main, fetched, by default), then the paths that differ, into $logs/paths.
+changed_paths() {
+    if [ -z "$base" ]; then
+        if GIT_TERMINAL_PROMPT=0 git -c safe.directory='*' -C "$repo" fetch -q origin main </dev/null; then
+            fetched="fetched now"
+        else
+            fetched="not fetched: as last fetched"
+            echo "tools/check.sh changed: could not fetch origin (offline?): origin/main as last fetched"
+        fi
+        if git -c safe.directory='*' -C "$repo" rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+            base=origin/main
+        else
+            base=main fetched="no origin/main"
+            echo "tools/check.sh changed: no origin/main here: the local main, which may be behind Gitea's"
+        fi
+    fi
+    at=$(git -c safe.directory='*' -C "$repo" rev-parse --short=10 "$base^{commit}") || {
+        echo "tools/check.sh: no commit $base" >&2
+        return 1
+    }
+    mb=$(git -c safe.directory='*' -C "$repo" merge-base "$base" HEAD) || {
+        echo "tools/check.sh: no merge base with $base" >&2
+        return 1
+    }
+    git -c safe.directory='*' -C "$repo" diff --no-renames --name-only "$mb" >"$logs/paths" || return 1
+    # A new file nobody added is in no diff: say so rather than pass it by.
+    git -c safe.directory='*' -C "$repo" ls-files --others --exclude-standard >"$logs/untracked" || return 1
+    if [ -s "$logs/untracked" ]; then
+        echo "tools/check.sh changed: untracked, so in no diff:"
+        sed 's/^/  /' "$logs/untracked"
+        if [ -z "$allow_untracked" ]; then
+            echo "  (git add them, or ignore them in .gitignore; --allow-untracked to go on without them)" >&2
+            return 1
+        fi
+    fi
+    n=$(wc -l <"$logs/paths")
+    echo "tools/check.sh changed: $n path(s) differ from $base at $at${fetched:+, $fetched} (merge base $(echo "$mb" | cut -c1-10))"
+    [ -z "$list" ] || sed 's/^/  /' "$logs/paths"
+    if [ "$n" -eq 0 ]; then
+        echo "tools/check.sh changed: nothing differs, so nothing was examined"
+        [ -n "$allow_empty" ] && return 0
+        echo "  (--allow-empty if that is what you meant)" >&2
+        return 1
+    fi
+}
+if [ -n "$list" ]; then
+    changed_paths
+    exit $?
+fi
 
 # The fixtures (the owner's ROMs, disks and tunes, gitignored; a worktree gets them as links): without them
 # the tests that need them skip, and a skip passes, so a run without them would say "ok" having run less.
@@ -190,29 +247,8 @@ e2e() { # $1: the page's URL, or empty for the local build; $2: the skips by des
 }
 # changed: the paths, then the labels and suites they choose (tools/test_map.py), into $logs/select.
 changed_select() {
-    mb=$(git -c safe.directory='*' -C "$repo" merge-base "$base" HEAD) || {
-        echo "tools/check.sh: no merge base with $base" >&2
-        return 1
-    }
-    git -c safe.directory='*' -C "$repo" diff --no-renames --name-only "$mb" >"$logs/paths" || return 1
-    # A new file nobody added is in no diff: say so rather than pass it by.
-    git -c safe.directory='*' -C "$repo" ls-files --others --exclude-standard >"$logs/untracked" || return 1
-    if [ -s "$logs/untracked" ]; then
-        echo "tools/check.sh changed: untracked, so in no diff:"
-        sed 's/^/  /' "$logs/untracked"
-        if [ -z "$allow_untracked" ]; then
-            echo "  (git add them, or ignore them in .gitignore; --allow-untracked to go on without them)" >&2
-            return 1
-        fi
-    fi
-    n=$(wc -l <"$logs/paths")
-    echo "tools/check.sh changed: $n path(s) differ from $base (merge base $(echo "$mb" | cut -c1-10))"
-    if [ "$n" -eq 0 ]; then
-        echo "tools/check.sh changed: nothing differs, so nothing was examined"
-        [ -n "$allow_empty" ] && return 0
-        echo "  (--allow-empty if that is what you meant)" >&2
-        return 1
-    fi
+    changed_paths || return 1
+    [ -s "$logs/paths" ] || return 0
     build fast >"$logs/configure-fast.log" 2>&1 || {
         echo "tools/check.sh: the fast build failed: $logs/configure-fast.log" >&2
         return 1

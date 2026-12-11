@@ -50,7 +50,7 @@ change affects: that has to be written down, and checked against coverage.
 2. **A map from paths to labels,** one file in the repo (`tools/test-map.txt`): `emulator/components/devices/
    video_card.cpp` → `video`; `oodos/` → `oodos`; `backplane/bios/` → `bios`; and so on. The emulator's core
    (the CPU, the bus, the machine, the session) maps to every label, since everything depends on it.
-3. **`tools/check.sh changed BASE`:** a new tier that diffs the branch against BASE (main by default), maps the
+3. **`tools/check.sh changed BASE`:** a new tier that diffs the branch against BASE (origin/main, fetched, by default), maps the
    changed paths to labels, and runs only the suites with those labels (`ctest -L`). It prints which paths
    chose which suites. A changed path the map doesn't cover is an error, never "nothing to run" (a check that
    examined nothing must fail).
@@ -80,7 +80,7 @@ suites where they find nothing.
 **A branch of several units (the owner, 2026-11-27).** It replaces one `changed` gate per commit:
 - **Per unit:** only the suites the unit's paths choose (`tools/test_map.py select`, as `changed` calls it), run
   by ctest on the `fast` build, with the unit's new cases and their mutants. Still one commit a unit.
-- **Per branch:** `tools/check.sh changed main` and `make -C docs check`, once, at the branch's end, after
+- **Per branch:** `tools/check.sh changed` (against origin/main, fetched first) and `make -C docs check`, once, at the branch's end, after
   `origin/main` is merged in (a merge, never a rebase).
 - **One gate on the host at a time:** nothing else heavy (no other ctest or e2e run) while it runs.
 - **A brittle case that bites,** one that stops the CPU at a moment and reads a half-finished state, is
@@ -160,8 +160,11 @@ sanitizers still run only the `emu` suites among them.
 matches nothing, a label no suite carries, or a suite's label no rule chooses.
 
 **3. `tools/check.sh changed [BASE]`.** The paths `git diff --no-renames --name-only` gives from the merge base of
-BASE (main) and HEAD to the working tree (committed or not; a new file counts once it is added; an untracked
-file fails it, named, unless `--allow-untracked`). It builds `fast`,
+BASE and HEAD to the working tree (committed or not; a new file counts once it is added; an untracked
+file fails it, named, unless `--allow-untracked`). BASE is by default Gitea's main: origin/main, fetched first
+(if the fetch fails, as last fetched; with no origin/main, the local main; it says which, and names the commit).
+A local `main` is often far behind, and then nearly every path differs. `--list` prints the paths and stops
+before the build. Otherwise it builds `fast`,
 then prints each path, its rule, its labels and how many suites they choose, and the labels, the suites and the
 sanitizer suites in all. It runs the chosen suites (`ctest --preset fast -R` with their exact names: the same as
 `-L` with those labels, and it takes the suites a path names by `self` too); the oodos checks if `oodos` is
