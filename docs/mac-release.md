@@ -104,6 +104,10 @@ those steps change the owner's Apple account or publish, and wait for the owner 
 - **Signing:** Developer ID, notarized by Apple, as a DMG. Not the Mac App Store.
 - **Version:** 1.0 (`MARKETING_VERSION` in `apps/mac/project.yml`); the build number is the UTC time at archive
   (`yyyymmddHHMM`), as Solitaire's.
+- **A pre-release's label** (the owner, 2026-12-11; oocs docs/releases.md, "Pre-release versions"): a build handed
+  out before its release sets `OOE_PRERELEASE: "beta"` in `apps/mac/project.yml` (the Info.plist key
+  `OOEPrerelease`). The window's title then says "One Off Emulator beta — OO-2" and the About panel "Version 1.3.1
+  beta (<build>)"; main and the release leave it empty, and both read as before. The audit says which it is.
 - **Architectures:** universal, arm64 and x86_64. macOS 14 or later (the project's deployment target).
 - **On the site:** one "Mac app" page, linked from both emulator pages (the next unit).
 - **Contents:** the app as it is today, with the OO-2 on the OODOS 2.2 card. The deferred items come in point

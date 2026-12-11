@@ -74,6 +74,9 @@ enum AboutPanel {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "One Off Emulator"
     }
 
+    /// The version, with the pre-release label (Kit/AppVersion.swift).
+    static var version: AppVersion { AppVersion(info: Bundle.main.infoDictionary ?? [:]) }
+
     static var statement: String {
         Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String ?? ""
     }
@@ -92,11 +95,17 @@ enum AboutPanel {
             let range = NSRange(location: at.location, length: text.length - at.location)
             if let url = URL(string: text.substring(with: range)) { credits.addAttribute(.link, value: url, range: range) }
         }
-        NSApp.orderFrontStandardAboutPanel(options: [
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: name,
             .credits: credits,
             NSApplication.AboutPanelOptionKey(rawValue: "Copyright"): "",
-        ])
+        ]
+        // A pre-release: "Version 1.3.1 beta (build)". A release leaves the panel its own, from the bundle.
+        if version.isPrerelease {
+            options[.applicationVersion] = version.shown
+            options[.version] = version.build
+        }
+        NSApp.orderFrontStandardAboutPanel(options: options)
         NSApp.activate()
     }
 }
@@ -278,7 +287,7 @@ struct ContentView: View {
                         .help("The debugger: registers, the disassembly, memory, breakpoints and the bus trace")
                 }
             }
-            .navigationTitle("One Off Emulator — " + (emulator.choice?.title ?? "OO-2"))
+            .navigationTitle(AboutPanel.version.windowTitle(machine: emulator.choice?.title ?? "OO-2"))
             .navigationSubtitle(subtitle)
             .fileImporter(isPresented: $emulator.choosingCard, allowedContentTypes: [.data]) { result in
                 if case .success(let url) = result {

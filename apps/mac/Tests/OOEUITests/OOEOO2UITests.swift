@@ -23,6 +23,13 @@ final class OOEOO2UITests: XCTestCase {
 
     /// OODOS 2.x's shell prompt at the system volume's root (the terminal's text has no trailing spaces).
     private let prompt = "SYSTEM:/>"
+    /// The machine's window's title before the machine's name: the app's name, and a pre-release's label after it
+    /// ("One Off Emulator beta — "; Kit/AppVersion.swift), from this bundle's Info.plist, built with the app's.
+    private let titled: String = {
+        let label = (Bundle(for: OOEOO2UITests.self).object(forInfoDictionaryKey: "OOEPrerelease") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return "One Off Emulator" + (label.isEmpty ? "" : " " + label) + " — "
+    }()
     /// The ROM's monitor's line before its prompt.
     private let monitor = "monitor: ? for its commands"
 
@@ -133,7 +140,7 @@ final class OOEOO2UITests: XCTestCase {
         let app = launch()
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
         // The title, then the subtitle's clock and card.
-        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 ") }, main.title)
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-2 ") }, main.title)
         let terminal = atThePrompt(app)
         XCTAssertTrue(terminalText(app).contains("OO-2 BIOS 0.12"), terminalText(app))
         // The card was kept in the support folder, with its record, where it goes in from next time.
@@ -143,9 +150,9 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
         // File has the way to the OO-1, and back.
         menu(app, "File", "OO-1 1.0 Kit")
-        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-1 ") }, main.title)
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-1 ") }, main.title)
         menu(app, "File", "OO-2 0.12 Kit")
-        XCTAssertTrue(eventually(10) { main.title.hasPrefix("One Off Emulator — OO-2 ") }, main.title)
+        XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-2 ") }, main.title)
     }
 
     func testAPointerNamingAnotherOODOSHasItsCardFetchedAndBootedAtLaunch() throws {
