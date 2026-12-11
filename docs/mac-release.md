@@ -28,6 +28,13 @@ the owner to try before release, which waits for the owner's word.
   candidate (build 202612110227), as 1.2, was titled OOE6502 (the bundle name) and cut the statement off after
   "trademarks of One Off Endeavors, LLC,": the standard panel gives its copyright line a fixed space. The panel now
   takes the display name as its title and the statement as its credits, which scroll; the bundle name stays.
+- **The menu bar names the app One Off Emulator:** the app menu's title read OOE6502 in 1.2 and the first two 1.3
+  candidates (builds 202612110227 and 202612110338), from the bundle name Xcode generates from `PRODUCT_NAME`, which a
+  partial Info.plist can't override. `en.lproj/InfoPlist.strings` now gives the localised `CFBundleName` and
+  `CFBundleDisplayName`, One Off Emulator, which macOS shows in the menu bar and the Finder. The product, the
+  executable and the bundle identifier (the settings' domain) stay as they were, so nothing a person saved moves. The
+  audit checks the strings file and allows nothing else in `en.lproj`; a UI test reads the title from the menu bar.
+  The third candidate (build 202612110355) shows One Off Emulator there on macOS 27, notarized.
 - **Step 6 for an OODOS card** (oocs docs/releases.md): the `OODOSCard` scheme and `OOEOO2CardUITests`, below,
   "An OODOS card in the real app". Not in the app; how a release checks a card in it.
 
@@ -150,12 +157,13 @@ Fails the release on any of these:
 - the version (`1.0`) and the build number archived;
 - universal: `lipo -archs` on the executable, and every Mach-O in the bundle, both arm64 and x86_64;
 - no path in the bundle naming fixtures; no ROM, card, disk, tune or archive (`.rom .bin .machine .sparse .img .dsk
-  .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON and
-  the notices (and Xcode's own);
+  .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON,
+  the notices and `en.lproj/InfoPlist.strings` (and Xcode's own);
 - the kits: `Resources/1.0` and `Resources/0.12` identical to the checkout's `oo1/1.0` and `oo2/0.12`;
 - `oo2-card.json` naming OODOS 2.4's card, for kit `oo2/0.12`;
 - the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks,
-  and ending with its source; its title, CFBundleDisplayName, One Off Emulator;
+  and ending with its source; its title, CFBundleDisplayName, One Off Emulator; the menu bar's name, the localised
+  CFBundleName and CFBundleDisplayName in `en.lproj/InfoPlist.strings`, One Off Emulator;
 - the notices in the app, and the DMG's exact contents, its LICENSE and TRADEMARKS.md as the checkout's;
 - the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.
