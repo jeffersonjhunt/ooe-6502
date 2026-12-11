@@ -310,13 +310,16 @@ final class OOEOO2UITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
     }
 
-    /// What the program printed after the last `10000 C`, up to the monitor's prompt (nil while it waits).
+    /// What the program printed after the last `10000 C`, up to the monitor's prompt (nil while it waits; "" for
+    /// nothing).
     private func keyCode(_ app: XCUIApplication) -> String? {
         let t = terminalText(app)
         guard let r = t.range(of: "10000 C", options: .backwards) else { return nil }
         let after = t[r.upperBound...]
         guard after.hasSuffix("*") else { return nil }
-        return after.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
+        // The monitor shows the address first ("010000: 22"), then the program prints on the next line.
+        let lines = after.dropLast().split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.last { !$0.isEmpty && !$0.contains(":") } ?? ""
     }
 
     /// Settings ▸ Keyboard (apps/mac/README.md): with the setting on, ⌘Z on the OO-2's screen reaches its USB card as
@@ -349,8 +352,9 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(5) { master.value as? Int == 0 }, "the master switch didn't turn off")
         settings.typeKey("w", modifierFlags: .command) // Settings closed: ⌘W is the app's, never mapped
 
-        // The setting off: ⌘Z sends nothing, so the program's first key is the Q typed after it.
-        keyCodeProgram(app, terminal)
+        // The setting off: ⌘Z sends nothing, so the program's first key is the Q typed after it. (The terminal to the
+        // front again: the screen's window is over it.)
+        keyCodeProgram(app, openTerminal(app))
         screen.click()
         app.typeKey("z", modifierFlags: .command)
         RunLoop.current.run(until: Date().addingTimeInterval(2))

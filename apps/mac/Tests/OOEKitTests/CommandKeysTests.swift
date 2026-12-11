@@ -55,8 +55,8 @@ private let cmd: KeyModifiers = .command
         let chord = CommandChord(c)
         #expect(!CommandKeyMap.isMappable(chord), "\(chord)")
         #expect(!CommandKeyMap.mappable.contains(chord))
-        #expect(!map.setOn(chord, true), "\(chord)")
-        #expect(!map.setTarget(chord, "z"), "\(chord)")
+        let tookOn = map.setOn(chord, true), tookTarget = map.setTarget(chord, "z")
+        #expect(!tookOn && !tookTarget, "\(chord)")
         #expect(map.control(for: chord) == nil, "\(chord)")
         #expect(map.control(for: String(c), modifiers: cmd) == nil)
     }
@@ -71,12 +71,15 @@ private let cmd: KeyModifiers = .command
 
 @Test func aShortcutsControlKeyCanBeChanged() {
     var map = CommandKeyMap.defaults
-    #expect(map.setTarget(CommandChord("g"), "g"))
+    let tookG = map.setTarget(CommandChord("g"), "g")
+    #expect(tookG)
     map.setOn(CommandChord("g"), true)
     #expect(map.control(for: "g", modifiers: cmd) == "g")
-    #expect(map.setTarget(CommandChord("y"), "R"))
+    let tookR = map.setTarget(CommandChord("y"), "R")
+    #expect(tookR)
     #expect(map.control(for: "y", modifiers: cmd) == "r")
-    #expect(!map.setTarget(CommandChord("y"), "1"))
+    let tookDigit = map.setTarget(CommandChord("y"), "1")
+    #expect(!tookDigit)
 }
 
 @Test func theMapIsKeptInUserDefaults() throws {
