@@ -30,10 +30,13 @@ check_app() {
 
   local v b; v=$(plutil -extract CFBundleShortVersionString raw "$info" 2>/dev/null); b=$(plutil -extract CFBundleVersion raw "$info" 2>/dev/null)
   [ "$v" = "$VERSION" ] && [ "$b" = "$build" ] && ok "version $v ($b)" || bad "version $v ($b), expected $VERSION ($build)"
-  # The About box's statement (project.yml's NSHumanReadableCopyright): the MIT License and the trademarks.
+  # The About box's statement (project.yml's NSHumanReadableCopyright, the panel's credits): the MIT License, the
+  # trademarks and the source; and its title, the display name.
   local c; c=$(plutil -extract NSHumanReadableCopyright raw "$info" 2>/dev/null)
-  case "$c" in *"Released under the MIT License."*"trademarks of One Off Endeavors, LLC"*) ok "the About box's statement" ;;
+  case "$c" in *"Released under the MIT License."*"trademarks of One Off Endeavors, LLC"*"Source: https://"*) ok "the About box's statement" ;;
     *) bad "NSHumanReadableCopyright isn't the products' statement: '$c'" ;; esac
+  local n; n=$(plutil -extract CFBundleDisplayName raw "$info" 2>/dev/null)
+  [ "$n" = "One Off Emulator" ] && ok "the About box's title: $n" || bad "CFBundleDisplayName is '$n', not One Off Emulator"
 
   # Universal: the app's executable and every other Mach-O inside it.
   local archs; archs=$(lipo -archs "$exe" 2>/dev/null)

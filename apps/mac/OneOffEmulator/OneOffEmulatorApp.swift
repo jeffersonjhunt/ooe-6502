@@ -64,11 +64,51 @@ struct OneOffEmulatorApp: App {
     }
 }
 
+/// The About box: the standard panel, titled with the app's display name, with the products' statement
+/// (NSHumanReadableCopyright, project.yml) whole as its credits, its source a link. The panel's own title would be
+/// the bundle name (OOE6502), and its copyright line cuts a long statement off, so neither is used: the bundle name
+/// stays, as the executable's, with the support folder and the defaults (the bundle identifier's) where they are.
+@MainActor
+enum AboutPanel {
+    static var name: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "One Off Emulator"
+    }
+
+    static var statement: String {
+        Bundle.main.object(forInfoDictionaryKey: "NSHumanReadableCopyright") as? String ?? ""
+    }
+
+    static func show() {
+        let centred = NSMutableParagraphStyle()
+        centred.alignment = .center
+        let credits = NSMutableAttributedString(string: statement, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: centred,
+        ])
+        let text = statement as NSString
+        let at = text.range(of: "https://")
+        if at.location != NSNotFound {
+            let range = NSRange(location: at.location, length: text.length - at.location)
+            if let url = URL(string: text.substring(with: range)) { credits.addAttribute(.link, value: url, range: range) }
+        }
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: name,
+            .credits: credits,
+            NSApplication.AboutPanelOptionKey(rawValue: "Copyright"): "",
+        ])
+        NSApp.activate()
+    }
+}
+
 struct MachineCommands: Commands {
     @ObservedObject var emulator: Emulator
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About \(AboutPanel.name)") { AboutPanel.show() }
+        }
         CommandGroup(replacing: .newItem) {
             Button(MachineChoice.menuTitle(MachineChoice.oo2Kit)) { emulator.switchMachine(to: .oo2) }
             Button(MachineChoice.menuTitle(MachineChoice.oo1Kit)) { emulator.switchMachine(to: .oo1) }

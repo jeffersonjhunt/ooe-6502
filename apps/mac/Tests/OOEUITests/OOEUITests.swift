@@ -1,6 +1,7 @@
 // OOEUITests.swift — the app driven as a person drives it (XCUITest, macOS): it starts to a lit screen, the power
 // goes off and on, the serial terminal shows the BIOS's greeting and takes typing and closes with the machine's
-// window, and an SD card's file gets the machine's writes when the card is ejected. (Stage 2b's pieces are in
+// window, an SD card's file gets the machine's writes when the card is ejected, and the About box shows its title and
+// the products' statement whole. (Stage 2b's pieces are in
 // OOEStage2bUITests.swift.)
 //
 // The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
@@ -129,5 +130,24 @@ final class OOEUITests: XCTestCase {
             (try? Data(contentsOf: card))?.prefix(512).allSatisfy { $0 == 0x4F } ?? false
         }, "sector 0 of the card's file isn't the machine's")
         XCTAssertEqual(try Data(contentsOf: card).count, 64 * 512)
+    }
+
+    /// The About box: titled with the app's name (not the bundle's, OOE6502), and the products' statement shown whole,
+    /// to its last words (1.3's first candidate cut it off after the trademarks' owner).
+    func testTheAboutBoxShowsTheAppsNameAndTheWholeStatement() {
+        let app = launch()
+        let appMenu = app.menuBars.menuBarItems.element(boundBy: 1) // the app's own, after the Apple menu
+        appMenu.click()
+        appMenu.menuItems["About One Off Emulator"].click()
+        let title = app.staticTexts["One Off Emulator"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["OOE6502"].exists, "the About box is titled with the bundle's name")
+        let statement = app.textViews.matching(NSPredicate(
+            format: "value CONTAINS %@", "used only with its written permission. Source: https://github.com/jeffersonjhunt"
+        )).firstMatch
+        XCTAssertTrue(statement.waitForExistence(timeout: 5), app.debugDescription)
+        let text = statement.value as? String ?? ""
+        XCTAssertTrue(text.hasPrefix("Third-party components are covered by their own licences"), text)
+        XCTAssertTrue(text.contains("Released under the MIT License."), text)
     }
 }
