@@ -239,8 +239,9 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
 8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
    (Undo and Redo), and ⌘F finds the first line's word from the end, round the top, the status line saying so;
 9. from the app 1.4, in EDIT: on a line of text ⌘→ and ⌘← move the cursor as End and Home do, ⌥→ and ⌥← a word
-   right and back, ⇧⌘→ selects as Shift+End does, and ⌘↑ and ⌘↓ as Page Up and Page Down (each compared with the
-   real key by the status line's Line and Col).
+   right and back without lighting the menu bar, ⇧⌘→ selects as Shift+End does, and in a text longer than the
+   window ⌘↑ and ⌘↓ move as Page Up and Page Down (each compared with the real key by the status line's Line and
+   Col).
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test

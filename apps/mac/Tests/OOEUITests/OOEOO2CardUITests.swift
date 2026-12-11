@@ -20,7 +20,7 @@
 //   9. the Mac's Command- and Option-arrows in EDIT (Settings ▸ Keyboard, all on by default): on a line of text, ⌘→
 //      moves the cursor to the line's end and ⌘← back to its start, each as the real End and Home keys do (the
 //      status line's Line and Col the same); ⌥→ a word right, the menu bar not lit, and ⌥← back; ⇧⌘→ selects to the end as Shift+End does;
-//      ⌘↑ and ⌘↓ do what Page Up and Page Down do.
+//      in a text longer than the window, ⌘↑ and ⌘↓ do what Page Up and Page Down do.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -704,14 +704,19 @@ final class OOEOO2CardUITests: XCTestCase {
         note("[9] EDIT: ⇧⌘→ changed \(lit) cells of the text; \(differ) differ from Shift+End's")
         _ = after(app, screen, .home, [], "home-last")
 
-        // ⌘↑ and ⌘↓ as Page Up and Page Down: each pair from where the last left the cursor, the same places.
+        // ⌘↑ and ⌘↓ as Page Up and Page Down, in a text longer than the window (30 short lines more, the cursor at
+        // its end): each pair from where the last left the cursor, the same places.
+        _ = after(app, screen, .downArrow, [], "line-8")
+        typeLines(app, Array(repeating: "x", count: 30))
+        let bottom = after(app, screen, .end, [], "bottom")
         let cmdUp = after(app, screen, .upArrow, .command, "cmd-up")
+        XCTAssertFalse(sameStatus(bottom, cmdUp), "[9] EDIT: ⌘↑ didn't move the cursor a page up")
         let cmdDown = after(app, screen, .downArrow, .command, "cmd-down")
         let pageUp = after(app, screen, .pageUp, [], "page-up")
         let pageDown = after(app, screen, .pageDown, [], "page-down")
         XCTAssertTrue(sameStatus(cmdUp, pageUp), "[9] EDIT: ⌘↑ and Page Up left the cursor in different places")
         XCTAssertTrue(sameStatus(cmdDown, pageDown), "[9] EDIT: ⌘↓ and Page Down left the cursor in different places")
-        note("[9] EDIT: ⌘↑ \(sameStatus(cmdUp, pageUp) ? "as" : "not as") Page Up (it \(sameStatus(home, cmdUp) ? "didn't move" : "moved") the cursor); ⌘↓ \(sameStatus(cmdDown, pageDown) ? "as" : "not as") Page Down (it \(sameStatus(cmdUp, cmdDown) ? "didn't move" : "moved") the cursor)")
+        note("[9] EDIT: ⌘↑ \(sameStatus(cmdUp, pageUp) ? "as" : "not as") Page Up (it \(sameStatus(bottom, cmdUp) ? "didn't move" : "moved") the cursor); ⌘↓ \(sameStatus(cmdDown, pageDown) ? "as" : "not as") Page Down (it \(sameStatus(cmdUp, cmdDown) ? "didn't move" : "moved") the cursor)")
         keepWindow(app, "EDIT-9-window")
     }
 
