@@ -32,10 +32,12 @@
 //
 // The OO-2's keyboard (docs/plans/oo2-mac.md, M8): its USB card (firmware 1.1) keeps its own Caps Lock, on from
 // power-up, and lights its keyboard's light for it; the toolbar's CAPS lamp is that light (C API 0.5.0's
-// ooe_usb_leds()). From 1.3 the machine's Caps Lock follows the Mac's: at power on and START, when the screen takes
-// the keys and when the Mac's Caps Lock key changes, one press goes if the light differs from the Mac's (OOEKit's
-// UsbKeyboard.syncCaps()). A program may still set it (the card's LOCKS) until the next of those. The OO-1's card
-// has no light to compare: there the Mac's key turns its Caps Lock over, as before. Machine ▸ Break (⌘.) is the USB keyboard's Pause, OODOS 2.x's Break: twice within a
+// ooe_usb_leds()). From 1.3 the machine's Caps Lock follows the Mac's: each frame, one press goes if the light
+// differs from the Mac's (OOEKit's UsbKeyboard.syncCaps()). Each frame, not only at power on, START, the screen
+// taking the keys and the Mac's key (1.3's first way): a program that sets the card's Caps Lock (LOCKS: OOBASIC
+// turns it on as it starts, as GW-BASIC did) left the two apart until the next of those, and the Mac's key then
+// seemed to do nothing. The OO-1's card has no light to compare: there the Mac's key turns its Caps Lock over, as
+// before. Machine ▸ Break (⌘.) is the USB keyboard's Pause, OODOS 2.x's Break: twice within a
 // second is the ROM's monitor. F15 is Pause too, where a keyboard has one (OOEKit's KeyMap).
 //
 // Machine ▸ Save SD Card As… (either machine) keeps a copy of the card: its changes written to its own file first,
@@ -129,11 +131,7 @@ final class Emulator: ObservableObject {
     @Published var panel = PanelSwitches()
     let lamps = PanelLamps()
 
-    @Published private(set) var powered = false {
-        didSet { if powered { capsDue = true } }
-    }
-    /// The machine's Caps Lock to be brought in step with the Mac's at the next frame (`syncCaps()`).
-    private var capsDue = false
+    @Published private(set) var powered = false
     /// The machine's Caps Lock light, while it has one of its own (`hasCapsLamp`): the toolbar's CAPS lamp.
     @Published private(set) var capsLight = false
     @Published var speed: Speed = .native {
@@ -312,7 +310,7 @@ final class Emulator: ObservableObject {
         let held = machine.halted || paused
         if held != halted { halted = held }
         lamps.update(machine, powered: powered)
-        if capsDue { syncCaps() }
+        syncCaps()
         let caps = powered && hasCapsLamp && machine.usbLeds?.contains(.caps) == true
         if caps != capsLight { capsLight = caps }
         updateApple()
@@ -424,20 +422,16 @@ final class Emulator: ObservableObject {
     /// are its programs' (LEDS), and its window is as it was.
     var hasCapsLamp: Bool { is65816 && machine.hasUsb }
 
-    /// The Mac's Caps Lock key changed, or the screen took the keys: the machine's Caps Lock follows the Mac's at the
-    /// next frame on the OO-2. @return false on a machine without its own (the OO-1's: the key turns it over there)
-    @discardableResult
-    func capsLockChanged() -> Bool {
-        guard powered, hasCapsLamp else { return false }
-        capsDue = true
-        return true
-    }
+    /// Whether the Mac's Caps Lock key is left to the frame's comparison (`syncCaps()`): the OO-2's, powered. False
+    /// on a machine without its own (the OO-1's: the key turns it over there)
+    var capsFollowsTheMac: Bool { powered && hasCapsLamp }
 
-    /// One Caps Lock press if the machine's light differs from the Mac's Caps Lock, once the card's queue is empty.
+    /// Each frame: one Caps Lock press if the machine's light differs from the Mac's Caps Lock, once the card's queue
+    /// is empty. Whatever turned the machine's (a program writing LOCKS, the card's power-up, the Mac's key pressed
+    /// while another app had the keys), the next frame puts it back in step.
     private func syncCaps() {
-        guard powered, hasCapsLamp, let leds = machine.usbLeds else { capsDue = false; return }
-        let mac = NSEvent.modifierFlags.contains(.capsLock)
-        if keyboard.syncCaps(mac: mac, machine: leds.contains(.caps), queued: machine.usbQueued) != nil { capsDue = false }
+        guard capsFollowsTheMac, let leds = machine.usbLeds else { return }
+        keyboard.syncCaps(mac: NSEvent.modifierFlags.contains(.capsLock), machine: leds.contains(.caps), queued: machine.usbQueued)
     }
 
     /// HID Pause: the USB keyboard's Pause/Break key.
@@ -456,7 +450,6 @@ final class Emulator: ObservableObject {
         keyboard.releaseAll()
         joysticks.releaseKeys()
         machine.start()
-        capsDue = true
     }
 
     // MARK: the SD card

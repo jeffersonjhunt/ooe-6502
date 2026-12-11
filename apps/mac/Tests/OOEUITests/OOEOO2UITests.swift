@@ -301,6 +301,40 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(10) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
     }
 
+    /// A program that sets the card's Caps Lock (its LOCKS register, $F8B008: OOBASIC turns it on as it starts, as
+    /// GW-BASIC did) has it put back to the Mac's at the next frame, with no key and no change of focus: 1.3's first
+    /// way compared only at power on, START, the screen taking the keys and the Mac's key, so after OOBASIC started
+    /// the lamp stayed lit with the Mac's off, typing gave capitals and the Mac's key seemed to do nothing. Here the
+    /// monitor writes LOCKS from the terminal's window, the screen's not key, and the lamp, then Q on the screen,
+    /// show the Mac's.
+    func testCapsLockSetByAProgramGoesBackToTheMacs() throws {
+        let macOn = NSEvent.modifierFlags.contains(.capsLock)
+        let mac = macOn ? "on" : "off"
+        let (app, terminal) = try atTheMonitor()
+        let caps = app.descendants(matching: .any)["caps-lamp"]
+        XCTAssertTrue(caps.waitForExistence(timeout: 10))
+        let lit = { String(caps.label.split(separator: " ").last ?? "") }
+        XCTAssertTrue(eventually(5) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
+        terminal.click()
+        terminal.typeText("F8B008: \(macOn ? "00" : "01")") // the other way from the Mac's
+        terminal.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(eventually(10) { self.terminalText(app).hasSuffix("*") }, terminalText(app))
+        // The monitor reads it back: the write happened, and the frame has put it back (bit 0 the Mac's).
+        terminal.typeText("F8B008")
+        terminal.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(eventually(10) {
+            let t = self.terminalText(app)
+            guard t.hasSuffix("*"), let r = t.range(of: "F8B008", options: .backwards) else { return false }
+            return t[r.upperBound...].contains(": \(macOn ? "01" : "00")")
+        }, terminalText(app))
+        XCTAssertTrue(eventually(5) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
+        keyCodeProgram(app, terminal)
+        app.images["screen"].click()
+        app.typeKey("q", modifierFlags: [])
+        XCTAssertTrue(eventually(10) { self.keyCode(app) != nil }, terminalText(app))
+        XCTAssertEqual(keyCode(app), macOn ? "51" : "71", "Q with the Mac's Caps Lock \(mac)")
+    }
+
     /// A program at $10000, run by the monitor's C: BIOS_GETC (wait for a key), BIOS_PUTHEX (the key's code in hex),
     /// RTL. What it prints after `10000 C` is the code of the first key the USB card (or COM1) gave.
     private func keyCodeProgram(_ app: XCUIApplication, _ terminal: XCUIElement) {

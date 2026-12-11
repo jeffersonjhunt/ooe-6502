@@ -79,8 +79,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   panel at 24 bits and the debugger's 24-bit breakpoints (below).
 - **The OO-2's keyboard** (M8): its USB card's firmware 1.1 keeps its own Caps Lock, on from power-up, and the
   toolbar's **CAPS** lamp, beside the power, is that light (`ooe_usb_leds`): the machine's. From 1.3 it follows the
-  Mac's Caps Lock: at power on and START, when the screen takes the keys and when the Mac's key changes, one press
-  goes if the light differs (`UsbKeyboard.syncCaps()`, once no keys are queued). The OO-1's card has no light to
+  Mac's Caps Lock: each frame, one press goes if the light differs (`UsbKeyboard.syncCaps()`, once no keys are
+  queued), so a program that sets it (OOBASIC turns it on as it starts) has it put back to the Mac's. The OO-1's card has no light to
   compare, so there the Mac's key turns its Caps Lock over, as before. **Break** is the USB
   keyboard's Pause, OODOS 2.x's Break, which a Mac's keyboard hasn't got: Machine ▸ Break (⌘.) sends it, and so
   does F15 (a PC keyboard's Pause under macOS). Twice within a second is the ROM's monitor.
@@ -199,7 +199,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
   changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
   fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, the CAPS lamp showing the Mac's
-  Caps Lock from power-up and dark with the power off, and Q typed on the screen in the Mac's case (XCUITest's Caps
+  Caps Lock from power-up and dark with the power off, and again after the monitor writes the card's LOCKS the
+  other way, and Q typed on the screen in the Mac's case (XCUITest's Caps
   Lock never reaches the app, so the press is `OO2WindowTests`'), and ⌘Z on the screen reaching a program of the monitor's as Ctrl+Z (`1A`) with Settings ▸
   Keyboard on and nothing once its master switch is turned off in the pane; and the OO-1's front panel's lamps and switches. The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
