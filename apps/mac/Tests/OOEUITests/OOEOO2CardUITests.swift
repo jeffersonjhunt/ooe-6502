@@ -126,10 +126,11 @@ final class OOEOO2CardUITests: XCTestCase {
     private let menuArea = (rows: 2...12, cols: 2...30)
     /// The status line's left end, "F1=Help" and the like: it changes only when the program redraws it.
     private let statusLeft = (row: 29, cols: 0...20)
-    /// The status line without its clock (Line and Col are in it).
-    private let statusLine = (row: 29, cols: 0...66)
-    /// The clock's cells, at the status line's right end: the minute can turn over during any check.
-    private let clockCells = Set((67...79).map { Cell($0, 29) })
+    /// The status line without its clock (Line and Col are in it: BASIC's Col reaches column 68).
+    private let statusLine = (row: 29, cols: 0...69)
+    /// The clock's cells, at the status line's right end (from column 71 in both): the minute can turn over during
+    /// any check.
+    private let clockCells = Set((70...79).map { Cell($0, 29) })
     /// The limit on a key's time to the screen (check 5), in seconds. The investigation (2026-12-10, the app 1.2 with
     /// OODOS 2.6) saw XCUITest's typeKey take about 0.31 s a key, a screenshot about 0.45 s, and a 30-key burst on the
     /// screen 0.42 s after the last was sent: a key's time to the first screenshot showing it is under 1 s. The limit
