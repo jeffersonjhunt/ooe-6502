@@ -275,8 +275,14 @@ final class OOEOO2CardUITests: XCTestCase {
         let app = try launch()
         let screen = app.images["screen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 20), "no screen")
+        app.activate()
         menu(app, "Machine", "Serial Terminal")
-        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10))
+        if !app.textViews["terminal"].waitForExistence(timeout: 10) {
+            // Once more: XCUITest's first launch of a run can leave the app behind another, its menu not taken.
+            app.activate()
+            menu(app, "Machine", "Serial Terminal")
+        }
+        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "no terminal")
         guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
             throw CardTestError("no OODOS prompt (the published card needs the network): \(terminalText(app).suffix(400))")
         }
@@ -561,7 +567,7 @@ final class OOEOO2CardUITests: XCTestCase {
         defer { keepNotes("EDIT-timing") }
         guard has.edit else { throw CardTestError("the card has no EDIT.APP (OODOS 2.5 or later has)") }
         try start(app, screen, "edit uitest.txt", "EDIT")
-        typeLines(app, lines(4, numbered: false))
+        typeLines(app, lines(7, numbered: false)) // the cursor on line 8: five Ups stay in the text
         var noise = self.noise(screen)
         func timed(_ what: String, _ send: () -> Void) -> (send: Double, screen: Double) {
             let before = settled(screen, noise: noise)
