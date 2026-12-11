@@ -86,6 +86,20 @@ final class Emulator: ObservableObject {
     @Published var crt = Crt.startsOn {
         didSet { UserDefaults.standard.set(crt, forKey: Crt.defaultsKey) }
     }
+    /// Settings ▸ Keyboard: the Command shortcuts sent to the machine as Control keys (OOEKit's CommandKeyMap), kept
+    /// in UserDefaults. OOE_CMD_KEYS ("1" on, "0" off, for the UI tests) starts from the defaults with the master
+    /// switch so, and keeps nothing.
+    @Published var commandKeys = Emulator.startingCommandKeys {
+        didSet { if Self.commandKeysKept { commandKeys.save(to: .standard) } }
+    }
+    nonisolated private static let commandKeysEnv = ProcessInfo.processInfo.environment["OOE_CMD_KEYS"] ?? ""
+    nonisolated private static var commandKeysKept: Bool { commandKeysEnv.isEmpty }
+    nonisolated private static var startingCommandKeys: CommandKeyMap {
+        guard !commandKeysKept else { return CommandKeyMap(defaults: .standard) }
+        var map = CommandKeyMap.defaults
+        map.on = commandKeysEnv == "1"
+        return map
+    }
     /// The catalog's sheet, for a row (CatalogView.swift); nil: closed.
     @Published var catalog: CatalogRequest?
     /// The file chooser for Apple II mode's ROMs, or a drive's disk.

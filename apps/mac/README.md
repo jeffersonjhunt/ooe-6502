@@ -82,6 +82,18 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Mac's Caps Lock key turns it over (the Mac reports a state, so each change is a press). **Break** is the USB
   keyboard's Pause, OODOS 2.x's Break, which a Mac's keyboard hasn't got: Machine ▸ Break (⌘.) sends it, and so
   does F15 (a PC keyboard's Pause under macOS). Twice within a second is the ROM's monitor.
+- **Settings ▸ Keyboard** (⌘,; `OneOffEmulator/SettingsView.swift`, `Kit/CommandKeys.swift`): the Mac's Command
+  shortcuts sent to the machine as Control keys, for D-Flat's EDIT and the BASIC IDE (Ctrl+Z Undo, Ctrl+Y Redo,
+  Ctrl+X, C and V, Ctrl+F Find, Ctrl+N New). A master switch, then a row for each Command shortcut the app doesn't
+  use: on or off, and the Control key it sends (Ctrl+A to Ctrl+Z). On by default: ⌘Z (Ctrl+Z), ⇧⌘Z and ⌘Y (Ctrl+Y),
+  ⌘X, ⌘C, ⌘V, ⌘A, ⌘F and ⌘N (each its own letter); the other letters are offered, off. The app's own shortcuts
+  win and are shown greyed, never mapped: ⌘S, ⌘O (Insert SD Card…, so EDIT's Ctrl+O isn't offered), ⌘E, ⌘., ⌘,,
+  and the Mac's ⌘Q, ⌘W, ⌘H and ⌘M; of ⇧⌘, only ⇧⌘Z (the menus use the others). The mapping applies only while
+  the machine's screen has the keys, on the OO-1 and the OO-2 alike (Apple II mode too, where the Control key means
+  what it means there); a local event monitor takes the shortcut before the menus, and anywhere else (the
+  terminal, the debugger) the menus have it as before. The Control key goes through the USB keyboard as a real
+  press: Shift, Option and Command let go on the machine's side, Control down, the letter down and up, Control up.
+  Kept in UserDefaults (`commandKeys.on`, and `commandKeys`: each shortcut changed from its default).
 - **The OODOS card** (`Kit/OO2Card.swift`'s `latest`, `OneOffEmulator/oo2-card.json`; docs/plans/oo2-mac.md, "The
   latest OODOS"): the OO-2 opens with the latest OODOS 2.x's card in the slot. The machine waits at its first cycle
   while the app finds it, so the power-on boots it:
@@ -166,7 +178,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   after an EXAM at `$123456` (TOPRAM dark) and TOPRAM after one in the top megabyte with CTRL's bit, `usbLeds`'
   Caps Lock on from power-up and turned over by the Mac's key, `traceLong`'s bank on a ROM fetch, a breakpoint at
   `putc` (bank `$FF`) stopping the machine when the monitor echoes, an address above `$FFFFF` taken, and each
-  kind of machine's saved list kept apart.
+  kind of machine's saved list kept apart; and Settings ▸ Keyboard's table (`CommandKeysTests`: the defaults, a
+  shortcut or the master switch off leaving ⌘ to the app, the app's own shortcuts never mapped, what UserDefaults
+  keeps, and the Control press the USB card is sent).
 - **UI tests** ([`Tests/OOEUITests`](Tests/OOEUITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
@@ -183,12 +197,14 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
   fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and the CAPS lamp lit from
   power-up and dark with the power off (XCUITest's Caps Lock never reaches the app, so the key turning it over is
-  `OO2WindowTests`'); and the OO-1's front panel's lamps and switches. The app reads
+  `OO2WindowTests`'), and ⌘Z on the screen reaching a program of the monitor's as Ctrl+Z (`1A`) with Settings ▸
+  Keyboard on and nothing once its master switch is turned off in the pane; and the OO-1's front panel's lamps and switches. The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or
   0: the look at the start), `OOE_MACHINE` (`oo1`, `oo2`, or a machine file: the one to start with; the OO-1's
-  tests name `oo1`) and `OOE_OODOS_LATEST` (the pointer's URL, a `file:` one for a test; empty for none, as
+  tests name `oo1`), `OOE_CMD_KEYS` (1 or 0: Settings ▸ Keyboard's defaults with the master switch so, nothing
+  kept) and `OOE_OODOS_LATEST` (the pointer's URL, a `file:` one for a test; empty for none, as
   offline) for them.
   The screenshot tests run only with `TEST_RUNNER_OOE_SHOTS=1`; their pictures are the result bundle's
   attachments.
@@ -196,8 +212,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Debug core is too slow for them): the OO-2 boots
   a card and EDIT, and BASIC when the card has it, are driven with the Mac's pointer and keys: the OO-2's pointer
   follows the Mac's, a click lands where it is (File opens; the cursor goes to the clicked cell), Alt+F, Escape and
-  a typed key work after the moves and after a click, a click in the text doesn't redraw the screen, and each key's
-  time to the screen is reported against a limit. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
+  a typed key work after the moves and after a click, a click in the text doesn't redraw the screen, each key's
+  time to the screen is reported against a limit, and ⌘F opens EDIT's Find (Settings ▸ Keyboard's Ctrl+F). The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
   `.img.gz`) with `TEST_RUNNER_OOE_UI_CARD_SHA256`, else the one the app opens with (the published pointer's: the
   network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
   [docs/mac-release.md](../../docs/mac-release.md), "An OODOS card in the real app".

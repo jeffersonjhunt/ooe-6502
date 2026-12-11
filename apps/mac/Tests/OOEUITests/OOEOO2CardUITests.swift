@@ -12,7 +12,8 @@
 //      in every screenshot for 2.5 s after it;
 //   5. the time per key, reported: from a typed key, and from a cursor move, to the first screenshot showing it,
 //      against a limit (`keyLimit`, below) that only catches gross regressions;
-//   6. with BASIC.APP on the card (OODOS 2.7 on): BASIC, two lines typed, F5, a key back, and checks 1 to 4 there.
+//   6. with BASIC.APP on the card (OODOS 2.7 on): BASIC, two lines typed, F5, a key back, and checks 1 to 4 there;
+//   7. the Mac's Command shortcuts as EDIT's Control keys (Settings ▸ Keyboard, on): ⌘F opens Find, Escape closes it.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -217,7 +218,8 @@ final class OOEOO2CardUITests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         let app = env["OOE_UI_APP"].flatMap { $0.isEmpty ? nil : XCUIApplication(url: URL(fileURLWithPath: $0)) } ?? XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
-        var setup = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_MACHINE": "oo2"]
+        // OOE_CMD_KEYS: Settings ▸ Keyboard's defaults, on (check 7), whatever the Mac's user has set.
+        var setup = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_MACHINE": "oo2", "OOE_CMD_KEYS": "1"]
         if let card = try namedCard() {
             setup["OOE_SD_IMAGE"] = card.path
             setup["OOE_OODOS_LATEST"] = "" // nothing fetched
@@ -560,6 +562,30 @@ final class OOEOO2CardUITests: XCTestCase {
         try start(app, screen, "edit uitest.txt", "EDIT")
         typeLines(app, lines(6, numbered: false))
         mouseChecks(app, screen, "EDIT")
+    }
+
+    /// Check 7: Settings ▸ Keyboard's defaults in EDIT: ⌘F is Ctrl+F, Find, whose dialog opens over the text (many
+    /// cells change in its middle rows), and Escape closes it.
+    func testEditTakesCommandShortcutsAsItsControlKeys() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("EDIT-command-keys") }
+        guard has.edit else { throw CardTestError("the card has no EDIT.APP (OODOS 2.5 or later has)") }
+        try start(app, screen, "edit uitest.txt", "EDIT")
+        typeLines(app, lines(6, numbered: false))
+        let noise = self.noise(screen)
+        let before = settled(screen, noise: noise)
+        keep(before, "EDIT-7-before")
+        app.typeKey("f", modifierFlags: .command)
+        let open = settled(screen, noise: noise)
+        keep(open, "EDIT-7-cmd-f")
+        let opened = open.changed(from: before, rows: 3...27, ignoring: noise).count
+        XCTAssertGreaterThanOrEqual(opened, 40, "[7] EDIT: ⌘F didn't open Find (\(opened) cells changed)")
+        app.typeKey(.escape, modifierFlags: [])
+        let closed = settled(screen, noise: noise)
+        keep(closed, "EDIT-7-escape")
+        let left = closed.changed(from: before, rows: 3...27, ignoring: noise).count
+        XCTAssertLessThan(left, 4, "[7] EDIT: Escape didn't close Find (\(left) cells still changed)")
+        note("[7] EDIT: ⌘F changed \(opened) cells (Find); after Escape \(left)")
     }
 
     /// Check 5: each key's time from being sent to the first screenshot showing it, typed and cursor moves, the mouse
