@@ -1,5 +1,15 @@
 # The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
 
+## 1.4 (unreleased)
+
+- **Command- and Option-arrows as the keys a Mac keyboard lacks** (`feat/mac-arrow-keys`; the owner, 2026-12-11):
+  while the machine's screen has the keys, ⌘← goes as Home, ⌘→ as End, ⌘↑ as Page Up, ⌘↓ as Page Down, and ⌥← and
+  ⌥→ as Ctrl+← and Ctrl+→ (a word left and right in EDIT); with Shift held, Shift goes too (⇧⌘← is Shift+Home,
+  selecting in EDIT). Each is a switch in Settings ▸ Keyboard, all on by default (the owner's choice), whose help
+  notes that on a Mac ⌘↑ and ⌘↓ usually mean the top and bottom of a document and fn+↑ and fn+↓ are Page Up and
+  Page Down. The real Home, End and Page keys are as before; the debugger keeps its ⌘↓ (Step) in its own window.
+  The card's UI tests gain check 9 (below).
+
 ## 1.3.1: Caps Lock after a program sets it, and a pre-release's label (the owner, 2026-12-11)
 
 The owner accepted 1.3.1's beta (build 202612111911, from `release/mac-1.3.1-uat` 3bc31df) with OODOS 2.7 beta build
@@ -227,7 +237,11 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
 6. with `BASIC.APP` on the card (OODOS 2.7 on): two lines typed, F5, a key back, then 1 to 4 again in BASIC;
 7. ⌘F opens EDIT's Find (Settings ▸ Keyboard's Ctrl+F), and Escape closes it;
 8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
-   (Undo and Redo), and ⌘F finds the first line's word from the end, round the top, the status line saying so.
+   (Undo and Redo), and ⌘F finds the first line's word from the end, round the top, the status line saying so;
+9. from the app 1.4, in EDIT: on a line of text ⌘→ and ⌘← move the cursor as End and Home do, ⌥→ and ⌥← a word
+   right and back without lighting the menu bar, ⇧⌘→ selects as Shift+End does, and in a text longer than the
+   window ⌘↑ and ⌘↓ move as Page Up and Page Down (each compared with the real key by the status line's Line and
+   Col).
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test

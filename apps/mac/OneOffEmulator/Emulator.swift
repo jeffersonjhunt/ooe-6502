@@ -104,6 +104,12 @@ final class Emulator: ObservableObject {
         map.on = commandKeysEnv == "1"
         return map
     }
+    /// Settings ▸ Keyboard: the Command- and Option-arrows sent as Home, End, Page Up, Page Down and Ctrl+← and →
+    /// (OOEKit's ArrowKeyMap), kept in UserDefaults. With OOE_CMD_KEYS set (the UI tests) they start from the
+    /// defaults, all on, and nothing is kept.
+    @Published var arrowKeys = Emulator.commandKeysKept ? ArrowKeyMap(defaults: .standard) : .defaults {
+        didSet { if Self.commandKeysKept { arrowKeys.save(to: .standard) } }
+    }
     /// The catalog's sheet, for a row (CatalogView.swift); nil: closed.
     @Published var catalog: CatalogRequest?
     /// The file chooser for Apple II mode's ROMs, or a drive's disk.

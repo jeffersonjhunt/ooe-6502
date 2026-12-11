@@ -6,7 +6,8 @@
 // its own US layout, as a real USB keyboard's go. A Mac key the page has no code for (fn, F13, F14 and F16 up,
 // the keypad's =) sends nothing, as there. F15 is Pause (HID $48: what a PC keyboard's Pause/Break key is under
 // macOS), OODOS 2.x's Break, which a Mac's keyboard has no key for. The page's rules hold too: Command with another key is the app's
-// (its menus' shortcuts) unless Settings ▸ Keyboard sends it to the machine as a Control key (CommandKeys.swift, control()), Shift, Control and Option are kept in step with each event's own flags, auto-repeat
+// (its menus' shortcuts) unless Settings ▸ Keyboard sends it to the machine as a Control key (CommandKeys.swift, control()), and ⌘- and ⌥-arrows go as Home, End, Page Up, Page Down and Ctrl+← and → (arrow()),
+// Shift, Control and Option are kept in step with each event's own flags, auto-repeat
 // is the card's job (repeats are swallowed), and everything held is let go when the window loses focus.
 
 /// Virtual key code to HID usage: the page's table, through the code a browser gives each Mac key.
@@ -152,6 +153,31 @@ public final class UsbKeyboard {
         send(usage, true)
         send(usage, false)
         send(0xE0, false)
+        return true
+    }
+
+    /// A Command- or Option-arrow sent as Home, End, Page Up, Page Down or Ctrl with an arrow (CommandKeys.swift,
+    /// ArrowKeyMap), as a whole press. For Ctrl with an arrow, Control goes down first, before Option is let go: the
+    /// machine has had Alt since the Mac's Option went down, and Alt let go with nothing between is a tap, which opens
+    /// D-Flat's menu bar (as F10); Control held first makes it Alt+Ctrl, then Ctrl, which isn't. Then Option and
+    /// Command let go if the machine has them, and Control (but for Ctrl with an arrow) and Shift unless the press
+    /// keeps it (then Shift down if it isn't), the key down and up, Control up. Shift stays down with the Mac's, let
+    /// go when the Mac's is. The whole press goes at once (Command's key-up never reaches the view while Command is
+    /// held); a repeat from the Mac is another press. @return true: it went to the machine
+    @discardableResult
+    public func arrow(_ press: ArrowPress) -> Bool {
+        if press.control, !held.contains(0xE0), !held.contains(0xE4) {
+            held.insert(0xE0)
+            send(0xE0, true)
+        }
+        var letGo: [UInt8] = [0xE2, 0xE6, 0xE3, 0xE7, press.usage]
+        if !press.control { letGo += [0xE0, 0xE4] }
+        if !press.shift { letGo += [0xE1, 0xE5] }
+        for u in letGo where held.remove(u) != nil { send(u, false) }
+        if press.shift { sync(true, 0xE1, 0xE5) }
+        send(press.usage, true)
+        send(press.usage, false)
+        if press.control { for u: UInt8 in [0xE0, 0xE4] where held.remove(u) != nil { send(u, false) } }
         return true
     }
 
