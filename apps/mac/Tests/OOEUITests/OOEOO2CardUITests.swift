@@ -280,6 +280,9 @@ final class OOEOO2CardUITests: XCTestCase {
         guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
             throw CardTestError("no OODOS prompt (the published card needs the network): \(terminalText(app).suffix(400))")
         }
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        note("at the prompt: \(main.title)")
+        pause(2) // the shell settled before the commands
         let version = shell(app, "ver").trimmingCharacters(in: .whitespacesAndNewlines)
         let commands = shell(app, "dir /system/commands").uppercased()
         let has = CardHas(version: version, edit: commands.contains("EDIT.APP"), basic: commands.contains("BASIC.APP"))
@@ -289,7 +292,6 @@ final class OOEOO2CardUITests: XCTestCase {
         let tw = app.windows["terminal"]
         if tw.exists { tw.buttons[XCUIIdentifierCloseWindow].click() }
         pause(1)
-        let main = app.windows.containing(.image, identifier: "screen").firstMatch
         main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
         pause(0.5)
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
@@ -371,6 +373,7 @@ final class OOEOO2CardUITests: XCTestCase {
         }
         let p = settled(screen, noise: clockCells, timeout: 8)
         keep(p, "\(name)-0-up")
+        note("\(name) up: \(app.windows.containing(.image, identifier: "screen").firstMatch.title)")
         guard up else { throw CardTestError("\(name) didn't come up on the screen") }
     }
 

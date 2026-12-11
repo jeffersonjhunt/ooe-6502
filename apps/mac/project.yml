@@ -88,7 +88,9 @@ schemes:
     build:
       targets:
         OneOffEmulator: all
+    # Release, as people have it: a Debug core runs the OO-2 too slowly for its keys' times to mean anything.
     test:
+      config: Release
       targets:
         - name: OOEUITests
           selectedTests: [OOEOO2CardUITests]
