@@ -13,7 +13,10 @@
 //   5. the time per key, reported: from a typed key, and from a cursor move, to the first screenshot showing it,
 //      against a limit (`keyLimit`, below) that only catches gross regressions;
 //   6. with BASIC.APP on the card (OODOS 2.7 on): BASIC, two lines typed, F5, a key back, and checks 1 to 4 there;
-//   7. the Mac's Command shortcuts as EDIT's Control keys (Settings ▸ Keyboard, on): ⌘F opens Find, Escape closes it.
+//   7. the Mac's Command shortcuts as EDIT's Control keys (Settings ▸ Keyboard, on): ⌘F opens Find, Escape closes it;
+//   8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
+//      (Ctrl+Z and Ctrl+Y: Undo and Redo of many steps), then ⌘F finds the first line's word from the end, round the
+//      top (the Wrap around box, on at first): the status line's left end says so.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -356,6 +359,14 @@ final class OOEOO2CardUITests: XCTestCase {
         add(a)
     }
 
+    /// The app's machine window, whole (its title, toolbar and picture), as a person sees it: for the release's record.
+    private func keepWindow(_ app: XCUIApplication, _ name: String) {
+        let a = XCTAttachment(screenshot: app.windows.containing(.image, identifier: "screen").firstMatch.screenshot())
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
     /// A cell's middle on the screen element, as XCUITest's normalized offset (the picture letterboxed in the view).
     private func at(_ screen: XCUIElement, _ cell: Cell) -> XCUICoordinate {
         let f = screen.frame
@@ -547,6 +558,52 @@ final class OOEOO2CardUITests: XCTestCase {
         }
     }
 
+    /// Check 8 in a program whose text holds the lines typed, the cursor at its end: ⌘Z twice takes back two words
+    /// typed (a word a step), ⇧⌘Z twice makes them again, and ⌘F finds `word` (on the first line) round the top.
+    private func undoRedoWrap(_ app: XCUIApplication, _ screen: XCUIElement, _ name: String, find word: String) {
+        let noise = self.noise(screen)
+        let before = settled(screen, noise: noise)
+        keep(before, "\(name)-8-before")
+        app.typeText("undo me")
+        let typed = settled(screen, noise: noise)
+        keep(typed, "\(name)-8-typed")
+        let made = typed.changed(from: before, rows: 3...27, ignoring: noise).count
+        XCTAssertGreaterThanOrEqual(made, 5, "[8] \(name): the two words typed changed only \(made) cells")
+        app.typeKey("z", modifierFlags: .command)
+        pause(0.5)
+        app.typeKey("z", modifierFlags: .command)
+        let undone = settled(screen, noise: noise)
+        keep(undone, "\(name)-8-cmd-z-twice")
+        let left = undone.changed(from: before, rows: 3...27, ignoring: noise).count
+        XCTAssertLessThanOrEqual(left, 1, "[8] \(name): ⌘Z twice didn't take back the two words (\(left) cells differ from before them)")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        pause(0.5)
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        let redone = settled(screen, noise: noise)
+        keep(redone, "\(name)-8-shift-cmd-z-twice")
+        keepWindow(app, "\(name)-8-window-redone")
+        // (the cursor is after the words again: its blink there may differ by a cell)
+        let differ = redone.changed(from: typed, rows: 3...27, ignoring: noise).count
+        XCTAssertLessThanOrEqual(differ, 1, "[8] \(name): ⇧⌘Z twice didn't make the two words again (\(differ) cells differ from them typed)")
+        note("[8] \(name): two words typed changed \(made) cells; after ⌘Z twice \(left) differ from before; after ⇧⌘Z twice \(differ) from typed")
+
+        let found = settled(screen, noise: noise)
+        app.typeKey("f", modifierFlags: .command)
+        let dialog = settled(screen, noise: noise)
+        keep(dialog, "\(name)-8-find")
+        app.typeText(word)
+        app.typeKey(.return, modifierFlags: [])
+        let wrapped = settled(screen, noise: noise)
+        keep(wrapped, "\(name)-8-wrapped")
+        keepWindow(app, "\(name)-8-window")
+        // The wrap's message ("Search wrapped to the top", 25 characters) where Line and Col were, or beside them: a
+        // find that doesn't wrap changes only Line's and Col's digits, a few cells.
+        let said = wrapped.changed(from: found, rows: statusLine.row...statusLine.row, cols: statusLine.cols, ignoring: noise).count
+        let shut = wrapped.changed(from: found, rows: 4...27, cols: 10...70, ignoring: noise).count
+        note("[8] \(name): ⌘F, \"\(word)\", Return: \(said) cells of the status line changed (the wrap's message); \(shut) cells of the text area differ from before Find")
+        XCTAssertGreaterThanOrEqual(said, 12, "[8] \(name): finding \"\(word)\" from the end said nothing on the status line (\(said) cells): no wrap")
+    }
+
     /// Lines of the test's own, 40 columns and more, so the clicks land in text whatever the card's files hold.
     private func lines(_ n: Int, numbered: Bool) -> [String] {
         (1...n).map { numbered ? "\($0)0 REM the quick brown fox jumps over the lazy dog" : "line \($0): the quick brown fox jumps over the lazy dog" }
@@ -628,6 +685,26 @@ final class OOEOO2CardUITests: XCTestCase {
         for (i, t) in moves.enumerated() {
             XCTAssertLessThanOrEqual(t.screen, keyLimit, "[5] EDIT: cursor move \(i + 1) took \(t.screen) s to reach the screen (limit \(keyLimit) s)")
         }
+    }
+
+    /// Check 8 in EDIT, from OODOS 2.7: Undo and Redo by ⌘Z and ⇧⌘Z, and Find round the top.
+    func testEditUndoesAndRedoesByCommandKeysAndFindWraps() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("EDIT-undo") }
+        guard has.basic else { throw XCTSkip("Undo and Redo of many steps and the wrap come with OODOS 2.7 (BASIC.APP's card): \(has.version)") }
+        try start(app, screen, "edit uitest.txt", "EDIT")
+        typeLines(app, lines(6, numbered: false))
+        undoRedoWrap(app, screen, "EDIT", find: "line")
+    }
+
+    /// Check 8 in BASIC, from OODOS 2.7.
+    func testBasicUndoesAndRedoesByCommandKeysAndFindWraps() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("BASIC-undo") }
+        guard has.basic else { throw XCTSkip("the card has no BASIC.APP (OODOS 2.7 and later have): \(has.version)") }
+        try start(app, screen, "basic", "BASIC")
+        typeLines(app, ["10 PRINT \"HELLO FROM THE MAC\""] + (2...6).map { "\($0)0 REM the quick brown fox jumps over the lazy dog" })
+        undoRedoWrap(app, screen, "BASIC", find: "PRINT")
     }
 
     /// Check 6: BASIC, from OODOS 2.7: two lines typed, F5 runs them on OOBASIC's screen, a key comes back, and

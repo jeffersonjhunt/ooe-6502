@@ -199,7 +199,10 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
 4. a click in the text doesn't redraw the screen (the menu bar and the status line stay as they were);
 5. each typed key and cursor move is timed to the first screenshot showing it, against a limit of 2.5 s that only
    catches gross regressions (the times are reported in the result, not pinned);
-6. with `BASIC.APP` on the card (OODOS 2.7 on): two lines typed, F5, a key back, then 1 to 4 again in BASIC.
+6. with `BASIC.APP` on the card (OODOS 2.7 on): two lines typed, F5, a key back, then 1 to 4 again in BASIC;
+7. ⌘F opens EDIT's Find (Settings ▸ Keyboard's Ctrl+F), and Escape closes it;
+8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
+   (Undo and Redo), and ⌘F finds the first line's word from the end, round the top, the status line saying so.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test
