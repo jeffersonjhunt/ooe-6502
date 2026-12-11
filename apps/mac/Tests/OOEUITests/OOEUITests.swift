@@ -169,8 +169,10 @@ final class OOEUITests: XCTestCase {
         XCTAssertEqual(line.contains(" beta ("), label == "beta", line)
         XCTAssertEqual(line.split(separator: " ").count, label.isEmpty ? 3 : 4, line)
         // The panel's window, kept with the results (the release's record of what the box says).
-        let shot = XCTAttachment(screenshot: app.windows.containing(NSPredicate(format: "value BEGINSWITH %@", "Version "))
-            .firstMatch.screenshot())
+        let versioned = NSPredicate(format: "value BEGINSWITH %@", "Version ")
+        let panel = (app.windows.allElementsBoundByIndex + app.dialogs.allElementsBoundByIndex)
+            .first { $0.staticTexts.matching(versioned).count > 0 }
+        let shot = XCTAttachment(screenshot: panel?.screenshot() ?? app.screenshot())
         shot.name = "about"
         shot.lifetime = .keepAlways
         add(shot)
