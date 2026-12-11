@@ -1,17 +1,25 @@
 # The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
 
-## 1.3.1: Caps Lock after a program sets it (an acceptance build, 2026-12-11)
+## 1.3.1: Caps Lock after a program sets it, and a pre-release's label (the owner, 2026-12-11)
 
-The owner approved an acceptance build of 1.3.1 on 2026-12-11, to try with OODOS 2.7's second acceptance card. Built
-on `release/mac-1.3.1-uat`, from `main` at 3adca71: the version, and the pre-release label (`feat/mac-prerelease-label`,
-merged in) set to "beta", differ from `main`. The build says so: its window "One Off Emulator beta — OO-2", its About
-panel "Version 1.3.1 beta (<build>)". Nothing is released from this branch; the release, prepared afresh, drops the
-label, and waits for the owner's acceptance and word.
+The owner accepted 1.3.1's beta (build 202612111911, from `release/mac-1.3.1-uat` 3bc31df) with OODOS 2.7 beta build
+48 on 2026-12-11 ("looks good"). The release is prepared on `release/mac-1.3.1`, from that branch, with the label
+taken off: the app is the accepted beta's but for `OOE_PRERELEASE`, empty again. Its window reads "One Off Emulator —
+OO-2" and its About panel "Version 1.3.1 (<build>)". **It goes with OODOS 2.7**, whose release it accompanies: 2.7's
+Basic turns the card's Caps Lock on as it starts, which 1.3 left out of step with the Mac's. Released on the owner's
+word only, beside OODOS 2.7.
 
 - **The OO-2's Caps Lock follows the Mac's at every frame** (`fix/mac-caps-lock`): in 1.3, OOBASIC turning the card's
-  Caps Lock on as it starts (BASIC's F5, or BASIC itself) left the lamp lit and typing in capitals with the Mac's off,
-  and the Mac's key then seemed to do nothing. Now whatever turns the machine's is put back to the Mac's at the next
-  frame.
+  Caps Lock on as it starts (Basic's F5, or OOBASIC itself) left the lamp lit and typing in capitals with the Mac's
+  off, and the Mac's key then seemed to do nothing. Now whatever turns the machine's is put back to the Mac's at the
+  next frame.
+- **A pre-release's label** (`feat/mac-prerelease-label`; oocs docs/releases.md, "Pre-release versions"): a build
+  handed out before its release sets `OOE_PRERELEASE` in `apps/mac/project.yml` ("beta"), and says so in the window's
+  title ("One Off Emulator beta — OO-2") and the About panel ("Version 1.3.1 beta (<build>)"); `main` and a release
+  leave it empty and read as before. The audit says which a build is, and the About box's UI test reads its version
+  line, "beta" in it exactly when the label is set. 1.3.1's beta was the first build to carry it.
+- Nothing else changed from 1.3: the kits (`oo1/1.0`, `oo2/0.12`), the card it falls back on (OODOS 2.4's) and the
+  `latest.json` pointer it reads are 1.3's.
 
 ## 1.3: the OO-2's mouse, Command shortcuts as Control keys, the trademarks (the owner, 2026-12-10)
 
