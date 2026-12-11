@@ -1,8 +1,8 @@
 // SettingsView.swift — the app's Settings (⌘,): the Keyboard pane, the Command shortcuts sent to the machine as
 // Control keys (OOEKit's CommandKeyMap; ScreenView.swift sends them).
 //
-// A master switch, then a row for each Command shortcut the app doesn't use: on or off, and the Control key it sends
-// (Ctrl+A to Ctrl+Z). Below, the app's own shortcuts, greyed: they stay the app's. Each change is kept at once
+// A master switch, then a row for each Command shortcut the app doesn't use (the defaults first): on or off, and
+// the Control key it sends (Ctrl+A to Ctrl+Z). Below, the app's own shortcuts, greyed: they stay the app's. Each change is kept at once
 // (Emulator.commandKeys). The rows' identifiers are for the UI tests: `cmdkeys-on`, `cmdkey-<id>` (the shortcut's
 // switch: `cmdkey-z`, `cmdkey-shift-z`) and `cmdkey-<id>-sends` (its picker).
 
@@ -25,6 +25,12 @@ struct KeyboardSettings: View {
     @ObservedObject var emulator: Emulator
 
     private static let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    /// The rows: those on by default first (Undo, Redo, Cut, Copy, Paste, Select All, Find, New), then the rest.
+    private static let order: [CommandChord] = {
+        let first = [CommandChord("z"), CommandChord("z", shift: true), CommandChord("y"), CommandChord("x"),
+                     CommandChord("c"), CommandChord("v"), CommandChord("a"), CommandChord("f"), CommandChord("n")]
+        return first + CommandKeyMap.mappable.filter { !first.contains($0) }
+    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -39,7 +45,7 @@ struct KeyboardSettings: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Shortcuts").font(.headline)
-                    ForEach(CommandKeyMap.mappable) { chord in
+                    ForEach(Self.order) { chord in
                         row(chord)
                     }
                     Divider().padding(.vertical, 4)

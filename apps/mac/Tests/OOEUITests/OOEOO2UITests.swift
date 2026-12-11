@@ -347,6 +347,11 @@ final class OOEOO2UITests: XCTestCase {
         shot.name = "settings-keyboard"
         shot.lifetime = .keepAlways
         add(shot)
+        settings.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -2000) // to the app's own, at the end
+        let end = XCTAttachment(screenshot: settings.screenshot())
+        end.name = "settings-keyboard-apps-own"
+        end.lifetime = .keepAlways
+        add(end)
         XCTAssertEqual(master.value as? Int, 1)
         master.click()
         XCTAssertTrue(eventually(5) { master.value as? Int == 0 }, "the master switch didn't turn off")
