@@ -20,6 +20,9 @@ settings:
     # The version people download (docs/mac-release.md); a release's build number is the UTC time (apps/mac/Makefile).
     MARKETING_VERSION: "1.3"
     CURRENT_PROJECT_VERSION: "1"
+    # The pre-release label (oocs docs/releases.md, "Pre-release versions"; Kit/AppVersion.swift): "beta" on a build
+    # handed out before its release, shown in the window's title and the About panel; empty on main and in a release.
+    OOE_PRERELEASE: ""
 packages:
   OOE:
     path: ../..
@@ -55,6 +58,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.ooe6502
         PRODUCT_NAME: OOE6502
         GENERATE_INFOPLIST_FILE: YES
+        # Merged into the generated one: OOEPrerelease, OOE_PRERELEASE's value (above).
+        INFOPLIST_FILE: OneOffEmulator/Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: One Off Emulator
         # The About box's statement: the products' statement (oocs docs/licensing.md), word for word.
         INFOPLIST_KEY_NSHumanReadableCopyright: "Third-party components are covered by their own licences, as stated in their source. All other code is Copyright (c) 2024–2026 Jefferson J. Hunt. Released under the MIT License. One Off Endeavors, OOCS, OO-1, OO-2, OODOS and One Off Emulator, and their logos, are trademarks of One Off Endeavors, LLC, used only with its written permission. Source: https://github.com/jeffersonjhunt"
