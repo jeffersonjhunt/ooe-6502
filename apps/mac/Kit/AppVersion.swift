@@ -4,9 +4,9 @@
 // The version stays numeric (MARKETING_VERSION, as macOS wants) and the build number is already unique (the build's
 // UTC time). A build handed out before its release carries a label, "beta", from project.yml's OOE_PRERELEASE through
 // the Info.plist key OOEPrerelease: the About panel says "Version 1.3.1 beta (202612111647)" and the window's title
-// "One Off Emulator — OO-2 (beta)". The release leaves the label empty, and both read as they always have. The label
-// goes after the machine's name in the title so the title still starts "One Off Emulator — OO-2 ", as the UI tests
-// find the window by.
+// "One Off Emulator beta — OO-2". The release leaves the label empty, and both read as they always have. The label
+// follows the app's name, not the machine's, because the toolbar cuts a long title short at the window's first size
+// ("One Off Emulator — OO-2..."): there it stays in sight.
 
 import Foundation
 
@@ -45,8 +45,8 @@ public struct AppVersion: Equatable, Sendable {
     /// The About panel's version line: "Version 1.3.1 beta (202612111647)".
     public var aboutLine: String { "Version \(shown) (\(build))" }
 
-    /// The machine's window's title: "One Off Emulator — OO-2 (beta)", or "One Off Emulator — OO-2" in a release.
+    /// The machine's window's title: "One Off Emulator beta — OO-2", or "One Off Emulator — OO-2" in a release.
     public func windowTitle(machine: String) -> String {
-        "\(Self.appName) — \(machine)" + (isPrerelease ? " (\(label))" : "")
+        (isPrerelease ? "\(Self.appName) \(label)" : Self.appName) + " — \(machine)"
     }
 }

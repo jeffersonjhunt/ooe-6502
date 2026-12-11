@@ -11,8 +11,8 @@ import Testing
                               "OOEPrerelease": "beta"])
     #expect(v.isPrerelease)
     #expect(v.aboutLine == "Version 1.3.1 beta (202612111647)")
-    #expect(v.windowTitle(machine: "OO-2") == "One Off Emulator — OO-2 (beta)")
-    #expect(v.windowTitle(machine: "OO-1") == "One Off Emulator — OO-1 (beta)")
+    #expect(v.windowTitle(machine: "OO-2") == "One Off Emulator beta — OO-2")
+    #expect(v.windowTitle(machine: "OO-1") == "One Off Emulator beta — OO-1")
 }
 
 @Test func aReleaseBuildReadsAsBefore() {
