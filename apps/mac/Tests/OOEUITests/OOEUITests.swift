@@ -1,7 +1,8 @@
 // OOEUITests.swift — the app driven as a person drives it (XCUITest, macOS): it starts to a lit screen, the power
 // goes off and on, the serial terminal shows the BIOS's greeting and takes typing and closes with the machine's
 // window, an SD card's file gets the machine's writes when the card is ejected, the menu bar names the app, and the
-// About box shows its title and the products' statement whole. (Stage 2b's pieces are in
+// About box shows its title, its version (with "beta" in a pre-release) and the products' statement whole. (Stage
+// 2b's pieces are in
 // OOEStage2bUITests.swift.)
 //
 // The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
@@ -158,5 +159,20 @@ final class OOEUITests: XCTestCase {
         let text = statement.value as? String ?? ""
         XCTAssertTrue(text.hasPrefix("Third-party components are covered by their own licences"), text)
         XCTAssertTrue(text.contains("Released under the MIT License."), text)
+        // The version line: "Version 1.3.1 beta (<build>)" when the build carries the pre-release label (project.yml's
+        // OOE_PRERELEASE, this bundle's OOEPrerelease too), "Version 1.3.1 (<build>)" when it doesn't.
+        let label = (Bundle(for: OOEUITests.self).object(forInfoDictionaryKey: "OOEPrerelease") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let version = app.staticTexts.matching(NSPredicate(format: "value BEGINSWITH %@", "Version ")).firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 5), app.debugDescription)
+        let line = version.value as? String ?? ""
+        XCTAssertEqual(line.contains(" beta ("), label == "beta", line)
+        XCTAssertEqual(line.split(separator: " ").count, label.isEmpty ? 3 : 4, line)
+        // The panel's window, kept with the results (the release's record of what the box says).
+        let shot = XCTAttachment(screenshot: app.windows.containing(NSPredicate(format: "value BEGINSWITH %@", "Version "))
+            .firstMatch.screenshot())
+        shot.name = "about"
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 }

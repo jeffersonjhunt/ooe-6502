@@ -81,7 +81,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.oneoffendeavors.ooe6502.uitests
         GENERATE_INFOPLIST_FILE: YES
-        # The app's OOEPrerelease too, so the tests know the window's title (OOEOO2UITests: "One Off Emulator beta").
+        # The app's OOEPrerelease too, so the tests know what the title and the About box say ("One Off Emulator beta").
         INFOPLIST_FILE: OneOffEmulator/Info.plist
         TEST_TARGET_NAME: OneOffEmulator
 schemes:
