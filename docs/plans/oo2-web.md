@@ -4,8 +4,8 @@
 each merged on the owner's word; nothing is deployed or uploaded until the owner says so. Written from ooe-6502 main
 `449fbbe`, oo-2's `hw/` and the live site as of 2026-12-05.
 
-**Now (2026-12-10):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
-stops there) and boots the OODOS 2.6.1 card ([S8](#s8-the-oodos-261-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
+**Now (2026-12-11):** the page embeds kit `oo2/0.12` (BIOS 0.12: the monitor's dump of a range ending at `FFFFFF`
+stops there) and boots the OODOS 2.7 card ([S9](#s9-the-oodos-27-card)). The kit's move from `oo2/0.11` touched what S2 lists below, and nothing else: the
 labels the tests pin are 0.11's. The units before it record what was built on kit `oo2/0.9` and the OODOS 2.0 card,
 as it was then.
 
@@ -515,6 +515,24 @@ pacing) with S7 merged in, then the card moved on. As S4: only the card and the 
 - **What the tests see change:** `VER`, "OODOS 2.6.1 build 47; ROM BIOS 0.12; the shell 6".
 - **No new browser test.** What 2.6.1 changes is EDIT's own behaviour, which oodos's suites test; the page passes keys
   and the mouse to the card as before, which `e2e/oo2/keys.spec.ts` and `e2e/oo2/mouse.spec.ts` already check.
+
+### S9: the OODOS 2.7 card
+
+The owner's call (2026-12-11): the page boots OODOS 2.7, with the Mac app 1.3.1. New in 2.7: Basic 1.0 on the card
+(`BASIC`, OOBASIC's IDE, F5 to run, help on F1), Undo and Redo in EDIT and Basic, Find and Replace that wrap around,
+EDIT and Basic leaving the CPU idle while they wait (D-Flat sleeps in the input group's `IN_WAIT`), faster saves and
+returns, and MOUNT's and OOBASIC's `/` switches removed (the shell 7). As S4: only the card and the words change, and
+the core is main's. The kit stays `oo2/0.12`. Branch `feat/web-oodos-2.7`.
+
+- **Files:** `apps/web/ui/src/oo2-card.json`:
+  `https://assets.oneoffendeavors.com/oo-2/oodos/2.7/oodos2-2.7.img.gz`, the gzip's sha256
+  `d0a8da3f78d0a5ba6cfa72161e730b88820bf71e9f41ede6fa5cbdf163bc33ae`, the image's
+  `12b122036d8b556e9046bf3dfbdca949c8f8a21cd9a0a87dcdd4bbf5b2e53b99` (both checked against the downloaded card and
+  the assets site's `oo-2/oodos/latest.json`).
+- **What the tests see change:** `VER`, "OODOS 2.7 build 49; ROM BIOS 0.12; the shell 7".
+- **No new browser test.** What 2.7 changes is OODOS's own behaviour, which oodos's and oobasic's suites test; the page
+  passes keys and the mouse to the card as before, which `e2e/oo2/keys.spec.ts` and `e2e/oo2/mouse.spec.ts` already
+  check, now with EDIT sleeping between events.
 
 ### Staging and prod (on the owner's word)
 
