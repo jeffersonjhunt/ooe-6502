@@ -157,21 +157,27 @@ public final class UsbKeyboard {
     }
 
     /// A Command- or Option-arrow sent as Home, End, Page Up, Page Down or Ctrl with an arrow (CommandKeys.swift,
-    /// ArrowKeyMap), as a whole press: Option, Command and Control let go first if the machine has them, and Shift
-    /// unless the press keeps it (then Shift down if it isn't), then Control down if the press has it, the key down
-    /// and up, Control up. Shift stays down with the Mac's, let go when the Mac's is. The whole press goes at once
-    /// (Command's key-up never reaches the view while Command is held); a repeat from the Mac is another press.
-    /// @return true: it went to the machine
+    /// ArrowKeyMap), as a whole press. For Ctrl with an arrow, Control goes down first, before Option is let go: the
+    /// machine has had Alt since the Mac's Option went down, and Alt let go with nothing between is a tap, which opens
+    /// D-Flat's menu bar (as F10); Control held first makes it Alt+Ctrl, then Ctrl, which isn't. Then Option and
+    /// Command let go if the machine has them, and Control (but for Ctrl with an arrow) and Shift unless the press
+    /// keeps it (then Shift down if it isn't), the key down and up, Control up. Shift stays down with the Mac's, let
+    /// go when the Mac's is. The whole press goes at once (Command's key-up never reaches the view while Command is
+    /// held); a repeat from the Mac is another press. @return true: it went to the machine
     @discardableResult
     public func arrow(_ press: ArrowPress) -> Bool {
-        var letGo: [UInt8] = [0xE2, 0xE6, 0xE3, 0xE7, 0xE0, 0xE4, press.usage]
+        if press.control, !held.contains(0xE0), !held.contains(0xE4) {
+            held.insert(0xE0)
+            send(0xE0, true)
+        }
+        var letGo: [UInt8] = [0xE2, 0xE6, 0xE3, 0xE7, press.usage]
+        if !press.control { letGo += [0xE0, 0xE4] }
         if !press.shift { letGo += [0xE1, 0xE5] }
         for u in letGo where held.remove(u) != nil { send(u, false) }
         if press.shift { sync(true, 0xE1, 0xE5) }
-        if press.control { send(0xE0, true) }
         send(press.usage, true)
         send(press.usage, false)
-        if press.control { send(0xE0, false) }
+        if press.control { for u: UInt8 in [0xE0, 0xE4] where held.remove(u) != nil { send(u, false) } }
         return true
     }
 

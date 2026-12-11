@@ -19,7 +19,7 @@
 //      top (the Wrap around box, on at first): the status line's left end says so;
 //   9. the Mac's Command- and Option-arrows in EDIT (Settings ▸ Keyboard, all on by default): on a line of text, ⌘→
 //      moves the cursor to the line's end and ⌘← back to its start, each as the real End and Home keys do (the
-//      status line's Line and Col the same); ⌥→ a word right and ⌥← back; ⇧⌘→ selects to the end as Shift+End does;
+//      status line's Line and Col the same); ⌥→ a word right, the menu bar not lit, and ⌥← back; ⇧⌘→ selects to the end as Shift+End does;
 //      ⌘↑ and ⌘↓ do what Page Up and Page Down do.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
@@ -685,6 +685,9 @@ final class OOEOO2CardUITests: XCTestCase {
         let word = after(app, screen, .rightArrow, .option, "opt-right")
         XCTAssertFalse(sameStatus(start, word), "[9] EDIT: ⌥→ didn't move the cursor")
         XCTAssertFalse(sameStatus(cmdRight, word), "[9] EDIT: ⌥→ went to the line's end, not a word right")
+        // Option's own Alt let go with nothing between would be a tap, which lights the menu bar (as F10).
+        let bar = word.changed(from: start, rows: 1...1, ignoring: clockCells).count
+        XCTAssertEqual(bar, 0, "[9] EDIT: ⌥→ lit the menu bar (\(bar) cells changed): Alt reached EDIT as a tap")
         let wordBack = after(app, screen, .leftArrow, .option, "opt-left")
         XCTAssertTrue(sameStatus(start, wordBack), "[9] EDIT: ⌥← didn't come back a word, to the line's start")
         note("[9] EDIT: ⌥→ \(sameStatus(start, word) || sameStatus(cmdRight, word) ? "didn't move a word" : "moved a word"); ⌥← \(sameStatus(start, wordBack) ? "came back" : "didn't come back")")

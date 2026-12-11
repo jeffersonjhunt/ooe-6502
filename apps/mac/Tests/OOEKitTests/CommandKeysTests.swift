@@ -208,11 +208,12 @@ private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: 
     kb.arrow(ArrowPress(usage: 0x4D))
     want = [(0xE1, false), (0x4D, true), (0x4D, false)]
     #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
-    // ⌥← (Ctrl+←): Option let go, Control round the arrow; Shift pressed when held.
+    // ⌥← (Ctrl+←): Control down before Option is let go (Alt let go alone would be a tap: D-Flat's menu bar), then
+    // the arrow, Control up; Shift pressed when held.
     sent.removeAll()
     kb.modifier(keyCode: 0x3A, isDown: true)
     kb.arrow(ArrowPress(usage: 0x50, control: true, shift: true))
-    want = [(0xE2, true), (0xE2, false), (0xE1, true), (0xE0, true), (0x50, true), (0x50, false), (0xE0, false)]
+    want = [(0xE2, true), (0xE0, true), (0xE2, false), (0xE1, true), (0x50, true), (0x50, false), (0xE0, false)]
     #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
     // The Mac's Option and Shift let go: Option was already up on the machine, Shift goes up.
     sent.removeAll()

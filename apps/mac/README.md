@@ -104,8 +104,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   the arrows, which a Mac sends as those) work as before. On a Mac ⌘↑ and ⌘↓ usually mean the top and bottom of a
   document; the pane says so. Like the Control keys they apply only while the machine's screen has the keys, by
   the same monitor: the app's only ⌘-arrow is the debugger's Step (⌘↓), in the debugger's own window, which keeps
-  it. Each goes as a whole press (Option, Command and Control let go on the machine's side, Control down for
-  ⌥-arrows, the key down and up), Shift staying down with the Mac's. Kept in UserDefaults (`arrowKeys`: each one
+  it. Each goes as a whole press (for a ⌥-arrow Control down first, so the Alt the machine already has isn't let
+  go alone, which D-Flat takes as a tap opening its menu bar; Option and Command let go on the machine's side; the
+  key down and up; Control up), Shift staying down with the Mac's. Kept in UserDefaults (`arrowKeys`: each one
   turned off, as false); `OOE_CMD_KEYS` starts them all on and keeps nothing.
 - **The OODOS card** (`Kit/OO2Card.swift`'s `latest`, `OneOffEmulator/oo2-card.json`; docs/plans/oo2-mac.md, "The
   latest OODOS"): the OO-2 opens with the latest OODOS 2.x's card in the slot. The machine waits at its first cycle
