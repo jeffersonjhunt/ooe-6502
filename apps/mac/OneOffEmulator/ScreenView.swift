@@ -203,7 +203,9 @@ final class ScreenNSView: NSView {
         guard let window else { return }
         // Before the menus: an event a local monitor returns nil for goes no further.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated { self?.commandKey(event) == true ? nil : event }
+            nonisolated(unsafe) let e = event // AppKit calls monitors on the main thread
+            let taken = MainActor.assumeIsolated { self?.commandKey(e) == true }
+            return taken ? nil : event
         }
         guardClose(window)
         // The machine's window closing takes the others (the terminal, the debugger) with it, so the last window
