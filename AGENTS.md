@@ -36,7 +36,9 @@ The owner's rule: test in proportion to the change. The testing effort is what l
 
 - **Per unit or commit:** only the suites its files map to: `python3 -I tools/test_map.py select --build
   build/fast --out DIR -- PATH...`, then `ctest --preset fast -R ...` with them. Not `check.sh changed` per unit.
-- **Per branch:** `tools/check.sh changed main` once, at the branch's end, before asking the owner to merge.
+- **Per branch:** `tools/check.sh changed` once, at the branch's end, before asking the owner to merge. It compares
+  with Gitea's main (origin/main, fetched first), not the local `main`, which is often far behind; `--list` shows
+  the paths and the base without building or running anything.
 - **Main after merges:** no gate if the branch's gate ran against the main it merged into. Only when two or more
   branches landed since the last gated main: `tools/check.sh changed <that main>`.
 - **Before staging:** `tools/check.sh quick`. **`tools/check.sh full`** (the `emu` suites under ASan/UBSan) only for

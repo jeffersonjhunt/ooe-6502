@@ -38,8 +38,8 @@ The suites, what each covers and the fixtures each needs are in [test/host/READM
 test tiers, the test map and why they are as they are, in [docs/testing.md](docs/testing.md). In short,
 `tools/check.sh` runs them:
 
-- **`tools/check.sh changed [BASE]`**, on each branch before it merges: the paths that differ from BASE (main by
-  default), mapped to labels by [`tools/test-map.txt`](tools/test-map.txt), and the suites those labels choose; the
+- **`tools/check.sh changed [BASE]`**, on each branch before it merges: the paths that differ from BASE (by
+  default Gitea's main, origin/main, fetched first), mapped to labels by [`tools/test-map.txt`](tools/test-map.txt), and the suites those labels choose; the
   web steps if the page's core or the page changed; the emulator's own suites (label `emu`) under ASan/UBSan too if
   its C++ changed.
 - **`tools/check.sh quick`**, before a build goes to staging: the kit's sums, every native suite in the `fast`
