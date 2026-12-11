@@ -52,6 +52,7 @@ final class ScreenNSView: NSView {
     private var crt: CrtRenderer?
     private var apple = false
     private var closing: NSObjectProtocol?
+    private var keyed: NSObjectProtocol?
     private var cursorHidden = false
     /// The Command shortcuts' monitor (commandKey), while the view is in a window.
     private var keyMonitor: Any?
@@ -198,6 +199,8 @@ final class ScreenNSView: NSView {
         link = nil
         if let closing { NotificationCenter.default.removeObserver(closing) }
         closing = nil
+        if let keyed { NotificationCenter.default.removeObserver(keyed) }
+        keyed = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
         guard let window else { return }
@@ -208,6 +211,13 @@ final class ScreenNSView: NSView {
             return taken ? nil : event
         }
         guardClose(window)
+        // Back to the window (the Mac's Caps Lock may have changed elsewhere): the OO-2's follows it again.
+        keyed = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.window?.firstResponder === self else { return }
+                self.emulator?.capsLockChanged()
+            }
+        }
         // The machine's window closing takes the others (the terminal, the debugger) with it, so the last window
         // closes and the app quits (AppDelegate): the machine never runs on with only a side window open.
         closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
@@ -248,6 +258,12 @@ final class ScreenNSView: NSView {
     // MARK: the keyboard
 
     override var acceptsFirstResponder: Bool { true }
+
+    /// The screen takes the keys: the OO-2's Caps Lock follows the Mac's, which may have changed while it hadn't them.
+    override func becomeFirstResponder() -> Bool {
+        emulator?.capsLockChanged()
+        return super.becomeFirstResponder()
+    }
 
     private func modifiers(_ event: NSEvent) -> KeyModifiers {
         var m: KeyModifiers = []
@@ -305,6 +321,8 @@ final class ScreenNSView: NSView {
         guard let flag else { return }
         // The left Shift is joystick 2's fire while the keys are on (its own bit, NX_DEVICELSHIFTKEYMASK).
         if event.keyCode == 0x38, emulator.joysticks.shift(isDown: event.modifierFlags.rawValue & 0x2 != 0) { return }
+        // Caps Lock on the OO-2: its card's follows the Mac's (Emulator.capsLockChanged()), not a press per change.
+        if event.keyCode == 0x39, emulator.capsLockChanged() { return }
         emulator.keyboard.modifier(keyCode: event.keyCode, isDown: event.modifierFlags.contains(flag))
     }
 

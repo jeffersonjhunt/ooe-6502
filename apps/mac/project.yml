@@ -18,7 +18,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     # The version people download (docs/mac-release.md); a release's build number is the UTC time (apps/mac/Makefile).
-    MARKETING_VERSION: "1.2"
+    MARKETING_VERSION: "1.3"
     CURRENT_PROJECT_VERSION: "1"
 packages:
   OOE:
@@ -28,6 +28,8 @@ targets:
     type: application
     supportedDestinations: [macOS]
     sources:
+      # Its en.lproj/InfoPlist.strings (a localised resource) names the app One Off Emulator in the menu bar and the
+      # Finder: the generated Info.plist's CFBundleName is PRODUCT_NAME's, OOE6502, which a partial Info.plist can't override.
       - path: OneOffEmulator
       - path: ../../oo1/1.0
         type: folder

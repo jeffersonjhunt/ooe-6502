@@ -78,8 +78,10 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   as the OO-1's does; its four gamepads aren't wired to the app yet. Its Console card (revision 2) has the front
   panel at 24 bits and the debugger's 24-bit breakpoints (below).
 - **The OO-2's keyboard** (M8): its USB card's firmware 1.1 keeps its own Caps Lock, on from power-up, and the
-  toolbar's **CAPS** lamp, beside the power, is that light (`ooe_usb_leds`): the machine's, not the Mac's. The
-  Mac's Caps Lock key turns it over (the Mac reports a state, so each change is a press). **Break** is the USB
+  toolbar's **CAPS** lamp, beside the power, is that light (`ooe_usb_leds`): the machine's. From 1.3 it follows the
+  Mac's Caps Lock: at power on and START, when the screen takes the keys and when the Mac's key changes, one press
+  goes if the light differs (`UsbKeyboard.syncCaps()`, once no keys are queued). The OO-1's card has no light to
+  compare, so there the Mac's key turns its Caps Lock over, as before. **Break** is the USB
   keyboard's Pause, OODOS 2.x's Break, which a Mac's keyboard hasn't got: Machine ▸ Break (⌘.) sends it, and so
   does F15 (a PC keyboard's Pause under macOS). Twice within a second is the ROM's monitor.
 - **Settings ▸ Keyboard** (⌘,; `OneOffEmulator/SettingsView.swift`, `Kit/CommandKeys.swift`): the Mac's Command
@@ -176,7 +178,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   read by one parser, and the real card fetched from the site and booted to `SYSTEM:/>` (`OO2CardTests`: that one
   needs the network, and fails, never skips, without it); and the OO-2's window's parts at its monitor (`OO2WindowTests`): `lights816()`'s A20
   after an EXAM at `$123456` (TOPRAM dark) and TOPRAM after one in the top megabyte with CTRL's bit, `usbLeds`'
-  Caps Lock on from power-up and turned over by the Mac's key, `traceLong`'s bank on a ROM fetch, a breakpoint at
+  Caps Lock on from power-up, turned over by the Mac's key and brought to the Mac's by one press only when they
+  differ, `traceLong`'s bank on a ROM fetch, a breakpoint at
   `putc` (bank `$FF`) stopping the machine when the monitor echoes, an address above `$FFFFF` taken, and each
   kind of machine's saved list kept apart; and Settings ▸ Keyboard's table (`CommandKeysTests`: the defaults, a
   shortcut or the master switch off leaving ⌘ to the app, the app's own shortcuts never mapped, what UserDefaults
@@ -195,9 +198,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   pointer), Break (F15, then ⌘. twice) to the ROM's
   monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
   changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
-  fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and the CAPS lamp lit from
-  power-up and dark with the power off (XCUITest's Caps Lock never reaches the app, so the key turning it over is
-  `OO2WindowTests`'), and ⌘Z on the screen reaching a program of the monitor's as Ctrl+Z (`1A`) with Settings ▸
+  fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, the CAPS lamp showing the Mac's
+  Caps Lock from power-up and dark with the power off, and Q typed on the screen in the Mac's case (XCUITest's Caps
+  Lock never reaches the app, so the press is `OO2WindowTests`'), and ⌘Z on the screen reaching a program of the monitor's as Ctrl+Z (`1A`) with Settings ▸
   Keyboard on and nothing once its master switch is turned off in the pane; and the OO-1's front panel's lamps and switches. The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no

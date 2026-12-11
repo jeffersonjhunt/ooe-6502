@@ -70,6 +70,37 @@ let consoleCtrl: UInt8 = 0x06, ctrlTopram: UInt8 = 0x10
     #expect(m.usbLeds == .caps)
 }
 
+@Test func capsLockFollowsTheMacsWithOnePressOnlyWhenTheyDiffer() throws {
+    // The pure rule: a press and release when the Mac's and the card's differ, none when they agree, and none while
+    // keys are queued (a press still queued hasn't turned the light yet).
+    var sent: [(UInt8, Bool)] = []
+    let recorder = UsbKeyboard { sent.append(($0, $1)) }
+    #expect(recorder.syncCaps(mac: false, machine: false, queued: 0) == false)
+    #expect(recorder.syncCaps(mac: true, machine: true, queued: 0) == false)
+    #expect(recorder.syncCaps(mac: false, machine: true, queued: 2) == nil)
+    #expect(sent.isEmpty)
+    #expect(recorder.syncCaps(mac: false, machine: true, queued: 0) == true)
+    #expect(sent.map(\.0) == [0x39, 0x39] && sent.map(\.1) == [true, false])
+
+    // On the OO-2: the card's Caps Lock is on from power-up; the Mac's off turns it off, once, and it stays off.
+    let m = try oo2AtTheMonitor()
+    #expect(m.usbLeds == .caps)
+    let keyboard = UsbKeyboard { m.usbKey($0, down: $1) }
+    let settle = {
+        for _ in 0..<30 where m.usbQueued > 0 { m.run(cycles: UInt64(m.nativeHz / 60)) }
+        m.run(cycles: UInt64(m.nativeHz / 60))
+    }
+    #expect(keyboard.syncCaps(mac: false, machine: m.usbLeds?.contains(.caps) == true, queued: m.usbQueued) == true)
+    settle()
+    #expect(m.usbLeds == [])
+    #expect(keyboard.syncCaps(mac: false, machine: m.usbLeds?.contains(.caps) == true, queued: m.usbQueued) == false)
+    settle()
+    #expect(m.usbLeds == [])
+    #expect(keyboard.syncCaps(mac: true, machine: m.usbLeds?.contains(.caps) == true, queued: m.usbQueued) == true)
+    settle()
+    #expect(m.usbLeds == .caps)
+}
+
 @Test func traceLongsRowsCarryTheBankOfTheROMsFetches() throws {
     let m = try oo2AtTheMonitor()
     let pc = m.registers816.pc

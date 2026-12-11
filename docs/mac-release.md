@@ -1,5 +1,43 @@
 # The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
 
+## 1.3: the OO-2's mouse, Command shortcuts as Control keys, the trademarks (the owner, 2026-12-10)
+
+The owner approved a 1.3 candidate on 2026-12-10. Built on `release/mac-1.3`, from `main` at 0604587 (with
+`fix/mac-oo2-mouse`, `feat/mac-cmd-keys`, `docs/trademarks` and the USB mouse fixes merged). A candidate: it goes to
+the owner to try before release, which waits for the owner's word.
+
+- **The OO-2's mouse works** (C API 0.7.0, `ooe_usb_mouse_mode`): 1.2 read the USB card's mouse mode and limits at
+  the OO-1's addresses, so on the OO-2 every point went to the picture's corner. Now EDIT's pointer follows the
+  Mac's, a click lands where it is, and Alt+F and typed keys work after a click. The core's USB mouse also moves a
+  program in relative mode, and holds a button change until the machine has read the last, so quick clicks aren't
+  lost.
+- **Command shortcuts as Control keys** (Settings ▸ Keyboard, ⌘,): ⌘Z, ⇧⌘Z and ⌘Y, ⌘X, ⌘C, ⌘V, ⌘A, ⌘F and ⌘N reach
+  the machine as Ctrl+Z, Ctrl+Y, Ctrl+X and so on (EDIT's and the BASIC IDE's Undo, Redo, Cut, Copy, Paste, Find
+  and New), only while the machine's screen has the keys. A master switch, a switch per shortcut and the Control
+  key each sends; the app's own shortcuts (⌘S, ⌘O, ⌘E, ⌘., ⌘, and the Mac's) win and aren't offered.
+- **The trademarks:** the About box carries the products' statement (oocs docs/licensing.md: the MIT License, and
+  the OOCS names and logos as One Off Endeavors, LLC's trademarks), which the audit checks; `TRADEMARKS.md` replaces
+  `LOGO-NOTICE.md` in the app and the DMG.
+- **The OO-2's Caps Lock follows the Mac's:** its USB card's is on from power-up (the hardware's), and 1.2 and the
+  first 1.3 candidate sent each change of the Mac's key as a press, so the two started apart and stayed apart (the
+  owner: Caps Lock on in the Mac and off in the emulator). Now one press goes only when the card's light differs
+  from the Mac's Caps Lock: at power on and START, when the screen takes the keys and when the Mac's key changes.
+  With the Mac's off, the CAPS lamp is dark and typing is lowercase. The OO-1's card has no light to compare: there
+  the key turns it over, as before.
+- **The About box** is titled One Off Emulator and shows the statement whole, its source a link. The first 1.3
+  candidate (build 202612110227), as 1.2, was titled OOE6502 (the bundle name) and cut the statement off after
+  "trademarks of One Off Endeavors, LLC,": the standard panel gives its copyright line a fixed space. The panel now
+  takes the display name as its title and the statement as its credits, which scroll; the bundle name stays.
+- **The menu bar names the app One Off Emulator:** the app menu's title read OOE6502 in 1.2 and the first two 1.3
+  candidates (builds 202612110227 and 202612110338), from the bundle name Xcode generates from `PRODUCT_NAME`, which a
+  partial Info.plist can't override. `en.lproj/InfoPlist.strings` now gives the localised `CFBundleName` and
+  `CFBundleDisplayName`, One Off Emulator, which macOS shows in the menu bar and the Finder. The product, the
+  executable and the bundle identifier (the settings' domain) stay as they were, so nothing a person saved moves. The
+  audit checks the strings file and allows nothing else in `en.lproj`; a UI test reads the title from the menu bar.
+  The third candidate (build 202612110355) shows One Off Emulator there on macOS 27, notarized.
+- **Step 6 for an OODOS card** (oocs docs/releases.md): the `OODOSCard` scheme and `OOEOO2CardUITests`, below,
+  "An OODOS card in the real app". Not in the app; how a release checks a card in it.
+
 ## 1.2: the OO-2 at launch, the latest OODOS, Step on an idle machine, its own icon (the owner, 2026-12-09)
 
 The owner's word, 2026-12-09: "prepare the 1.2 release". Built on `release/mac-1.2`, from `main` with
@@ -83,6 +121,9 @@ those steps change the owner's Apple account or publish, and wait for the owner 
   kits' own `LICENSE-CC-BY-SA-4.0.txt` (the font in the ROMs) and `LICENSE-gwbasic.txt`.
 - **The About box** (NSHumanReadableCopyright, project.yml) carries the products' statement (oocs
   docs/licensing.md): the third-party components' own licences, the MIT License for the rest, and the trademarks.
+  From 1.3 the standard panel shows it whole as its credits (they scroll), under the title One Off Emulator
+  (CFBundleDisplayName); the bundle name, `OOE6502`, is the executable's. The support folder (`One Off Emulator`,
+  named in the code) and the defaults (the bundle identifier's) don't depend on either name.
 - **The DMG** (`OneOffEmulator-1.0.dmg`, HFS+, UDZO, volume "One Off Emulator 1.0"): `One Off Emulator.app`, an
   `Applications` link, `LICENSE.txt`, `TRADEMARKS.md`, and `Third-Party Notices/` (mos6502, minimp3, the font's
   CC BY-SA 4.0, GW-BASIC's MIT).
@@ -116,11 +157,13 @@ Fails the release on any of these:
 - the version (`1.0`) and the build number archived;
 - universal: `lipo -archs` on the executable, and every Mach-O in the bundle, both arm64 and x86_64;
 - no path in the bundle naming fixtures; no ROM, card, disk, tune or archive (`.rom .bin .machine .sparse .img .dsk
-  .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON and
-  the notices (and Xcode's own);
+  .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON,
+  the notices and `en.lproj/InfoPlist.strings` (and Xcode's own);
 - the kits: `Resources/1.0` and `Resources/0.12` identical to the checkout's `oo1/1.0` and `oo2/0.12`;
 - `oo2-card.json` naming OODOS 2.4's card, for kit `oo2/0.12`;
-- the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks;
+- the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks,
+  and ending with its source; its title, CFBundleDisplayName, One Off Emulator; the menu bar's name, the localised
+  CFBundleName and CFBundleDisplayName in `en.lproj/InfoPlist.strings`, One Off Emulator;
 - the notices in the app, and the DMG's exact contents, its LICENSE and TRADEMARKS.md as the checkout's;
 - the signature: `codesign --verify --deep --strict`, the hardened runtime flag, no `get-task-allow`; for a release
   the authority "Developer ID Application: … (TEAM)" and a secure timestamp, on the app and on the DMG.
@@ -173,9 +216,12 @@ result bundle's attachments. On the build Mac, awake, unlocked and idle, from a 
   people have), with the same tests.
 - The scheme `OODOSCard` runs only these tests, on a Release build, as people have the app: under a Debug core the
   OO-2 runs too slowly for them (keys lag by seconds and some are lost), so the app's own scheme leaves them out.
-- Run on today's `main` (the app reading the USB card's mouse registers at the OO-1's addresses), checks 1 to 4 fail
-  and say so: the OO-2's pointer stays where it was, a click on File opens nothing, a click in the text redraws the
-  whole screen, and after it Alt+F and typed keys do nothing.
+- Run against the app 1.2 (which read the USB card's mouse registers at the OO-1's addresses), the checks fail and
+  say so. With OODOS 2.6.1's candidate card (2026-12-10): 1 (the OO-2's pointer stays where it was), 2 (a click on
+  File opens nothing, and a key typed after a click in the text lands at the old cursor), 4 (a click in the text
+  redraws the menu bar and the status line) and 7 (1.2 has no Settings ▸ Keyboard); 3 passed there (Alt+F, Escape
+  and a typed key worked after the click) and 5 within its limit. The 1.3 candidate passed 1 to 5 and 7 on the same
+  card (6 skipped: 2.6.1 has no BASIC.APP).
 - The Mac app is stopped when the tests end (XCUITest terminates it).
 
 ## The S3 path (needs the owner's word)
