@@ -6,7 +6,7 @@
 // its own US layout, as a real USB keyboard's go. A Mac key the page has no code for (fn, F13, F14 and F16 up,
 // the keypad's =) sends nothing, as there. F15 is Pause (HID $48: what a PC keyboard's Pause/Break key is under
 // macOS), OODOS 2.x's Break, which a Mac's keyboard has no key for. The page's rules hold too: Command with another key is the app's
-// (its menus' shortcuts), Shift, Control and Option are kept in step with each event's own flags, auto-repeat
+// (its menus' shortcuts) unless Settings ▸ Keyboard sends it to the machine as a Control key (CommandKeys.swift, control()), Shift, Control and Option are kept in step with each event's own flags, auto-repeat
 // is the card's job (repeats are swallowed), and everything held is let go when the window loses focus.
 
 /// Virtual key code to HID usage: the page's table, through the code a browser gives each Mac key.
@@ -42,6 +42,13 @@ public enum KeyMap {
 
     /// The HID usage for a Mac virtual key code, or nil for a key the card has no usage for.
     public static func usage(forKeyCode code: UInt16) -> UInt8? { usages[code] }
+
+    /// A letter's usage, a to z (HID's A is $04, in order), or nil for anything else.
+    public static func usage(forLetter letter: Character) -> UInt8? {
+        guard let a = letter.lowercased().unicodeScalars.first, letter.lowercased().count == 1,
+              a.value >= 0x61, a.value <= 0x7A else { return nil }
+        return UInt8(0x04 + a.value - 0x61)
+    }
 }
 
 /// The modifier flags an event carries (NSEvent.ModifierFlags, without AppKit here).
@@ -113,6 +120,22 @@ public final class UsbKeyboard {
         } else if !isDown, held.remove(usage) != nil {
             send(usage, false)
         }
+    }
+
+    /// A Command shortcut sent as a Control key (CommandKeys.swift), as a real Control press: Shift, Option and
+    /// Command let go first if the machine has them (the Mac's are still held, but the machine sees Control and the
+    /// letter alone), then Control down, the letter down and up, Control up. Command's key-up never reaches the view
+    /// while Command is held, so the whole press goes at once; the card takes the changes at its own pace.
+    /// @return true if it went to the machine
+    @discardableResult
+    public func control(_ letter: Character) -> Bool {
+        guard let usage = KeyMap.usage(forLetter: letter) else { return false }
+        for u: UInt8 in [0xE1, 0xE5, 0xE2, 0xE6, 0xE3, 0xE7, 0xE0, 0xE4, usage] where held.remove(u) != nil { send(u, false) }
+        send(0xE0, true)
+        send(usage, true)
+        send(usage, false)
+        send(0xE0, false)
+        return true
     }
 
     /// Focus went elsewhere: let go of everything.

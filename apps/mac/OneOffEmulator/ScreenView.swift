@@ -14,7 +14,10 @@
 //
 // The view is the first responder for the keys: key down and up, and flagsChanged for the modifiers, go to
 // the joysticks' keys while they are on and the key is theirs, else to the USB keyboard (OOEKit's UsbKeyboard,
-// mapped as the page maps them). Command with a key is left to the menus. The mouse over the picture goes to
+// mapped as the page maps them). Command with a key is left to the menus, but for the Command shortcuts Settings ▸
+// Keyboard sends to the machine as Control keys (OOEKit's CommandKeyMap): while this view has the keys, a local
+// monitor takes those before the menus see them, so ⌘Z is the machine's Ctrl+Z; anywhere else (the terminal, the
+// debugger, Settings) the menus have them as before, and the app's own shortcuts are never mapped. The mouse over the picture goes to
 // the USB card (Input.swift). A display link (vsync) drives the emulator's frames. For the UI tests the view is
 // an accessibility image, "screen", whose value is "off", "dark" (on, nothing drawn) or "lit", and whose label
 // says when the CRT look is on.
@@ -50,6 +53,8 @@ final class ScreenNSView: NSView {
     private var apple = false
     private var closing: NSObjectProtocol?
     private var cursorHidden = false
+    /// The Command shortcuts' monitor (commandKey), while the view is in a window.
+    private var keyMonitor: Any?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -193,7 +198,13 @@ final class ScreenNSView: NSView {
         link = nil
         if let closing { NotificationCenter.default.removeObserver(closing) }
         closing = nil
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
         guard let window else { return }
+        // Before the menus: an event a local monitor returns nil for goes no further.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.commandKey(event) == true ? nil : event }
+        }
         guardClose(window)
         // The machine's window closing takes the others (the terminal, the debugger) with it, so the last window
         // closes and the app quits (AppDelegate): the machine never runs on with only a side window open.
@@ -256,6 +267,21 @@ final class ScreenNSView: NSView {
         if !emulator.keyboard.down(keyCode: event.keyCode, modifiers: mods) {
             super.keyDown(with: event)
         }
+    }
+
+    /// A Command shortcut Settings ▸ Keyboard sends to the machine, while this view has the keys: sent as that
+    /// Control key (a repeat too, as another press). @return true if the machine took it (the menus don't see it)
+    private func commandKey(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, window.isKeyWindow, window.firstResponder === self,
+              let emulator, emulator.powered else { return false }
+        let flags = event.modifierFlags
+        var mods: KeyModifiers = []
+        if flags.contains(.shift) { mods.insert(.shift) }
+        if flags.contains(.control) { mods.insert(.control) }
+        if flags.contains(.option) { mods.insert(.option) }
+        if flags.contains(.command) { mods.insert(.command) }
+        guard let letter = emulator.commandKeys.control(for: event.charactersIgnoringModifiers, modifiers: mods) else { return false }
+        return emulator.keyboard.control(letter)
     }
 
     override func keyUp(with event: NSEvent) {

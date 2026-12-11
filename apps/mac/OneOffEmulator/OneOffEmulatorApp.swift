@@ -1,7 +1,8 @@
 // OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-2 0.12 kit with the latest OODOS's
 // card (or the OO-1 1.0 kit, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
 // to it), power, reset and the machine's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
-// too), the disk catalog and the CRT look; and two more windows, the serial terminal on COM1 and the debugger,
+// too), the disk catalog and the CRT look, and Settings' Keyboard pane (Command shortcuts as the machine's Control
+// keys: SettingsView.swift); and two more windows, the serial terminal on COM1 and the debugger,
 // which close with the machine's. Closing the machine's window is quitting: the window stays until the quit is
 // confirmed. The emulator is ooe-6502's core, reached through its C API only (OOEKit over components/capi).
 
@@ -57,6 +58,9 @@ struct OneOffEmulatorApp: App {
         }
         .defaultSize(width: 880, height: 300)
         .windowResizability(.contentSize)
+        Settings {
+            SettingsView(emulator: delegate.emulator)
+        }
     }
 }
 

@@ -94,8 +94,8 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     /// The OO-2 at its ROM's monitor, from a blank card; the terminal open.
-    private func atTheMonitor() throws -> (XCUIApplication, XCUIElement) {
-        let app = launch(["OOE_MACHINE": "oo2", "OOE_SD_IMAGE": try blankCard().path])
+    private func atTheMonitor(_ environment: [String: String] = [:]) throws -> (XCUIApplication, XCUIElement) {
+        let app = launch(["OOE_MACHINE": "oo2", "OOE_SD_IMAGE": try blankCard().path].merging(environment) { $1 })
         let terminal = openTerminal(app)
         XCTAssertTrue(eventually { self.terminalText(app).contains(self.monitor) && self.terminalText(app).hasSuffix("*") }, terminalText(app))
         return (app, terminal)
@@ -296,6 +296,68 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(5) { lit() == "off" }, caps.label)
         menu(app, "Machine", "Power On") // a cold start: the USB card's Caps Lock on again
         XCTAssertTrue(eventually(10) { lit() == "on" }, caps.label)
+    }
+
+    /// A program at $10000, run by the monitor's C: BIOS_GETC (wait for a key), BIOS_PUTHEX (the key's code in hex),
+    /// RTL. What it prints after `10000 C` is the code of the first key the USB card (or COM1) gave.
+    private func keyCodeProgram(_ app: XCUIApplication, _ terminal: XCUIElement) {
+        terminal.click()
+        terminal.typeText("10000: 22 0C 00 FF 22 14 00 FF 6B")
+        terminal.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(eventually(10) { self.terminalText(app).hasSuffix("*") }, terminalText(app))
+        terminal.typeText("10000 C")
+        terminal.typeKey(.return, modifierFlags: [])
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+    }
+
+    /// What the program printed after the last `10000 C`, up to the monitor's prompt (nil while it waits).
+    private func keyCode(_ app: XCUIApplication) -> String? {
+        let t = terminalText(app)
+        guard let r = t.range(of: "10000 C", options: .backwards) else { return nil }
+        let after = t[r.upperBound...]
+        guard after.hasSuffix("*") else { return nil }
+        return after.dropLast().trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Settings ▸ Keyboard (apps/mac/README.md): with the setting on, ⌘Z on the OO-2's screen reaches its USB card as
+    /// Ctrl+Z, the code $1A; turned off in the pane, ⌘Z sends nothing (the next key typed is the first the program
+    /// gets). The pane shows the app's own shortcuts as the app's.
+    func testCommandZOnTheScreenArrivesAsControlZUntilTheSettingIsOff() throws {
+        // The setting on (OOE_CMD_KEYS: the defaults, the master switch on, nothing kept).
+        let (app, terminal) = try atTheMonitor(["OOE_CMD_KEYS": "1"])
+        let screen = app.images["screen"]
+        keyCodeProgram(app, terminal)
+        screen.click() // the screen has the keys
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(eventually(10) { self.keyCode(app) != nil }, terminalText(app))
+        XCTAssertEqual(keyCode(app), "1A", "⌘Z didn't arrive as Ctrl+Z: \(terminalText(app).suffix(200))")
+
+        // Settings ▸ Keyboard: the app's own shortcuts shown as the app's; the master switch turned off there.
+        app.typeKey(",", modifierFlags: .command)
+        let master = app.checkBoxes["cmdkeys-on"]
+        XCTAssertTrue(master.waitForExistence(timeout: 10), "no Keyboard pane")
+        XCTAssertTrue(app.checkBoxes["cmdkey-z"].exists && app.checkBoxes["cmdkey-shift-z"].exists)
+        XCTAssertFalse(app.checkBoxes["cmdkey-s"].exists, "⌘S is offered for mapping")
+        XCTAssertTrue(app.descendants(matching: .any)["cmdkey-app-⌘S"].exists, "⌘S isn't shown as the app's")
+        let settings = app.windows.containing(.checkBox, identifier: "cmdkeys-on").firstMatch
+        let shot = XCTAttachment(screenshot: settings.screenshot())
+        shot.name = "settings-keyboard"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertEqual(master.value as? Int, 1)
+        master.click()
+        XCTAssertTrue(eventually(5) { master.value as? Int == 0 }, "the master switch didn't turn off")
+        settings.typeKey("w", modifierFlags: .command) // Settings closed: ⌘W is the app's, never mapped
+
+        // The setting off: ⌘Z sends nothing, so the program's first key is the Q typed after it.
+        keyCodeProgram(app, terminal)
+        screen.click()
+        app.typeKey("z", modifierFlags: .command)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertNil(keyCode(app), "⌘Z reached the machine with the setting off: \(terminalText(app).suffix(200))")
+        app.typeKey("q", modifierFlags: [])
+        XCTAssertTrue(eventually(10) { self.keyCode(app) != nil }, terminalText(app))
+        XCTAssertTrue(["51", "71"].contains(keyCode(app) ?? ""), "the first key wasn't Q: \(keyCode(app) ?? "none")")
     }
 
     /// The prompt again after `command`, typed at it.
