@@ -25,7 +25,8 @@
 // changes between two, cell by cell. The cells that change at rest (the text cursor's blink, the clock's colon) are
 // found first and left out. No pixel is pinned: each check compares the program with itself, before and after.
 //
-// The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState), and
+// They run in the scheme OODOSCard, a Release build (the app's own scheme, Debug, skips them: under a Debug core the
+// OO-2 runs too slowly, its keys lagging by seconds and some lost). The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState), and
 // the Mac must be awake, unlocked and idle (Automation Mode on).
 
 import AppKit

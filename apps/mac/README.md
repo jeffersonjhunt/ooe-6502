@@ -192,6 +192,15 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   offline) for them.
   The screenshot tests run only with `TEST_RUNNER_OOE_SHOTS=1`; their pictures are the result bundle's
   attachments.
+  **An OODOS card's programs with the mouse** (`OOEOO2CardUITests`, in the scheme `OODOSCard` only, a Release build: a
+  Debug core is too slow for them): the OO-2 boots
+  a card and EDIT, and BASIC when the card has it, are driven with the Mac's pointer and keys: the OO-2's pointer
+  follows the Mac's, a click lands where it is (File opens; the cursor goes to the clicked cell), Alt+F, Escape and
+  a typed key work after the moves and after a click, a click in the text doesn't redraw the screen, and each key's
+  time to the screen is reported against a limit. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
+  `.img.gz`) with `TEST_RUNNER_OOE_UI_CARD_SHA256`, else the one the app opens with (the published pointer's: the
+  network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
+  [docs/mac-release.md](../../docs/mac-release.md), "An OODOS card in the real app".
 
 ## Building
 
