@@ -1,5 +1,5 @@
-import { expect } from "@playwright/test";
-import { bootOodos, PROMPT, said, test } from "./oodos";
+import { expect, type Page } from "@playwright/test";
+import { bootOodos, litRows, PROMPT, said, test } from "./oodos";
 
 // The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.1, in kit oo2/0.12), into OODOS 2.7's
 // shell; and the key strip's Break, OODOS 2.x's, which a Mac's keyboard has no key for (docs/plans/oo2-web.md, W3).
@@ -41,4 +41,127 @@ test("Break under the screen ends the running shell, which starts again; twice w
   await brk.click();
   await expect(said(page)).toContainText("OODOS: Break twice: to the ROM's monitor", { timeout: 20_000 });
   await expect(said(page)).toHaveText(/\*$/, { timeout: 20_000 });
+});
+
+// A Mac's Command- and Option-arrows in EDIT (crt/usb-keyboard.ts, arrowPress), as the Mac app sends them: ⌘→ is End,
+// ⌘← Home, ⌥→ and ⌥← a word right and left (Ctrl+→ and Ctrl+←). Only on a Mac: the platform is given to the page
+// before it loads (navigator.platform, which it reads once). The cursor's place is read from EDIT's status line
+// ("Line: 1 Col: 44"), row 29, as each cell's pixels off the canvas; its clock, at the right end, is left out.
+
+/** Each cell's pixels in a text row, columns `from` to `to`, hashed, a string a cell: the same text and colours, the same strings. */
+function cells(page: Page, row: number, from: number, to: number): Promise<string[]> {
+  return page.evaluate(
+    ([row, from, to]) => {
+      const c = document.querySelector<HTMLCanvasElement>("[data-testid=crt] canvas")!;
+      const k = c.width / 640;
+      const d = c.getContext("2d")!.getImageData(0, row * 16 * k, 640 * k, 16 * k).data;
+      const out: string[] = [];
+      for (let col = from; col <= to; ++col) {
+        let h = 5381;
+        for (let y = 0; y < 16; ++y)
+          for (let x = 0; x < 8; ++x) {
+            const i = ((y * k + (k >> 1)) * 640 * k + (col * 8 + x) * k + (k >> 1)) * 4;
+            h = (h * 33 + ((d[i] >> 5) << 6 | (d[i + 1] >> 5) << 3 | d[i + 2] >> 5)) >>> 0;
+          }
+        out.push(h.toString(36));
+      }
+      return out;
+    },
+    [row, from, to],
+  );
+}
+
+/** The status line without its clock, once two reads a quarter second apart agree. */
+async function status(page: Page): Promise<string[]> {
+  let last = await cells(page, 29, 0, 69);
+  for (;;) {
+    await page.waitForTimeout(250);
+    const now = await cells(page, 29, 0, 69);
+    if (now.join() === last.join()) return now;
+    last = now;
+  }
+}
+
+/** The page on a given platform, and whether the page took each key (preventDefault), in order. */
+async function onPlatform(page: Page, platform: string): Promise<void> {
+  await page.addInitScript((p) => {
+    Object.defineProperty(Navigator.prototype, "platform", { get: () => p });
+    const taken: string[] = [];
+    (window as unknown as { taken: string[] }).taken = taken;
+    window.addEventListener("keydown", (e) => {
+      if (!e.key.startsWith("Arrow")) return;
+      taken.push(`${e.metaKey ? "Meta+" : ""}${e.altKey ? "Alt+" : ""}${e.key}:${e.defaultPrevented}`);
+    });
+  }, platform);
+}
+/**
+ * A chord as a person makes it: the modifier held a while first, as EDIT has polled the keyboard by then (pressed
+ * together, Alt's press and release could both fall between two of EDIT's looks), then the arrow, then the modifier
+ * let go.
+ */
+async function chord(page: Page, modifier: "Meta" | "Alt", key: string): Promise<void> {
+  await page.keyboard.down(modifier);
+  await page.waitForTimeout(300);
+  await page.keyboard.press(key);
+  await page.waitForTimeout(300);
+  await page.keyboard.up(modifier);
+}
+const taken = (page: Page) => page.evaluate(() => (window as unknown as { taken: string[] }).taken);
+
+/** EDIT on a new file, a line typed, the cursor at its start. @returns the status line there (Col: 1, and modified) */
+async function editLine(page: Page): Promise<string[]> {
+  await bootOodos(page);
+  await page.keyboard.type("edit arrows.txt");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await litRows(page))[29], { timeout: 30_000 }).toBeGreaterThan(0); // the status line
+  const empty = await status(page);
+  await page.keyboard.type("the quick brown fox jumps over the lazy dog");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 20_000 }).not.toBe(empty.join()); // Col moved
+  const typed = await status(page);
+  await page.keyboard.press("Home");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).not.toBe(typed.join()); // Col: 1
+  return status(page);
+}
+
+test("on a Mac, in EDIT, ⌘→ lands where End does and ⌘← where Home does; ⌥→ and ⌥← move a word, the menu bar shut", async ({ page }) => {
+  test.setTimeout(150_000);
+  await onPlatform(page, "MacIntel");
+  const start = await editLine(page);
+  const menuBar = await cells(page, 1, 0, 79);
+
+  await chord(page, "Meta", "ArrowRight");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).not.toBe(start.join());
+  const cmdRight = await status(page);
+  await chord(page, "Meta", "ArrowLeft");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).toBe(start.join());
+  await page.keyboard.press("End");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).toBe(cmdRight.join());
+  await page.keyboard.press("Home");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).toBe(start.join());
+
+  // Option's own Alt, let go with nothing between, would be a tap: D-Flat's F10, which lights the menu bar.
+  await chord(page, "Alt", "ArrowRight");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).not.toBe(start.join());
+  const word = await status(page);
+  expect(word.join(), "⌥→ went to the line's end, not a word right").not.toBe(cmdRight.join());
+  expect((await cells(page, 1, 0, 79)).join(), "⌥→ lit EDIT's menu bar: Alt reached it as a tap").toBe(menuBar.join());
+  await chord(page, "Alt", "ArrowLeft");
+  await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).toBe(start.join());
+  expect((await cells(page, 1, 0, 79)).join()).toBe(menuBar.join());
+
+  // The page took every one of them from the browser.
+  expect((await taken(page)).filter((t) => t.includes("+"))).toEqual([
+    "Meta+ArrowRight:true", "Meta+ArrowLeft:true", "Alt+ArrowRight:true", "Alt+ArrowLeft:true",
+  ]);
+});
+
+test("not on a Mac, ⌘→ (Win+→) stays the browser's and the system's: EDIT's cursor doesn't move", async ({ page }) => {
+  test.setTimeout(150_000);
+  await onPlatform(page, "Linux x86_64");
+  const start = await editLine(page);
+  await chord(page, "Meta", "ArrowRight");
+  await chord(page, "Meta", "ArrowDown");
+  await page.waitForTimeout(1_000); // time for a key to show, had it gone (well under a second)
+  expect((await status(page)).join()).toBe(start.join());
+  expect((await taken(page)).filter((t) => t.includes("+"))).toEqual(["Meta+ArrowRight:false", "Meta+ArrowDown:false"]);
 });

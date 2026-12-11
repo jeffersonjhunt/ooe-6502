@@ -7,10 +7,21 @@
  * Keys still held when the page loses focus are released, or the machine
  * would see them down for ever. Combinations with the Mac's Command key are
  * left to the browser (Cmd-R, Cmd-T...): the key-up for them can go missing.
+ * But on a Mac (only: on Windows and Linux, Win+arrows and Alt+arrows are the
+ * system's and the browser's), whose keyboard often has no Home, End, Page Up
+ * or Page Down, the Command- and Option-arrows go to the machine as the Mac
+ * app sends them (apps/mac/Kit/CommandKeys.swift): Cmd+Left Home, Cmd+Right
+ * End, Cmd+Up Page Up, Cmd+Down Page Down, Option+Left Ctrl+Left and
+ * Option+Right Ctrl+Right (a word left and right), with Shift carried
+ * through (Shift+Cmd+Left is Shift+Home). Option+Up and Down, and a chord
+ * with Ctrl or with both Cmd and Option, are as before. Each is a whole
+ * press (arrow()), as Cmd's key-ups can go missing.
  * Shift, Ctrl and Alt are kept in step with each event's own flags, so a
  * modifier event that never came (focus changes; some synthetic input)
  * cannot make the wrong character.
  */
+
+import { IS_MAC } from "./keyboard";
 
 const USAGES: Record<string, number> = {
   Enter: 0x28, Escape: 0x29, Backspace: 0x2a, Tab: 0x2b, Space: 0x2c, Minus: 0x2d, Equal: 0x2e,
@@ -34,6 +45,35 @@ export function usageFor(code: string): number | null {
   m = /^F([0-9]{1,2})$/.exec(code);
   if (m && Number(m[1]) >= 1 && Number(m[1]) <= 12) return 0x3a + Number(m[1]) - 1;
   return USAGES[code] ?? null;
+}
+
+/**
+ * A key sent for a Mac's Command- or Option-arrow: its HID usage, with Ctrl or not, and with Shift when the Mac's is
+ * held.
+ */
+export interface ArrowPress {
+  usage: number;
+  control: boolean;
+  shift: boolean;
+}
+
+/** Each arrow's key with Command (Home, End, Page Up, Page Down), and with Option (the arrow, with Ctrl) or none. */
+const ARROWS: Record<string, { command: number; option?: number }> = {
+  ArrowLeft: { command: 0x4a, option: 0x50 },
+  ArrowRight: { command: 0x4d, option: 0x4f },
+  ArrowUp: { command: 0x4b },
+  ArrowDown: { command: 0x4e },
+};
+
+/**
+ * The key a Mac's Command- or Option-arrow goes to the machine as, or null: the event is as before. Command or Option
+ * must be held, not both, and not Ctrl; Shift is carried through. Only for a Mac: the caller asks (UsbKeyboard's mac).
+ */
+export function arrowPress(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey">): ArrowPress | null {
+  const a = ARROWS[e.code];
+  if (!a || e.ctrlKey || !!e.metaKey === !!e.altKey) return null;
+  const usage = e.metaKey ? a.command : a.option;
+  return usage === undefined ? null : { usage, control: !e.metaKey, shift: !!e.shiftKey };
 }
 
 const SHIFTED = '!@#$%^&*()_+{}|:"~<>?';
@@ -82,7 +122,14 @@ export function typeText(text: string, send: (usage: number, down: boolean) => v
 export class UsbKeyboard {
   private readonly held = new Set<number>();
 
-  constructor(private readonly send: (usage: number, down: boolean) => void) {}
+  /**
+   * @param send a key down or up, to the card
+   * @param mac whether the Command- and Option-arrows are the machine's (arrowPress): on a Mac only
+   */
+  constructor(
+    private readonly send: (usage: number, down: boolean) => void,
+    private readonly mac = IS_MAC,
+  ) {}
 
   /** Press or release a modifier to match a flag: left if neither side is held. */
   private sync(on: boolean, left: number, right: number): void {
@@ -98,6 +145,8 @@ export class UsbKeyboard {
 
   /** @returns true if the event went to the machine (the page should not act on it too) */
   down(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey">): boolean {
+    const arrow = this.mac ? arrowPress(e) : null;
+    if (arrow) return this.arrow(arrow);
     if (e.metaKey && e.code !== "MetaLeft" && e.code !== "MetaRight") return false; // the browser's shortcut
     const usage = usageFor(e.code);
     if (usage === null) return false;
@@ -118,6 +167,32 @@ export class UsbKeyboard {
     if (usage === null || !this.held.has(usage)) return false;
     this.held.delete(usage);
     this.send(usage, false);
+    return true;
+  }
+
+  /**
+   * A Mac's Command- or Option-arrow sent as Home, End, Page Up, Page Down or Ctrl with an arrow (arrowPress), as a
+   * whole press, in the Mac app's order (apps/mac/Kit/Keyboard.swift, arrow()). For Ctrl with an arrow, Ctrl goes down
+   * first, before Alt is let go: the machine has had Alt since Option went down, and Alt let go with nothing between
+   * is a tap, which D-Flat takes as F10 and opens its menu bar; with Ctrl down first the machine sees Alt+Ctrl, then
+   * Ctrl. Then Alt and the GUI key are let go if the machine has them, and Ctrl (but for Ctrl with an arrow) and Shift
+   * unless the press keeps it (then Shift goes down if it isn't), the key down and up, and Ctrl up. Shift stays down
+   * with the Mac's, let go when its own key-up comes. Each host repeat is another press.
+   * @returns true: it went to the machine
+   */
+  arrow(p: ArrowPress): boolean {
+    if (p.control && !this.held.has(0xe0) && !this.held.has(0xe4)) {
+      this.held.add(0xe0);
+      this.send(0xe0, true);
+    }
+    const letGo = [0xe2, 0xe6, 0xe3, 0xe7, p.usage];
+    if (!p.control) letGo.push(0xe0, 0xe4);
+    if (!p.shift) letGo.push(0xe1, 0xe5);
+    for (const u of letGo) if (this.held.delete(u)) this.send(u, false);
+    if (p.shift) this.sync(true, 0xe1, 0xe5);
+    this.send(p.usage, true);
+    this.send(p.usage, false);
+    if (p.control) for (const u of [0xe0, 0xe4]) if (this.held.delete(u)) this.send(u, false);
     return true;
   }
 

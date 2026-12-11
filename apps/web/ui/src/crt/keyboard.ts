@@ -21,8 +21,16 @@ export interface KeyLike {
 
 const NAMED: Record<string, number> = { Enter: 0x0d, Backspace: 0x08, Escape: 0x1b, Tab: 0x09 };
 
-/** On the Mac, Cmd is the browser's and Option makes characters; Ctrl+V is no paste there. */
-export const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? "");
+/**
+ * On the Mac, Cmd is the browser's and Option makes characters; Ctrl+V is no paste there. `navigator.platform` says
+ * so in every browser today; where it is empty, Chromium's `userAgentData.platform` ("macOS").
+ */
+export const IS_MAC = isMac(typeof navigator !== "undefined" ? navigator : undefined);
+
+/** Whether `nav` is a Mac's (or an iPad's or iPhone's, whose keyboards have the same Command and Option). */
+export function isMac(nav: { platform?: string; userAgentData?: { platform?: string } } | undefined): boolean {
+  return /mac|iphone|ipad|ipod/i.test(nav?.platform || nav?.userAgentData?.platform || "");
+}
 
 /** @returns the bytes to send, or null for a key the terminal does not take */
 export function keyBytes(e: KeyLike, caps: boolean, mac = IS_MAC): Uint8Array | null {

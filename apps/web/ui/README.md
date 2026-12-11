@@ -132,7 +132,17 @@ keeps (F5) or a Mac lacks (Ins; F-keys behind Fn): a button taps its key
 on the USB keyboard, a Shift-, Ctrl- or Alt-click with that modifier, and
 takes no focus, so the screen keeps the keyboard. Its last button, Leave,
 takes the keyboard off the screen, as Ctrl+F6 does (a Mac's keyboard
-navigation may keep Ctrl+F6). Pause/Break breaks into the monitor. Type `C803R` for the video demo (tiles, sprites, scrolling, a
+navigation may keep Ctrl+F6). On a Mac, whose keyboard often has no Home,
+End or Page keys, the USB keyboard takes Command- and Option-arrows as the
+Mac app does: Cmd+Left and Right are Home and End, Cmd+Up and Down Page Up
+and Page Down, Option+Left and Right Ctrl+Left and Right (a word left and
+right in EDIT), with Shift carried through (Shift+Cmd+Left is Shift+Home);
+Option+Up and Down, and chords with Ctrl or with both Cmd and Option, are
+as before. For an Option-arrow Ctrl goes down before the machine's Alt is
+let go, so D-Flat doesn't take Alt as tapped (its F10, the menu bar). It is
+always on, with no setting, and only on a Mac (the platform the browser
+gives): on Windows and Linux, Win+arrows and Alt+arrows stay the system's
+and the browser's. Pause/Break breaks into the monitor. Type `C803R` for the video demo (tiles, sprites, scrolling, a
 palette fade); any key goes back. The Devices tab in the debugger decodes the
 card's registers, and the north bridge's real-time clock, which the page sets
 from this computer's clock when it opens the machine. Under the video card,
