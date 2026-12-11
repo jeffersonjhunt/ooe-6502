@@ -12,7 +12,8 @@
  * And 0.5.0's, on the OO-2's kit oo2/0.11 opened by its file to the ROM's monitor: the panel's A20-A23 and TOPRAM
  * after an EXAM, the USB keyboard's Caps Lock light on from power-up and turned over by the key, and the trace's bank
  * on a fetch; and what each says on the OO-1. And 0.6.0's ooe_speeds(): the kits' default list and a machine file's
- * own `speeds` line.
+ * own `speeds` line. And 0.7.0's ooe_usb_mouse_mode(): the USB card's mode and limits as the program set them, on
+ * the OO-1 ($C580) and the OO-2 ($F8B000) alike, with the machine's own monitor setting and reading the card.
  */
 
 #include "harness.h"
@@ -566,4 +567,91 @@ TEST(ooe_speeds_gives_the_kits_default_and_a_files_own_list)
 
     Machine none(ooe_new());
     CHECK_EQ(ooe_speeds(none.get(), out, 2), size_t{0});
+}
+
+// 0.7.0's ooe_usb_mouse_mode() (the owner, 2026-12-10): the Mac app scales its pointer to the card's mode and limits.
+// The app read them by ooe_peek_io() at the OO-1's offsets, which on the OO-2 (its card at $F8B000) are nothing, $FF:
+// absolute mode with limits of 65535, so every point landed in the corner. Here each machine's own monitor sets the
+// card through the bus, and the call says what the card holds; a point sent then is where the program reads it.
+namespace
+{
+    /// A monitor line typed on the serial line; @return what the monitor said
+    std::string monitor(ooe_machine *m, const std::string &line)
+    {
+        const std::string text = line + "\r";
+        ooe_send(m, text.c_str(), text.size());
+        std::string out;
+        for (int i = 0; i < 30; ++i)
+            out += frame(m);
+        return out;
+    }
+
+    /// The card's register `reg` at `base`, as the monitor takes an address.
+    std::string at(uint32_t base, unsigned reg)
+    {
+        char text[8];
+        std::snprintf(text, sizeof text, "%X", base + reg);
+        return text;
+    }
+
+    struct Mode
+    {
+        bool ok, absolute;
+        uint16_t max_x, max_y;
+    };
+
+    Mode mouse_mode(ooe_machine *m)
+    {
+        Mode got{false, true, 7, 7};
+        got.ok = ooe_usb_mouse_mode(m, &got.absolute, &got.max_x, &got.max_y);
+        return got;
+    }
+} // namespace
+
+TEST(ooe_usb_mouse_mode_is_the_cards_on_the_oo1_and_the_oo2)
+{
+    Machine oo1 = booted(), oo2 = oo2_at_the_monitor();
+    REQUIRE(oo1 != nullptr && oo2 != nullptr);
+    const struct
+    {
+        ooe_machine *m;
+        uint32_t card; // the USB card's registers
+    } machines[] = {{oo1.get(), 0xC580}, {oo2.get(), 0xF8B000}};
+    for (const auto &[m, card] : machines)
+    {
+        // From power-up: relative, the limits 639 x 479.
+        Mode got = mouse_mode(m);
+        CHECK(got.ok && !got.absolute);
+        CHECK_EQ(got.max_x, 639);
+        CHECK_EQ(got.max_y, 479);
+
+        // A program's limits (319 x 239, low byte first) and absolute mode, as EDIT sets them. (No byte starting
+        // B or C: the OO-2's monitor would take it for a command.)
+        monitor(m, at(card, 0x17) + ": 3F 01 EF 00");
+        monitor(m, at(card, 0x10) + ": 01");
+        got = mouse_mode(m);
+        CHECK(got.ok && got.absolute);
+        CHECK_EQ(got.max_x, 319);
+        CHECK_EQ(got.max_y, 239);
+        // A point in the card's space is where the program reads it: MX, MY latched by the monitor's read.
+        ooe_usb_mouse_to(m, 160, 100);
+        const std::string said = monitor(m, at(card, 0x12) + "." + at(card, 0x15));
+        CHECK(said.find("A0 00 64 00") != std::string::npos);
+        if (said.find("A0 00 64 00") == std::string::npos)
+            std::printf("  the monitor said '%s'\n", said.c_str());
+
+        // Relative again: the limits stay as the program left them.
+        monitor(m, at(card, 0x10) + ": 00");
+        got = mouse_mode(m);
+        CHECK(got.ok && !got.absolute);
+        CHECK_EQ(got.max_x, 319);
+        CHECK_EQ(got.max_y, 239);
+        bool absolute = true;
+        CHECK(ooe_usb_mouse_mode(m, &absolute, nullptr, nullptr) && !absolute); // any pointer may be NULL
+    }
+
+    Machine none(ooe_new());
+    const Mode got = mouse_mode(none.get());
+    CHECK(!got.ok && !got.absolute);
+    CHECK_EQ(got.max_x + got.max_y, 0);
 }

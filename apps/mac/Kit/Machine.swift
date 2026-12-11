@@ -198,7 +198,8 @@ public final class Machine {
     public func peekPhysical(_ addr: UInt32) -> UInt8 { ooe_peek_physical(m, addr) }
     /// Where a CPU address goes on the backplane (A0-A23), through the windows as they are now.
     public func physical(_ addr: UInt16) -> UInt32 { ooe_physical(m, addr) }
-    /// The cards' registers ($000-$FFF of I/O space), with no bus cycle.
+    /// The cards' registers ($000-$FFF of the OO-1's I/O space), with no bus cycle. Not the OO-2's: its cards are
+    /// at $F8xxxx (peekLong()), and the USB card's mouse is usbMouseMode's on either.
     public func peekIo(_ offset: UInt16) -> UInt8 { ooe_peek_io(m, offset) }
     /// A label's or hex text's CPU address, or nil.
     public func resolve(_ text: String) -> UInt16? {
@@ -305,12 +306,34 @@ public final class Machine {
     /// Bit 0 left, 1 right, 2 middle.
     public func usbMouseButtons(_ buttons: UInt8) { ooe_usb_mouse_buttons(m, buttons) }
     public func usbMouseWheel(_ steps: Int32) { ooe_usb_mouse_wheel(m, steps) }
+    /// The mouse as the program has set the USB card (C API 0.7.0), read from the card itself on any machine (the
+    /// OO-1's at $C580, the OO-2's at $F8B000): MCTRL bit 0, and MAXX and MAXY. Without the card, relative and 0 x 0.
+    public var usbMouseMode: (absolute: Bool, maxX: Int, maxY: Int) {
+        var absolute = false
+        var maxX: UInt16 = 0, maxY: UInt16 = 0
+        _ = ooe_usb_mouse_mode(m, &absolute, &maxX, &maxY)
+        return (absolute, Int(maxX), Int(maxY))
+    }
     /// The USB card's MCTRL bit 0: a program draws its pointer from the absolute position.
-    public var usbMouseAbsolute: Bool { peekIo(0x590) & 1 == 1 }
+    public var usbMouseAbsolute: Bool { usbMouseMode.absolute }
     /// MAXX and MAXY, the absolute position's limits.
     public var usbMouseLimits: (x: Int, y: Int) {
-        (Int(peekIo(0x597)) | Int(peekIo(0x598)) << 8, Int(peekIo(0x599)) | Int(peekIo(0x59A)) << 8)
+        let mode = usbMouseMode
+        return (mode.maxX, mode.maxY)
     }
+    /// The mouse at a point on the 640 x 480 picture, clamped to it: in absolute mode scaled to the card's limits.
+    public func usbMouseAt(pictureX x: Int, y: Int) {
+        var px = max(0, min(639, x)), py = max(0, min(479, y))
+        let mode = usbMouseMode
+        if mode.absolute {
+            px = px * (mode.maxX + 1) / 640
+            py = py * (mode.maxY + 1) / 480
+        }
+        usbMouseTo(x: Int32(px), y: Int32(py))
+    }
+    /// The program draws its own pointer (the USB card's absolute mode, outside Apple II mode): the host's is hidden
+    /// over the picture.
+    public var programDrawsPointer: Bool { !appleMode && hasUsb && usbMouseAbsolute }
 
     public var hasJoysticks: Bool { ooe_has_joysticks(m) }
     /// Stick n (0 or 1): what is pressed (StickBits), held through power cycles until the next call.

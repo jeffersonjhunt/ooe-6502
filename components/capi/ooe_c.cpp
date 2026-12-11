@@ -506,6 +506,20 @@ int ooe_usb_leds(const ooe_machine *m)
     return u ? u->leds() : -1;
 }
 
+bool ooe_usb_mouse_mode(const ooe_machine *m, bool *absolute, uint16_t *max_x, uint16_t *max_y)
+{
+    // The card's own registers, by its offsets: where the machine maps the card doesn't matter.
+    const UsbCard *u = usb(m);
+    const auto word = [u](uint8_t reg) { return static_cast<uint16_t>(u->peek(reg) | u->peek(reg + 1u) << 8); };
+    if (absolute)
+        *absolute = u && (u->peek(UsbCard::MCTRL) & UsbCard::ABSOLUTE) != 0;
+    if (max_x)
+        *max_x = u ? word(UsbCard::MAXX) : 0;
+    if (max_y)
+        *max_y = u ? word(UsbCard::MAXY) : 0;
+    return u != nullptr;
+}
+
 /* --- the joysticks ------------------------------------------------------------------------------------- */
 
 bool ooe_has_joysticks(const ooe_machine *m) { return open(m) && open(m)->joysticks() != nullptr; }
