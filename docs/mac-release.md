@@ -242,6 +242,10 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
    right and back without lighting the menu bar, ⇧⌘→ selects as Shift+End does, and in a text longer than the
    window ⌘↑ and ⌘↓ move as Page Up and Page Down (each compared with the real key by the status line's Line and
    Col).
+10. from the shell 8 (OODOS 2.8), at the shell's prompt on the OO-2's own keyboard: two commands typed, Up twice and
+    Return runs the first again, Down at a half-typed line runs nothing, Left, Home, Right and End edit a line, Esc
+    takes one back, and ^L and CLS leave the screen blank below its top row (what ran read from COM1's terminal, left
+    open behind the machine's window; the screen from its picture); a card whose shell is before 8 skips it.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test
