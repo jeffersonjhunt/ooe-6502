@@ -1,6 +1,12 @@
 # The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
 
-## 1.4 (unreleased)
+## 1.4 (unreleased; a beta for the owner's try, 2026-12-11)
+
+The owner approved a beta of 1.4 on 2026-12-11, to try with OODOS 2.8's beta card (build 51). Built on
+`release/mac-1.4-uat`, from `main` at cfeec56: the version, 1.4, and the pre-release label, "beta", differ from
+`main`. The build says so: its window "One Off Emulator beta — OO-2", its About panel "Version 1.4 beta (<build>)".
+Nothing is released from this branch; the release, prepared afresh, drops the label, and waits for the owner's
+acceptance and word.
 
 - **Command- and Option-arrows as the keys a Mac keyboard lacks** (`feat/mac-arrow-keys`; the owner, 2026-12-11):
   while the machine's screen has the keys, ⌘← goes as Home, ⌘→ as End, ⌘↑ as Page Up, ⌘↓ as Page Down, and ⌥← and
