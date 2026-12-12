@@ -17,6 +17,10 @@
 //   8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
 //      (Ctrl+Z and Ctrl+Y: Undo and Redo of many steps), then ⌘F finds the first line's word from the end, round the
 //      top (the Wrap around box, on at first): the status line's left end says so.
+//   9. from the shell 8 (OODOS 2.8), at the shell's prompt on the OO-2's own keyboard: two commands typed, Up twice
+//      and Return runs the first again, Down never runs a half-typed line, Left, Home, End and Right edit a line, Esc
+//      takes one back, ^L clears the screen keeping the line, and CLS clears it: what ran read from COM1's terminal,
+//      the screen's rows read from its picture, and the window kept at each step.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -731,5 +735,126 @@ final class OOEOO2CardUITests: XCTestCase {
         note("[6] BASIC: F5 \(ran ? "ran the program on OOBASIC's screen" : "didn't run it"); a key \(back ? "came back to the IDE" : "didn't come back")")
         XCTAssertTrue(back, "[6] BASIC: a key after the run didn't bring the IDE back as it was")
         mouseChecks(app, screen, "BASIC")
+    }
+
+    // MARK: check 9, the shell's line (the shell 8)
+
+    /// The lines COM1's terminal has said, each without its CR.
+    private func terminalLines(_ app: XCUIApplication) -> [String] {
+        terminalText(app).replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
+    }
+
+    /// How many of the terminal's lines are `line`, in either case (the OO-2's Caps Lock follows the Mac's).
+    private func count(_ app: XCUIApplication, _ line: String) -> Int {
+        terminalLines(app).filter { $0.lowercased() == line }.count
+    }
+
+    /// Keys to the picture (the USB keyboard): text, then the keys given.
+    private func keys(_ app: XCUIApplication, _ text: String, _ then: [XCUIKeyboardKey] = []) {
+        if !text.isEmpty { app.typeText(text) }
+        for k in then { app.typeKey(k, modifierFlags: []) }
+    }
+
+    /// Check 9: the shell's line keys on the OO-2's own keyboard. The terminal (COM1) is open behind the machine's
+    /// window, so what ran is read there; the keys go to the picture.
+    func testShellLineKeysOnTheOO2Keyboard() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("shell-notes") }
+        guard let r = has.version.range(of: "the shell "),
+              let v = Int(has.version[r.upperBound...].prefix(while: { $0.isNumber })), v >= 8 else {
+            throw XCTSkip("[9] the card's shell is before 8 (\(has.version)): no line editing to check")
+        }
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        menu(app, "Machine", "Serial Terminal")
+        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "[9] no terminal")
+        main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
+        pause(0.5)
+        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        pause(0.5)
+        offThePicture(app)
+        func ran(_ line: String, _ times: Int = 1) -> Bool { eventually(15) { self.count(app, line) >= times } }
+        /// The lit pixels in rows 2-28, columns 1-78: below the top row (whose glyphs reach a pixel or two into row
+        /// 1 as the screenshot is scaled) and inside the 1-pixel frame lines the element's screenshot has at its
+        /// edges.
+        func litBelowTop(_ p: Picture) -> Int {
+            var n = 0
+            for y in 2 * 16..<29 * 16 {
+                for x in 8..<79 * 8 {
+                    let i = (y * Picture.width + x) * 4
+                    if Int(p.rgba[i]) + Int(p.rgba[i + 1]) + Int(p.rgba[i + 2]) > 60 { n += 1 }
+                }
+            }
+            return n
+        }
+
+        // Two commands, then Up twice and Return: the first again.
+        keys(app, "echo first", [.return])
+        keys(app, "echo second", [.return])
+        XCTAssertTrue(ran("first") && ran("second"), "[9] the two commands didn't run")
+        keepWindow(app, "shell-9-1-two-commands")
+        keys(app, "", [.upArrow, .upArrow])
+        pause(1)
+        keepWindow(app, "shell-9-2-up-twice")
+        keys(app, "", [.return])
+        let again = ran("first", 2)
+        XCTAssertTrue(again, "[9] Up twice and Return didn't run the first command again")
+        note("[9] Up twice, Return: \(again ? "the first command ran again" : "not run again")")
+
+        // Down at a half-typed line does nothing; Return runs it.
+        keys(app, "echo half", [.downArrow])
+        pause(2)
+        let early = count(app, "half")
+        keepWindow(app, "shell-9-3-down-at-a-half-line")
+        keys(app, "", [.return])
+        let half = ran("half")
+        XCTAssertEqual(early, 0, "[9] Down ran a half-typed line")
+        XCTAssertTrue(half, "[9] Return didn't run the line after Down")
+        note("[9] Down at a half-typed line: \(early == 0 ? "nothing ran" : "it ran"); Return: \(half ? "ran" : "didn't run")")
+
+        // Left, Home, Right and End edit a line: echo bd -> echo abcde.
+        keys(app, "echo bd", [.leftArrow])
+        keys(app, "c", [.home, .rightArrow, .rightArrow, .rightArrow, .rightArrow, .rightArrow])
+        keys(app, "a", [.end])
+        keys(app, "e")
+        pause(1)
+        keepWindow(app, "shell-9-4-edited-line")
+        keys(app, "", [.rightArrow, .return]) // Right at the end: nothing, never the line erased
+        let edited = ran("abcde")
+        XCTAssertTrue(edited, "[9] Left, Home, Right and End didn't edit the line to abcde")
+        note("[9] Left/Home/Right/End: \(edited ? "echo abcde ran" : "not as edited"): \(terminalLines(app).suffix(3).joined(separator: " | "))")
+
+        // Esc takes back the line.
+        keys(app, "echo gone", [.escape])
+        pause(0.5)
+        keys(app, "echo kept", [.return])
+        let kept = ran("kept")
+        XCTAssertTrue(kept && count(app, "gone") == 0, "[9] Esc didn't take back the line")
+        note("[9] Esc: \(kept && count(app, "gone") == 0 ? "the line taken back, the next ran" : "not taken back")")
+
+        // ^L: the screen cleared, the prompt and the line at its top; then the line finished.
+        let noise = self.noise(screen)
+        keys(app, "echo ab")
+        app.typeKey("l", modifierFlags: .control)
+        let cleared = settled(screen, noise: noise)
+        keep(cleared, "shell-9-5-ctrl-l")
+        keepWindow(app, "shell-9-5-ctrl-l-window")
+        let rest = litBelowTop(cleared)
+        XCTAssertGreaterThan(cleared.lit(row: 0), 0.001, "[9] ^L: no prompt and line at the top")
+        XCTAssertEqual(rest, 0, "[9] ^L: the screen below the line isn't blank")
+        keys(app, "c", [.return])
+        let abc = ran("abc")
+        XCTAssertTrue(abc, "[9] ^L lost the line typed")
+        note("[9] ^L: \(rest) pixels lit below the top row; the line went on to \(abc ? "abc" : "something else")")
+
+        // CLS: the screen cleared, the prompt at its top.
+        keys(app, "cls", [.return])
+        pause(1)
+        let cls = settled(screen, noise: noise)
+        keep(cls, "shell-9-6-cls")
+        keepWindow(app, "shell-9-6-cls-window")
+        let below = litBelowTop(cls)
+        XCTAssertGreaterThan(cls.lit(row: 0), 0.001, "[9] CLS: no prompt at the top")
+        XCTAssertEqual(below, 0, "[9] CLS: the screen isn't blank below the prompt")
+        note("[9] CLS: the prompt at the top, \(below) pixels lit below it")
     }
 }
