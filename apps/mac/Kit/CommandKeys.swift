@@ -16,9 +16,12 @@
 // The arrows, below (ArrowKeyMap): a Mac keyboard often has no Home, End, Page Up or Page Down, so while the
 // machine's screen has the keys ⌘← and ⌘→ go as Home and End, ⌘↑ and ⌘↓ as Page Up and Page Down, and ⌥← and ⌥→ as
 // Ctrl+← and Ctrl+→ (a word left and right), Shift passed through (⇧⌘← is Shift+Home). Each is a switch, on by
-// default. The app has no ⌘-arrow of its own in the machine's window (the debugger's Step, ⌘↓, is its own window's,
+// default. ⌥⇧← and ⌥⇧→ are switches of their own, off by default: off they go as Alt+Shift with the arrow, as on a
+// PC keyboard (EDIT's Compare copies a difference across with them); on, as Ctrl+Shift with the arrow (a word
+// selected). The app has no ⌘-arrow of its own in the machine's window (the debugger's Step, ⌘↓, is its own window's,
 // and the screen's monitor takes a chord only while the screen has the keys). Kept in `arrowKeys`: each chord's id
-// ("cmd-left") to false while it is off.
+// ("cmd-left") to whether it is on, for each that differs from its default (a store from before ⌥⇧ had its own
+// switches holds only false ones, and means what it did, ⌥⇧ aside).
 
 import Foundation
 
@@ -179,11 +182,13 @@ public struct CommandKeyMap: Equatable, Sendable {
 // MARK: - the arrows
 
 /// One of the Mac's Command- and Option-arrows sent to the machine as the key a Mac keyboard often lacks (Settings ▸
-/// Keyboard): ⌘← Home, ⌘→ End, ⌘↑ Page Up, ⌘↓ Page Down, ⌥← Ctrl+← and ⌥→ Ctrl+→ (a word left and right in EDIT).
-/// ⌥↑ and ⌥↓ aren't mapped: they go as Alt with the arrow, as before.
+/// Keyboard): ⌘← Home, ⌘→ End, ⌘↑ Page Up, ⌘↓ Page Down, ⌥← Ctrl+← and ⌥→ Ctrl+→ (a word left and right in EDIT),
+/// and ⌥⇧← Ctrl+Shift+← and ⌥⇧→ Ctrl+Shift+→ (a word selected), whose default is off: Alt+Shift with the arrow, as on
+/// a PC keyboard. ⌥↑ and ⌥↓ aren't mapped: they go as Alt with the arrow, as before.
 public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStringConvertible {
     case commandLeft = "cmd-left", commandRight = "cmd-right", commandUp = "cmd-up", commandDown = "cmd-down"
     case optionLeft = "opt-left", optionRight = "opt-right"
+    case optionShiftLeft = "opt-shift-left", optionShiftRight = "opt-shift-right"
 
     /// The id it is kept by ("cmd-left").
     public var id: String { rawValue }
@@ -191,15 +196,30 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
     /// The Mac's virtual key code of its arrow (kVK_LeftArrow and the rest).
     public var keyCode: UInt16 {
         switch self {
-        case .commandLeft, .optionLeft: 0x7B
-        case .commandRight, .optionRight: 0x7C
+        case .commandLeft, .optionLeft, .optionShiftLeft: 0x7B
+        case .commandRight, .optionRight, .optionShiftRight: 0x7C
         case .commandDown: 0x7D
         case .commandUp: 0x7E
         }
     }
 
     /// The modifier it is held with: Command or Option.
-    public var modifier: KeyModifiers { self == .optionLeft || self == .optionRight ? .option : .command }
+    public var modifier: KeyModifiers {
+        switch self {
+        case .optionLeft, .optionRight, .optionShiftLeft, .optionShiftRight: .option
+        default: .command
+        }
+    }
+
+    /// Whether Shift is part of the chord: true for ⌥⇧← and ⌥⇧→, false for ⌥← and ⌥→ (so ⌥⇧ is never theirs), nil
+    /// for the ⌘-arrows, which take Shift with them (⇧⌘← is Shift+Home).
+    public var shift: Bool? {
+        switch self {
+        case .optionShiftLeft, .optionShiftRight: true
+        case .optionLeft, .optionRight: false
+        default: nil
+        }
+    }
 
     /// The key the machine gets.
     public var press: ArrowPress {
@@ -210,6 +230,8 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         case .commandDown: ArrowPress(usage: 0x4E) // Page Down
         case .optionLeft: ArrowPress(usage: 0x50, control: true)
         case .optionRight: ArrowPress(usage: 0x4F, control: true)
+        case .optionShiftLeft: ArrowPress(usage: 0x50, control: true, shift: true)
+        case .optionShiftRight: ArrowPress(usage: 0x4F, control: true, shift: true)
         }
     }
 
@@ -221,7 +243,7 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         case 0x7D: "↓"
         default: "↑"
         }
-        return (modifier == .option ? "⌥" : "⌘") + arrow
+        return (modifier == .option ? "⌥" : "⌘") + (shift == true ? "⇧" : "") + arrow
     }
 
     /// What the machine gets, for the pane: "Home", "Ctrl+←".
@@ -233,7 +255,16 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         case .commandDown: "Page Down"
         case .optionLeft: "Ctrl+←"
         case .optionRight: "Ctrl+→"
+        case .optionShiftLeft: "Ctrl+Shift+←"
+        case .optionShiftRight: "Ctrl+Shift+→"
         }
+    }
+
+    /// What the machine gets while the chord is off, for the pane: the Mac's Option is the machine's Alt ("Alt+←").
+    /// The ⌘-arrows off are the app's: the machine gets nothing.
+    public var unmapped: String? {
+        guard modifier == .option else { return nil }
+        return "Alt+" + (shift == true ? "Shift+" : "") + String(title.last!)
     }
 
     public var description: String { title }
@@ -247,16 +278,21 @@ public struct ArrowPress: Equatable, Sendable {
     public var shift = false
 }
 
-/// Which of the Command- and Option-arrows go to the machine. All on by default (the owner's choice): on a Mac
-/// keyboard without Home, End and the Page keys, these are the Mac's own ways to them. Off, a chord is as before:
-/// ⌘-arrows the app's (the machine gets nothing), ⌥-arrows Alt with the arrow.
+/// Which of the Command- and Option-arrows go to the machine. On by default (the owner's choice): on a Mac keyboard
+/// without Home, End and the Page keys, these are the Mac's own ways to them. But ⌥⇧← and ⌥⇧→, off by default: as
+/// Alt+Shift with the arrow they are what a PC keyboard sends (EDIT's Compare copies a difference across with them).
+/// Off, a chord is as before: ⌘-arrows the app's (the machine gets nothing), ⌥-arrows Alt with the arrow, and Shift
+/// too if it is held.
 public struct ArrowKeyMap: Equatable, Sendable {
     /// The chords that are on.
     public private(set) var enabled: Set<ArrowChord>
 
+    /// The chords on by default: all but ⌥⇧← and ⌥⇧→.
+    public static let defaultOn: Set<ArrowChord> = Set(ArrowChord.allCases).subtracting([.optionShiftLeft, .optionShiftRight])
+
     public static let defaults = ArrowKeyMap()
 
-    public init() { enabled = Set(ArrowChord.allCases) }
+    public init() { enabled = Self.defaultOn }
 
     public func isOn(_ chord: ArrowChord) -> Bool { enabled.contains(chord) }
 
@@ -265,12 +301,15 @@ public struct ArrowKeyMap: Equatable, Sendable {
     }
 
     /// For a key event: its key code and modifiers. The chord's modifier must be held, the other two of Command,
-    /// Option and Control not; Shift is passed through. @return the key to send, or nil: the event is as before
+    /// Option and Control not; Shift as the chord has it (⌥← without, ⌥⇧← with), or passed through (the ⌘-arrows).
+    /// @return the key to send, or nil: the event is as before
     public func press(keyCode: UInt16, modifiers: KeyModifiers) -> ArrowPress? {
         let others: KeyModifiers = [.command, .option, .control]
-        for chord in ArrowChord.allCases where chord.keyCode == keyCode && enabled.contains(chord) {
+        for chord in ArrowChord.allCases where chord.keyCode == keyCode {
             guard modifiers.contains(chord.modifier),
-                  modifiers.isDisjoint(with: others.subtracting(chord.modifier)) else { continue }
+                  modifiers.isDisjoint(with: others.subtracting(chord.modifier)),
+                  chord.shift.map({ $0 == modifiers.contains(.shift) }) ?? true else { continue }
+            guard enabled.contains(chord) else { return nil }
             var p = chord.press
             p.shift = modifiers.contains(.shift)
             return p
@@ -282,7 +321,7 @@ public struct ArrowKeyMap: Equatable, Sendable {
 
     public static let mapKey = "arrowKeys"
 
-    /// As kept in `defaults`; what isn't there is the default (on).
+    /// As kept in `defaults`; what isn't there is the default.
     public init(defaults: UserDefaults) {
         self.init()
         for (id, isOn) in defaults.dictionary(forKey: Self.mapKey) as? [String: Bool] ?? [:] {
@@ -290,10 +329,12 @@ public struct ArrowKeyMap: Equatable, Sendable {
         }
     }
 
-    /// Kept in `defaults`: each chord that differs from its default (all of them off: each is on by default).
+    /// Kept in `defaults`: each chord that differs from its default, as whether it is on.
     public func save(to defaults: UserDefaults) {
         var map: [String: Bool] = [:]
-        for chord in ArrowChord.allCases where !enabled.contains(chord) { map[chord.id] = false }
+        for chord in ArrowChord.allCases where enabled.contains(chord) != Self.defaultOn.contains(chord) {
+            map[chord.id] = enabled.contains(chord)
+        }
         defaults.set(map, forKey: Self.mapKey)
     }
 }

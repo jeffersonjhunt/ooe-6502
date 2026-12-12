@@ -136,9 +136,11 @@ navigation may keep Ctrl+F6). On a Mac, whose keyboard often has no Home,
 End or Page keys, the USB keyboard takes Command- and Option-arrows as the
 Mac app does: Cmd+Left and Right are Home and End, Cmd+Up and Down Page Up
 and Page Down, Option+Left and Right Ctrl+Left and Right (a word left and
-right in EDIT), with Shift carried through (Shift+Cmd+Left is Shift+Home);
-Option+Up and Down, and chords with Ctrl or with both Cmd and Option, are
-as before. For an Option-arrow Ctrl goes down before the machine's Alt is
+right in EDIT), with Shift carried through the Cmd-arrows (Shift+Cmd+Left
+is Shift+Home); Option+Shift+Left and Right go as Alt+Shift with the arrow,
+as on a PC keyboard and as the Mac app sends them by default (EDIT's
+Compare copies a difference across with them); Option+Up and Down, and
+chords with Ctrl or with both Cmd and Option, are as before. For an Option-arrow Ctrl goes down before the machine's Alt is
 let go, so D-Flat doesn't take Alt as tapped (its F10, the menu bar). It is
 always on, with no setting, and only on a Mac (the platform the browser
 gives): on Windows and Linux, Win+arrows and Alt+arrows stay the system's
