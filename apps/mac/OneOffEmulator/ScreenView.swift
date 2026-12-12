@@ -373,6 +373,10 @@ final class ScreenNSView: NSView {
     override func otherMouseDown(with event: NSEvent) { mouse(event) }
     override func otherMouseUp(with event: NSEvent) { mouse(event) }
 
+    // The move that brings the pointer onto the view comes as mouseEntered alone, not mouseMoved too: when the Mac's
+    // pointer arrives in one move (a quick hand, or moves coalesced while a frame keeps the main thread busy), that
+    // point is the only one, and the machine's pointer stayed where it was until the next move.
+    override func mouseEntered(with event: NSEvent) { mouse(event) }
     override func mouseExited(with event: NSEvent) {
         if cursorHidden {
             cursorHidden = false
