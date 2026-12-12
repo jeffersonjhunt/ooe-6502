@@ -13,9 +13,12 @@
  * app sends them (apps/mac/Kit/CommandKeys.swift): Cmd+Left Home, Cmd+Right
  * End, Cmd+Up Page Up, Cmd+Down Page Down, Option+Left Ctrl+Left and
  * Option+Right Ctrl+Right (a word left and right), with Shift carried
- * through (Shift+Cmd+Left is Shift+Home). Option+Up and Down, and a chord
- * with Ctrl or with both Cmd and Option, are as before. Each is a whole
- * press (arrow()), as Cmd's key-ups can go missing.
+ * through the Cmd-arrows (Shift+Cmd+Left is Shift+Home). Option+Shift+Left
+ * and Right are as before, Alt+Shift with the arrow, as on a PC keyboard
+ * and as the Mac app sends them by default (EDIT's Compare copies a
+ * difference across with them). Option+Up and Down, and a chord with Ctrl
+ * or with both Cmd and Option, are as before too. Each is a whole press
+ * (arrow()), as Cmd's key-ups can go missing.
  * Shift, Ctrl and Alt are kept in step with each event's own flags, so a
  * modifier event that never came (focus changes; some synthetic input)
  * cannot make the wrong character.
@@ -67,11 +70,13 @@ const ARROWS: Record<string, { command: number; option?: number }> = {
 
 /**
  * The key a Mac's Command- or Option-arrow goes to the machine as, or null: the event is as before. Command or Option
- * must be held, not both, and not Ctrl; Shift is carried through. Only for a Mac: the caller asks (UsbKeyboard's mac).
+ * must be held, not both, and not Ctrl; Shift is carried through with Command. Option with Shift is as before:
+ * Alt+Shift with the arrow (the Mac app's default for it; the page has no settings). Only for a Mac: the caller asks
+ * (UsbKeyboard's mac).
  */
 export function arrowPress(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey">): ArrowPress | null {
   const a = ARROWS[e.code];
-  if (!a || e.ctrlKey || !!e.metaKey === !!e.altKey) return null;
+  if (!a || e.ctrlKey || !!e.metaKey === !!e.altKey || (e.altKey && e.shiftKey)) return null;
   const usage = e.metaKey ? a.command : a.option;
   return usage === undefined ? null : { usage, control: !e.metaKey, shift: !!e.shiftKey };
 }

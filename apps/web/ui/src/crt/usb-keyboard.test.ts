@@ -79,6 +79,9 @@ describe("USB keyboard", () => {
     expect(arrowPress(ev("ArrowLeft", opt))).toEqual({ usage: 0x50, control: true, shift: false }); // Ctrl+Left
     expect(arrowPress(ev("ArrowRight", opt))).toEqual({ usage: 0x4f, control: true, shift: false }); // Ctrl+Right
     expect(arrowPress(ev("ArrowLeft", { ...cmd, shiftKey: true }))).toEqual({ usage: 0x4a, control: false, shift: true });
+    // Option+Shift+Left and Right: Alt+Shift with the arrow, as before (EDIT's Compare copies across with them)
+    expect(arrowPress(ev("ArrowLeft", { ...opt, shiftKey: true }))).toBeNull();
+    expect(arrowPress(ev("ArrowRight", { ...opt, shiftKey: true }))).toBeNull();
     expect(arrowPress(ev("ArrowUp", opt))).toBeNull(); // Option+Up and Down: Alt with the arrow, as before
     expect(arrowPress(ev("ArrowDown", opt))).toBeNull();
     expect(arrowPress(ev("ArrowLeft", { ...cmd, altKey: true }))).toBeNull(); // both
@@ -109,6 +112,28 @@ describe("USB keyboard", () => {
       [0x4f, false],
       [0xe0, false],
     ]);
+  });
+
+  test("Option-Shift-Right on a Mac, as on Linux: Alt and Shift held with the arrow (EDIT's Compare: Copy to the right)", () => {
+    for (const mac of [true, false]) {
+      const sent: [number, boolean][] = [];
+      const k = new UsbKeyboard((u, d) => sent.push([u, d]), mac);
+      const optShift = { altKey: true, shiftKey: true };
+      expect(k.down(ev("AltLeft", { altKey: true }))).toBe(true);
+      expect(k.down(ev("ShiftLeft", optShift))).toBe(true);
+      expect(k.down(ev("ArrowRight", optShift))).toBe(true);
+      expect(k.up(ev("ArrowRight", optShift))).toBe(true); // a key of its own: its up goes too
+      expect(k.up(ev("ShiftLeft"))).toBe(true);
+      expect(k.up(ev("AltLeft"))).toBe(true);
+      expect(sent, mac ? "Mac" : "Linux").toEqual([
+        [0xe2, true],
+        [0xe1, true],
+        [0x4f, true], // with Alt and Shift down, never Ctrl
+        [0x4f, false],
+        [0xe1, false],
+        [0xe2, false],
+      ]);
+    }
   });
 
   test("Command-arrows on a Mac: the GUI key let go, the key as a whole press; Shift carried through and kept", () => {

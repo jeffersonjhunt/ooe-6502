@@ -2,7 +2,9 @@
 // control): the defaults, a shortcut turned off or the master switch off leaving ⌘ to the app as before, the app's
 // own shortcuts never mapped, what is kept in UserDefaults, and the press the USB card is sent. And the arrows
 // (ArrowKeyMap, UsbKeyboard's arrow): ⌘-arrows as Home, End, Page Up and Page Down and ⌥← and ⌥→ as Ctrl+← and →, all on
-// by default, Shift passed through, one turned off as before, kept in UserDefaults, and the presses sent.
+// by default, Shift passed through the ⌘-arrows; ⌥⇧← and ⌥⇧→ as Alt+Shift with the arrow by default (as before: not
+// mapped) or as Ctrl+Shift when on, whatever ⌥← and ⌥→ are set to; one turned off as before, kept in UserDefaults, and
+// the presses sent.
 
 import Foundation
 import Testing
@@ -135,10 +137,12 @@ private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: 
     ]
     for (code, mods, press) in want {
         #expect(map.press(keyCode: code, modifiers: mods) == press, "\(code) \(mods.rawValue)")
-        // With Shift: the same key, Shift kept (⇧⌘← is Shift+Home).
+        // With Shift: the ⌘-arrows the same key, Shift kept (⇧⌘← is Shift+Home); ⌥⇧← and ⌥⇧→ not mapped, as Alt+Shift
+        // with the arrow (EDIT's Compare's Copy to the left and to the right).
         var shifted = press
         shifted.shift = true
-        #expect(map.press(keyCode: code, modifiers: mods.union(.shift)) == shifted, "⇧ \(code) \(mods.rawValue)")
+        let withShift = map.press(keyCode: code, modifiers: mods.union(.shift))
+        #expect(withShift == (mods == .option ? nil : shifted), "⇧ \(code) \(mods.rawValue)")
     }
     // The real keys are KeyMap's, as before: Home, Page Up, End, Page Down.
     #expect([0x73, 0x74, 0x77, 0x79].map { KeyMap.usage(forKeyCode: $0) } == [0x4A, 0x4B, 0x4D, 0x4E])
@@ -170,14 +174,57 @@ private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: 
     #expect(map.press(keyCode: right, modifiers: .option) == nil)
     #expect(map.press(keyCode: down, modifiers: cmd) == ArrowPress(usage: 0x4E))
     #expect(map.press(keyCode: left, modifiers: .option) == ArrowPress(usage: 0x50, control: true))
-    #expect(ArrowChord.allCases.map(\.title) == ["⌘←", "⌘→", "⌘↑", "⌘↓", "⌥←", "⌥→"])
+    #expect(ArrowChord.allCases.map(\.title) == ["⌘←", "⌘→", "⌘↑", "⌘↓", "⌥←", "⌥→", "⌥⇧←", "⌥⇧→"])
+}
+
+@Test func optionShiftArrowsAreAltShiftByDefaultOrCtrlShiftWhenOn() {
+    // The defaults: ⌥⇧← and ⌥⇧→ off, so not mapped: the machine has Alt and Shift from the Mac's own, then the arrow.
+    var map = ArrowKeyMap.defaults
+    #expect(!map.isOn(.optionShiftLeft) && !map.isOn(.optionShiftRight))
+    #expect(map.press(keyCode: left, modifiers: [.option, .shift]) == nil)
+    #expect(map.press(keyCode: right, modifiers: [.option, .shift]) == nil)
+    #expect(ArrowChord.optionShiftLeft.unmapped == "Alt+Shift+←" && ArrowChord.optionShiftRight.unmapped == "Alt+Shift+→")
+    #expect(ArrowChord.optionShiftLeft.sends == "Ctrl+Shift+←" && ArrowChord.optionShiftRight.sends == "Ctrl+Shift+→")
+
+    // On: Ctrl+Shift with the arrow (a word selected); ⌥← and ⌥→ as they were.
+    map.setOn(.optionShiftLeft, true)
+    map.setOn(.optionShiftRight, true)
+    #expect(map.press(keyCode: left, modifiers: [.option, .shift]) == ArrowPress(usage: 0x50, control: true, shift: true))
+    #expect(map.press(keyCode: right, modifiers: [.option, .shift]) == ArrowPress(usage: 0x4F, control: true, shift: true))
+    #expect(map.press(keyCode: left, modifiers: .option) == ArrowPress(usage: 0x50, control: true))
+    #expect(map.press(keyCode: right, modifiers: .option) == ArrowPress(usage: 0x4F, control: true))
+
+    // Each is its own setting: ⌥← and ⌥→ off leave ⌥⇧ as it is, either way, and the other way round.
+    map.setOn(.optionLeft, false)
+    map.setOn(.optionRight, false)
+    #expect(map.press(keyCode: left, modifiers: .option) == nil)
+    #expect(map.press(keyCode: right, modifiers: [.option, .shift]) == ArrowPress(usage: 0x4F, control: true, shift: true))
+    map.setOn(.optionShiftRight, false)
+    #expect(map.press(keyCode: right, modifiers: [.option, .shift]) == nil)
+    #expect(map.press(keyCode: left, modifiers: [.option, .shift]) == ArrowPress(usage: 0x50, control: true, shift: true))
+    var wordsOnly = ArrowKeyMap.defaults
+    wordsOnly.setOn(.optionLeft, false)
+    #expect(wordsOnly.press(keyCode: left, modifiers: [.option, .shift]) == nil) // Alt+Shift, as before
+
+    // Not with Control or Command too, and not ⌥⇧↑ or ⌥⇧↓.
+    #expect(map.press(keyCode: left, modifiers: [.option, .shift, .control]) == nil)
+    #expect(map.press(keyCode: left, modifiers: [.option, .shift, .command]) == nil)
+    #expect(map.press(keyCode: up, modifiers: [.option, .shift]) == nil)
+    #expect(map.press(keyCode: down, modifiers: [.option, .shift]) == nil)
+
+    // Not mapped, ⌥⇧→ goes as any key does (ScreenView's keyDown): Shift and Alt with it, then the arrow.
+    var sent: [(UInt8, Bool)] = []
+    let kb = UsbKeyboard { sent.append(($0, $1)) }
+    #expect(kb.down(keyCode: right, modifiers: [.option, .shift]))
+    let want: [(UInt8, Bool)] = [(0xE1, true), (0xE2, true), (0x4F, true)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
 }
 
 @Test func theArrowsAreKeptInUserDefaults() throws {
     let suite = "ooe-arrow-keys-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    #expect(ArrowKeyMap(defaults: defaults) == .defaults) // nothing kept: all on
+    #expect(ArrowKeyMap(defaults: defaults) == .defaults) // nothing kept: the defaults
     var map = ArrowKeyMap.defaults
     map.setOn(.commandDown, false)
     map.setOn(.optionLeft, false)
@@ -186,6 +233,19 @@ private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: 
     map.setOn(.commandDown, true)
     map.save(to: defaults)
     #expect(ArrowKeyMap(defaults: defaults) == map)
+    // ⌥⇧→ on (off by default) is kept, and put back off it is the default again.
+    map.setOn(.optionShiftRight, true)
+    map.save(to: defaults)
+    #expect(ArrowKeyMap(defaults: defaults) == map)
+    #expect(ArrowKeyMap(defaults: defaults).isOn(.optionShiftRight))
+    map.setOn(.optionShiftRight, false)
+    map.save(to: defaults)
+    #expect(ArrowKeyMap(defaults: defaults) == map)
+    // A store from before ⌥⇧ had its own setting (⌥← and ⌥→ off): those still off, ⌥⇧ Alt+Shift (its default).
+    defaults.set(["opt-left": false, "opt-right": false], forKey: ArrowKeyMap.mapKey)
+    let older = ArrowKeyMap(defaults: defaults)
+    #expect(!older.isOn(.optionLeft) && !older.isOn(.optionRight) && older.isOn(.commandLeft))
+    #expect(older.press(keyCode: right, modifiers: [.option, .shift]) == nil)
     // An id it doesn't know is ignored.
     defaults.set(["cmd-left": false, "opt-up": false], forKey: ArrowKeyMap.mapKey)
     let read = ArrowKeyMap(defaults: defaults)

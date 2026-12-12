@@ -17,7 +17,7 @@
 //   8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
 //      (Ctrl+Z and Ctrl+Y: Undo and Redo of many steps), then ⌘F finds the first line's word from the end, round the
 //      top (the Wrap around box, on at first): the status line's left end says so;
-//   9. the Mac's Command- and Option-arrows in EDIT (Settings ▸ Keyboard, all on by default): on a line of text, ⌘→
+//   9. the Mac's Command- and Option-arrows in EDIT (Settings ▸ Keyboard, on by default): on a line of text, ⌘→
 //      moves the cursor to the line's end and ⌘← back to its start, each as the real End and Home keys do (the
 //      status line's Line and Col the same); ⌥→ a word right, the menu bar not lit, and ⌥← back; ⇧⌘→ selects to the end as Shift+End does;
 //      in a text longer than the window, ⌘↑ and ⌘↓ do what Page Up and Page Down do.
@@ -25,6 +25,10 @@
 //      and Return runs the first again, Down never runs a half-typed line, Left, Home, End and Right edit a line, Esc
 //      takes one back, ^L clears the screen keeping the line, and CLS clears it: what ran read from COM1's terminal,
 //      the screen's rows read from its picture, and the window kept at each step.
+//  11. ⌥⇧→ in EDIT's Compare (Settings ▸ Keyboard): two one-line files made at the shell, differing in a word, compared
+//      side by side (Window, Compare); with the defaults ⌥⇧→ is Alt+Shift+→, Copy to the right: the right window's
+//      line changes and the menu bar stays shut; with ⌥⇧→ set to Ctrl+Shift+→ in the pane, it selects a word in the
+//      left window and the right one stays as it was. A card whose EDIT has no Compare skips it.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -810,6 +814,112 @@ final class OOEOO2CardUITests: XCTestCase {
         note("[6] BASIC: F5 \(ran ? "ran the program on OOBASIC's screen" : "didn't run it"); a key \(back ? "came back to the IDE" : "didn't come back")")
         XCTAssertTrue(back, "[6] BASIC: a key after the run didn't bring the IDE back as it was")
         mouseChecks(app, screen, "BASIC")
+    }
+
+    // MARK: check 11, ⌥⇧→ in Compare
+
+    /// The machine's window to the front by its title bar, a click on the picture (at the shell's prompt), the
+    /// pointer off it: the picture has the keys, as boot() leaves it.
+    private func keysToThePicture(_ app: XCUIApplication, _ screen: XCUIElement) {
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
+        pause(0.5)
+        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        pause(0.5)
+        offThePicture(app)
+    }
+
+    /// Check 11: two files compared in EDIT, the cursor in their one difference (line 1, the left window's), then
+    /// ⌥⇧→. With `ctrlShift`, Settings ▸ Keyboard's ⌥⇧→ is set to Ctrl+Shift+→ first, in the pane.
+    private func compareOptionShiftRight(ctrlShift: Bool) throws {
+        let name = ctrlShift ? "compare-ctrl-shift" : "compare-alt-shift"
+        let (app, screen, has) = try boot()
+        defer { keepNotes("EDIT-\(name)") }
+        guard has.edit else { throw XCTSkip("the card has no EDIT.APP (OODOS 2.5 or later has)") }
+        // Two files a word apart, made at the shell (COM1's terminal): the left (cmpb, compared from) has "fox".
+        menu(app, "Machine", "Serial Terminal")
+        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "[11] no terminal")
+        _ = shell(app, "echo the quick brown cat jumps over the lazy dog > cmpa.txt")
+        _ = shell(app, "echo the quick brown fox jumps over the lazy dog > cmpb.txt")
+        let tw = app.windows["terminal"]
+        if tw.exists { tw.buttons[XCUIIdentifierCloseWindow].click() }
+        pause(1)
+
+        let pick = app.popUpButtons["arrowkey-opt-shift-right"]
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(pick.waitForExistence(timeout: 10), "[11] no ⌥⇧→ choice in Settings ▸ Keyboard")
+        XCTAssertEqual(pick.value as? String, "Alt+Shift+→ (as on a PC keyboard)", "[11] ⌥⇧→ isn't Alt+Shift+→ by default")
+        let settings = app.windows.containing(.popUpButton, identifier: "arrowkey-opt-shift-right").firstMatch
+        if ctrlShift {
+            pick.click()
+            let item = app.menuItems["Ctrl+Shift+→ (select by word)"]
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "[11] no Ctrl+Shift+→ choice")
+            item.click()
+            XCTAssertTrue(eventually(5) { pick.value as? String == "Ctrl+Shift+→ (select by word)" },
+                          "[11] ⌥⇧→ didn't change to Ctrl+Shift+→: \(pick.value ?? "none")")
+        }
+        let shot = XCTAttachment(screenshot: settings.screenshot())
+        shot.name = "\(name)-settings-keyboard"
+        shot.lifetime = .keepAlways
+        add(shot)
+        settings.typeKey("w", modifierFlags: .command)
+        pause(1)
+        keysToThePicture(app, screen)
+
+        try start(app, screen, "edit cmpa.txt cmpb.txt", "EDIT")
+        pause(3) // the second file loaded, its window (cmpb) in front
+        var noise = self.noise(screen)
+        let loaded = settled(screen, noise: noise)
+        keep(loaded, "EDIT-11-\(name)-loaded")
+        app.typeKey("w", modifierFlags: .option) // Window
+        let windowMenu = settled(screen, noise: noise)
+        app.typeKey("m", modifierFlags: []) // Compare...
+        let dialog = settled(screen, noise: noise)
+        keep(dialog, "EDIT-11-\(name)-dialog")
+        let opened = dialog.changed(from: windowMenu, rows: 3...27, ignoring: noise).count
+        guard opened >= 40 else {
+            keepWindow(app, "EDIT-11-\(name)-no-compare")
+            throw XCTSkip("[11] the card's EDIT has no Compare (Window, Compare... opened nothing: \(opened) cells changed): \(has.version)")
+        }
+        pause(1) // the dialog's focus set, the other window chosen
+        app.typeKey(.return, modifierFlags: [])
+        pause(2)
+        noise = self.noise(screen)
+        let compared = settled(screen, noise: noise)
+        keep(compared, "EDIT-11-\(name)-compared")
+        keepWindow(app, "EDIT-11-\(name)-compared-window")
+        let tiled = compared.changed(from: loaded, rows: 2...27, ignoring: noise).count
+        XCTAssertGreaterThanOrEqual(tiled, 40, "[11] Compare didn't put the windows side by side (\(tiled) cells changed)")
+
+        app.typeKey(.rightArrow, modifierFlags: [.option, .shift])
+        pause(1)
+        let after = settled(screen, noise: noise.union(self.noise(screen)))
+        keep(after, "EDIT-11-\(name)-opt-shift-right")
+        keepWindow(app, "EDIT-11-\(name)-opt-shift-right-window")
+        let quiet = noise.union(self.noise(screen))
+        let right = after.changed(from: compared, rows: 2...28, cols: 41...78, ignoring: quiet).count
+        let left = after.changed(from: compared, rows: 2...28, cols: 2...38, ignoring: quiet).count
+        let bar = after.changed(from: compared, rows: 1...1, ignoring: quiet).count
+        note("[11] \(name): Compare changed \(tiled) cells; ⌥⇧→ changed \(right) cells of the right window, \(left) of the left, \(bar) of the menu bar")
+        XCTAssertEqual(bar, 0, "[11] \(name): ⌥⇧→ lit the menu bar (\(bar) cells): Alt reached EDIT as a tap")
+        if ctrlShift {
+            // Ctrl+Shift+→: a word selected in the left window; nothing copied.
+            XCTAssertEqual(right, 0, "[11] ⌥⇧→ as Ctrl+Shift+→ changed the right window (\(right) cells): it copied")
+            XCTAssertGreaterThanOrEqual(left, 3, "[11] ⌥⇧→ as Ctrl+Shift+→ selected nothing in the left window (\(left) cells)")
+        } else {
+            // Alt+Shift+→: Copy to the right, the left's "fox" over the right's "cat" (and its marks gone).
+            XCTAssertGreaterThanOrEqual(right, 3, "[11] ⌥⇧→ as Alt+Shift+→ didn't copy to the right (\(right) cells of the right window changed)")
+        }
+    }
+
+    /// Check 11 with Settings ▸ Keyboard's defaults: ⌥⇧→ is Alt+Shift+→, Compare's Copy to the right.
+    func testEditCompareCopiesToTheRightByOptionShiftRight() throws {
+        try compareOptionShiftRight(ctrlShift: false)
+    }
+
+    /// Check 11 with ⌥⇧→ set to Ctrl+Shift+→ in the pane: it selects a word, and copies nothing.
+    func testEditCompareSelectsAWordByOptionShiftRightSetToCtrlShift() throws {
+        try compareOptionShiftRight(ctrlShift: true)
     }
 
     // MARK: check 10, the shell's line (the shell 8)

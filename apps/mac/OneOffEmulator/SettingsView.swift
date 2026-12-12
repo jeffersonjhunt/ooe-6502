@@ -2,11 +2,14 @@
 // as Home, End, Page Up, Page Down and Ctrl+← and → (OOEKit's ArrowKeyMap), and the Command shortcuts sent to it as
 // Control keys (OOEKit's CommandKeyMap; ScreenView.swift sends both).
 //
-// First the arrows: a switch for each, all on by default, apart from the Command shortcuts' master switch. Then a
+// First the arrows: a switch for each, on by default, apart from the Command shortcuts' master switch; and for ⌥⇧←
+// and ⌥⇧→ a choice each, Alt+Shift with the arrow (as on a PC keyboard: the default) or Ctrl+Shift (a word
+// selected), which is the chord off or on. Then a
 // master switch, then a row for each Command shortcut the app doesn't use (the defaults first): on or off, and
 // the Control key it sends (Ctrl+A to Ctrl+Z). Below, the app's own shortcuts, greyed: they stay the app's. Each change is kept at once
 // (Emulator.commandKeys). The rows' identifiers are for the UI tests: `cmdkeys-on`, `cmdkey-<id>` (the shortcut's
-// switch: `cmdkey-z`, `cmdkey-shift-z`) and `cmdkey-<id>-sends` (its picker); `arrowkey-<id>` for an arrow's switch (`arrowkey-cmd-left`).
+// switch: `cmdkey-z`, `cmdkey-shift-z`) and `cmdkey-<id>-sends` (its picker); `arrowkey-<id>` for an arrow's switch (`arrowkey-cmd-left`)
+// or its choice (`arrowkey-opt-shift-left`).
 
 import OOEKit
 import SwiftUI
@@ -88,7 +91,9 @@ struct KeyboardSettings: View {
                 GridRow { arrow(.commandRight); arrow(.commandDown) }
                 GridRow { arrow(.optionLeft); arrow(.optionRight) }
             }
-            Text("While the machine's screen has the keys, each that is on goes to the machine as the key beside it, with Shift if it is held (⇧⌘← is Shift+Home: selecting in EDIT). The keyboard's own Home, End and Page keys work as ever. On a Mac ⌘↑ and ⌘↓ usually mean the top and bottom of a document; fn+↑ and fn+↓ are Page Up and Page Down, and still are.")
+            optionShift(.optionShiftLeft)
+            optionShift(.optionShiftRight)
+            Text("While the machine's screen has the keys, each that is on goes to the machine as the key beside it, with Shift if it is held (⇧⌘← is Shift+Home: selecting in EDIT). ⌥⇧← and ⌥⇧→ go as you choose: Alt+Shift with the arrow, as a PC keyboard sends them (EDIT's Compare copies a difference across with them), or Ctrl+Shift, selecting a word. The keyboard's own Home, End and Page keys work as ever. On a Mac ⌘↑ and ⌘↓ usually mean the top and bottom of a document; fn+↑ and fn+↓ are Page Up and Page Down, and still are.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -105,6 +110,23 @@ struct KeyboardSettings: View {
         }
         .frame(width: 200, alignment: .leading)
         .accessibilityIdentifier("arrowkey-\(chord.id)")
+    }
+
+    /// ⌥⇧← or ⌥⇧→: Alt+Shift with the arrow (the chord off, as on a PC keyboard) or Ctrl+Shift (on, a word selected).
+    private func optionShift(_ chord: ArrowChord) -> some View {
+        HStack(spacing: 6) {
+            Text(chord.title).lineLimit(1).fixedSize().frame(width: 40, alignment: .leading)
+            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+            Picker(chord.title, selection: Binding(get: { emulator.arrowKeys.isOn(chord) },
+                                                   set: { emulator.arrowKeys.setOn(chord, $0) })) {
+                Text("\(chord.unmapped ?? "") (as on a PC keyboard)").tag(false)
+                Text("\(chord.sends) (select by word)").tag(true)
+            }
+            .labelsHidden()
+            .frame(width: 280)
+            .accessibilityIdentifier("arrowkey-\(chord.id)")
+            Spacer()
+        }
     }
 
     private func row(_ chord: CommandChord) -> some View {

@@ -246,6 +246,10 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
     Return runs the first again, Down at a half-typed line runs nothing, Left, Home, Right and End edit a line, Esc
     takes one back, and ^L and CLS leave the screen blank below its top row (what ran read from COM1's terminal, left
     open behind the machine's window; the screen from its picture); a card whose shell is before 8 skips it.
+11. ⌥⇧→ in EDIT's Compare (oodos `main` from ff0a75f, Compare's Copy to the right): two one-line files a word apart,
+    made at the shell, compared side by side; with Settings ▸ Keyboard's defaults ⌥⇧→ (Alt+Shift+→) copies the
+    left window's line over the right's, the menu bar shut; with ⌥⇧→ set to Ctrl+Shift+→ in the pane, it selects a
+    word in the left window and the right one stays as it was. A card whose EDIT has no Compare skips it.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test

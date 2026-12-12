@@ -99,15 +99,20 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Above them, **the arrows** (`ArrowKeyMap`): a Mac keyboard often has no Home, End or Page keys, so ⌘← goes to the
   machine as Home, ⌘→ as End, ⌘↑ as Page Up, ⌘↓ as Page Down, and ⌥← and ⌥→ as Ctrl+← and Ctrl+→ (a word left and
   right in EDIT). Each is a switch, all on by default, apart from the master switch; with Shift held Shift goes too
-  (⇧⌘← is Shift+Home, selecting in EDIT). ⌥↑ and ⌥↓ aren't mapped (Alt with the arrow, as before), nor is a chord
-  with Control or with both Command and Option. The keyboard's own Home, End, Page Up and Page Down (and fn with
+  (⇧⌘← is Shift+Home, selecting in EDIT). **⌥⇧← and ⌥⇧→** are a choice of their own, each apart from ⌥← and ⌥→:
+  **Alt+Shift with the arrow** (as on a PC keyboard: the default, and what EDIT's Compare copies a difference across
+  with, Copy to the left and Copy to the right) or **Ctrl+Shift with the arrow** (a word selected, as ⌥⇧ does in a
+  Mac's own text). ⌥↑ and ⌥↓ aren't mapped (Alt with the arrow, as before), nor is a chord with Control or with both
+  Command and Option. The keyboard's own Home, End, Page Up and Page Down (and fn with
   the arrows, which a Mac sends as those) work as before. On a Mac ⌘↑ and ⌘↓ usually mean the top and bottom of a
   document; the pane says so. Like the Control keys they apply only while the machine's screen has the keys, by
   the same monitor: the app's only ⌘-arrow is the debugger's Step (⌘↓), in the debugger's own window, which keeps
   it. Each goes as a whole press (for a ⌥-arrow Control down first, so the Alt the machine already has isn't let
   go alone, which D-Flat takes as a tap opening its menu bar; Option and Command let go on the machine's side; the
-  key down and up; Control up), Shift staying down with the Mac's. Kept in UserDefaults (`arrowKeys`: each one
-  turned off, as false); `OOE_CMD_KEYS` starts them all on and keeps nothing.
+  key down and up; Control up), Shift staying down with the Mac's. Kept in UserDefaults (`arrowKeys`: each one that
+  differs from its default, as true or false; a store from before ⌥⇧'s choice, which holds only switches turned
+  off, means what it did, and ⌥⇧ is Alt+Shift there); `OOE_CMD_KEYS` starts them at their defaults and keeps
+  nothing.
 - **The OODOS card** (`Kit/OO2Card.swift`'s `latest`, `OneOffEmulator/oo2-card.json`; docs/plans/oo2-mac.md, "The
   latest OODOS"): the OO-2 opens with the latest OODOS 2.x's card in the slot. The machine waits at its first cycle
   while the app finds it, so the power-on boots it:
@@ -196,7 +201,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   kind of machine's saved list kept apart; and Settings ▸ Keyboard's table (`CommandKeysTests`: the defaults, a
   shortcut or the master switch off leaving ⌘ to the app, the app's own shortcuts never mapped, what UserDefaults
   keeps, and the Control press the USB card is sent; and the arrows: each chord's key, Shift passed through, the
-  chords not mapped, one turned off, what UserDefaults keeps, and the whole press with Shift kept).
+  chords not mapped, one turned off, ⌥⇧← and ⌥⇧→ as Alt+Shift by default (the arrow with Alt and Shift held) or
+  Ctrl+Shift, whatever ⌥← and ⌥→ are set to, what UserDefaults keeps, and the whole press with Shift kept).
 - **UI tests** ([`Tests/OOEUITests`](Tests/OOEUITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
@@ -215,7 +221,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Caps Lock from power-up and dark with the power off, and again after the monitor writes the card's LOCKS the
   other way, and Q typed on the screen in the Mac's case (XCUITest's Caps
   Lock never reaches the app, so the press is `OO2WindowTests`'), and ⌘Z on the screen reaching a program of the monitor's as Ctrl+Z (`1A`) with Settings ▸
-  Keyboard on and nothing once its master switch is turned off in the pane (where the arrows' six switches show, on); and the OO-1's front panel's lamps and switches. The app reads
+  Keyboard on and nothing once its master switch is turned off in the pane (where the arrows' six switches show, on, and ⌥⇧← and ⌥⇧→ as Alt+Shift); and the OO-1's front panel's lamps and switches. The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or
@@ -231,7 +237,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   follows the Mac's, a click lands where it is (File opens; the cursor goes to the clicked cell), Alt+F, Escape and
   a typed key work after the moves and after a click, a click in the text doesn't redraw the screen, each key's
   time to the screen is reported against a limit, ⌘F opens EDIT's Find (Settings ▸ Keyboard's Ctrl+F), and ⌘→, ⌘←,
-  ⌥→, ⌥←, ⇧⌘→, ⌘↑ and ⌘↓ move EDIT's cursor as End, Home, Ctrl+→, Ctrl+←, Shift+End, Page Up and Page Down do. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
+  ⌥→, ⌥←, ⇧⌘→, ⌘↑ and ⌘↓ move EDIT's cursor as End, Home, Ctrl+→, Ctrl+←, Shift+End, Page Up and Page Down do, and
+  in EDIT's Compare (a card whose EDIT has it) ⌥⇧→ copies a difference to the right with the defaults, and selects a
+  word once the pane sets it to Ctrl+Shift+→. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
   `.img.gz`) with `TEST_RUNNER_OOE_UI_CARD_SHA256`, else the one the app opens with (the published pointer's: the
   network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
   [docs/mac-release.md](../../docs/mac-release.md), "An OODOS card in the real app".

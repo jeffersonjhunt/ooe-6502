@@ -155,6 +155,61 @@ test("on a Mac, in EDIT, ⌘→ lands where End does and ⌘← where Home does;
   ]);
 });
 
+/** The text area's cells, rows 2 to 28, at rest; and which of them changed over about 1.5 s (the cursor's blink). */
+async function textArea(page: Page): Promise<{ cells: string[]; blink: Set<number> }> {
+  const read = async () => (await Promise.all([...Array(27).keys()].map((i) => cells(page, 2 + i, 0, 79)))).flat();
+  const first = await read();
+  const blink = new Set<number>();
+  for (let n = 0; n < 6; ++n) {
+    await page.waitForTimeout(250);
+    (await read()).forEach((c, i) => c !== first[i] && blink.add(i));
+  }
+  return { cells: first, blink };
+}
+/** The text area's cells that differ between two reads, but those that blink in either. */
+const differ = (a: { cells: string[]; blink: Set<number> }, b: { cells: string[]; blink: Set<number> }) =>
+  a.cells.flatMap((c, i) => (c !== b.cells[i] && !a.blink.has(i) && !b.blink.has(i) ? [i] : []));
+/** A chord of several modifiers, held in order a while first (as chord()), then the arrow, then let go. */
+async function chordOf(page: Page, modifiers: string[], key: string): Promise<void> {
+  for (const m of modifiers) {
+    await page.keyboard.down(m);
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(150);
+  await page.keyboard.press(key);
+  await page.waitForTimeout(300);
+  for (const m of [...modifiers].reverse()) await page.keyboard.up(m);
+}
+
+// ⌥⇧→ arrives as Alt+Shift+→ on a Mac, as on Linux: what a PC keyboard sends, and what EDIT's Compare copies a
+// difference across with (OODOS after 2.7), as the Mac app sends it by default. The page's EDIT (2.7) has no use for
+// it: it leaves the line as it was (its D-Flat takes the Alt let go as a tap and lights the menu bar, which Escape
+// shuts; later D-Flat doesn't). Were it Ctrl+Shift+→, a word would be selected and the cursor past it. A real
+// Ctrl+Shift+→ then does select the word, so the check could see one.
+for (const [platform, where] of [["MacIntel", "on a Mac"], ["Linux x86_64", "not on a Mac"]]) {
+  test(`${where}, in EDIT, ⌥⇧→ (Alt+Shift+→) goes as Alt+Shift+→, not as Ctrl+Shift+→: no word selected`, async ({ page }) => {
+    test.setTimeout(150_000);
+    await onPlatform(page, platform);
+    const start = await editLine(page);
+    const menuBar = await cells(page, 1, 0, 79);
+    const before = await textArea(page);
+
+    await chordOf(page, ["Alt", "Shift"], "ArrowRight");
+    await page.waitForTimeout(1_000); // time for a key to show, had it gone as Ctrl+Shift+→ (well under a second)
+    await page.keyboard.press("Escape"); // the menu bar shut, if 2.7's D-Flat lit it
+    await expect.poll(async () => (await cells(page, 1, 0, 79)).join(), { timeout: 10_000 }).toBe(menuBar.join());
+    expect((await status(page)).join(), "⌥⇧→ moved the cursor: it went as Ctrl+Shift+→").toBe(start.join());
+    expect(differ(before, await textArea(page)), "⌥⇧→ changed the text's cells: a word selected").toEqual([]);
+
+    await chordOf(page, ["Control", "Shift"], "ArrowRight");
+    await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).not.toBe(start.join());
+    expect(differ(before, await textArea(page)).length, "Ctrl+Shift+→ selected nothing").toBeGreaterThanOrEqual(3);
+
+    // The page took ⌥⇧→ from the browser (it went to the machine).
+    expect((await taken(page)).filter((t) => t.includes("+"))).toEqual(["Alt+ArrowRight:true"]);
+  });
+}
+
 test("not on a Mac, ⌘→ (Win+→) stays the browser's and the system's: EDIT's cursor doesn't move", async ({ page }) => {
   test.setTimeout(150_000);
   await onPlatform(page, "Linux x86_64");

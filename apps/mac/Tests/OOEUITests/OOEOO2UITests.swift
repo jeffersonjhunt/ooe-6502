@@ -368,7 +368,7 @@ final class OOEOO2UITests: XCTestCase {
 
     /// Settings ▸ Keyboard (apps/mac/README.md): with the setting on, ⌘Z on the OO-2's screen reaches its USB card as
     /// Ctrl+Z, the code $1A; turned off in the pane, ⌘Z sends nothing (the next key typed is the first the program
-    /// gets). The pane shows the app's own shortcuts as the app's, and the arrows' switches, on.
+    /// gets). The pane shows the app's own shortcuts as the app's, the arrows' switches, on, and ⌥⇧← and ⌥⇧→ as Alt+Shift.
     func testCommandZOnTheScreenArrivesAsControlZUntilTheSettingIsOff() throws {
         // The setting on (OOE_CMD_KEYS: the defaults, the master switch on, nothing kept).
         let (app, terminal) = try atTheMonitor(["OOE_CMD_KEYS": "1"])
@@ -391,6 +391,12 @@ final class OOEOO2UITests: XCTestCase {
             let arrow = app.checkBoxes["arrowkey-\(id)"]
             XCTAssertTrue(arrow.exists, "no switch for \(id)")
             XCTAssertEqual(arrow.value as? Int, 1, "\(id) isn't on by default")
+        }
+        // ⌥⇧← and ⌥⇧→, a choice each: Alt+Shift with the arrow by default.
+        for (id, arrow) in [("opt-shift-left", "←"), ("opt-shift-right", "→")] {
+            let choice = app.popUpButtons["arrowkey-\(id)"]
+            XCTAssertTrue(choice.exists, "no choice for \(id)")
+            XCTAssertEqual(choice.value as? String, "Alt+Shift+\(arrow) (as on a PC keyboard)", "\(id) isn't Alt+Shift by default")
         }
         let settings = app.windows.containing(.checkBox, identifier: "cmdkeys-on").firstMatch
         let shot = XCTAttachment(screenshot: settings.screenshot())
