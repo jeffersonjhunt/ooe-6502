@@ -115,7 +115,7 @@ struct KeyboardSettings: View {
     /// ⌥⇧← or ⌥⇧→: Alt+Shift with the arrow (the chord off, as on a PC keyboard) or Ctrl+Shift (on, a word selected).
     private func optionShift(_ chord: ArrowChord) -> some View {
         HStack(spacing: 6) {
-            Text(chord.title).frame(width: 36, alignment: .leading)
+            Text(chord.title).lineLimit(1).fixedSize().frame(width: 40, alignment: .leading)
             Image(systemName: "arrow.right").foregroundStyle(.secondary)
             Picker(chord.title, selection: Binding(get: { emulator.arrowKeys.isOn(chord) },
                                                    set: { emulator.arrowKeys.setOn(chord, $0) })) {
