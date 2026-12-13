@@ -21,10 +21,11 @@
 //      moves the cursor to the line's end and ⌘← back to its start, each as the real End and Home keys do (the
 //      status line's Line and Col the same); ⌥→ a word right, the menu bar not lit, and ⌥← back; ⇧⌘→ selects to the end as Shift+End does;
 //      in a text longer than the window, ⌘↑ and ⌘↓ do what Page Up and Page Down do.
-//  10. from the shell 8 (OODOS 2.8), at the shell's prompt on the OO-2's own keyboard: two commands typed, Up twice
-//      and Return runs the first again, Down never runs a half-typed line, Left, Home, End and Right edit a line, Esc
-//      takes one back, ^L clears the screen keeping the line, and CLS clears it: what ran read from COM1's terminal,
-//      the screen's rows read from its picture, and the window kept at each step.
+//  10. from the shell 8 (OODOS 2.8; VER says "the shell N", from 2.9 "OOShell N" on a line of its own), at the
+//      shell's prompt on the OO-2's own keyboard: two commands typed, Up twice and Return runs the first again, Down
+//      never runs a half-typed line, Left, Home, End and Right edit a line, Esc takes one back, ^L clears the screen
+//      keeping the line, and CLS clears it: what ran read from COM1's terminal, the screen's rows read from its
+//      picture, and the window kept at each step.
 //  11. ⌥⇧→ in EDIT's Compare (Settings ▸ Keyboard): two one-line files made at the shell, differing in a word, compared
 //      side by side (Window, Compare); with the defaults ⌥⇧→ is Alt+Shift+→, Copy to the right: the right window's
 //      line changes and the menu bar stays shut; with ⌥⇧→ set to Ctrl+Shift+→ in the pane, it selects a word in the
@@ -945,7 +946,9 @@ final class OOEOO2CardUITests: XCTestCase {
     func testShellLineKeysOnTheOO2Keyboard() throws {
         let (app, screen, has) = try boot()
         defer { keepNotes("shell-notes") }
-        guard let r = has.version.range(of: "the shell "),
+        // The shell's version: OODOS 2.9 on says it on a line of its own ("OOShell 12"); before, VER's one line
+        // ended "the shell 11".
+        guard let r = has.version.range(of: "OOShell ") ?? has.version.range(of: "the shell "),
               let v = Int(has.version[r.upperBound...].prefix(while: { $0.isNumber })), v >= 8 else {
             throw XCTSkip("[10] the card's shell is before 8 (\(has.version)): no line editing to check")
         }
