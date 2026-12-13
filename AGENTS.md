@@ -9,6 +9,19 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
 [oo-1 repository](https://github.com/jeffersonjhunt/oo-1/tree/v1.0), OODOS in the
 [oodos repository](https://github.com/jeffersonjhunt/oodos/tree/v1.0); nothing here links to them at build time.
 
+## Where work is tracked
+
+- **Plans, designs, decisions and the backlog live in Gitea, not in this repository.** Each piece of work is an
+  issue in the repository whose code it changes, on the OOCS project board, with its scope, who it's assigned to,
+  what it waits on (its dependencies) and its milestone. A long design is a page in the oocs wiki, linked from its
+  issue. The owner's decisions are recorded in the issue, quoted, with the date. Finished plans are listed in the
+  wiki's archive index; git history keeps them.
+- **This repository keeps what belongs with the code:** the code and its tests, the README and CHANGELOG, the
+  guides and references, the specs and frozen interfaces, and this file.
+- **A branch names its issue** (`feat/123-short-name`), and its pull request says `Closes #123`. `main` is
+  protected: the owner merges pull requests, as merge commits, and is the only one who pushes to it.
+- New issues use the templates in `.gitea/ISSUE_TEMPLATE/`.
+
 ## The rules
 
 - **ooe-6502 stays backward compatible with the OO-1 and OODOS 1.x.** The OO-1 1.0 kit ([`oo1/1.0/`](oo1/1.0/MANIFEST):
