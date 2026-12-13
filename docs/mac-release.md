@@ -8,6 +8,13 @@ was: the version 1.4, no pre-release label (`OOE_PRERELEASE` empty, as on `main`
 Emulator — OO-2" and the About panel "Version 1.4 (<build>)". **It goes with OODOS 2.8**, whose release it
 accompanies. Released on the owner's word only, beside OODOS 2.8.
 
+**Released 2026-12-13, on the owner's word, with OODOS 2.8:** `https://assets.oneoffendeavors.com/ooe/mac/1.4/OneOffEmulator-1.4.dmg`
+(build 202612130245, Developer ID signed, notarized and stapled; SHA-256
+`6ec3915d3735ea846541e4fcd9975b7be19f78484976a08f423b0671e6220b86`, its `.sha256` beside it), fetched back and checked.
+Once 2.8's card was in its release folder, the app's own tests ran again on the Mac from this branch: 91 of 93
+passed, 2 skipped as before, none failed (the five that fetch the card it falls back on, which had failed only
+because that card wasn't uploaded yet, now pass).
+
 - **The card it falls back on is OODOS 2.8's** (`OneOffEmulator/oo2-card.json`: `oo-2/oodos/2.8/oodos2-2.8.img.gz`
   and its two sha256s; 1.2 to 1.3.1 named 2.4's). The app opens with the card `latest.json` names, as before; this
   one goes in only offline, or with a bad pointer, and no card kept for the kit. **That URL is there only once
