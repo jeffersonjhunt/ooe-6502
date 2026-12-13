@@ -67,7 +67,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   checked against its sha256 and unzipped. An SD card from it is kept in the support folder (`Cards/`) and goes
   in from there, so its changes are saved like any card's; one already there asks whether to use that copy or a
   fresh one. Disks go into their drive; ROMs join the cartridge. (`.sid` tunes aren't played here yet.)
-- **The OO-2** (`OneOffEmulator/Machines.swift`, [docs/plans/oo2-mac.md](../../docs/plans/oo2-mac.md), M7): the app
+- **The OO-2** (`OneOffEmulator/Machines.swift`, [docs/plans/oo2-mac.md](https://github.com/jeffersonjhunt/ooe-6502/blob/445f532fdb24e80a67613692fd52c95e121c54e9/docs/plans/oo2-mac.md), M7): the app
   opens the OO-2 0.12 kit at launch (`oo2/0.12`, in the bundle as the folder `0.12`, beside the OO-1's `1.0`:
   `oo-2.machine`, BIOS 0.12 and its labels, `bios.rom.lbl`; the owner, 2026-12-09), every time: which machine ran
   last isn't kept. File ▸ OO-1 1.0 Kit opens the OO-1, File ▸ OO-2 0.12 Kit goes back, and Open Machine
@@ -113,7 +113,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   differs from its default, as true or false; a store from before ⌥⇧'s choice, which holds only switches turned
   off, means what it did, and ⌥⇧ is Alt+Shift there); `OOE_CMD_KEYS` starts them at their defaults and keeps
   nothing.
-- **The OODOS card** (`Kit/OO2Card.swift`'s `latest`, `OneOffEmulator/oo2-card.json`; docs/plans/oo2-mac.md, "The
+- **The OODOS card** (`Kit/OO2Card.swift`'s `latest`, `OneOffEmulator/oo2-card.json`; [docs/plans/oo2-mac.md](https://github.com/jeffersonjhunt/ooe-6502/blob/445f532fdb24e80a67613692fd52c95e121c54e9/docs/plans/oo2-mac.md), "The
   latest OODOS"): the OO-2 opens with the latest OODOS 2.x's card in the slot. The machine waits at its first cycle
   while the app finds it, so the power-on boots it:
   - **The pointer,** `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json`, names the latest card in the
@@ -177,7 +177,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
 - **OOEKit** ([`Kit/`](Kit)) is Swift over the C API: `Machine`, the keyboard's map (`Keyboard.swift`, the
   page's `usb-keyboard.ts` by Mac key code) and the sound's queue (`SampleQueue.swift`, the page's).
   C API 0.5.0's calls are in `Machine` for the OO-2's window
-  ([docs/plans/oo2-mac.md](../../docs/plans/oo2-mac.md), M8): `lights816()` (`ooe_lights816`: A20-A23 and TOPRAM
+  ([docs/plans/oo2-mac.md](https://github.com/jeffersonjhunt/ooe-6502/blob/445f532fdb24e80a67613692fd52c95e121c54e9/docs/plans/oo2-mac.md), M8): `lights816()` (`ooe_lights816`: A20-A23 and TOPRAM
   after the 32 lamps), `usbLeds` (`ooe_usb_leds`: the USB keyboard's lights, Caps Lock among them) and
   `traceLong(max:)` (`ooe_trace_long`: the trace's rows with the CPU address's bank).
 - **The app** ([`OneOffEmulator/`](OneOffEmulator)): the frame loop paced as the page paces it (`Emulator.swift`), the screen as a
@@ -242,7 +242,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   word once the pane sets it to Ctrl+Shift+→. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
   `.img.gz`) with `TEST_RUNNER_OOE_UI_CARD_SHA256`, else the one the app opens with (the published pointer's: the
   network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
-  [docs/mac-release.md](../../docs/mac-release.md), "An OODOS card in the real app".
+  [docs/mac-releasing.md](../../docs/mac-releasing.md), "An OODOS card in the real app".
 
 ## Building
 
@@ -258,8 +258,8 @@ or `swift build` / `swift test` at the top of the repository for the package alo
 
 The download (version 1.1, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on a
 Mac, from a clean detached checkout; `make adhoc` is the same build ad-hoc signed, with no Apple account, and
-`tools/check-release.sh` is its audit. The plan, the steps and what waits for the owner:
-[docs/mac-release.md](../../docs/mac-release.md).
+`tools/check-release.sh` is its audit. The decisions and the steps:
+[docs/mac-releasing.md](../../docs/mac-releasing.md).
 
 ## Keeping the package in step
 

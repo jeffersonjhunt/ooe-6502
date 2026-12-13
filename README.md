@@ -308,7 +308,7 @@ CC BY-SA 4.0, not MIT: `oo1/1.0/LICENSE-CC-BY-SA-4.0.txt`.
 `$C000-$FFFF`, or the two 8 KB halves as `CD,EF` (or two `--apple-rom`s);
 `--apple-chars [N=]FILE` writes its 4 or 8 KB character ROM into set N.
 `C806R` at the monitor copies the first good image into bank E and enters Apple II mode
-(docs/EMULATOR_PLAN.md). Apple's ROMs are copyrighted: nothing here ships them.
+([docs/EMULATOR_PLAN.md](https://github.com/jeffersonjhunt/ooe-6502/blob/9988ad11016dd514b0fee089e4198679e795c83b/docs/EMULATOR_PLAN.md)). Apple's ROMs are copyrighted: nothing here ships them.
 
 `--sd FILE` puts a card image in the mass storage card's slot, written through
 to the file. `C809R` at the monitor lists the card (a FAT card's root directory),

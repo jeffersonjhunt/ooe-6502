@@ -1,4 +1,4 @@
-# The Mac app's release (docs/mac-release.md): a universal, Developer ID-signed, notarized DMG, built on a Mac from
+# The Mac app's release (docs/mac-releasing.md): a universal, Developer ID-signed, notarized DMG, built on a Mac from
 # a clean detached checkout at the release commit. In the shape of Solitaire's Makefile (archive, export, the check),
 # with a DMG, notarization and stapling where Solitaire uploads to App Store Connect.
 #
@@ -43,7 +43,7 @@ endif
 # EXPORT_SIGNING=manual signs with a Developer ID Application identity held in the signing keychain, the app and the
 # DMG alike, with no provisioning. EXPORT_SIGNING=automatic is Solitaire's way (team signing, -allowProvisioningUpdates
 # with the API key), which would have Xcode use or create a cloud-managed Developer ID certificate; codesign can't
-# sign the DMG with that one, so the DMG still needs a local identity (docs/mac-release.md, "Signing").
+# sign the DMG with that one, so the DMG still needs a local identity (docs/mac-releasing.md, "Signing").
 SIGN           ?= developer-id
 EXPORT_SIGNING ?= manual
 DEVID          ?= Developer ID Application
@@ -166,7 +166,7 @@ adhoc: ## An ad-hoc universal build, its DMG and the audit (no signature checks)
 need-team:
 	@test -n "$(strip $(DEV_TEAM))" || { echo "Needs the Apple team ID: echo XXXXXXXXXX > .devteam"; exit 1; }
 need-asc:
-	@test -n "$(strip $(ASC_KEY_ID))" || { echo "Needs App Store Connect API settings in $(ASC_ENV) (docs/mac-release.md)."; exit 1; }
+	@test -n "$(strip $(ASC_KEY_ID))" || { echo "Needs App Store Connect API settings in $(ASC_ENV) (docs/mac-releasing.md)."; exit 1; }
 need-xcodegen:
 	@test -n "$(XCODEGEN)" || { echo "No cached XcodeGen $$(cat .xcodegen-version): run the apple-xcodebuild skill's xc-build.py once."; exit 1; }
 # A release is built from a clean checkout: what's in the DMG is the commit it names.
