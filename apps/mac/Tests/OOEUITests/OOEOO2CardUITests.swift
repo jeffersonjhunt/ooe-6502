@@ -33,7 +33,7 @@
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
 // in (OOE_SD_IMAGE, from the run's own support folder, so the file named is never written). With none, the card the
-// app opens with for a person, the published pointer's (the app's own pin, OODOS 2.4, has no EDIT): that needs the
+// app opens with for a person, the published pointer's (else the app's own pin, OODOS 2.8's from 1.4): that needs the
 // network. OOE_UI_APP may name another app bundle to drive in place of the one built (the release people have).
 // From xcodebuild each is passed with TEST_RUNNER_ in front (TEST_RUNNER_OOE_UI_CARD=...).
 //
