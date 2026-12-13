@@ -146,7 +146,7 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
 
 @Test func theAppsCardAndTheWebsitesAreReadByTheOneParser() throws {
     let app = try OO2Card.pointer(Data(contentsOf: appCardJSON))
-    #expect(app.version == "2.4" && app.kit == "oo2/0.12" && app.name == "oodos2-2.4.img")
+    #expect(app.version == "2.8" && app.kit == "oo2/0.12" && app.name == "oodos2-2.8.img")
     // The website's names no version or kit: a card, but not a pointer.
     let web = try Data(contentsOf: repository.appendingPathComponent("apps/web/ui/src/oo2-card.json"))
     #expect(try OO2Card.parse(web).url.scheme == "https")
@@ -155,7 +155,7 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
 
 @Test func theRealCardIsFetchedCheckedAndBootsTheOO2ToOODOSsPrompt() async throws {
     let c = try OO2Card.pointer(Data(contentsOf: appCardJSON))
-    #expect(c.name == "oodos2-2.4.img")
+    #expect(c.name == "oodos2-2.8.img")
     let f = try folder()
     defer { try? FileManager.default.removeItem(at: f) }
     let file: URL
@@ -168,5 +168,5 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
     let m = try openedOO2()
     try m.insertSd(Data(contentsOf: file), name: c.name)
     let said = run(m, until: "SYSTEM:/> ", frames: 1800)
-    #expect(said.contains("OODOS 2.4") && said.contains("SYSTEM:/> "), "\(said)")
+    #expect(said.contains("OODOS 2.8") && said.contains("SYSTEM:/> "), "\(said)")
 }

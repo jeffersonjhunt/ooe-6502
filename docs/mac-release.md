@@ -1,7 +1,27 @@
 # The Mac app's release: One Off Emulator 1.0 as a download, and its point releases
 
-## 1.4 (unreleased)
+## 1.4: Command- and Option-arrows, Option-Shift-arrows for Compare, the pointer on entry, OODOS 2.8's card (the owner, 2026-12-12)
 
+The owner accepted OODOS 2.8 (beta build 55 and the merges after it) on 2026-12-12, with the Mac app 1.4's beta, and
+asked for the release to be prepared. The release is prepared on `release/mac-1.4`, from `main` at c736636, as 1.3.1's
+was: the version 1.4, no pre-release label (`OOE_PRERELEASE` empty, as on `main`), so the window reads "One Off
+Emulator — OO-2" and the About panel "Version 1.4 (<build>)". **It goes with OODOS 2.8**, whose release it
+accompanies. Released on the owner's word only, beside OODOS 2.8.
+
+**Released 2026-12-13, on the owner's word, with OODOS 2.8:** `https://assets.oneoffendeavors.com/ooe/mac/1.4/OneOffEmulator-1.4.dmg`
+(build 202612130245, Developer ID signed, notarized and stapled; SHA-256
+`6ec3915d3735ea846541e4fcd9975b7be19f78484976a08f423b0671e6220b86`, its `.sha256` beside it), fetched back and checked.
+Once 2.8's card was in its release folder, the app's own tests ran again on the Mac from this branch: 91 of 93
+passed, 2 skipped as before, none failed (the five that fetch the card it falls back on, which had failed only
+because that card wasn't uploaded yet, now pass).
+
+- **The card it falls back on is OODOS 2.8's** (`OneOffEmulator/oo2-card.json`: `oo-2/oodos/2.8/oodos2-2.8.img.gz`
+  and its two sha256s; 1.2 to 1.3.1 named 2.4's). The app opens with the card `latest.json` names, as before; this
+  one goes in only offline, or with a bad pointer, and no card kept for the kit. **That URL is there only once
+  OODOS 2.8 is uploaded at its release**: until then a fallback fetch, and the tests that fetch the app's own card
+  (`OO2CardTests`' real card, `OOEOO2UITests`' launch and MKDIR cases), fail, saying the card couldn't be fetched.
+  The release check (`tools/check-release.sh`) names 2.8's card. The website's card (`apps/web/ui/src/oo2-card.json`)
+  isn't changed here: the site follows the release on its own.
 - **Command- and Option-arrows as the keys a Mac keyboard lacks** (`feat/mac-arrow-keys`; the owner, 2026-12-11):
   while the machine's screen has the keys, ⌘← goes as Home, ⌘→ as End, ⌘↑ as Page Up, ⌘↓ as Page Down, and ⌥← and
   ⌥→ as Ctrl+← and Ctrl+→ (a word left and right in EDIT); with Shift held, Shift goes too (⇧⌘← is Shift+Home,
@@ -9,6 +29,16 @@
   notes that on a Mac ⌘↑ and ⌘↓ usually mean the top and bottom of a document and fn+↑ and fn+↓ are Page Up and
   Page Down. The real Home, End and Page keys are as before; the debugger keeps its ⌘↓ (Step) in its own window.
   The card's UI tests gain check 9 (below).
+- **⌥⇧← and ⌥⇧→ on their own** (`feat/option-shift-arrows`; the owner, 2026-12-12): Settings ▸ Keyboard maps them
+  apart from ⌥← and ⌥→: Alt+Shift with the arrow by default, as on a PC keyboard, so EDIT's and Basic's Compare copy
+  to the left and right; or Ctrl+Shift with the arrow, to select a word. The card's UI tests gain check 11 (below).
+- **The OO-2's pointer follows a single move onto the picture** (`fix/mac-ui-basic-pointer`): the point that brings
+  the Mac's pointer onto the machine's picture (its `mouseEntered`) now reaches the USB card, where 1.3.1 waited for
+  the next move; this was the Basic pointer test's flake (4 of 10 runs failed before, none of 15 after).
+- **The card's UI tests gain check 10** (`test/mac-ui-shell-keys-10`): the OODOS 2.8 shell's history, line editing,
+  Esc, Ctrl+L and CLS in the real app; and check 8 (`test/mac-ui-oodos-2.7`): Undo, Redo and Find round the top.
+- Nothing else changed from 1.3.1: the kits (`oo1/1.0`, `oo2/0.12`) and the `latest.json` pointer it reads are
+  1.3.1's.
 
 ## 1.3.1: Caps Lock after a program sets it, and a pre-release's label (the owner, 2026-12-11)
 
