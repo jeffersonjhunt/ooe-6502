@@ -263,5 +263,6 @@ LICENSE                                         none
 THIRD-PARTY.md                                  none
 env.default                                     none
 .devcontainer/                                  none
+.gitea/                                         none
 .gitignore                                      none
 .gitattributes                                  none
