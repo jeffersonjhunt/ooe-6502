@@ -1,5 +1,5 @@
 #!/bin/bash
-# The Mac app's bundle audit (docs/mac-release.md): fails the release on a problem, before anything is notarized or
+# The Mac app's bundle audit (docs/mac-releasing.md): fails the release on a problem, before anything is notarized or
 # published. Run on the Mac, from apps/mac (the Makefile's export, check and check-notarized run it).
 #
 #   tools/check-release.sh --app <OOE6502.app> <build>   the app: version, universal, contents, notices, signature

@@ -1,5 +1,5 @@
 // OOEOO2CardUITests.swift — an OODOS card's full-screen programs driven through the app's window with the Mac's own
-// mouse and keys (oocs docs/releases.md, step 6, "The real Mac app"; docs/mac-release.md, "An OODOS card in the real
+// mouse and keys (oocs docs/releases.md, step 6, "The real Mac app"; docs/mac-releasing.md, "An OODOS card in the real
 // app"). The OO-2 boots the card; EDIT opens a file of the test's making, and the checks run, each numbered in its
 // failures and its screenshots:
 //

@@ -21,6 +21,9 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
 - **A branch names its issue** (`feat/123-short-name`), and its pull request says `Closes #123`. `main` is
   protected: the owner merges pull requests, as merge commits, and is the only one who pushes to it.
 - New issues use the templates in `.gitea/ISSUE_TEMPLATE/`.
+- **The plans that left the tree** (2026-12-13): code and test comments still cite `docs/plans/oo2-web.md`,
+  `docs/plans/oo2-mac.md` and `docs/EMULATOR_PLAN.md` by path and section; they are on the GitHub mirror at
+  [the last commit that had them](https://github.com/jeffersonjhunt/ooe-6502/tree/459cbe900a2285f0886fc9ff50f3a824bbf7a6a8/docs).
 
 ## The rules
 

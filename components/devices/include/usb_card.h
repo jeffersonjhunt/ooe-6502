@@ -119,16 +119,17 @@
  * with that kit. Caps Lock is firmware 1.1's, below. leds() is the lights as they show.)
  *
  * The firmware, on revision 2 (`usb ... rev=2 fw=1.0` or `fw=1.1`; oo-2's hw/design.md, "A card's firmware version
- * and features" and "The USB card's firmware", the owner's of 2026-12-05; plans/firmware-versions.md). Without `fw=`
+ * and features" and "The USB card's firmware", the owner's of 2026-12-05). Without `fw=`
  * the card is the unversioned one of the kits oo2/0.1-oo2/0.9: $7C-$7E and $08 read $FF. With it, the ID stays $B2:
  *
  *   $7C FWMAJ  $7D FWMIN  the firmware's version: 1.0 or 1.1
  *   $7E FWFEAT           its features: bit 0 FW_CAPS on 1.1, 0 on 1.0
  *   $08 LOCKS            (FW_CAPS) bit 0 Caps Lock: read, its state; written, sets it, and its light. Bits 1-7 read 0
  *
- * With FW_CAPS the card drives Caps Lock's light from its state, as revision 3 does, and LEDS's bit 1 is ignored for
- * it; KBCFG is revision 2's (masked $8F), its bit 6 not Caps Lock, so a whole-byte write of KBCFG (BIOS 0.9, OODOS
- * 2.0's input group) leaves Caps Lock alone. /RESET leaves Caps Lock, and so LOCKS. Writes to $7C-$7E are dropped.
+ * With FW_CAPS the card drives Caps Lock's light itself, from its own state, as a PC keyboard's controller does: lit
+ * at power-up, toggled with the key, set by LOCKS. LEDS's bit 1 is ignored for it; KBCFG is revision 2's (masked
+ * $8F), its bit 6 not Caps Lock, so a whole-byte write of KBCFG (BIOS 0.9, OODOS 2.0's input group) leaves Caps Lock
+ * alone. /RESET leaves Caps Lock, and so LOCKS. Writes to $7C-$7E are dropped.
  */
 
 #include <array>

@@ -182,10 +182,11 @@ async function chordOf(page: Page, modifiers: string[], key: string): Promise<vo
 }
 
 // ⌥⇧→ arrives as Alt+Shift+→ on a Mac, as on Linux: what a PC keyboard sends, and what EDIT's Compare copies a
-// difference across with (OODOS after 2.7), as the Mac app sends it by default. The page's EDIT (2.7) has no use for
-// it: it leaves the line as it was (its D-Flat takes the Alt let go as a tap and lights the menu bar, which Escape
-// shuts; later D-Flat doesn't). Were it Ctrl+Shift+→, a word would be selected and the cursor past it. A real
-// Ctrl+Shift+→ then does select the word, so the check could see one.
+// difference across with (OODOS 2.8, the page's card), as the Mac app sends it by default. Outside Compare, as here,
+// EDIT has no use for it: it leaves the line as it was. (2.7's D-Flat also took the Alt let go as a tap and lit the
+// menu bar, which the Escape below shuts; 2.8's doesn't, so the Escape changes nothing there.) Were it Ctrl+Shift+→, a
+// word would be selected and the cursor past it. A real Ctrl+Shift+→ then does select the word, so the check could
+// see one.
 for (const [platform, where] of [["MacIntel", "on a Mac"], ["Linux x86_64", "not on a Mac"]]) {
   test(`${where}, in EDIT, ⌥⇧→ (Alt+Shift+→) goes as Alt+Shift+→, not as Ctrl+Shift+→: no word selected`, async ({ page }) => {
     test.setTimeout(150_000);
@@ -196,7 +197,7 @@ for (const [platform, where] of [["MacIntel", "on a Mac"], ["Linux x86_64", "not
 
     await chordOf(page, ["Alt", "Shift"], "ArrowRight");
     await page.waitForTimeout(1_000); // time for a key to show, had it gone as Ctrl+Shift+→ (well under a second)
-    await page.keyboard.press("Escape"); // the menu bar shut, if 2.7's D-Flat lit it
+    await page.keyboard.press("Escape"); // the menu bar shut, had a D-Flat lit it (2.7's did)
     await expect.poll(async () => (await cells(page, 1, 0, 79)).join(), { timeout: 10_000 }).toBe(menuBar.join());
     expect((await status(page)).join(), "⌥⇧→ moved the cursor: it went as Ctrl+Shift+→").toBe(start.join());
     expect(differ(before, await textArea(page)), "⌥⇧→ changed the text's cells: a word selected").toEqual([]);

@@ -237,6 +237,7 @@ machines/w65c816-proof/                         test_cpu65816
 machines/oo2-proof/                             test_oo2_proof
 docs/                                           none
 README.md                                       none
+CHANGELOG.md                                    none
 TRADEMARKS.md                                   none
 .clangd                                         none
 
@@ -262,5 +263,6 @@ LICENSE                                         none
 THIRD-PARTY.md                                  none
 env.default                                     none
 .devcontainer/                                  none
+.gitea/                                         none
 .gitignore                                      none
 .gitattributes                                  none
