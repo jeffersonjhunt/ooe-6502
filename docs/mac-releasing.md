@@ -130,7 +130,8 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
 10. from the shell 8 (OODOS 2.8), at the shell's prompt on the OO-2's own keyboard: two commands typed, Up twice and
     Return runs the first again, Down at a half-typed line runs nothing, Left, Home, Right and End edit a line, Esc
     takes one back, and ^L and CLS leave the screen blank below its top row (what ran read from COM1's terminal, left
-    open behind the machine's window; the screen from its picture); a card whose shell is before 8 skips it.
+    open behind the machine's window; the screen from its picture); a card whose shell is before 8 skips it (the
+    shell's version from VER: "the shell N" in its one line, from OODOS 2.9 its own line, "OOShell N").
 11. ⌥⇧→ in EDIT's Compare (oodos `main` from ff0a75f, Compare's Copy to the right): two one-line files a word apart,
     made at the shell, compared side by side; with Settings ▸ Keyboard's defaults ⌥⇧→ (Alt+Shift+→) copies the
     left window's line over the right's, the menu bar shut; with ⌥⇧→ set to Ctrl+Shift+→ in the pane, it selects a
