@@ -28,7 +28,7 @@
  *     $0A-$0B PAL  $0C-$0D SPRTAB  handles, latched                    $0E SPRCTL  bit 0 FULL
  *     $0F VMODE    0 native; a write of 1 (the SNES mode, reserved) or more is ignored: reads 0
  *     layer n at $10 + n x $10: +0 CONFIG, +1-2 MAP, +3-4 TILE (handles, latched), +5-6 HSCROLL, +7-8 VSCROLL
- *                  (10 bits, latched), +9 PALOFS
+ *                  (10 bits, latched), +9 PALOFS, +A-D CELLW, CELLH, COLS, ROWS (bytes, latched; below)
  *     $40-$41 SPRIMG, $42-$43 SPLASHSRC handles; $44-$45 APBASE (read: 0); $7F ID $93
  *
  *   A 16-bit register takes its value when its high byte is written. Every other byte reads 0. /RESET, CTRL's
@@ -41,13 +41,22 @@
  *   on (its MAP, and the font or tiles its type reads), the sprites' table and images with the sprites on.
  *   Memory a latched handle reads is kept after a free or a move (DpCard::class_holds()) until the vertical
  *   blank after which nothing latched reads it.
+ * - **The text layer's cells** (oo-2 issue 16; ooe-6502 issue 28; hw/design.md, "The text layer's cells"): a
+ *   text layer's CELLW (4-16), CELLH (4-32), COLS and ROWS (1-255), latched with MAP and TILE; 0 in each is the
+ *   default, 8 x 16 cells and as many as fit (80 or 40 by 30), today's layer exactly. The layer's extent is COLS x
+ *   CELLW by ROWS x CELLH, where its scrolls wrap; it covers that from the top left (doubled across for text 40)
+ *   up to the screen's edges, with the border past it. MAP holds ROWS x COLS cells of 2 bytes; TILE 256 glyphs at
+ *   a stride of a glyph row's bytes (1 up to 8 wide, 2 for 9-16) x 16 (x 32 for 17-32 high). A cell out of range,
+ *   or an extent over 1,024 either way, shows nothing and sets SURFBAD, as a bad handle does. The other types
+ *   ignore the four (raster::text_shape()).
  * - **Surfaces** (SURF_ALLOC): formats I1, I4, I8 and RGB444; the pitch the width times the format's bits,
  *   rounded up to 16 bits, in bytes; a size of pitch x height. A bitmap or mono layer reads its surface at its
- *   pitch and wraps its scrolls at the surface's width and height (the first 1,024 of each shown); text and
- *   tile layers read their handles as bytes, at revision 2's geometry.
+ *   pitch and wraps its scrolls at the surface's width and height (the first 1,024 of each shown); a tile layer
+ *   reads its handles as bytes at revision 2's geometry, and a text layer at its cells' (above).
  * - **The class's commands:** SURF_ALLOC $20, SURF_INFO $21, RECT_WRITE $30 and RECT_READ $31 (a transfer of
  *   the rectangle's rows, a span a row), FILL $40, COPY $41, BLIT $42 (OP, KEY, EXPAND), DRAWLINE $43, DRAWTEXT
- *   $44 and VSYNC $50, which waits at the ring's head until the next vertical blank begins. The draws clip to
+ *   $44 (glyphs of its flags' bits 7-3 wide, 1-16, 0 meaning 8, and 1-32 high, from a font laid out as a text
+ *   layer's for that cell) and VSYNC $50, which waits at the ring's head until the next vertical blank begins. The draws clip to
  *   their surfaces; COPY and BLIT within one surface copy as if through a buffer. E_FORMAT ($40) for a plain
  *   handle where a surface is needed, or formats that don't suit. SURF_INFO doesn't name its handle (it hands
  *   nothing back): its "held" bit says whether the host holds it.
@@ -130,6 +139,10 @@ namespace ooe::emu
             HSCROLL = 0x5,
             VSCROLL = 0x7,
             PALOFS = 0x9,
+            CELLW = 0xA, ///< text: the cell's width, 4-16 (0: 8), latched
+            CELLH = 0xB, ///< text: the cell's height, 4-32 (0: 16), latched
+            COLS = 0xC,  ///< text: the columns, 1-255 (0: as many as fit), latched
+            ROWS = 0xD,  ///< text: the rows, 1-255 (0: as many as fit), latched
         };
         static constexpr uint8_t DISPLAY = 0x01, LAYER0_ON = 0x02, LAYER1_ON = 0x04, SPRITES_ON = 0x08; ///< CTRL
         static constexpr uint8_t IRQ_VBLANK = 0x01, IRQ_LINE = 0x02, IRQ_COLLIDE = 0x04;               ///< IEN, ISR
@@ -144,7 +157,7 @@ namespace ooe::emu
                                  FILL = 0x40, COPY = 0x41, BLIT = 0x42, DRAWLINE = 0x43, DRAWTEXT = 0x44,
                                  VSYNC = 0x50, APPLE_CHARS = 0x70;
         static constexpr uint8_t BL_AND = 0x01, BL_OR = 0x02, BL_XOR = 0x03, BL_KEY = 0x04, BL_EXPAND = 0x08;
-        static constexpr uint8_t TX_TRANSP = 0x01;
+        static constexpr uint8_t TX_TRANSP = 0x01, TX_WIDTH = 0xF8; ///< DRAWTEXT's flags: bits 7-3 the width
         static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
         static constexpr uint8_t E_FORMAT = 0x40;
         static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04; ///< DP_FEATURES byte 2
@@ -213,6 +226,7 @@ namespace ooe::emu
             uint16_t map{0}, tile{0};
             uint16_t hscroll{0}, vscroll{0};
             uint8_t palofs{0};
+            std::array<uint8_t, 4> cells{}; ///< CELLW, CELLH, COLS, ROWS as written
         };
         /// A handle as the last vertical blank looked it up: what the display reads until the next.
         struct Latched
@@ -267,6 +281,7 @@ namespace ooe::emu
         Latched pal_, sprtab_, sprimg_;
         std::array<Latched, 2> map_{}, tile_{};
         std::array<uint16_t, 2> live_hscroll_{}, live_vscroll_{};
+        std::array<std::array<uint8_t, 4>, 2> live_cells_{}; ///< each layer's CELLW, CELLH, COLS, ROWS
         bool surfbad_{false};
         uint8_t coll_{0}, frame_coll_{0};
         // the splash

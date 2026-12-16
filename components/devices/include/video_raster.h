@@ -16,7 +16,9 @@
  * as the OO-1's card_peek()), with each layer's geometry given (LayerView): where its map and tiles are, its
  * scrolls, and for a bitmap or mono layer the row's bytes and where the scrolls wrap. The OO-1's card gives its
  * fixed rows (256, 80, 1,024 or 1,280 bytes) and wraps; the OO-2's gives a surface's pitch, width and height. The
- * arithmetic is the OO-1's, unchanged, so the OO-1's card draws exactly as before.
+ * arithmetic is the OO-1's, unchanged, so the OO-1's card draws exactly as before. A text layer's cell, columns
+ * and rows (the OO-2's CELLW, CELLH, COLS and ROWS, oo-2 issue 16) are the LayerView's too; the OO-1's card leaves
+ * them 0, which is its fixed 8 x 16 layer.
  *
  * A layer's line is int16_t a pixel: UNCOVERED (-1) where the layer doesn't reach (the border shows), 0
  * transparent, 1-255 a palette entry, DIRECT | 12 bits a direct 640 colour.
@@ -74,7 +76,26 @@ namespace ooe::emu::raster
         /// A bitmap or mono layer's: a row's bytes, and the width and height its scrolls wrap at.
         uint32_t stride{0};
         unsigned wrap_w{1}, wrap_h{1};
+        /// A text layer's cell, columns and rows (the OO-2's CELLW, CELLH, COLS and ROWS, as latched). 0 in each
+        /// is the default, 8 x 16 cells and as many as fit the screen: the OO-1's fixed layer, which its card
+        /// draws by leaving them 0.
+        uint8_t cell_w{0}, cell_h{0}, cols{0}, rows{0};
     };
+
+    /// A text layer's shape, its settings resolved (oo-2's hw/design.md, "The text layer's cells").
+    struct TextShape
+    {
+        unsigned cell_w{8}, cell_h{16}; ///< the cell in the layer's own pixels (text 40 shows it doubled across)
+        unsigned cols{80}, rows{30};
+        unsigned row_bytes{1}; ///< a glyph row's bytes: 1 for a cell up to 8 wide, 2 for one 9-16 wide
+        uint32_t stride{16};   ///< a glyph's bytes: a row's x 16 up to 16 high, x 32 for 17-32
+        unsigned extent_w{640}, extent_h{480}; ///< COLS x CELLW by ROWS x CELLH: where the scrolls wrap
+        bool ok{true}; ///< in range: a cell of 4-16 by 4-32 and an extent of at most 1,024 each way
+        uint32_t map_bytes() const { return uint32_t{cols} * rows * 2; }
+        uint32_t font_bytes() const { return 256 * stride; }
+    };
+    /// Layer `l`'s shape as text 80 (`wide` false) or text 40 (`wide` true).
+    TextShape text_shape(const LayerView &l, bool wide);
 
     struct SpritePixel
     {

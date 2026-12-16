@@ -3,6 +3,14 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
+## Unreleased
+
+The OO-2's text layer takes a cell size, columns and rows (oo-2's configurable text layer, issue 28): CELLW,
+CELLH, COLS and ROWS at a layer's `+$A-$D`, latched at the vertical blank, so a program can show 80×60 text with an
+8×8 font or 106×43 with a 6×11 one, the border past what the cells cover; a shape out of range shows nothing and
+sets SURFBAD. DRAWTEXT takes a glyph width (its flags' bits 7-3) and heights to 32. With the registers at 0, as
+every program today leaves them, the picture is unchanged.
+
 ## Mac app 1.4 (2026-12-13, with OODOS 2.8)
 
 Command- and Option-arrows as the keys a Mac keyboard lacks; ⌥⇧← and ⌥⇧→ on their own, for EDIT's Compare; the

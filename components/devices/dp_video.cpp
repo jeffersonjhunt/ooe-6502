@@ -118,6 +118,10 @@ namespace ooe::emu
             case VSCROLL: return lo(l.vscroll);
             case VSCROLL + 1: return hi(l.vscroll);
             case PALOFS: return l.palofs;
+            case CELLW:
+            case CELLH:
+            case COLS:
+            case ROWS: return l.cells[(o & 0xF) - CELLW];
             default: return 0; // reserved
             }
         }
@@ -167,6 +171,10 @@ namespace ooe::emu
             case HSCROLL + 1: high(l.hscroll, o - 1, SCROLL_MASK); break;
             case VSCROLL + 1: high(l.vscroll, o - 1, SCROLL_MASK); break;
             case PALOFS: l.palofs = data & 0x0F; break;
+            case CELLW:
+            case CELLH:
+            case COLS:
+            case ROWS: l.cells[(o & 0xF) - CELLW] = data; break; // as written: a value out of range shows nothing
             case MAP:
             case TILE:
             case HSCROLL:
@@ -224,6 +232,7 @@ namespace ooe::emu
         tile_ = {};
         live_hscroll_ = {};
         live_vscroll_ = {};
+        live_cells_ = {};
         surfbad_ = false;
         coll_ = frame_coll_ = 0;
         stop_splash();
@@ -307,6 +316,10 @@ namespace ooe::emu
         v.hscroll = live_hscroll_[n];
         v.vscroll = live_vscroll_[n];
         v.palofs = l.palofs;
+        v.cell_w = live_cells_[n][0];
+        v.cell_h = live_cells_[n][1];
+        v.cols = live_cells_[n][2];
+        v.rows = live_cells_[n][3];
         auto bytes = [](const Latched &h, uint32_t need) {
             if (!h.name)
                 return SHOW_NONE;
@@ -323,8 +336,10 @@ namespace ooe::emu
         case TEXT80:
         case TEXT40:
         {
-            const uint32_t cols = (l.config & 0x07) == TEXT80 ? 80 : 40;
-            s = worst(bytes(m, cols * 2 * (HEIGHT / 16)), bytes(t, 256 * 16));
+            // The cells and font its shape reads (by default 4,800 or 2,400 and 4,096); a shape out of range
+            // shows nothing, as a bad handle does.
+            const raster::TextShape shape = raster::text_shape(v, (l.config & 0x07) == TEXT40);
+            s = shape.ok ? worst(bytes(m, shape.map_bytes()), bytes(t, shape.font_bytes())) : SHOW_BAD;
             v.map = m.addr;
             v.tile = t.addr;
             break;
@@ -371,6 +386,7 @@ namespace ooe::emu
             tile_[n] = latch(layers_[n].tile);
             live_hscroll_[n] = layers_[n].hscroll;
             live_vscroll_[n] = layers_[n].vscroll;
+            live_cells_[n] = layers_[n].cells; // with MAP and TILE: a font, its cell and its cells in one frame
         }
         // SURFBAD: a handle in use that is named and shows nothing. A register naming none (0) isn't one.
         bool bad = false;
@@ -885,8 +901,11 @@ namespace ooe::emu
             r.status = dp::E_HANDLE;
             return Outcome::Done;
         }
+        // The glyphs' height (0: 16) and width (flags bits 7-3; 0: 8), laid out as a text layer's font for
+        // that cell: a row of 1 byte up to 8 wide (2 for 9-16), a glyph a row's bytes x 16 (x 32 over 16 high).
         const unsigned rows = c.args[8] ? c.args[8] : 16, n = c.args[14];
-        if (rows > 16)
+        const unsigned width = (c.args[9] & TX_WIDTH) ? (c.args[9] & TX_WIDTH) >> 3 : 8;
+        if (rows > 32 || width > 16)
         {
             r.status = dp::E_PARAM;
             return Outcome::Done;
@@ -899,18 +918,20 @@ namespace ooe::emu
         const int32_t x = c.s16(2), y = c.s16(4);
         const bool transparent = c.args[9] & TX_TRANSP;
         const uint32_t fg = c.u16(10), bg = c.u16(12);
+        const unsigned row_bytes = width > 8 ? 2 : 1;
+        const uint32_t stride = row_bytes * (rows > 16 ? 32 : 16);
         const uint8_t *m = memory();
+        auto font_byte = [&](uint32_t at) { return at < font->size ? m[font->addr + at] : uint8_t{0}; };
         for (unsigned k = 0; k < n; ++k)
         {
-            const uint32_t glyph = uint32_t{c.args[15 + k]} * 16; // laid out as the text layer's font
-            const int32_t gx = x + static_cast<int32_t>(8 * k);
+            const uint32_t glyph = uint32_t{c.args[15 + k]} * stride;
+            const int32_t gx = x + static_cast<int32_t>(width * k);
             for (unsigned row = 0; row < rows; ++row)
             {
-                const uint32_t at = glyph + row;
-                const uint8_t bits = at < font->size ? m[font->addr + at] : 0;
-                for (unsigned col = 0; col < 8; ++col)
+                const uint32_t at = glyph + row * row_bytes;
+                for (unsigned col = 0; col < width; ++col)
                 {
-                    const bool on = (bits >> (7 - col)) & 1;
+                    const bool on = (font_byte(at + col / 8) >> (7 - col % 8)) & 1;
                     if (on || !transparent)
                         put_clipped(*s, gx + static_cast<int32_t>(col), y + static_cast<int32_t>(row), on ? fg : bg);
                 }

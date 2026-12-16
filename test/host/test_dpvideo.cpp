@@ -1,7 +1,7 @@
 /**
  * @file test_dpvideo.cpp
  * @brief The OO-2's video card on the device protocol (dp_video.h): its identity and registers, surfaces and their
- * formats, each class command, the latch at vertical blank and SURFBAD, the splash, the interrupt, the aperture on
+ * formats, each class command, the latch at vertical blank and SURFBAD, the text layer's cells, the splash, the interrupt, the aperture on
  * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -422,7 +422,8 @@ TEST(drawtext_draws_glyphs_from_a_font)
     CHECK_EQ(k.px(1, 3, 10), 3);
     CHECK_EQ(k.px(1, 2, 12), 4);   // 16 rows: rows 2-15 the background
     CHECK_EQ(k.px(1, 4, 10), 0);   // past the glyph: nothing
-    CHECK_EQ(text(0, 0, 17, 0, "A"), dp::E_PARAM);
+    // Heights of 17-32 are new (the configurable text layer, oo-2 issue 16): over 32 is refused.
+    CHECK_EQ(text(0, 0, 33, 0, "A"), dp::E_PARAM);
     // A count past the codes sent.
     std::vector<uint8_t> a = cat({words({1, 0, 0, 2}), {0, 0}, words({1, 0}), {5, 'A'}});
     CHECK_EQ(call(k.c, V::DRAWTEXT, a).status, dp::E_LENGTH);
@@ -536,6 +537,341 @@ TEST(a_shown_surface_freed_keeps_its_memory_until_the_next_vertical_blank)
     CHECK_EQ(call(s.c, dp::MEM_FREE, le16(5)).status, 0);
     CHECK_EQ(surf(s.c, 6, 640, 480, V::FMT_I8), 0);
     CHECK_EQ(s.c.handle(6)->addr, addr); // let go: the room again
+}
+
+// --- the text layer's cells (oo-2's hw/design.md, "The text layer's cells"; ooe-6502 issue 28) ----------------
+
+namespace
+{
+    const uint32_t WHITE = raster::rgba(0xFFF), RED = raster::rgba(0xF00), BLUE = raster::rgba(0x00F),
+                   BLACK = raster::rgba(0x000);
+
+    /// A card showing a text layer on layer 0: palette 1 (entry 1 white, 2 red, 3 blue, the border), the cells
+    /// in plain handle 2 and the font in plain handle 3. Glyph 1 is solid; glyph 2 has, in row r, only the pixel
+    /// r mod the cell's width lit. Every other cell is code 0, attribute 0: transparent, so entry 0 (black) shows.
+    struct TextShown : Card
+    {
+        unsigned cw, ch, cols, rows;
+        TextShown(uint8_t type, unsigned cell_w, unsigned cell_h, unsigned n_cols, unsigned n_rows,
+                  uint32_t map_size = 0)
+            : cw(cell_w), ch(cell_h), cols(n_cols), rows(n_rows)
+        {
+            CHECK_EQ(surf(this->c, 1, 256, 1, V::FMT_RGB444), 0);
+            CHECK(c.handle_write(1, 2, {0xFF, 0x0F, 0x00, 0x0F, 0x0F, 0x00}));
+            const unsigned row_bytes = cw > 8 ? 2 : 1, stride = row_bytes * (ch > 16 ? 32 : 16);
+            alloc(2, map_size ? map_size : cols * rows * 2);
+            alloc(3, 256 * stride);
+            std::vector<uint8_t> solid(stride, 0), diag(stride, 0);
+            for (unsigned y = 0; y < ch; ++y)
+                for (unsigned x = 0; x < cw; ++x)
+                {
+                    solid[y * row_bytes + x / 8] |= uint8_t(0x80 >> (x % 8));
+                    if (x == y % cw)
+                        diag[y * row_bytes + x / 8] |= uint8_t(0x80 >> (x % 8));
+                }
+            CHECK(c.handle_write(3, 1 * stride, solid));
+            CHECK(c.handle_write(3, 2 * stride, diag));
+            reg16(this->c, V::PAL, 1);
+            c.write(V::BORDER, 3);
+            c.write(V::LAYER0 + V::CONFIG, type);
+            reg16(this->c, V::LAYER0 + V::MAP, 2);
+            reg16(this->c, V::LAYER0 + V::TILE, 3);
+            c.write(V::CTRL, V::DISPLAY | V::LAYER0_ON);
+        }
+        void alloc(uint16_t h, uint32_t size)
+        {
+            CHECK_EQ(call(c, dp::MEM_ALLOC, cat({le16(h), le32(size), {dp::MA_CLEAR, 0}})).status, 0);
+        }
+        void shape(uint8_t w, uint8_t h, uint8_t cl, uint8_t rw)
+        {
+            c.write(V::LAYER0 + V::CELLW, w);
+            c.write(V::LAYER0 + V::CELLH, h);
+            c.write(V::LAYER0 + V::COLS, cl);
+            c.write(V::LAYER0 + V::ROWS, rw);
+        }
+        /// Cell (col, row) shows code `code` in white on red.
+        void cell(unsigned col, unsigned row, uint8_t code)
+        {
+            CHECK(c.handle_write(2, (row * cols + col) * 2, {code, 0x21}));
+        }
+        /// Latched at one vertical blank, drawn by the next.
+        void show()
+        {
+            vblank(c);
+            vblank(c);
+        }
+        uint32_t pixel(unsigned x, unsigned y) const { return c.frame()[y * V::WIDTH + x]; }
+        /// Every pixel of cell (col, row), whose top left is at screen (x0, y0) and each pixel `xs` wide, is
+        /// glyph 2's: white where row r's pixel r mod CELLW is, red elsewhere.
+        bool diag_at(unsigned x0, unsigned y0, unsigned xs = 1) const
+        {
+            for (unsigned y = 0; y < ch; ++y)
+                for (unsigned x = 0; x < cw * xs; ++x)
+                    if (pixel(x0 + x, y0 + y) != ((x / xs) == y % cw ? WHITE : RED))
+                        return false;
+            return true;
+        }
+        bool surfbad() const { return c.peek(V::STATUS) & V::ST_SURFBAD; }
+    };
+} // namespace
+
+TEST(the_text_layers_cell_registers_read_as_written_latch_and_reset_to_0)
+{
+    V c;
+    for (unsigned n = 0; n < 2; ++n)
+        for (uint8_t r : {V::CELLW, V::CELLH, V::COLS, V::ROWS})
+        {
+            const uint32_t at = (n ? V::LAYER1 : V::LAYER0) + r;
+            CHECK_EQ(c.peek(at), 0); // power-on: today's layer
+            c.write(at, uint8_t(0xA0 + r + n));
+            CHECK_EQ(c.peek(at), 0xA0 + r + n); // a byte, as written, out of range or not
+        }
+    CHECK_EQ(c.peek(V::LAYER0 + 0xE) | c.peek(V::LAYER0 + 0xF), 0); // +$E-$F still reserved
+    c.write(dp::CTRL, dp::CTRL_RESET);
+    for (unsigned n = 0; n < 2; ++n)
+        for (uint8_t r : {V::CELLW, V::CELLH, V::COLS, V::ROWS})
+            CHECK_EQ(c.peek((n ? V::LAYER1 : V::LAYER0) + r), 0);
+}
+
+TEST(the_text_layers_0_is_todays_layer_exactly)
+{
+    // Text 80 and text 40, scrolled, with each register 0 and then with today's values written out: the same
+    // frame, pixel for pixel.
+    for (uint8_t type : {V::TEXT80, V::TEXT40})
+    {
+        const unsigned cols = type == V::TEXT80 ? 80 : 40;
+        TextShown t(type, 8, 16, cols, 30);
+        for (unsigned i = 0; i < cols * 30; i += 7)
+            CHECK(t.c.handle_write(2, i * 2, {uint8_t(1 + i % 2), uint8_t(i)}));
+        reg16(t.c, V::LAYER0 + V::HSCROLL, 1000);
+        reg16(t.c, V::LAYER0 + V::VSCROLL, 999);
+        t.show();
+        CHECK(!t.surfbad());
+        const std::vector<uint32_t> zero(t.c.frame(), t.c.frame() + V::WIDTH * V::HEIGHT);
+        t.shape(8, 16, uint8_t(cols), 30);
+        t.show();
+        CHECK(!t.surfbad());
+        const std::vector<uint32_t> written(t.c.frame(), t.c.frame() + V::WIDTH * V::HEIGHT);
+        CHECK(zero == written);
+    }
+}
+
+TEST(the_text_layer_shows_80x60_with_an_8x8_font)
+{
+    TextShown t(V::TEXT80, 8, 8, 80, 60);
+    t.shape(8, 8, 0, 0); // as many as fit: 80 x 60
+    t.cell(0, 0, 2);
+    t.cell(79, 59, 2);
+    t.cell(37, 21, 1);
+    t.show();
+    CHECK(!t.surfbad());
+    CHECK(t.diag_at(0, 0));
+    CHECK(t.diag_at(79 * 8, 59 * 8));
+    CHECK_EQ(t.pixel(37 * 8, 21 * 8), WHITE);
+    CHECK_EQ(t.pixel(37 * 8 + 7, 21 * 8 + 7), WHITE);
+    CHECK_EQ(t.pixel(37 * 8 + 8, 21 * 8), BLACK); // the next cell: code 0, transparent
+    CHECK_EQ(t.pixel(37 * 8, 21 * 8 + 8), BLACK);
+    CHECK(t.pixel(639, 479) != BLUE); // covered to the screen's edges: no border
+    // A cells handle of today's 4,800 bytes is too small for 80 x 60: nothing shows, and SURFBAD.
+    TextShown small(V::TEXT80, 8, 8, 80, 60, 4800);
+    small.shape(8, 8, 0, 0);
+    small.show();
+    CHECK(small.surfbad());
+    CHECK_EQ(small.pixel(0, 0), BLUE); // the layer shows nothing: the border
+}
+
+TEST(the_text_layer_shows_106x43_with_a_6x11_font_and_the_border_past_it)
+{
+    TextShown t(V::TEXT80, 6, 11, 106, 43);
+    t.shape(6, 11, 0, 0); // as many as fit: 640 / 6 = 106, 480 / 11 = 43
+    t.cell(0, 0, 2);
+    t.cell(105, 42, 2);
+    t.cell(50, 20, 1);
+    t.show();
+    CHECK(!t.surfbad());
+    CHECK(t.diag_at(0, 0));
+    CHECK(t.diag_at(105 * 6, 42 * 11));
+    CHECK_EQ(t.pixel(50 * 6, 20 * 11), WHITE);
+    CHECK_EQ(t.pixel(50 * 6 + 5, 20 * 11 + 10), WHITE);
+    CHECK_EQ(t.pixel(50 * 6 + 6, 20 * 11), BLACK);
+    // 636 x 473 covered: the border at the right 4 pixels and the bottom 7 lines.
+    CHECK(t.pixel(635, 472) != BLUE);
+    CHECK_EQ(t.pixel(636, 0), BLUE);
+    CHECK_EQ(t.pixel(639, 100), BLUE);
+    CHECK_EQ(t.pixel(0, 473), BLUE);
+    CHECK_EQ(t.pixel(300, 479), BLUE);
+    // Text 40: the same cell doubled across, 53 columns covering 636.
+    TextShown w(V::TEXT40, 6, 11, 53, 43);
+    w.shape(6, 11, 0, 0);
+    w.cell(52, 42, 2);
+    w.show();
+    CHECK(!w.surfbad());
+    CHECK(w.diag_at(52 * 12, 42 * 11, 2));
+    CHECK_EQ(w.pixel(636, 0), BLUE);
+}
+
+TEST(the_text_layers_widest_and_tallest_cells_read_two_byte_rows)
+{
+    // 16 x 32: rows of 2 bytes, a glyph every 64; 40 x 15 fit.
+    TextShown t(V::TEXT80, 16, 32, 40, 15);
+    t.shape(16, 32, 0, 0);
+    t.cell(39, 14, 2);
+    t.cell(1, 0, 2);
+    t.show();
+    CHECK(!t.surfbad());
+    CHECK(t.diag_at(16, 0));
+    CHECK(t.diag_at(39 * 16, 14 * 32));
+    // 12 x 20 with set columns and rows: a stride of 64, 10 x 5 cells covering 120 x 100.
+    TextShown u(V::TEXT80, 12, 20, 10, 5);
+    u.shape(12, 20, 10, 5);
+    u.cell(9, 4, 2);
+    u.show();
+    CHECK(!u.surfbad());
+    CHECK(u.diag_at(108, 80));
+    CHECK_EQ(u.pixel(120, 0), BLUE);
+    CHECK_EQ(u.pixel(0, 100), BLUE);
+}
+
+TEST(an_out_of_range_shape_shows_nothing_and_sets_surfbad)
+{
+    TextShown t(V::TEXT80, 8, 16, 80, 30);
+    t.cell(0, 0, 1);
+    t.show();
+    CHECK(!t.surfbad());
+    CHECK_EQ(t.pixel(0, 0), WHITE);
+    struct
+    {
+        uint8_t w, h, cols, rows;
+    } bad[] = {
+        {1, 0, 0, 0},   // CELLW 1-3
+        {3, 0, 0, 0},
+        {17, 0, 0, 0},  // over 16
+        {0, 3, 0, 0},   // CELLH 1-3
+        {0, 33, 0, 0},  // over 32
+        {8, 0, 129, 0}, // 1,032 across: past the scrolls' 1,024
+        {0, 16, 0, 65}, // 1,040 down
+    };
+    for (const auto &b : bad)
+    {
+        t.shape(b.w, b.h, b.cols, b.rows);
+        CHECK(!t.surfbad()); // not until the latch
+        t.show();
+        CHECK(t.surfbad());
+        CHECK_EQ(t.pixel(0, 0), BLUE); // nothing shown: the border
+        t.shape(0, 0, 0, 0); // back to 0: today's layer, and SURFBAD clears at the next latch
+        t.show();
+        CHECK(!t.surfbad());
+        CHECK_EQ(t.pixel(0, 0), WHITE);
+    }
+    // In range at the limits: 128 x 8 = 1,024 across, 64 x 16 = 1,024 down (a cells handle big enough).
+    TextShown edge(V::TEXT80, 8, 16, 128, 64);
+    edge.shape(8, 16, 128, 64);
+    edge.cell(0, 0, 1);
+    edge.show();
+    CHECK(!edge.surfbad());
+    CHECK_EQ(edge.pixel(0, 0), WHITE);
+    // A layer that isn't text ignores them.
+    Shown s;
+    s.c.write(V::LAYER0 + V::CELLW, 3);
+    vblank(s.c);
+    CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
+}
+
+TEST(the_text_layers_cells_latch_at_the_vertical_blank_with_map_and_tile)
+{
+    TextShown t(V::TEXT80, 8, 8, 80, 60);
+    t.cell(0, 1, 1); // row 1 of 8 x 8 cells: lines 8-15
+    t.show();
+    CHECK_EQ(t.pixel(0, 8), BLACK); // 8 x 16 cells: line 8 is row 0's, and cell (0, 0) is transparent
+    // Each register shows its value at once, and the picture takes it at the next vertical blank.
+    t.shape(8, 8, 0, 0);
+    CHECK_EQ(t.c.peek(V::LAYER0 + V::CELLH), 8);
+    t.c.advance_to(t.c.now() + V::DOT.time_of(800 * 100)); // into the frame
+    vblank(t.c); // this frame was drawn before the latch
+    CHECK_EQ(t.pixel(0, 8), BLACK);
+    vblank(t.c); // drawn with the latched shape
+    CHECK_EQ(t.pixel(0, 8), WHITE);
+    CHECK_EQ(t.pixel(0, 7), BLACK);
+}
+
+TEST(the_text_layer_scrolls_wrapping_at_its_last_row_and_column)
+{
+    // 6 x 11, 106 x 43: VSCROLL wraps at 473, HSCROLL at 636.
+    TextShown t(V::TEXT80, 6, 11, 106, 43);
+    t.shape(6, 11, 0, 0);
+    t.cell(0, 0, 2);
+    reg16(t.c, V::LAYER0 + V::VSCROLL, 11); // a row up: row 0 comes in at the bottom, above the border
+    reg16(t.c, V::LAYER0 + V::HSCROLL, 6);  // a column left: column 0 at the right
+    t.show();
+    CHECK(t.diag_at(630, 462));
+    CHECK_EQ(t.pixel(0, 473), BLUE);
+    CHECK_EQ(t.pixel(636, 462), BLUE);
+    // Fewer rows than fit: 8 x 16, 80 x 10 covers 160 lines, and scrolls wrap there.
+    TextShown r(V::TEXT80, 8, 16, 80, 10);
+    r.shape(0, 0, 0, 10);
+    r.cell(5, 0, 2);
+    r.show();
+    CHECK(r.diag_at(40, 0));
+    CHECK_EQ(r.pixel(0, 160), BLUE);
+    reg16(r.c, V::LAYER0 + V::VSCROLL, 16);
+    r.show();
+    CHECK(r.diag_at(40, 144)); // row 0 under row 9
+    reg16(r.c, V::LAYER0 + V::VSCROLL, 160);
+    r.show();
+    CHECK(r.diag_at(40, 0)); // the extent: back where it began
+}
+
+TEST(drawtext_takes_widths_other_than_8_and_heights_to_32)
+{
+    Card k;
+    CHECK_EQ(surf(k.c, 1, 64, 40, V::FMT_I8), 0);
+    CHECK_EQ(call(k.c, dp::MEM_ALLOC, cat({le16(2), le32(16384), {dp::MA_CLEAR, 0}})).status, 0);
+    auto text = [&](uint8_t height, uint8_t flags, const std::string &s) {
+        std::vector<uint8_t> a = cat({words({1, 0, 0, 2}), {height, flags}, words({3, 4}), {uint8_t(s.size())}});
+        a.insert(a.end(), s.begin(), s.end());
+        return call(k.c, V::DRAWTEXT, a).status;
+    };
+    auto wipe = [&] { CHECK_EQ(call(k.c, V::FILL, words({1, 0, 0, 64, 40, 0})).status, 0); };
+    // 6 wide, 11 high: 1-byte rows, a stride of 16; glyphs 6 apart; the pixels past 6 not drawn.
+    std::vector<uint8_t> g(16, 0);
+    g[0] = 0xFC; // row 0: all 6
+    g[10] = 0x84; // row 10: the first and the sixth
+    g[11] = 0xFF; // past the height: not drawn
+    CHECK(k.c.handle_write(2, 'A' * 16, g));
+    wipe();
+    CHECK_EQ(text(11, 6 << 3, "AA"), 0);
+    CHECK_EQ(k.px(1, 0, 0), 3);
+    CHECK_EQ(k.px(1, 5, 0), 3);
+    CHECK_EQ(k.px(1, 6, 0), 3); // the second glyph, 6 along
+    CHECK_EQ(k.px(1, 12, 0), 0); // past the second: nothing
+    CHECK_EQ(k.px(1, 0, 10), 3);
+    CHECK_EQ(k.px(1, 1, 10), 4);
+    CHECK_EQ(k.px(1, 5, 10), 3);
+    CHECK_EQ(k.px(1, 0, 11), 0);
+    // 8 wide, 20 high: a stride of 32 (so 'A' at 65 x 32), rows 17-19 drawn.
+    std::vector<uint8_t> t(32, 0);
+    t[19] = 0x80;
+    CHECK(k.c.handle_write(2, 'A' * 32, t));
+    wipe();
+    CHECK_EQ(text(20, V::TX_TRANSP, "A"), 0);
+    CHECK_EQ(k.px(1, 0, 19), 3);
+    CHECK_EQ(k.px(1, 0, 18), 0);
+    // 12 wide, 32 high: 2-byte rows, a stride of 64; row 31's twelfth pixel is bit 4 of its second byte.
+    std::vector<uint8_t> w(64, 0);
+    w[0] = 0x80;
+    w[63] = 0x10;
+    CHECK(k.c.handle_write(2, 'B' * 64, w));
+    wipe();
+    CHECK_EQ(text(32, uint8_t(12 << 3 | V::TX_TRANSP), "BB"), 0);
+    CHECK_EQ(k.px(1, 0, 0), 3);
+    CHECK_EQ(k.px(1, 11, 31), 3);
+    CHECK_EQ(k.px(1, 12, 0), 3); // the second glyph, 12 along
+    CHECK_EQ(k.px(1, 23, 31), 3);
+    CHECK_EQ(k.px(1, 10, 31), 0);
+    // A width of 17-31 or a height over 32: E_PARAM.
+    CHECK_EQ(text(16, 17 << 3, "A"), dp::E_PARAM);
+    CHECK_EQ(text(16, 31 << 3, "A"), dp::E_PARAM);
+    CHECK_EQ(text(33, 0, "A"), dp::E_PARAM);
 }
 
 TEST(the_vertical_blank_interrupt_through_dp_isr_own)
