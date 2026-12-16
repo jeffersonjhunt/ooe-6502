@@ -3,7 +3,8 @@
 // own shortcuts never mapped, what is kept in UserDefaults, and the press the USB card is sent. And the arrows
 // (ArrowKeyMap, UsbKeyboard's arrow): ⌘-arrows as Home, End, Page Up and Page Down and ⌥← and ⌥→ as Ctrl+← and →, all on
 // by default, Shift passed through the ⌘-arrows; ⌥⇧← and ⌥⇧→ as Alt+Shift with the arrow by default (as before: not
-// mapped) or as Ctrl+Shift when on, whatever ⌥← and ⌥→ are set to; one turned off as before, kept in UserDefaults, and
+// mapped) or as Ctrl+Shift when on, whatever ⌥← and ⌥→ are set to; ⇧⌘↑ and ⇧⌘↓ as Shift+Page Up and Shift+Page Down
+// (OODOS's scrollback), on by default and switches of their own; one turned off as before, kept in UserDefaults, and
 // the presses sent.
 
 import Foundation
@@ -174,7 +175,39 @@ private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: 
     #expect(map.press(keyCode: right, modifiers: .option) == nil)
     #expect(map.press(keyCode: down, modifiers: cmd) == ArrowPress(usage: 0x4E))
     #expect(map.press(keyCode: left, modifiers: .option) == ArrowPress(usage: 0x50, control: true))
-    #expect(ArrowChord.allCases.map(\.title) == ["⌘←", "⌘→", "⌘↑", "⌘↓", "⌥←", "⌥→", "⌥⇧←", "⌥⇧→"])
+    #expect(ArrowChord.allCases.map(\.title) == ["⌘←", "⌘→", "⌘↑", "⌘↓", "⌥←", "⌥→", "⌥⇧←", "⌥⇧→", "⇧⌘↑", "⇧⌘↓"])
+}
+
+@Test func shiftCommandUpAndDownAreShiftWithThePageKeysAndSwitchesOfTheirOwn() {
+    // The defaults: on, Shift+Page Up and Shift+Page Down (HID $4B and $4E with Shift held): OODOS's console looking
+    // back, on a keyboard with no Page keys.
+    var map = ArrowKeyMap.defaults
+    #expect(map.isOn(.commandShiftUp) && map.isOn(.commandShiftDown))
+    #expect(map.press(keyCode: up, modifiers: [.command, .shift]) == ArrowPress(usage: 0x4B, shift: true))
+    #expect(map.press(keyCode: down, modifiers: [.command, .shift]) == ArrowPress(usage: 0x4E, shift: true))
+    #expect(ArrowChord.commandShiftUp.sends == "Shift+Page Up" && ArrowChord.commandShiftDown.sends == "Shift+Page Down")
+    #expect(ArrowChord.commandShiftUp.unmapped == nil) // off: the app's, as the ⌘-arrows off are
+
+    // Each is its own setting: ⌘↑ off leaves ⇧⌘↑ on, and ⇧⌘↓ off leaves ⌘↓ as Page Down.
+    map.setOn(.commandUp, false)
+    #expect(map.press(keyCode: up, modifiers: cmd) == nil)
+    #expect(map.press(keyCode: up, modifiers: [.command, .shift]) == ArrowPress(usage: 0x4B, shift: true))
+    map.setOn(.commandShiftDown, false)
+    #expect(map.press(keyCode: down, modifiers: [.command, .shift]) == nil)
+    #expect(map.press(keyCode: down, modifiers: cmd) == ArrowPress(usage: 0x4E))
+
+    // Not with Control or Option too.
+    #expect(map.press(keyCode: up, modifiers: [.command, .shift, .control]) == nil)
+    #expect(map.press(keyCode: up, modifiers: [.command, .shift, .option]) == nil)
+
+    // Sent as a whole press: Command let go on the machine, Left Shift held ($E1), then Page Up down and up.
+    var sent: [(UInt8, Bool)] = []
+    let kb = UsbKeyboard { sent.append(($0, $1)) }
+    kb.modifier(keyCode: 0x37, isDown: true)
+    sent.removeAll()
+    #expect(kb.arrow(ArrowPress(usage: 0x4B, shift: true)))
+    let want: [(UInt8, Bool)] = [(0xE3, false), (0xE1, true), (0x4B, true), (0x4B, false)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
 }
 
 @Test func optionShiftArrowsAreAltShiftByDefaultOrCtrlShiftWhenOn() {
@@ -239,6 +272,13 @@ private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: 
     #expect(ArrowKeyMap(defaults: defaults) == map)
     #expect(ArrowKeyMap(defaults: defaults).isOn(.optionShiftRight))
     map.setOn(.optionShiftRight, false)
+    map.save(to: defaults)
+    #expect(ArrowKeyMap(defaults: defaults) == map)
+    // ⇧⌘↑ off (on by default) is kept, and on again it is the default.
+    map.setOn(.commandShiftUp, false)
+    map.save(to: defaults)
+    #expect(!ArrowKeyMap(defaults: defaults).isOn(.commandShiftUp))
+    map.setOn(.commandShiftUp, true)
     map.save(to: defaults)
     #expect(ArrowKeyMap(defaults: defaults) == map)
     // A store from before ⌥⇧ had its own setting (⌥← and ⌥→ off): those still off, ⌥⇧ Alt+Shift (its default).

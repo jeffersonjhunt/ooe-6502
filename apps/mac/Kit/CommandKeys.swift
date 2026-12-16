@@ -18,7 +18,9 @@
 // Ctrl+← and Ctrl+→ (a word left and right), Shift passed through (⇧⌘← is Shift+Home). Each is a switch, on by
 // default. ⌥⇧← and ⌥⇧→ are switches of their own, off by default: off they go as Alt+Shift with the arrow, as on a
 // PC keyboard (EDIT's Compare copies a difference across with them); on, as Ctrl+Shift with the arrow (a word
-// selected). The app has no ⌘-arrow of its own in the machine's window (the debugger's Step, ⌘↓, is its own window's,
+// selected). ⇧⌘↑ and ⇧⌘↓ are switches of their own too, on by default: Shift+Page Up and Shift+Page Down, which look
+// back through OODOS's console (its scrollback, oodos 2.10) on a keyboard with no Page keys; off, the app's, as the
+// ⌘-arrows off are (before they had their own, ⌘↑ and ⌘↓ took Shift with them, so the keys sent are the same). The app has no ⌘-arrow of its own in the machine's window (the debugger's Step, ⌘↓, is its own window's,
 // and the screen's monitor takes a chord only while the screen has the keys). Kept in `arrowKeys`: each chord's id
 // ("cmd-left") to whether it is on, for each that differs from its default (a store from before ⌥⇧ had its own
 // switches holds only false ones, and means what it did, ⌥⇧ aside).
@@ -184,11 +186,13 @@ public struct CommandKeyMap: Equatable, Sendable {
 /// One of the Mac's Command- and Option-arrows sent to the machine as the key a Mac keyboard often lacks (Settings ▸
 /// Keyboard): ⌘← Home, ⌘→ End, ⌘↑ Page Up, ⌘↓ Page Down, ⌥← Ctrl+← and ⌥→ Ctrl+→ (a word left and right in EDIT),
 /// and ⌥⇧← Ctrl+Shift+← and ⌥⇧→ Ctrl+Shift+→ (a word selected), whose default is off: Alt+Shift with the arrow, as on
-/// a PC keyboard. ⌥↑ and ⌥↓ aren't mapped: they go as Alt with the arrow, as before.
+/// a PC keyboard; ⇧⌘↑ Shift+Page Up and ⇧⌘↓ Shift+Page Down (OODOS's console looking back). ⌥↑ and ⌥↓ aren't mapped:
+/// they go as Alt with the arrow, as before.
 public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStringConvertible {
     case commandLeft = "cmd-left", commandRight = "cmd-right", commandUp = "cmd-up", commandDown = "cmd-down"
     case optionLeft = "opt-left", optionRight = "opt-right"
     case optionShiftLeft = "opt-shift-left", optionShiftRight = "opt-shift-right"
+    case commandShiftUp = "cmd-shift-up", commandShiftDown = "cmd-shift-down"
 
     /// The id it is kept by ("cmd-left").
     public var id: String { rawValue }
@@ -198,8 +202,8 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         switch self {
         case .commandLeft, .optionLeft, .optionShiftLeft: 0x7B
         case .commandRight, .optionRight, .optionShiftRight: 0x7C
-        case .commandDown: 0x7D
-        case .commandUp: 0x7E
+        case .commandDown, .commandShiftDown: 0x7D
+        case .commandUp, .commandShiftUp: 0x7E
         }
     }
 
@@ -211,12 +215,12 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         }
     }
 
-    /// Whether Shift is part of the chord: true for ⌥⇧← and ⌥⇧→, false for ⌥← and ⌥→ (so ⌥⇧ is never theirs), nil
-    /// for the ⌘-arrows, which take Shift with them (⇧⌘← is Shift+Home).
+    /// Whether Shift is part of the chord: true for ⌥⇧←, ⌥⇧→, ⇧⌘↑ and ⇧⌘↓, false for ⌥←, ⌥→, ⌘↑ and ⌘↓ (so the
+    /// Shift chord is never theirs), nil for ⌘← and ⌘→, which take Shift with them (⇧⌘← is Shift+Home).
     public var shift: Bool? {
         switch self {
-        case .optionShiftLeft, .optionShiftRight: true
-        case .optionLeft, .optionRight: false
+        case .optionShiftLeft, .optionShiftRight, .commandShiftUp, .commandShiftDown: true
+        case .optionLeft, .optionRight, .commandUp, .commandDown: false
         default: nil
         }
     }
@@ -232,10 +236,12 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         case .optionRight: ArrowPress(usage: 0x4F, control: true)
         case .optionShiftLeft: ArrowPress(usage: 0x50, control: true, shift: true)
         case .optionShiftRight: ArrowPress(usage: 0x4F, control: true, shift: true)
+        case .commandShiftUp: ArrowPress(usage: 0x4B, shift: true) // Shift+Page Up
+        case .commandShiftDown: ArrowPress(usage: 0x4E, shift: true) // Shift+Page Down
         }
     }
 
-    /// As the Mac's menus show it: "⌘←".
+    /// As the Mac's menus show it, its modifiers in the Mac's order: "⌘←", "⌥⇧←", "⇧⌘↑".
     public var title: String {
         let arrow = switch keyCode {
         case 0x7B: "←"
@@ -243,7 +249,8 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         case 0x7D: "↓"
         default: "↑"
         }
-        return (modifier == .option ? "⌥" : "⌘") + (shift == true ? "⇧" : "") + arrow
+        let shifted = shift == true ? "⇧" : ""
+        return (modifier == .option ? "⌥" + shifted : shifted + "⌘") + arrow
     }
 
     /// What the machine gets, for the pane: "Home", "Ctrl+←".
@@ -257,6 +264,8 @@ public enum ArrowChord: String, CaseIterable, Sendable, Identifiable, CustomStri
         case .optionRight: "Ctrl+→"
         case .optionShiftLeft: "Ctrl+Shift+←"
         case .optionShiftRight: "Ctrl+Shift+→"
+        case .commandShiftUp: "Shift+Page Up"
+        case .commandShiftDown: "Shift+Page Down"
         }
     }
 
@@ -279,7 +288,8 @@ public struct ArrowPress: Equatable, Sendable {
 }
 
 /// Which of the Command- and Option-arrows go to the machine. On by default (the owner's choice): on a Mac keyboard
-/// without Home, End and the Page keys, these are the Mac's own ways to them. But ⌥⇧← and ⌥⇧→, off by default: as
+/// without Home, End and the Page keys, these are the Mac's own ways to them (⇧⌘↑ and ⇧⌘↓ to Shift with the Page
+/// keys, OODOS's scrollback). But ⌥⇧← and ⌥⇧→, off by default: as
 /// Alt+Shift with the arrow they are what a PC keyboard sends (EDIT's Compare copies a difference across with them).
 /// Off, a chord is as before: ⌘-arrows the app's (the machine gets nothing), ⌥-arrows Alt with the arrow, and Shift
 /// too if it is held.
@@ -301,7 +311,8 @@ public struct ArrowKeyMap: Equatable, Sendable {
     }
 
     /// For a key event: its key code and modifiers. The chord's modifier must be held, the other two of Command,
-    /// Option and Control not; Shift as the chord has it (⌥← without, ⌥⇧← with), or passed through (the ⌘-arrows).
+    /// Option and Control not; Shift as the chord has it (⌥← and ⌘↑ without, ⌥⇧← and ⇧⌘↑ with), or passed through
+    /// (⌘← and ⌘→).
     /// @return the key to send, or nil: the event is as before
     public func press(keyCode: UInt16, modifiers: KeyModifiers) -> ArrowPress? {
         let others: KeyModifiers = [.command, .option, .control]
