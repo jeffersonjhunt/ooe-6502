@@ -240,7 +240,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   time to the screen is reported against a limit, ⌘F opens EDIT's Find (Settings ▸ Keyboard's Ctrl+F), and ⌘→, ⌘←,
   ⌥→, ⌥←, ⇧⌘→, ⌘↑ and ⌘↓ move EDIT's cursor as End, Home, Ctrl+→, Ctrl+←, Shift+End, Page Up and Page Down do, and
   in EDIT's Compare (a card whose EDIT has it) ⌥⇧→ copies a difference to the right with the defaults, and selects a
-  word once the pane sets it to Ctrl+Shift+→. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
+  word once the pane sets it to Ctrl+Shift+→; Shift with → and ← marks EDIT's text, and Shift+Home selects as ⇧⌘←
+  does. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
   `.img.gz`) with `TEST_RUNNER_OOE_UI_CARD_SHA256`, else the one the app opens with (the published pointer's: the
   network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
   [docs/mac-releasing.md](../../docs/mac-releasing.md), "An OODOS card in the real app".
