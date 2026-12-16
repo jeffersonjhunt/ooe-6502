@@ -136,6 +136,9 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
     made at the shell, compared side by side; with Settings ▸ Keyboard's defaults ⌥⇧→ (Alt+Shift+→) copies the
     left window's line over the right's, the menu bar shut; with ⌥⇧→ set to Ctrl+Shift+→ in the pane, it selects a
     word in the left window and the right one stays as it was. A card whose EDIT has no Compare skips it.
+12. Shift with the arrows marks text in EDIT (ooe-6502 issue 19): Shift held over three presses of → and of ←, and
+    Shift with a single →, each mark typed over (it is replaced, and the rest of the line stays where it was);
+    Shift+Home from a line's end selects it as ⇧⌘← does.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test

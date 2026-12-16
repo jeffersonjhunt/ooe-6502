@@ -30,6 +30,9 @@
 //      side by side (Window, Compare); with the defaults ⌥⇧→ is Alt+Shift+→, Copy to the right: the right window's
 //      line changes and the menu bar stays shut; with ⌥⇧→ set to Ctrl+Shift+→ in the pane, it selects a word in the
 //      left window and the right one stays as it was. A card whose EDIT has no Compare skips it.
+//  12. Shift with the arrows marks text in EDIT (issue 19): Shift held over three presses of → and of ←, and Shift with a
+//      single →, each mark typed over (replaced, the rest of the line where it was); Shift+Home selects the line as ⇧⌘←
+//      does.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -622,11 +625,11 @@ final class OOEOO2CardUITests: XCTestCase {
 
     /// A key typed to the picture, the screen settled after it, kept as `name`.
     private func after(_ app: XCUIApplication, _ screen: XCUIElement, _ key: XCUIKeyboardKey,
-                       _ mods: XCUIElement.KeyModifierFlags, _ name: String) -> Picture {
+                       _ mods: XCUIElement.KeyModifierFlags, _ name: String, check: Int = 9) -> Picture {
         app.typeKey(key, modifierFlags: mods)
         pause(1) // the key on the screen (well under 1 s, check 5), then the cursor's blink where it now is left out
         let p = settled(screen, noise: noise(screen))
-        keep(p, "EDIT-9-\(name)")
+        keep(p, "EDIT-\(check)-\(name)")
         return p
     }
 
@@ -727,6 +730,83 @@ final class OOEOO2CardUITests: XCTestCase {
         XCTAssertTrue(sameStatus(cmdDown, pageDown), "[9] EDIT: ⌘↓ and Page Down left the cursor in different places")
         note("[9] EDIT: ⌘↑ \(sameStatus(cmdUp, pageUp) ? "as" : "not as") Page Up (it \(sameStatus(bottom, cmdUp) ? "didn't move" : "moved") the cursor); ⌘↓ \(sameStatus(cmdDown, pageDown) ? "as" : "not as") Page Down (it \(sameStatus(cmdUp, cmdDown) ? "didn't move" : "moved") the cursor)")
         keepWindow(app, "EDIT-9-window")
+    }
+
+    /// Check 12: Shift with the arrows marks text in EDIT (issue 19), each mark judged by typing over it as many
+    /// letters as it holds: a marked block is replaced, so only those cells of the line change; with nothing marked
+    /// the letters go in and the rest of the line moves right (forty cells and more). Shift held over three presses of →
+    /// and of ←, as a person holds it (XCUIElement.perform(withKeyModifiers:): Shift goes down once); Shift pressed
+    /// with a single → (XCUITest's typeKey presses and lets go of Shift around its key, so each such press starts a
+    /// block of its own, as on any PC keyboard); and Shift+Home from a line's end, as ⇧⌘← selects.
+    func testEditMarksTextByShiftWithTheArrows() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("EDIT-shift-arrows") }
+        guard has.edit else { throw CardTestError("the card has no EDIT.APP (OODOS 2.5 or later has)") }
+        try start(app, screen, "edit uitest.txt", "EDIT")
+        typeLines(app, lines(7, numbered: false))
+        /// The cells of line n's row (the text starts at row 3) that differ between two pictures.
+        func changed(_ a: Picture, _ b: Picture, line: Int) -> Int {
+            b.changed(from: a, rows: (line + 2)...(line + 2), ignoring: noise(screen)).count
+        }
+        /// `key` pressed n times with Shift held throughout, the screen settled after them, kept as `name`.
+        func held(_ key: XCUIKeyboardKey, _ n: Int, _ name: String) -> Picture {
+            XCUIElement.perform(withKeyModifiers: .shift) { for _ in 0..<n { app.typeKey(key, modifierFlags: .shift) } }
+            pause(1)
+            let p = settled(screen, noise: noise(screen))
+            keep(p, "EDIT-12-\(name)")
+            return p
+        }
+        /// `text` typed over what is marked; how many cells of line n changed.
+        func over(_ marked: Picture, _ text: String, line: Int, _ name: String) -> Int {
+            app.typeText(text)
+            pause(1)
+            let p = settled(screen, noise: noise(screen))
+            keep(p, "EDIT-12-\(name)")
+            return changed(marked, p, line: line)
+        }
+
+        // Shift held over → three times from line 7's start: "lin" marked, then typed over.
+        let start7 = after(app, screen, .upArrow, [], "line-7", check: 12)
+        let right = held(.rightArrow, 3, "shift-right")
+        keepWindow(app, "EDIT-12-shift-right-window")
+        let lit = changed(start7, right, line: 7)
+        let overRight = over(right, "xyz", line: 7, "shift-right-typed")
+        XCTAssertGreaterThanOrEqual(lit, 3, "[12] EDIT: Shift+→ three times showed no mark (\(lit) cells of the line changed)")
+        XCTAssertLessThanOrEqual(overRight, 4, "[12] EDIT: Shift+→ three times marked nothing: typed over, \(overRight) cells of the line changed (the letters went in)")
+        note("[12] EDIT: Shift held, → x3: \(lit) cells shown marked; \"xyz\" over it changed \(overRight) cells of line 7")
+
+        // Shift held over ← three times from line 6's seventh column: "e 6" marked, then typed over.
+        _ = after(app, screen, .upArrow, [], "line-6", check: 12)
+        _ = after(app, screen, .home, [], "home-6", check: 12)
+        for _ in 0..<5 { app.typeKey(.rightArrow, modifierFlags: []) }
+        let start6 = after(app, screen, .rightArrow, [], "col-7", check: 12)
+        let left = held(.leftArrow, 3, "shift-left")
+        let litLeft = changed(start6, left, line: 6)
+        let overLeft = over(left, "xyz", line: 6, "shift-left-typed")
+        XCTAssertGreaterThanOrEqual(litLeft, 3, "[12] EDIT: Shift+← three times showed no mark (\(litLeft) cells of the line changed)")
+        XCTAssertLessThanOrEqual(overLeft, 4, "[12] EDIT: Shift+← three times marked nothing: typed over, \(overLeft) cells of the line changed (the letters went in)")
+        note("[12] EDIT: Shift held, ← x3: \(litLeft) cells shown marked; \"xyz\" over it changed \(overLeft) cells of line 6")
+
+        // Shift+→ once, as typeKey presses it (Shift down and up around the arrow) from line 5's start: "l" marked.
+        _ = after(app, screen, .upArrow, [], "line-5", check: 12)
+        _ = after(app, screen, .home, [], "home-5", check: 12)
+        let once = after(app, screen, .rightArrow, .shift, "shift-right-once", check: 12)
+        let overOnce = over(once, "x", line: 5, "shift-right-once-typed")
+        XCTAssertLessThanOrEqual(overOnce, 2, "[12] EDIT: Shift+→ marked nothing: typed over, \(overOnce) cells of the line changed (the letter went in)")
+        note("[12] EDIT: Shift+→ once, \"x\" over it changed \(overOnce) cells of line 5")
+
+        // Shift+Home from line 4's end selects the line, and ⇧⌘← does the same.
+        _ = after(app, screen, .upArrow, [], "line-4", check: 12)
+        let end = after(app, screen, .end, [], "end-4", check: 12)
+        let shiftHome = after(app, screen, .home, .shift, "shift-home", check: 12)
+        let litHome = changed(end, shiftHome, line: 4)
+        XCTAssertGreaterThanOrEqual(litHome, 20, "[12] EDIT: Shift+Home selected nothing (\(litHome) cells of the line changed)")
+        _ = after(app, screen, .end, [], "end-4-again", check: 12)
+        let cmdShiftLeft = after(app, screen, .leftArrow, [.command, .shift], "shift-cmd-left", check: 12)
+        let differ = cmdShiftLeft.changed(from: shiftHome, rows: 3...27, ignoring: noise(screen)).count
+        XCTAssertLessThanOrEqual(differ, 2, "[12] EDIT: ⇧⌘← and Shift+Home selected differently (\(differ) cells differ)")
+        note("[12] EDIT: Shift+Home changed \(litHome) cells of line 4; ⇧⌘← differs from it in \(differ)")
+        keepWindow(app, "EDIT-12-window")
     }
 
     /// Check 5: each key's time from being sent to the first screenshot showing it, typed and cursor moves, the mouse

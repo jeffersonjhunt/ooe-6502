@@ -322,3 +322,40 @@ private let left: UInt16 = 0x7B, right: UInt16 = 0x7C, down: UInt16 = 0x7D, up: 
     want = [(0xE1, false)]
     #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
 }
+
+// Issue 19: Shift with the plain arrows (and the Home and End keys) is no chord's, whatever is on, and goes as any key
+// does: the machine's Left Shift ($E1) held from the Mac's Shift going down, each arrow pressed and let go inside it, and
+// Shift let go last. That is the order EDIT marks text by; ⇧⌘← and ⇧⌘→ are Home and End with that Shift kept.
+@Test func shiftWithThePlainArrowsIsHeldAroundEachArrow() {
+    var all = ArrowKeyMap.defaults
+    for chord in ArrowChord.allCases { all.setOn(chord, true) }
+    for map in [ArrowKeyMap.defaults, all] {
+        for key in [left, right, down, up, 0x73, 0x77] as [UInt16] { // the arrows, Home, End
+            #expect(map.press(keyCode: key, modifiers: .shift) == nil, "\(key)")
+        }
+    }
+    #expect(ArrowKeyMap.defaults.press(keyCode: left, modifiers: [.command, .shift]) == ArrowPress(usage: 0x4A, shift: true))
+    #expect(ArrowKeyMap.defaults.press(keyCode: right, modifiers: [.command, .shift]) == ArrowPress(usage: 0x4D, shift: true))
+
+    var sent: [(UInt8, Bool)] = []
+    let kb = UsbKeyboard { sent.append(($0, $1)) }
+    // A person's Shift held over three presses of → and one of ←: Shift goes down once (flagsChanged), not again.
+    kb.modifier(keyCode: 0x38, isDown: true)
+    for _ in 0..<3 {
+        #expect(kb.down(keyCode: right, modifiers: .shift))
+        #expect(kb.up(keyCode: right))
+    }
+    #expect(kb.down(keyCode: left, modifiers: .shift))
+    #expect(kb.up(keyCode: left))
+    kb.modifier(keyCode: 0x38, isDown: false)
+    var want: [(UInt8, Bool)] = [(0xE1, true), (0x4F, true), (0x4F, false), (0x4F, true), (0x4F, false), (0x4F, true),
+                                 (0x4F, false), (0x50, true), (0x50, false), (0xE1, false)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
+
+    // Shift's flagsChanged not seen (focus came with Shift already down): the arrow's own flags press it first.
+    sent.removeAll()
+    #expect(kb.down(keyCode: right, modifiers: .shift))
+    #expect(kb.up(keyCode: right))
+    want = [(0xE1, true), (0x4F, true), (0x4F, false)]
+    #expect(sent.map(\.0) == want.map(\.0) && sent.map(\.1) == want.map(\.1), "\(sent)")
+}
