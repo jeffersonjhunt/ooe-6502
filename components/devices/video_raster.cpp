@@ -73,21 +73,48 @@ namespace ooe::emu::raster
         }
     }
 
+    TextShape text_shape(const LayerView &l, bool wide)
+    {
+        TextShape t;
+        t.cell_w = l.cell_w ? l.cell_w : 8;
+        t.cell_h = l.cell_h ? l.cell_h : 16;
+        t.ok = t.cell_w >= 4 && t.cell_w <= 16 && t.cell_h >= 4 && t.cell_h <= 32;
+        if (!t.ok)
+            return t;
+        // 0: as many as fit the screen, by the cell's shown width (doubled for text 40) and its height.
+        t.cols = l.cols ? l.cols : WIDTH / (t.cell_w * (wide ? 2 : 1));
+        t.rows = l.rows ? l.rows : HEIGHT / t.cell_h;
+        t.row_bytes = t.cell_w > 8 ? 2 : 1;
+        t.stride = t.row_bytes * (t.cell_h > 16 ? 32 : 16);
+        t.extent_w = t.cols * t.cell_w;
+        t.extent_h = t.rows * t.cell_h;
+        t.ok = t.extent_w <= 1024 && t.extent_h <= 1024; // the scroll registers' reach
+        return t;
+    }
+
     void draw_text(const Memory &vram, const LayerView &l, unsigned y, int16_t *line, bool wide, uint64_t frames)
     {
-        const unsigned cols = wide ? 40 : 80, width = cols * 8;
-        const unsigned sy = (y + l.vscroll) % HEIGHT;
-        const uint32_t map = l.map + (sy / 16) * cols * 2;
-        const uint32_t font = l.tile + sy % 16;
+        const TextShape t = text_shape(l, wide);
+        if (!t.ok)
+            return; // out of range: the layer shows nothing (its card says SURFBAD)
+        // The layer covers its extent from the top left, up to the screen's edges; past it the border shows.
+        const unsigned cover_w = std::min(WIDTH, t.extent_w * (wide ? 2 : 1));
+        if (y >= t.extent_h)
+            return;
+        const unsigned sy = (y + l.vscroll) % t.extent_h;
+        const uint32_t map = l.map + (sy / t.cell_h) * t.cols * 2;
+        const uint32_t font = l.tile + (sy % t.cell_h) * t.row_bytes;
         const bool blink_mode = l.config & BLINK;
         const bool blink_off = (frames / BLINK_FRAMES) & 1;
-        for (unsigned x = 0; x < WIDTH; ++x)
+        // Walk the row's cells from where HSCROLL puts the left edge, wrapping at the extent.
+        const unsigned sx = l.hscroll % t.extent_w;
+        unsigned col = sx / t.cell_w, px = sx % t.cell_w;
+        for (unsigned x = 0; x < cover_w; ++x)
         {
-            const unsigned sx = ((wide ? x / 2 : x) + l.hscroll) % width;
-            const uint32_t cell = map + (sx / 8) * 2;
+            const uint32_t cell = map + col * 2;
             const uint8_t ch = vram(cell), attr = vram(cell + 1);
             unsigned fg = attr & 0x0F, bg = attr >> 4;
-            bool on = (vram(font + uint32_t{ch} * 16) >> (7 - sx % 8)) & 1;
+            bool on = (vram(font + uint32_t{ch} * t.stride + px / 8) >> (7 - px % 8)) & 1;
             if (blink_mode)
             {
                 if ((bg & 0x08) && blink_off)
@@ -95,6 +122,14 @@ namespace ooe::emu::raster
                 bg &= 0x07;
             }
             put(line[x], on ? fg : bg, l.palofs);
+            if (wide && !(x & 1))
+                continue; // text 40: each of the layer's pixels twice across
+            if (++px == t.cell_w)
+            {
+                px = 0;
+                if (++col == t.cols)
+                    col = 0;
+            }
         }
     }
 
