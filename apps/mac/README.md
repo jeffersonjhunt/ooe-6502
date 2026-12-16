@@ -202,7 +202,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   shortcut or the master switch off leaving ⌘ to the app, the app's own shortcuts never mapped, what UserDefaults
   keeps, and the Control press the USB card is sent; and the arrows: each chord's key, Shift passed through, the
   chords not mapped, one turned off, ⌥⇧← and ⌥⇧→ as Alt+Shift by default (the arrow with Alt and Shift held) or
-  Ctrl+Shift, whatever ⌥← and ⌥→ are set to, what UserDefaults keeps, and the whole press with Shift kept).
+  Ctrl+Shift, whatever ⌥← and ⌥→ are set to, ⇧⌘↑ and ⇧⌘↓ as Shift+Page Up and Shift+Page Down (OODOS's
+  scrollback), on by default and apart from ⌘↑ and ⌘↓, what UserDefaults keeps, and the whole press with Shift kept).
 - **UI tests** ([`Tests/OOEUITests`](Tests/OOEUITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
@@ -221,7 +222,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Caps Lock from power-up and dark with the power off, and again after the monitor writes the card's LOCKS the
   other way, and Q typed on the screen in the Mac's case (XCUITest's Caps
   Lock never reaches the app, so the press is `OO2WindowTests`'), and ⌘Z on the screen reaching a program of the monitor's as Ctrl+Z (`1A`) with Settings ▸
-  Keyboard on and nothing once its master switch is turned off in the pane (where the arrows' six switches show, on, and ⌥⇧← and ⌥⇧→ as Alt+Shift); and the OO-1's front panel's lamps and switches. The app reads
+  Keyboard on and nothing once its master switch is turned off in the pane (where the arrows' eight switches show, on, and ⌥⇧← and ⌥⇧→ as Alt+Shift); and the OO-1's front panel's lamps and switches. The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or

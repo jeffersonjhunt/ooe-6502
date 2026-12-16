@@ -387,7 +387,7 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertFalse(app.checkBoxes["cmdkey-s"].exists, "⌘S is offered for mapping")
         XCTAssertTrue(app.descendants(matching: .any)["cmdkey-app-⌘S"].exists, "⌘S isn't shown as the app's")
         // The arrows (⌘← Home and the rest), each on by default.
-        for id in ["cmd-left", "cmd-right", "cmd-up", "cmd-down", "opt-left", "opt-right"] {
+        for id in ["cmd-left", "cmd-right", "cmd-up", "cmd-down", "opt-left", "opt-right", "cmd-shift-up", "cmd-shift-down"] {
             let arrow = app.checkBoxes["arrowkey-\(id)"]
             XCTAssertTrue(arrow.exists, "no switch for \(id)")
             XCTAssertEqual(arrow.value as? Int, 1, "\(id) isn't on by default")
