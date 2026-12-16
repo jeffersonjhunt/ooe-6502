@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { bootOodos, litRows, PROMPT, said, test } from "./oodos";
 
-// The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.1, in kit oo2/0.12), into OODOS 2.9's
+// The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.1, in kit oo2/0.12), into OODOS 2.10's
 // shell; and the key strip's Break, OODOS 2.x's, which a Mac's keyboard has no key for (docs/plans/oo2-web.md, W3).
 
 test("typed on Display, OODOS's shell answers: Caps Lock is on from power-up, so ver comes as VER", { tag: "@smoke" }, async ({ page }) => {
@@ -9,7 +9,7 @@ test("typed on Display, OODOS's shell answers: Caps Lock is on from power-up, so
   await bootOodos(page);
   await page.keyboard.type("ver"); // no Shift: capitals, as the card's Caps Lock has them
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(`${PROMPT}VER\nOODOS 2.9 build 61\nROM BIOS 0.12\nOOShell 12`, { timeout: 20_000 });
+  await expect(said(page)).toContainText(`${PROMPT}VER\nOODOS 2.10 build 66\nROM BIOS 0.12\nOOShell 14`, { timeout: 20_000 });
   // Shift held gives the small letters (names are taken in either case).
   await page.keyboard.type("echo ");
   await page.keyboard.down("Shift");
@@ -35,7 +35,7 @@ test("Break under the screen ends the running shell, which starts again; twice w
   // The shell answers again, so the line was dropped.
   await page.keyboard.type("ver");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText("OODOS 2.9 build 61", { timeout: 20_000 });
+  await expect(said(page)).toContainText("OODOS 2.10 build 66", { timeout: 20_000 });
   // Twice within a second: the volumes synced, then the ROM's monitor.
   await brk.click();
   await brk.click();
@@ -182,7 +182,7 @@ async function chordOf(page: Page, modifiers: string[], key: string): Promise<vo
 }
 
 // ⌥⇧→ arrives as Alt+Shift+→ on a Mac, as on Linux: what a PC keyboard sends, and what EDIT's Compare copies a
-// difference across with (OODOS 2.8 on; the page's is 2.9), as the Mac app sends it by default. Outside Compare, as here,
+// difference across with (OODOS 2.8 on; the page's is 2.10), as the Mac app sends it by default. Outside Compare, as here,
 // EDIT has no use for it: it leaves the line as it was. (2.7's D-Flat also took the Alt let go as a tap and lit the
 // menu bar, which the Escape below shuts; 2.8's and later don't, so the Escape changes nothing there.) Were it Ctrl+Shift+→, a
 // word would be selected and the cursor past it. A real Ctrl+Shift+→ then does select the word, so the check could
