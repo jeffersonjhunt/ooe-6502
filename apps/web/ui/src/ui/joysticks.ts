@@ -18,8 +18,11 @@
  * number, 0-3, and keeps it until it disconnects, as on the card; it is
  * also a joystick, as above, so a program finds it whichever it reads. The
  * left stick past half way is the d-pad, as for a joystick. In the standard
- * mapping the buttons go by place, as an Xbox pad's letters: A below, B
- * right, X left, Y above; then the shoulders, Select and Start. Any other
+ * mapping the buttons go by place, as a SNES-style pad's letters, the
+ * card's set (oo-2's hw/design.md): A right, B below, X above, Y left, so an
+ * SN30-style pad's letters are the card's (an Xbox pad's are swapped); then
+ * the shoulders, Select and Start. A pad the browser numbers afresh at the
+ * same index (another name) is unplugged and plugged in again. Any other
  * pad's first eight are taken in the card's order (A, B, X, Y, L, R,
  * Select, Start). The keys drive only the joysticks.
  *
@@ -86,10 +89,10 @@ export function padBits(pad: PadLike): number {
 
 /** The buttons after the directions in the card's order, and where the standard mapping has each. */
 const PAD_BUTTONS: readonly (readonly [number, number, string])[] = [
-  [PAD.A, 0, "A"],
-  [PAD.B, 1, "B"],
-  [PAD.X, 2, "X"],
-  [PAD.Y, 3, "Y"],
+  [PAD.A, 1, "A"],
+  [PAD.B, 0, "B"],
+  [PAD.X, 3, "X"],
+  [PAD.Y, 2, "Y"],
   [PAD.L, 4, "L"],
   [PAD.R, 5, "R"],
   [PAD.SELECT, 8, "Select"],
@@ -200,7 +203,7 @@ export function joysticks(
   const note = h(
     "p",
     { class: "row-note" },
-    "The serial card's ports: LDA $C341 is joystick 1, $C340 joystick 2, a bit 0 while pressed (up, down, left, right, fire). A gamepad shows here once a button on it is pressed.",
+    "The serial card's ports: LDA $C341 is joystick 1, $C340 joystick 2, a bit 0 while pressed (up, down, left, right, fire). On the OO-2 each gamepad is also one of the USB card's four, which OODOS programs read. A gamepad shows here once a button on it is pressed.",
   );
   const element = h("div", { class: "row-wrap", hidden: !port.caps.joysticks, "data-testid": "joy-bar" }, rows[0].element, rows[1].element, keysRow, usbRow, note);
 
@@ -293,11 +296,15 @@ export function joysticks(
     for (const index of [...live.keys()].sort((a, b) => a - b)) {
       const pad = live.get(index)!;
       const bits = usbPadBits(pad);
+      const name = padName(pad.id);
       let n = usb.findIndex((p) => p?.index === index);
-      if (n >= 0 && usb[n]!.bits === bits) continue;
+      if (n >= 0 && usb[n]!.name !== name) {
+        if (port.caps.pads) port.unplugPad(n); // another pad at the index (it changed while the tab was hidden)
+        usb[n] = null;
+      } else if (n >= 0 && usb[n]!.bits === bits) continue;
       if (n < 0) n = usb.indexOf(null); // a new pad: the lowest free number
       if (n < 0) continue;
-      usb[n] = { index, name: padName(pad.id), bits };
+      usb[n] = { index, name, bits };
       changed = true;
       if (port.caps.pads) port.setPad(n, bits); // the first plugs it in
     }

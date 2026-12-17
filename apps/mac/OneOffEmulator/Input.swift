@@ -15,7 +15,9 @@
 //
 // The OO-2's USB card's four gamepads, from the same controllers: each is the lowest free number until it
 // disconnects, and is a joystick too, as above, so a program finds it whichever it reads. The left stick past half
-// way is the d-pad; A, B, X, Y and the shoulders are the controller's, Start its menu button, Select its options one.
+// way is the d-pad; the face buttons go by place as on a SNES-style pad, the card's set (A right, B below, X above, Y
+// left; GameController names them by an Xbox pad's places), then the shoulders, Start the menu button and Select the
+// options one.
 // The keys drive only the joysticks. Every frame sends every pad (the card notes only a change), so that another
 // machine loaded has them too.
 
@@ -65,17 +67,17 @@ final class GamePads {
             if button?.isPressed == true { b.insert(bit) }
         }
         if let g = pad.extendedGamepad {
-            add(g.buttonA, .a)
-            add(g.buttonB, .b)
-            add(g.buttonX, .x)
-            add(g.buttonY, .y)
+            add(g.buttonB, .a) // the right
+            add(g.buttonA, .b) // below
+            add(g.buttonY, .x) // above
+            add(g.buttonX, .y) // left
             add(g.leftShoulder, .l)
             add(g.rightShoulder, .r)
             add(g.buttonOptions, .select)
             add(g.buttonMenu, .start)
         } else if let g = pad.microGamepad {
-            add(g.buttonA, .a)
-            add(g.buttonX, .x)
+            add(g.buttonA, .b)
+            add(g.buttonX, .y)
             add(g.buttonMenu, .start)
         }
         return b

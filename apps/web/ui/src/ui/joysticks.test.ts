@@ -289,13 +289,13 @@ describe("the USB card's gamepads", () => {
   beforeEach(() => document.body.replaceChildren());
   const usb = (port: FakePort) => port.calls.filter(([name]) => name === "setPad" || name === "unplugPad");
 
-  test("the standard mapping's buttons by place, and the left stick or the d-pad", () => {
+  test("the standard mapping's buttons by place, as a SNES-style pad's, and the left stick or the d-pad", () => {
     const bits: [number, number][] = [
-      [12, PAD.UP], [13, PAD.DOWN], [14, PAD.LEFT], [15, PAD.RIGHT], [0, PAD.A], [1, PAD.B], [2, PAD.X], [3, PAD.Y],
+      [12, PAD.UP], [13, PAD.DOWN], [14, PAD.LEFT], [15, PAD.RIGHT], [1, PAD.A], [0, PAD.B], [3, PAD.X], [2, PAD.Y],
       [4, PAD.L], [5, PAD.R], [8, PAD.SELECT], [9, PAD.START], [6, 0], [7, 0], [10, 0], [11, 0], [16, 0],
     ];
     for (const [button, bit] of bits) expect(usbPadBits(pad(0, [button]))).toBe(bit);
-    expect(usbPadBits(pad(0, [0, 9], -1, 1))).toBe(PAD.LEFT | PAD.DOWN | PAD.A | PAD.START);
+    expect(usbPadBits(pad(0, [1, 9], -1, 1))).toBe(PAD.LEFT | PAD.DOWN | PAD.A | PAD.START);
     expect(describePad(PAD.UP | PAD.A | PAD.START)).toBe("up A Start");
   });
 
@@ -314,16 +314,20 @@ describe("the USB card's gamepads", () => {
     pads[0] = pad(0, [9]);
     pads[1] = pad(1, [0]);
     j.poll();
-    expect(usb(port).slice(1)).toEqual([["setPad", 1, PAD.START], ["setPad", 0, PAD.A]]);
+    expect(usb(port).slice(1)).toEqual([["setPad", 1, PAD.START], ["setPad", 0, PAD.B]]);
     expect(sent()).toEqual([[0, STICK.FIRE]]);
     expect($(j.element, "pads-meta").textContent).toBe("0: Pad 1 · 1: Pad 0");
-    expect($(j.element, "pads-light").getAttribute("aria-label")).toBe("USB gamepads: 0 A, 1 Start");
+    expect($(j.element, "pads-light").getAttribute("aria-label")).toBe("USB gamepads: 0 B, 1 Start");
     pads[1] = null;
     j.poll();
     expect(usb(port).slice(3)).toEqual([["unplugPad", 0]]);
     pads[2] = pad(2);
     j.poll();
     expect(usb(port).slice(4)).toEqual([["setPad", 0, 0]]); // the free number
+    pads[2] = pad(2, [], 0, 0, "Another Pad"); // another pad at index 2, between two polls
+    j.poll();
+    expect(usb(port).slice(5)).toEqual([["unplugPad", 0], ["setPad", 0, 0]]);
+    expect($(j.element, "pads-meta").textContent).toBe("0: Another Pad · 1: Pad 0");
   });
 
   test("four at once, a fifth waiting for a number", () => {
@@ -345,7 +349,7 @@ describe("the USB card's gamepads", () => {
     expect($(j.element, "pads").hidden).toBe(true);
     port.caps.pads = true;
     j.connected();
-    expect(usb(port)).toEqual([["setPad", 0, PAD.A]]);
+    expect(usb(port)).toEqual([["setPad", 0, PAD.B]]);
     expect($(j.element, "pads").hidden).toBe(false);
   });
 });

@@ -45,8 +45,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   or the d-pad, any face button fire), and the keys while Machine ▸ Joystick Keys (⇧⌘J) is on: joystick 1 the
   arrows and Space, joystick 2 W A S D and the left Shift (off by default: they would take those keys from the
   USB keyboard). **The OO-2's gamepads**: a controller is also one of the USB card's four, the lowest free number
-  until it disconnects: the d-pad or left stick, A, B, X, Y, the shoulders, Start (its menu button) and Select (its
-  options button).
+  until it disconnects: the d-pad or left stick; the face buttons by place as on a SNES-style pad, the card's set (A
+  right, B below, X above, Y left: an Xbox pad's letters swapped); the shoulders, Start (its menu button) and Select
+  (its options button).
 - **Apple II mode** (`OneOffEmulator/AppleII.swift`, `Kit/Cartridge.swift`): the app carries no Apple ROM. Apple II ▸ Load
   IIe ROMs… takes the owner's (the 16 KB ROM or its two halves, the character ROM, the Disk II's PROMs, told
   apart by size and contents as `cartridge.ts` does), or the catalog gives its stand-in; they are kept in the
@@ -77,7 +78,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   `bios.rom.lbl`, is there. The slot's card and the drives' disks are written back first. The OO-2's frames are
   the C API's video calls (its DpVideo card's), COM1 is the terminal (a console of OODOS's, as the keyboard is),
   and the power and Reset (START) work as the OO-1's. Its USB card (revision 2, firmware 1.1) takes the keyboard
-  as the OO-1's does, and its four gamepads are the Mac's game controllers (below, with the mouse). Its Console card (revision 2) has the front
+  as the OO-1's does, and its four gamepads are the Mac's game controllers (above, with the mouse). Its Console card (revision 2) has the front
   panel at 24 bits and the debugger's 24-bit breakpoints (below).
 - **The OO-2's keyboard** (M8): its USB card's firmware 1.1 keeps its own Caps Lock, on from power-up, and the
   toolbar's **CAPS** lamp, beside the power, is that light (`ooe_usb_leds`): the machine's. From 1.3 it follows the
