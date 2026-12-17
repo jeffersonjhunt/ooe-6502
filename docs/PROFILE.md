@@ -1,6 +1,7 @@
 # Cycle profile format
 
-What `CycleProfiler` (`components/debug/include/cycle_profiler.h`) writes: where a run's CPU cycles went, by the
+What `CycleProfiler` (`components/debug/include/cycle_profiler.h`, on a `Session` or the test API's `Rig` by
+`set_observer()`) writes: where a run's CPU cycles went, by the
 address of each instruction, each call and each interrupt, counted exactly on the emulator's bus. One text file,
 read by oocc's `util/profile/` (its reports, `size`, `diff` and `hot-sequences`), which add the symbols, the C lines
 and the bytes. Nothing here knows a symbol.

@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.23.0
- * @date 2026-12-03
+ * @version 0.24.0
+ * @date 2026-12-17
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -537,6 +537,10 @@ namespace ooe::emu
         unsigned stolen() const { return last_stolen_; }
         /// Of stolen(), the cycles spent taking the bus (dma_idle()), which no observer saw.
         unsigned granted() const { return last_granted_; }
+        /// Every cycle a bus master has taken from the CPU since the decoder was made: the sum of stolen() over the
+        /// CPU's accesses and its idle cycles (a WAI's, a STP's), those no observer is told of included. A profiler
+        /// takes the difference between two of its cycles (MachineObserver, cycle_profiler.h).
+        uint64_t stolen_cycles() const { return stolen_cycles_; }
 
         /// /RESET: the north bridge and the bus master listen, and every
         /// device hears it (Device::bus_reset()).
@@ -819,6 +823,7 @@ namespace ooe::emu
         bool external_timed_{true}; ///< the grant under way takes time
         uint64_t external_grants_{0};
         unsigned last_stolen_{0};
+        uint64_t stolen_cycles_{0}; ///< stolen_cycles()
         unsigned last_granted_{0};
         unsigned granting_{0}; ///< dma_idle() cycles of the take_bus() under way
         bool vector_pull_{false};

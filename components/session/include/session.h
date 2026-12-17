@@ -4,8 +4,8 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.6.0
- * @date 2026-12-03
+ * @version 0.7.0
+ * @date 2026-12-17
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -54,6 +54,12 @@
  * kept through power cycles); and the Console card's revision 2, whose EXAM and DEP take the bus by the CPU card's
  * external grant (exam(), deposit(): while halted with time standing still, while running at the next cycle
  * boundary). The trace shows the grant's cycles (TRACE_GRANT, then TRACE_MASTER's: the take, the access, the idle).
+ *
+ * A caller's observer (set_observer(), Config::observer; 0.7.0): told of every cycle, after the trace and the Console
+ * card: the CPU's, the bus masters' (BusCycle::dma, as the card's CPLD sees them) and the external grant's
+ * (BusCycle::master, as the trace sees them). It stays on through power_cycle() and set_cartridge(): each machine
+ * built gets it again, before its reset. A MachineObserver (bus_cycle.h; the cycle profiler) is also told of each
+ * machine (attach()) and of its going (detach()). With none, nothing on the run loop's path changes.
  */
 
 #include <array>
@@ -103,6 +109,8 @@ namespace ooe::emu
             std::string disk2_boot{}, disk2_sequencer{};
             /// The random number chip's bytes (MachineOptions::rng_source); empty, the fixed stream.
             std::function<uint8_t()> rng_source{};
+            /// A caller's observer from the first machine's reset on (set_observer()), or nullptr. Not owned.
+            CycleObserver *observer{nullptr};
         };
 
         enum class Stop : uint8_t
@@ -405,6 +413,13 @@ namespace ooe::emu
         ConsoleCard::Lights lights();
         void set_lights(bool on);
 
+        /// A caller's observer (nullptr: none), on this machine from now and on every one built after it, before
+        /// its reset: told of each CPU cycle after the trace and the Console card, and of the bus masters' and the
+        /// external grant's. A MachineObserver is attached to each machine (and detached from the one it leaves).
+        /// Not owned: it must outlive the Session, or be taken off first.
+        void set_observer(CycleObserver *observer);
+        CycleObserver *observer() const { return config_.observer; }
+
         /// Record the latest `depth` bus cycles (off: none, and no cost).
         void set_trace(bool on, size_t depth = 4096);
         /// Copy up to `max` of the newest rows, oldest first. @return rows copied
@@ -437,6 +452,11 @@ namespace ooe::emu
         void clock_cpu();
         /// Move console bytes both ways.
         void service();
+        /// The CPU's, the bus masters' and the grant's observers, the caller's (config_.observer) with them, for the
+        /// machine just built; a MachineObserver attached to it.
+        void wire_observers();
+        /// A MachineObserver taken off the machine (its going, or another observer's coming).
+        void unwire_observer();
 
         Config config_;
         std::optional<RowBytes> row_; ///< the IIe ROM's and characters' bytes image 0 and set 0 last had from the row
@@ -467,6 +487,8 @@ namespace ooe::emu
         } cards_;
         std::unique_ptr<Recorder> recorder_;
         CycleTee observers_;
+        CycleTee dma_observers_;   ///< the Console card's and the caller's, while there is a caller's
+        CycleTee grant_observers_; ///< the trace's and the caller's, while there is a caller's
 
         // The panel's physical state, kept across power cycles
         uint32_t switches_{0};

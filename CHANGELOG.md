@@ -11,6 +11,12 @@ CELLH, COLS and ROWS at a layer's `+$A-$D`, latched at the vertical blank, so a 
 sets SURFBAD. DRAWTEXT takes a glyph width (its flags' bits 7-3) and heights to 32. With the registers at 0, as
 every program today leaves them, the picture is unchanged.
 
+A cycle profiler for tools and tests (issue 33): `CycleProfiler` counts exactly where a run's CPU cycles go, by
+instruction, call and interrupt, with DMA and interrupt entries apart, and writes a text profile
+([docs/PROFILE.md](docs/PROFILE.md)) that oocc's `util/profile/` reports on. A Session or the test API's Rig (0.13.0)
+takes a caller's observer with `set_observer()`, kept through power cycles and reloads. A machine with no observer
+runs as before.
+
 ## Mac app 1.4 (2026-12-13, with OODOS 2.8)
 
 Command- and Option-arrows as the keys a Mac keyboard lacks; ⌥⇧← and ⌥⇧→ on their own, for EDIT's Compare; the

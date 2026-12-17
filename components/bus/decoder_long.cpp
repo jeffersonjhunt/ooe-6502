@@ -73,6 +73,7 @@ namespace ooe::emu
         now_ += 1 + waits;
         last_wait_ = stolen + waits;
         last_stolen_ = stolen;
+        stolen_cycles_ += stolen;
         last_ = lines_long(addr, r, m, write);
         return m;
     }

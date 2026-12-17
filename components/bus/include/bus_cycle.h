@@ -4,8 +4,8 @@
  * @file bus_cycle.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One bus cycle as the CPU's pins show it, and things that watch them.
- * @version 0.4.0
- * @date 2026-12-03
+ * @version 0.5.0
+ * @date 2026-12-17
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -15,6 +15,11 @@
  * for its lights and breakpoint.
  *
  * The CPU takes one observer; a CycleTee hands each cycle to several.
+ *
+ * A MachineObserver is a caller's observer on a whole machine, which a run loop (Session::set_observer()) keeps on
+ * every machine it builds: it is told of each one before its first cycle, with its bus (for the cycles bus masters
+ * take, Decoder::stolen_cycles()) and a way to read the CPU's count, S and P between cycles. The cycle profiler
+ * (components/debug, cycle_profiler.h) is one.
  *
  * A bus master's word cycle (step B4's WIDE: D0-D15, at an even address)
  * is one BusCycle: `word` set, `data` the even byte (D0-D7) and
@@ -33,6 +38,8 @@
  */
 
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <vector>
 
 namespace ooe::emu
@@ -92,5 +99,30 @@ namespace ooe::emu
 
     private:
         std::vector<CycleObserver *> observers_;
+    };
+
+    class Decoder;
+
+    /// A caller's observer on a whole machine: CPU cycles (on_cycle()), and the bus masters' (BusCycle::dma, master)
+    /// as the run loop passes them on, told of each machine it watches before that machine's first cycle.
+    class MachineObserver : public CycleObserver
+    {
+    public:
+        /// The CPU as it is between cycles: read on an opcode fetch, its S and P are as the last instruction (or
+        /// an interrupt's entry) left them.
+        struct CpuState
+        {
+            uint64_t cycles{0}; ///< the CPU's count (BusCycle::cycle's), its idle cycles too
+            uint16_t s{0};      ///< S; a 6502's is $0100 | S
+            uint8_t p{0};       ///< P
+        };
+        using ReadCpu = std::function<CpuState()>;
+
+        /// A machine to watch, before its first cycle (built, or built again by a power cycle or a reload): `bus`
+        /// its decoder, `cpu` its CPU's name (a machine file's `cpu` line: "w65c816s", "w65c02s", "6502"), `read`
+        /// the CPU's state. All three stay valid until detach().
+        virtual void attach(const Decoder &bus, const std::string &cpu, ReadCpu read) = 0;
+        /// The machine is going, or the observer is taken off it: forget what attach() gave.
+        virtual void detach() = 0;
     };
 } // namespace ooe::emu

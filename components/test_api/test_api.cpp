@@ -166,9 +166,17 @@ namespace ooe::test_api
     bool Rig::load(const std::string &machine, const std::string &rom, const std::string &labels)
     {
         std::string error;
-        auto s = Session::create({machine, rom, labels}, error);
+        if (session_)
+            session_->set_observer(nullptr); // one machine at a time: the new one's from its reset
+        Session::Config config{machine, rom, labels};
+        config.observer = observer_;
+        auto s = Session::create(config, error);
         if (!s)
+        {
+            if (session_)
+                session_->set_observer(observer_); // the old machine stays, watched again
             return fail(error);
+        }
         session_ = std::move(s);
         forget_faults(); // the old machine went with the old session
         output_.clear();
@@ -183,6 +191,13 @@ namespace ooe::test_api
             return fail(error);
         forget_faults(); // the old machine is gone: its faults with it
         return true;
+    }
+
+    void Rig::set_observer(ooe::emu::CycleObserver *observer)
+    {
+        observer_ = observer;
+        if (session_)
+            session_->set_observer(observer);
     }
 
     Rig::RunResult Rig::run(uint64_t n) { return session_->run(n); }

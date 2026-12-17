@@ -97,6 +97,8 @@ namespace ooe::emu
 
     Session::~Session()
     {
+        if (machine_)
+            unwire_observer();
         if (cpu_)
             cpu_->set_observer(nullptr);
         if (cpu816_)
@@ -161,6 +163,8 @@ namespace ooe::emu
         }
 
         // Everything built: replace the old machine, its users first (they hold its chips).
+        if (machine_)
+            unwire_observer(); // the caller's sees the old machine's last cycles first
         if (cpu_)
             cpu_->set_observer(nullptr);
         if (cpu816_)
@@ -216,15 +220,8 @@ namespace ooe::emu
                 }
 
         recorder_->attach(&machine_->bus());
-        machine_->bus().set_grant_observer(recorder_.get()); // the OO-2's external grant's cycles
         recorder_->clear(); // the old machine's cycles are not this one's
-        observers_ = CycleTee{};
-        observers_.add(recorder_.get());
-        observers_.add(card_);
-        if (cpu_)
-            cpu_->set_observer(&observers_);
-        else
-            cpu816_->set_observer(&observers_);
+        wire_observers();
 
         if (card_) // the panel's switches stay where they were
         {
@@ -745,6 +742,68 @@ namespace ooe::emu
         lights_on_ = on;
         if (card_)
             card_->set_lights(on);
+    }
+
+    void Session::wire_observers()
+    {
+        Decoder &bus = machine_->bus();
+        CycleObserver *caller = config_.observer;
+        observers_ = CycleTee{};
+        observers_.add(recorder_.get());
+        observers_.add(card_);
+        observers_.add(caller);
+        if (caller) // the bus masters' cycles, and the external grant's, to the caller too
+        {
+            dma_observers_ = CycleTee{};
+            dma_observers_.add(card_);
+            dma_observers_.add(caller);
+            bus.set_dma_observer(&dma_observers_);
+            grant_observers_ = CycleTee{};
+            grant_observers_.add(recorder_.get());
+            grant_observers_.add(caller);
+            bus.set_grant_observer(&grant_observers_);
+        }
+        else // as the machine was built: the card's CPLD sees DMA cycles (machine's `console`), the trace the grant's
+        {
+            bus.set_dma_observer(card_);
+            bus.set_grant_observer(recorder_.get());
+        }
+        if (cpu_)
+            cpu_->set_observer(&observers_);
+        else
+            cpu816_->set_observer(&observers_);
+        if (auto *m = dynamic_cast<MachineObserver *>(caller))
+            m->attach(bus, machine_->cpu(), [this] {
+                MachineObserver::CpuState st;
+                if (cpu_)
+                {
+                    st.cycles = cpu_->cycles();
+                    st.s = static_cast<uint16_t>(0x0100 | cpu_->regs().s);
+                    st.p = cpu_->regs().p;
+                }
+                else
+                {
+                    st.cycles = cpu816_->cycles();
+                    st.s = cpu816_->regs().s;
+                    st.p = cpu816_->regs().p;
+                }
+                return st;
+            });
+    }
+
+    void Session::unwire_observer()
+    {
+        if (auto *m = dynamic_cast<MachineObserver *>(config_.observer))
+            m->detach();
+    }
+
+    void Session::set_observer(CycleObserver *observer)
+    {
+        if (observer == config_.observer)
+            return;
+        unwire_observer();
+        config_.observer = observer;
+        wire_observers();
     }
 
     void Session::set_trace(bool on, size_t depth) { recorder_->set(on, depth); }

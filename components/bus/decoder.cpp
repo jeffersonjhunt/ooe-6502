@@ -155,6 +155,7 @@ namespace ooe::emu
             external_ && !(status_ & BusCycle::STATUS_MLB) && external_->bus_request() ? grant_external(true) : 0;
         last_wait_ = external + (master_ ? master_->take_bus(*this) : 0);
         last_stolen_ = last_wait_;
+        stolen_cycles_ += last_wait_;
         last_granted_ = granting_;
         ++now_;
     }
@@ -530,6 +531,7 @@ namespace ooe::emu
         now_ += 1 + waits; // the access completes on the last held cycle
         last_wait_ = stolen + waits;
         last_stolen_ = stolen;
+        stolen_cycles_ += stolen;
         last_ = Access{lines(r.where),
                        space_of(r.where) == Space::Memory ? select(NorthBridge::Master::Cpu, m)
                        : m                                ? m->module
