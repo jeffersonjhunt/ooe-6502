@@ -69,7 +69,7 @@ export class FakePort implements MachinePort {
   private readonly listeners = new Set<(frame: FrameState) => void>();
 
   constructor(caps: Partial<PortCaps> = {}) {
-    this.caps = { registers: true, trace: true, busCycleStep: false, video: false, usb: false, power: true, cartridge: true, disk: true, audio: false, sid: false, sd: true, joysticks: true, ...caps };
+    this.caps = { registers: true, trace: true, busCycleStep: false, video: false, usb: false, power: true, cartridge: true, disk: true, audio: false, sid: false, sd: true, joysticks: true, pads: false, ...caps };
   }
 
   /** Send a frame to the listeners; unset fields take idle defaults. */
@@ -263,6 +263,12 @@ export class FakePort implements MachinePort {
   }
   setJoystick(stick: number, pressed: number): void {
     this.calls.push(["setJoystick", stick, pressed]);
+  }
+  setPad(pad: number, pressed: number): void {
+    this.calls.push(["setPad", pad, pressed]);
+  }
+  unplugPad(pad: number): void {
+    this.calls.push(["unplugPad", pad]);
   }
   listen(rate: number): void {
     this.calls.push(["listen", rate]);

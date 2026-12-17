@@ -1,7 +1,7 @@
 /**
  * The serial card's two digital joysticks (hw/design.md, "The VIA and the
  * joystick ports"), from this computer: gamepads, and keys for those
- * without one.
+ * without one. And the OO-2's USB card's four gamepads, from the same pads.
  *
  * Gamepads (the Gamepad API): a pad, once the browser shows it, takes the
  * lowest free stick and keeps it (by Gamepad.index) until it disconnects;
@@ -13,6 +13,15 @@
  * whichever; any other pad's buttons are numbered as its maker chose, so
  * only button 0 is fire. A browser shows a pad only once a button on it
  * is pressed.
+ *
+ * The USB card's gamepads (caps.pads, the OO-2): a pad is the lowest free
+ * number, 0-3, and keeps it until it disconnects, as on the card; it is
+ * also a joystick, as above, so a program finds it whichever it reads. The
+ * left stick past half way is the d-pad, as for a joystick. In the standard
+ * mapping the buttons go by place, as an Xbox pad's letters: A below, B
+ * right, X left, Y above; then the shoulders, Select and Start. Any other
+ * pad's first eight are taken in the card's order (A, B, X, Y, L, R,
+ * Select, Start). The keys drive only the joysticks.
  *
  * Keys, off by default: on Terminal and Display alike they would take the
  * arrows and Space from the serial and USB keyboards, so they do only
@@ -42,7 +51,7 @@
  * this, and sends what was pressed before.
  */
 
-import { STICK, type MachinePort } from "../port/machine-port";
+import { PAD, STICK, type MachinePort } from "../port/machine-port";
 import { h, prefs } from "./dom";
 
 /** How far the left stick goes before it is a direction. */
@@ -73,6 +82,33 @@ export function padBits(pad: PadLike): number {
   if (d(15) || x > DEAD_ZONE) bits |= STICK.RIGHT;
   if (b(0) || d(1) || d(2) || d(3)) bits |= STICK.FIRE;
   return bits;
+}
+
+/** The buttons after the directions in the card's order, and where the standard mapping has each. */
+const PAD_BUTTONS: readonly (readonly [number, number, string])[] = [
+  [PAD.A, 0, "A"],
+  [PAD.B, 1, "B"],
+  [PAD.X, 2, "X"],
+  [PAD.Y, 3, "Y"],
+  [PAD.L, 4, "L"],
+  [PAD.R, 5, "R"],
+  [PAD.SELECT, 8, "Select"],
+  [PAD.START, 9, "Start"],
+];
+
+/** One pad's PAD bits, for the USB card. */
+export function usbPadBits(pad: PadLike): number {
+  const standard = pad.mapping === "standard";
+  let bits = padBits(pad) & ~STICK.FIRE; // the directions: the same four bits
+  PAD_BUTTONS.forEach(([bit, at], i) => {
+    if (pad.buttons[standard ? at : i]?.pressed) bits |= bit;
+  });
+  return bits;
+}
+
+/** "up A Start", or "" for nothing pressed. */
+export function describePad(bits: number): string {
+  return [describe(bits & 0x0f), ...PAD_BUTTONS.filter(([b]) => bits & b).map(([, , n]) => n)].filter(Boolean).join(" ");
 }
 
 /** Physical keys: [stick, STICK bit]. */
@@ -122,6 +158,8 @@ export function joysticks(
   let names: (string | null)[] = [null, null];
   /** Each stick's pad, by Gamepad.index. */
   const slots: (number | null)[] = [null, null];
+  /** Each of the USB card's gamepads': by Gamepad.index, its name, and what it has pressed as last sent. */
+  const usb: ({ index: number; name: string; bits: number } | null)[] = [null, null, null, null];
   /** Who has each held joystick key, from its first press to its key-up: true a stick, false the keyboards. */
   const owner = new Map<string, boolean>();
   let rightShift = false;
@@ -156,12 +194,15 @@ export function joysticks(
     const element = h("div", { class: "row", "data-testid": `joy${n + 1}` }, light, h("div", { class: "what" }, h("div", { class: "name" }, `Joystick ${n + 1}`), meta));
     return { element, light, meta };
   });
+  const usbLight = h("span", { class: "led disk-led", role: "img", title: "The gamepads: on while anything on one is pressed", "data-testid": "pads-light" });
+  const usbMeta = h("div", { class: "meta", "data-testid": "pads-meta" });
+  const usbRow = h("div", { class: "row", hidden: !port.caps.pads, "data-testid": "pads" }, usbLight, h("div", { class: "what" }, h("div", { class: "name" }, "USB gamepads"), usbMeta));
   const note = h(
     "p",
     { class: "row-note" },
     "The serial card's ports: LDA $C341 is joystick 1, $C340 joystick 2, a bit 0 while pressed (up, down, left, right, fire). A gamepad shows here once a button on it is pressed.",
   );
-  const element = h("div", { class: "row-wrap", hidden: !port.caps.joysticks, "data-testid": "joy-bar" }, rows[0].element, rows[1].element, keysRow, note);
+  const element = h("div", { class: "row-wrap", hidden: !port.caps.joysticks, "data-testid": "joy-bar" }, rows[0].element, rows[1].element, keysRow, usbRow, note);
 
   const pill = h("button", { class: "pill", type: "button", hidden: true, "data-testid": "pill-joy" });
   pill.addEventListener("click", () => hooks.open?.(pill));
@@ -175,6 +216,12 @@ export function joysticks(
       rows[n].light.classList.toggle("on", bits !== 0);
       rows[n].light.setAttribute("aria-label", `Joystick ${n + 1}: ${bits ? describe(bits).replaceAll(" ", ", ") : "nothing pressed"}`);
     }
+  };
+  const showUsb = () => {
+    const pressed = usb.map((p, n) => (p && p.bits ? `${n} ${describePad(p.bits)}` : "")).filter(Boolean);
+    usbLight.classList.toggle("on", pressed.length > 0);
+    usbLight.setAttribute("aria-label", `USB gamepads: ${pressed.join(", ") || "nothing pressed"}`);
+    usbMeta.textContent = usb.map((p, n) => (p ? `${n}: ${p.name}` : "")).filter(Boolean).join(" · ") || "No gamepad";
   };
   const show = () => {
     toggle.setAttribute("aria-pressed", String(keysOn));
@@ -234,6 +281,29 @@ export function joysticks(
     return stick;
   };
 
+  /** The USB card's gamepads from the pads there are: plugged in, what changed, unplugged. */
+  const pollUsb = (live: ReadonlyMap<number, PadLike>) => {
+    let changed = false;
+    usb.forEach((p, n) => {
+      if (!p || live.has(p.index)) return;
+      usb[n] = null;
+      changed = true;
+      if (port.caps.pads) port.unplugPad(n);
+    });
+    for (const index of [...live.keys()].sort((a, b) => a - b)) {
+      const pad = live.get(index)!;
+      const bits = usbPadBits(pad);
+      let n = usb.findIndex((p) => p?.index === index);
+      if (n >= 0 && usb[n]!.bits === bits) continue;
+      if (n < 0) n = usb.indexOf(null); // a new pad: the lowest free number
+      if (n < 0) continue;
+      usb[n] = { index, name: padName(pad.id), bits };
+      changed = true;
+      if (port.caps.pads) port.setPad(n, bits); // the first plugs it in
+    }
+    if (changed) showUsb();
+  };
+
   /** Once a frame: read the pads. */
   const poll = () => {
     let list: readonly (PadLike | null)[] = [];
@@ -244,6 +314,7 @@ export function joysticks(
     }
     const live = new Map<number, PadLike>();
     for (const p of list) if (p && p.connected) live.set(p.index, p);
+    pollUsb(live);
     for (const n of [0, 1]) if (slots[n] !== null && !live.has(slots[n]!)) slots[n] = null; // gone: the stick is free
     for (const index of [...live.keys()].sort((a, b) => a - b)) {
       const free = slots.indexOf(null);
@@ -259,14 +330,17 @@ export function joysticks(
       show();
     }
   };
-  /** The machine is open: caps.joysticks says whether it has the ports. */
+  /** The machine is open: caps.joysticks and caps.pads say whether it has the ports and the gamepads. */
   const connected = () => {
     element.hidden = !port.caps.joysticks;
     if (!port.caps.joysticks) releaseKeys();
     else for (const n of [0, 1]) if (sent[n]) port.setJoystick(n, sent[n]); // pressed before it started
+    usbRow.hidden = !port.caps.pads;
+    if (port.caps.pads) usb.forEach((p, n) => p && port.setPad(n, p.bits)); // connected before it started
     show();
   };
   show();
+  showUsb();
   return {
     element,
     pill,

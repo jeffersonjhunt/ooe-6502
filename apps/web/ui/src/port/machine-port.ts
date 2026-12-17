@@ -43,6 +43,8 @@ export interface PortCaps {
   sd: boolean;
   /** setJoystick() reaches the serial card's two joystick ports. Known once connect() resolves (the machine file says). */
   joysticks: boolean;
+  /** setPad() reaches the USB card's four gamepads (the OO-2's). Known once connect() resolves. */
+  pads: boolean;
 }
 
 /** A .sid tune on the sound card (playSid). */
@@ -369,6 +371,11 @@ export interface FrameState {
 /** setJoystick()'s bits, 1 = pressed (the port's lines read 0 for these: hw/design.md, "The VIA and the joystick ports"). */
 export const STICK = { UP: 0x01, DOWN: 0x02, LEFT: 0x04, RIGHT: 0x08, FIRE: 0x10 } as const;
 
+/** setPad()'s bits, 1 = pressed: the OO-2's USB card's PAD0-PAD3 (oo-2's hw/design.md, "The gamepads"). */
+export const PAD = {
+  UP: 0x001, DOWN: 0x002, LEFT: 0x004, RIGHT: 0x008, A: 0x010, B: 0x020, X: 0x040, Y: 0x080, L: 0x100, R: 0x200, SELECT: 0x400, START: 0x800,
+} as const;
+
 export type PanelKey = "load" | "exam" | "dep" | "cont" | "start";
 
 /** A clock as the toolbar and the status strip write it: "8.18 MHz". */
@@ -452,6 +459,12 @@ export interface MachinePort {
    * through power cycles too, until the next call, as a stick on the desk.
    */
   setJoystick(stick: number, pressed: number): void;
+  /**
+   * One of the USB card's gamepads, 0-3: what is pressed now, PAD bits. The first call plugs it in by that number. It
+   * stays so, through power cycles too, until the next call or unplugPad().
+   */
+  setPad(pad: number, pressed: number): void;
+  unplugPad(pad: number): void;
 
   /**
    * Memory without bus cycles: CPU addresses (through the windows), physical,

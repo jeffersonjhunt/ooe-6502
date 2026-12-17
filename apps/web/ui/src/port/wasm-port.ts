@@ -157,6 +157,9 @@ export interface CoreMachine {
   hasJoysticks(): boolean;
   setJoystick(n: number, bits: number): void;
   joystick(n: number): number;
+  hasPads(): boolean;
+  setPad(n: number, bits: number): void;
+  unplugPad(n: number): void;
   hasUsb(): boolean;
   usbKey(usage: number, down: boolean): void;
   usbQueued(): number;
@@ -279,7 +282,7 @@ export function wallClock(d: Date): number {
 }
 
 export class WasmPort implements MachinePort {
-  readonly caps: PortCaps = { registers: true, trace: true, busCycleStep: false, video: true, usb: true, power: true, cartridge: true, disk: true, audio: true, sid: true, sd: true, joysticks: false }; // joysticks: once open, if the machine has the ports
+  readonly caps: PortCaps = { registers: true, trace: true, busCycleStep: false, video: true, usb: true, power: true, cartridge: true, disk: true, audio: true, sid: true, sd: true, joysticks: false, pads: false }; // joysticks, pads: once open, if the machine has them
 
   private readonly load: () => Promise<CoreModule>;
   private readonly scheduler: Scheduler;
@@ -346,6 +349,7 @@ export class WasmPort implements MachinePort {
     }
     this.m = m;
     this.caps.joysticks = m.hasJoysticks();
+    this.caps.pads = m.hasPads();
     m.setRtc(wallClock(new Date())); // the DS3231, set as the owner would set it
     this.setClock(this.clock); // the video card keeps time by it
     m.setAudioRate(this.audioRate);
@@ -587,6 +591,14 @@ export class WasmPort implements MachinePort {
 
   setJoystick(stick: number, pressed: number): void {
     this.m?.setJoystick(stick & 1, pressed & 0x1f);
+  }
+
+  setPad(pad: number, pressed: number): void {
+    this.m?.setPad(pad & 3, pressed & 0xfff);
+  }
+
+  unplugPad(pad: number): void {
+    this.m?.unplugPad(pad & 3);
   }
 
   sendMouse(mouse: MouseInput): void {
