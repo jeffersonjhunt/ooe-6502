@@ -101,7 +101,7 @@ final class ScreenNSView: NSView {
                 screen.isHidden = true
                 needsLayout = true
                 if emulator?.frameImage != nil, let machine = emulator?.machine {
-                    machine.withVideoFrame { renderer.upload($0) }
+                    machine.withVideoFrame { renderer.upload($0, size: machine.videoSize) }
                 }
             } catch {
                 emulator?.failure = "The CRT look needs Metal: \(error)"
@@ -180,7 +180,7 @@ final class ScreenNSView: NSView {
         if let crt {
             // The card's own buffer, straight into the texture (it is good until the next run).
             if image != nil, let machine = emulator?.machine {
-                machine.withVideoFrame { crt.upload($0) }
+                machine.withVideoFrame { crt.upload($0, size: machine.videoSize) }
             } else {
                 crt.clear()
             }

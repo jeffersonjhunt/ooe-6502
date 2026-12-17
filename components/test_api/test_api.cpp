@@ -377,12 +377,14 @@ namespace ooe::test_api
                 auto reg16 = [&](uint8_t at) {
                     return static_cast<unsigned>(v.peek(uint32_t{layer} + at) | v.peek(uint32_t{layer} + at + 1u) << 8);
                 };
-                const unsigned cols = type == DpVideo::TEXT80 ? 80 : 40;
+                // 8 x 16 cells, as many as fit the screen mode's (80 or 40 by 30 at 640 x 480, 100 or 50 by 37
+                // at 800 x 600); the scrolls, 16 bits, taken modulo the layer's extent.
+                const unsigned cols = v.mode().width / (type == DpVideo::TEXT80 ? 8 : 16), rows = v.mode().height / 16;
                 const std::vector<uint8_t> map =
-                    v.handle_read(static_cast<uint16_t>(reg16(DpVideo::MAP)), 0, size_t{cols} * 2 * (DpVideo::HEIGHT / 16));
+                    v.handle_read(static_cast<uint16_t>(reg16(DpVideo::MAP)), 0, size_t{cols} * 2 * rows);
                 if (map.empty())
                     return {}; // no such handle, or too small: nothing shows
-                return text_rows(cols, DpVideo::HEIGHT / 16, reg16(DpVideo::VSCROLL), reg16(DpVideo::HSCROLL),
+                return text_rows(cols, rows, reg16(DpVideo::VSCROLL) % (rows * 16), reg16(DpVideo::HSCROLL) % (cols * 8),
                                  [&](unsigned at) { return map[at]; });
             }
             return {};

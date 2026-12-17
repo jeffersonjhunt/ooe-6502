@@ -11,6 +11,16 @@ CELLH, COLS and ROWS at a layer's `+$A-$D`, latched at the vertical blank, so a 
 sets SURFBAD. DRAWTEXT takes a glyph width (its flags' bits 7-3) and heights to 32. With the registers at 0, as
 every program today leaves them, the picture is unchanged.
 
+The OO-2's video card has screen modes (oo-2 issue 17, ooe-6502 issue 29): it lists its own modes (SCREEN, MODES,
+MODESEL and the 32-byte MODEINFO at `$46-$6F`), 640×480 at 59.94 Hz (entry 0, the default) and VESA 800×600 at
+60.32 Hz, and a program chooses one, latched at the vertical blank. The layers, sprites and splash follow the mode as
+hw/design.md says; the card enforces each mode's limits (one direct layer and 16 sprites a line beside it at
+800×600); scrolls and text COLS/ROWS (with COLSHI and ROWSHI) are 16 bits, sprite X and Y 15, surfaces up to
+65,535 each way; DP_FEATURES says MODES. The frame's size reaches the front ends: the C API's `ooe_video_width()` and
+`ooe_video_height()` (0.8.0), the page's `videoWidth()` and `videoHeight()`, the host's PPM screens; the Mac app and
+the page scale an 800×600 frame to the same 4:3 picture. A program that doesn't write SCREEN sees 640×480 exactly as
+before; nothing in OODOS uses the new modes yet (oodos issue 92).
+
 A cycle profiler for tools and tests (issue 33): `CycleProfiler` counts exactly where a run's CPU cycles go, by
 instruction, call and interrupt, with DMA and interrupt entries apart, and writes a text profile
 ([docs/PROFILE.md](docs/PROFILE.md)) that oocc's `util/profile/` reports on. A Session or the test API's Rig (0.13.0)

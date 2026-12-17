@@ -43,9 +43,12 @@
  *   cycle high bits, A0-A23 | module << 24, CPU address | data << 16 |
  *   flags << 24 (1 write, 2 SYNC, 4 VPB); on a 65816 machine 5 per row,
  *   the CPU address's bank (A16-A23) the fifth, so the four read as ever.
- * - videoFrame(): Uint8Array(640 x 480 x 4): the video card's last finished
- *   frame, R G B A per pixel, row by row; empty without a card. A new one
- *   each frame (videoFrames() counts them), so copy it before running on.
+ * - videoFrame(): Uint8Array(videoWidth() x videoHeight() x 4): the video
+ *   card's last finished frame, R G B A per pixel, row by row; empty
+ *   without a card. A new one each frame (videoFrames() counts them), so
+ *   copy it before running on. Its size is 640 x 480 but for the OO-2's card
+ *   in another screen mode (800 x 600, oo-2 issue 17): read it with each
+ *   frame.
  *   Either card's: the OO-1's video card or the OO-2's (the device
  *   protocol's). videoCtrl() and videoSplash() are that card's CTRL and
  *   SPLASH registers (bit 0: the display on, the splash playing), read with
@@ -341,10 +344,12 @@ namespace
         // The screen is either card's: the OO-1's video card or the OO-2's (Session::video_frame()).
         bool has_video() const { return session_->has_video(); }
         double video_frames() const { return static_cast<double>(session_->video_frames()); }
+        unsigned video_width() const { return session_->video_width(); }
+        unsigned video_height() const { return session_->video_height(); }
         val video_frame() const
         {
             const uint32_t *f = session_->video_frame();
-            const size_t bytes = f ? size_t{VideoCard::WIDTH} * VideoCard::HEIGHT * 4 : 0;
+            const size_t bytes = f ? size_t{session_->video_width()} * session_->video_height() * 4 : 0;
             return val(emscripten::typed_memory_view(bytes, f ? reinterpret_cast<const uint8_t *>(f) : nullptr));
         }
         /// The video card's CTRL and SPLASH, the OO-1's card's or the OO-2's: 0 without one.
@@ -889,6 +894,8 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("hasVideo", &WebMachine::has_video)
         .function("videoFrames", &WebMachine::video_frames)
         .function("videoFrame", &WebMachine::video_frame)
+        .function("videoWidth", &WebMachine::video_width)
+        .function("videoHeight", &WebMachine::video_height)
         .function("videoCtrl", &WebMachine::video_ctrl)
         .function("videoSplash", &WebMachine::video_splash)
         .function("vramSize", &WebMachine::vram_size)

@@ -346,11 +346,21 @@ namespace ooe::emu
         DpVideo *dp_video() const { return cards_.dp_video; }
         /// The screen, whichever video card the machine has (the OO-1's first): a video card is fitted.
         bool has_video() const { return cards_.video || cards_.dp_video; }
-        /// Its last finished frame, 640 x 480 pixels of R, G, B, A bytes, row by row (the card's own buffer: good
-        /// until the next run()); nullptr with no video card.
+        /// Its last finished frame, video_width() x video_height() pixels of R, G, B, A bytes, row by row (the
+        /// card's own buffer: good until the next run()); nullptr with no video card.
         const uint32_t *video_frame() const
         {
             return cards_.video ? cards_.video->frame() : cards_.dp_video ? cards_.dp_video->frame() : nullptr;
+        }
+        /// That frame's size: 640 x 480, but for the OO-2's card in another screen mode (800 x 600); 0 x 0 with no
+        /// video card. It changes only at a vertical blank, with the frame.
+        unsigned video_width() const
+        {
+            return cards_.video ? VideoCard::WIDTH : cards_.dp_video ? cards_.dp_video->frame_width() : 0;
+        }
+        unsigned video_height() const
+        {
+            return cards_.video ? VideoCard::HEIGHT : cards_.dp_video ? cards_.dp_video->frame_height() : 0;
         }
         /// Frames its card has finished since power-on: a new one is ready when this moves.
         uint64_t video_frames() const

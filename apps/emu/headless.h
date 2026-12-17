@@ -79,7 +79,8 @@ namespace ooe::emu
     /// characters (codes $20-$7E as themselves, any other as '.'), then each row's cells as CCAA (the code and its
     /// attribute, hex) apart by spaces. Empty, with `error` set, when no text layer shows.
     std::string screen_text(const DpVideo &video, std::string &error);
-    /// Write `frame` (WIDTH x HEIGHT pixels of R, G, B, A bytes) as a binary PPM. @return false if it can't
+    /// Write `frame` (`width` x `height` pixels of R, G, B, A bytes: the card's frame at its size) as a binary PPM.
+    /// @return false if it can't
     bool write_frame_ppm(const uint32_t *frame, unsigned width, unsigned height, const std::string &path);
 
     class Headless

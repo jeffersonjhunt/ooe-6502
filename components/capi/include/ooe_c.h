@@ -4,7 +4,7 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.7.0
+ * @version 0.8.0
  * @date 2026-12-10
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -52,6 +52,11 @@
  * itself, wherever the machine has it (the OO-1's at $C580, the OO-2's at $F8B000), for a host that scales its
  * pointer to them. ooe_peek_io() reaches only the OO-1's I/O space ($000-$FFF). Additions only: every 0.6 call is
  * as it was.
+ *
+ * 0.8.0 added ooe_video_width() and ooe_video_height(), at the end of the video card's group: the frame's size,
+ * which is the OO-2 card's screen mode's (640 x 480 by default, 800 x 600 when a program chooses it; oo-2 issue 17).
+ * OOE_VIDEO_WIDTH and OOE_VIDEO_HEIGHT stay, the default and the OO-1's only size. Additions only: every 0.7 call is
+ * as it was, and a host that reads the size each frame shows either.
  */
 
 #include <stdbool.h>
@@ -63,10 +68,11 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 7
+#define OOE_C_VERSION_MINOR 8
 #define OOE_C_VERSION_PATCH 0
 
-/** The video card's frame: 640 x 480 pixels, R G B A bytes each, row by row. */
+/** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
+ *  ooe_video_width() and ooe_video_height() (0.8.0) give the frame's size now. */
 #define OOE_VIDEO_WIDTH 640
 #define OOE_VIDEO_HEIGHT 480
 /** ooe_lights(): A0-A19, D0-D7, then SYNC, RWB, VPB, RDY. */
@@ -356,13 +362,18 @@ size_t ooe_speeds(const ooe_machine *m, uint32_t *out, size_t max);
 bool ooe_has_video(const ooe_machine *m);
 /** Frames the card has finished: a new one is ready when this moves. */
 uint64_t ooe_video_frames(const ooe_machine *m);
-/** The last finished frame, OOE_VIDEO_WIDTH x OOE_VIDEO_HEIGHT x 4 bytes (R G B A); NULL without a card.
+/** The last finished frame, ooe_video_width() x ooe_video_height() x 4 bytes (R G B A); NULL without a card.
  *  The card's own buffer: good until the next ooe_run(). */
 const uint8_t *ooe_video_frame(const ooe_machine *m);
 uint32_t ooe_vram_size(const ooe_machine *m);
 /** The card's memory by a 24-bit card address, with no bus cycle ($FF past what is fitted). */
 uint8_t ooe_vram_peek(const ooe_machine *m, uint32_t addr);
 void ooe_vram_poke(ooe_machine *m, uint32_t addr, uint8_t data);
+/** The last finished frame's width and height in pixels (0.8.0): OOE_VIDEO_WIDTH x OOE_VIDEO_HEIGHT, 640 x 480,
+ *  but for the OO-2's card in another screen mode (800 x 600). They change with the frame, at a vertical blank:
+ *  read them with ooe_video_frame(), each time. 0 without a card. */
+unsigned ooe_video_width(const ooe_machine *m);
+unsigned ooe_video_height(const ooe_machine *m);
 
 /* --- the USB card ------------------------------------------------------------------------------------ */
 

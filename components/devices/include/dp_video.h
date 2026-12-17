@@ -4,8 +4,8 @@
  * @file dp_video.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's video card (module 9, ID $93) on the device protocol's base, and its 512 KB aperture.
- * @version 0.2.0
- * @date 2026-12-03
+ * @version 0.3.0
+ * @date 2026-12-17
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -15,25 +15,31 @@
  * card read card addresses. Milestone M4b builds:
  *
  * - **The identity:** DP_CLASS 1, DP_DEVICE $0093, DP_HWREV 1, DP_MEMSIZE 128 (8 MB), "OO-2 video";
- *   DP_FEATURES byte 0 $1F (FWUPDATE, READ, WIDE, APERTURE, SELFTEST) and byte 2 $03 (DRAW, and APPLE since
- *   0.2.0: the Apple II modes and APPLE_CHARS, below).
+ *   DP_FEATURES byte 0 $1F (FWUPDATE, READ, WIDE, APERTURE, SELFTEST) and byte 2 $0B (DRAW; APPLE since
+ *   0.2.0, the Apple II modes and APPLE_CHARS, below; MODES since 0.3.0, the screen modes, below).
  *   The aperture's run is card memory 0-512 KB (APBASE 0), shown at $F00000.
  * - **Its own registers** (+$00-$7F, revision 2's offsets where revision 2 had them):
  *
  *     $00 CTRL     bit 0 display, 1 layer 0, 2 layer 1, 3 sprites     $01 BORDER  a palette index
  *     $04 IEN      bit 0 vertical blank, 1 the line LINE, 2 a collision
  *     $05 ISR      the same, pending; write 1s to clear. ISR AND IEN sets DP_ISR's OWN and pulls /IRQ (ID 9)
- *     $06-$07 LINE write: the line interrupt's line (0-524); read: the line the beam is on
+ *     $06-$07 LINE write: the line interrupt's line (16 bits; one of VTOTAL or more never matches); read: the
+ *                  line the beam is on, in the mode's own lines
  *     $08 STATUS   bit 7 VBLANK, bit 6 SURFBAD, bits 3-0 COLL           $09 SPLASH  bit 0: play the splash
  *     $0A-$0B PAL  $0C-$0D SPRTAB  handles, latched                    $0E SPRCTL  bit 0 FULL
  *     $0F VMODE    0 native; a write of 1 (the SNES mode, reserved) or more is ignored: reads 0
  *     layer n at $10 + n x $10: +0 CONFIG, +1-2 MAP, +3-4 TILE (handles, latched), +5-6 HSCROLL, +7-8 VSCROLL
- *                  (10 bits, latched), +9 PALOFS, +A-D CELLW, CELLH, COLS, ROWS (bytes, latched; below)
- *     $40-$41 SPRIMG, $42-$43 SPLASHSRC handles; $44-$45 APBASE (read: 0); $7F ID $93
+ *                  (16 bits, latched), +9 PALOFS, +A-F CELLW, CELLH, COLS, ROWS, COLSHI, ROWSHI (bytes, latched;
+ *                  below)
+ *     $40-$41 SPRIMG, $42-$43 SPLASHSRC handles; $44-$45 APBASE (read: 0)
+ *     $46-$47 SCREEN the screen mode, an index into the list (latched); $48-$49 MODES (read: 2);
+ *     $4A-$4B MODESEL the entry MODEINFO shows; $50-$6F MODEINFO (read) the entry's 32 bytes; $7F ID $93
  *
  *   A 16-bit register takes its value when its high byte is written. Every other byte reads 0. /RESET, CTRL's
- *   RESET and FWRESTART set them all to 0 but ID and APBASE: the display off, every handle register naming none.
- * - **Latching** at the start of line 480 (vertical blank): PAL, SPRTAB, SPRIMG, each layer's MAP and TILE are
+ *   RESET and FWRESTART set them all to 0 but ID, APBASE, MODES and MODEINFO: the display off, every handle
+ *   register naming none, the screen at entry 0 (at once: the beam starts entry 0's frame at its line 0).
+ * - **Latching** at the start of the mode's line HEIGHT (vertical blank; 480 at 640 x 480): SCREEN, PAL, SPRTAB,
+ *   SPRIMG, each layer's MAP and TILE are
  *   looked up then, and the scrolls taken. A latched handle that doesn't exist, is too small for what its
  *   register reads or isn't a surface of the layer type's format shows nothing (a black palette, no layer, no
  *   sprites), and STATUS's SURFBAD says so until the next vertical blank. Handle 0 names none: nothing shows,
@@ -42,16 +48,17 @@
  *   Memory a latched handle reads is kept after a free or a move (DpCard::class_holds()) until the vertical
  *   blank after which nothing latched reads it.
  * - **The text layer's cells** (oo-2 issue 16; ooe-6502 issue 28; hw/design.md, "The text layer's cells"): a
- *   text layer's CELLW (4-16), CELLH (4-32), COLS and ROWS (1-255), latched with MAP and TILE; 0 in each is the
- *   default, 8 x 16 cells and as many as fit (80 or 40 by 30), today's layer exactly. The layer's extent is COLS x
+ *   text layer's CELLW (4-16), CELLH (4-32), COLS and ROWS (1-65,535 with COLSHI and ROWSHI), latched with MAP
+ *   and TILE; 0 in each is the default, 8 x 16 cells and as many as fit the screen (80 or 40 by 30 at 640 x 480),
+ *   today's layer exactly. The layer's extent is COLS x
  *   CELLW by ROWS x CELLH, where its scrolls wrap; it covers that from the top left (doubled across for text 40)
  *   up to the screen's edges, with the border past it. MAP holds ROWS x COLS cells of 2 bytes; TILE 256 glyphs at
  *   a stride of a glyph row's bytes (1 up to 8 wide, 2 for 9-16) x 16 (x 32 for 17-32 high). A cell out of range,
- *   or an extent over 1,024 either way, shows nothing and sets SURFBAD, as a bad handle does. The other types
- *   ignore the four (raster::text_shape()).
- * - **Surfaces** (SURF_ALLOC): formats I1, I4, I8 and RGB444; the pitch the width times the format's bits,
- *   rounded up to 16 bits, in bytes; a size of pitch x height. A bitmap or mono layer reads its surface at its
- *   pitch and wraps its scrolls at the surface's width and height (the first 1,024 of each shown); a tile layer
+ *   or an extent over 65,535 either way, shows nothing and sets SURFBAD, as a bad handle does. The other types
+ *   ignore the six (raster::text_shape()).
+ * - **Surfaces** (SURF_ALLOC): formats I1, I4, I8 and RGB444, 1-65,535 each way; the pitch the width times the
+ *   format's bits, rounded up to 16 bits, in bytes; a size of pitch x height. A bitmap or mono layer reads its
+ *   surface at its pitch and wraps its scrolls at the surface's width and height (all of it shown); a tile layer
  *   reads its handles as bytes at revision 2's geometry, and a text layer at its cells' (above).
  * - **The class's commands:** SURF_ALLOC $20, SURF_INFO $21, RECT_WRITE $30 and RECT_READ $31 (a transfer of
  *   the rectangle's rows, a span a row), FILL $40, COPY $41, BLIT $42 (OP, KEY, EXPAND), DRAWLINE $43, DRAWTEXT
@@ -65,10 +72,23 @@
  *   valid image leaves SPLASH 0 and sets SURFBAD. STOP and every reset stop it.
  * - **SELFTEST** tests bits 0-2 (card memory, the line buffers and palette, the draw engine).
  *
- * Time: the VGA timing as the OO-1's card keeps it (video_card.h): 800 dot clocks a line at 25.175 MHz, 525
- * lines, each line drawn as its visible pixels end, from card memory and the registers as they are then, the
- * vertical blank and its latch at the start of line 480, the line interrupt at the start of LINE. The draw
- * engine's speed isn't modelled: a draw command takes no card time.
+ * - **Screen modes** (oo-2 issue 17; ooe-6502 issue 29; hw/design.md, "Screen modes"): the card's list, read
+ *   through MODESEL and MODEINFO, holds entry 0, 640 x 480 at 59.94 Hz (the default, and /RESET's), and entry 1,
+ *   VESA 800 x 600 at 60.32 Hz. SCREEN chooses one (a write of MODES or more is ignored), latched at the vertical
+ *   blank: the frame being drawn ends in the old mode, its interrupt at the old HEIGHT, and the blank and the next
+ *   frame are the new mode's (the beam goes on from the new mode's line HEIGHT, on its own dot clock). Nothing else
+ *   changes; what the registers mean follows the mode: text, tile, mono, bitmap 640 and direct 640 cover the
+ *   screen (a bitmap's surface at least its size), bitmap 256 and 512 stay 512 x 480 centred both ways, "as many as
+ *   fit" counts the new screen, the sprites' units are the screen's (half, doubled) and they wrap at 2^SPRWRAP. The
+ *   entry's limits are enforced: a direct 640 layer past DIRECT shows nothing and sets SURFBAD; a line draws its
+ *   SPRDIRECT lowest-numbered sprites while a direct 640 layer is shown, else its SPRITES. The splash is drawn at
+ *   640 x 480, centred, black round it; Apple IIe mode is entry 0's (its entry and exit are a /RESET).
+ * - **Sprites** (an entry's X and Y): 15 bits each (X's byte 3 bit 7 is FULL), taken modulo the mode's wrap.
+ *
+ * Time: the VGA timing as the OO-1's card keeps it (video_card.h) at entry 0: 800 dot clocks a line at 25.175 MHz,
+ * 525 lines (1,056 at 40 MHz, 628 lines at 800 x 600), each line drawn as its visible pixels end, from card memory
+ * and the registers as they are then, the vertical blank and its latch at the start of line HEIGHT, the line
+ * interrupt at the start of LINE. The draw engine's speed isn't modelled: a draw command takes no card time.
  *
  * Apple II modes (0.2.0; oo-2's hw/design.md, "Apple II modes", the OO-1's carried): while the north bridge is in
  * Apple IIe mode (AMODE, Oo2Bridge::apple(); attach_apple()), the card draws the IIe's display instead of its own
@@ -103,11 +123,31 @@ namespace ooe::emu
         static constexpr uint16_t DEVICE = 0x0093;
         static constexpr uint32_t APERTURE = 0xF00000, APERTURE_SIZE = 0x80000; ///< VIDEO_APERTURE, 512 KB
 
+        /// Entry 0, 640 x 480, /RESET's mode: its size, timing and dot clock (a crystal of its own).
         static constexpr unsigned WIDTH = raster::WIDTH, HEIGHT = raster::HEIGHT;
         static constexpr unsigned LINE_CLOCKS = 800, LINES = 525;
         static constexpr uint32_t PIXEL_HZ = 25'175'000;
-        /// The dot clock, a crystal of its own.
         static constexpr timebase::ClockDomain DOT = *timebase::ClockDomain::rational({PIXEL_HZ, 1});
+
+        /// A screen mode: an entry of the card's list (hw/design.md, "A mode's entry").
+        struct Mode
+        {
+            uint16_t width, height;
+            uint16_t refresh; ///< frames a second, in hundredths
+            uint16_t htotal, vtotal;
+            uint32_t pclk_khz;
+            uint8_t flags;   ///< MF_HPOS, MF_VPOS
+            uint8_t sprwrap; ///< the sprite wrap is 2 to this power
+            uint8_t direct, sprites, sprdirect;
+            uint16_t fetches;
+            timebase::ClockDomain dot; ///< its dot clock
+            /// MODEINFO's 32 bytes.
+            std::array<uint8_t, 32> info() const;
+        };
+        static constexpr uint8_t MF_HPOS = 0x01, MF_VPOS = 0x02; ///< a mode's FLAGS: the syncs positive
+        static constexpr size_t MODE_COUNT = 2;
+        /// The card's list: 640 x 480 (entry 0) and VESA's 800 x 600 at 60 Hz.
+        static const std::array<Mode, MODE_COUNT> &modes();
 
         /// Its own registers (backplane.inc's VIDEO_ offsets).
         enum Reg : uint8_t
@@ -128,6 +168,10 @@ namespace ooe::emu
             SPRIMG = 0x40,
             SPLASHSRC = 0x42,
             APBASE = 0x44,
+            SCREEN = 0x46,   ///< 16 bits: the screen mode, an index into the list; latched
+            MODES = 0x48,    ///< 16 bits, read: the entries in the list
+            MODESEL = 0x4A,  ///< 16 bits: the entry MODEINFO shows
+            MODEINFO = 0x50, ///< 32 bytes, read: the entry MODESEL names
             ID_REG = 0x7F,
         };
         /// A layer's registers, from LAYER0 or LAYER1.
@@ -141,8 +185,10 @@ namespace ooe::emu
             PALOFS = 0x9,
             CELLW = 0xA, ///< text: the cell's width, 4-16 (0: 8), latched
             CELLH = 0xB, ///< text: the cell's height, 4-32 (0: 16), latched
-            COLS = 0xC,  ///< text: the columns, 1-255 (0: as many as fit), latched
-            ROWS = 0xD,  ///< text: the rows, 1-255 (0: as many as fit), latched
+            COLS = 0xC,  ///< text: the columns' low byte (with COLSHI 1-65,535; 0: as many as fit), latched
+            ROWS = 0xD,  ///< text: the rows' low byte (with ROWSHI 1-65,535; 0: as many as fit), latched
+            COLSHI = 0xE, ///< text: the columns' high byte, latched
+            ROWSHI = 0xF, ///< text: the rows' high byte, latched
         };
         static constexpr uint8_t DISPLAY = 0x01, LAYER0_ON = 0x02, LAYER1_ON = 0x04, SPRITES_ON = 0x08; ///< CTRL
         static constexpr uint8_t IRQ_VBLANK = 0x01, IRQ_LINE = 0x02, IRQ_COLLIDE = 0x04;               ///< IEN, ISR
@@ -160,7 +206,7 @@ namespace ooe::emu
         static constexpr uint8_t TX_TRANSP = 0x01, TX_WIDTH = 0xF8; ///< DRAWTEXT's flags: bits 7-3 the width
         static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
         static constexpr uint8_t E_FORMAT = 0x40;
-        static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04; ///< DP_FEATURES byte 2
+        static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08; ///< DP_FEATURES byte 2
 
         DpVideo();
 
@@ -168,12 +214,18 @@ namespace ooe::emu
         static uint32_t pitch_of(unsigned width, uint8_t format);
 
         // ---- the screen ------------------------------------------------------------------------------------
-        /// The last finished frame: WIDTH x HEIGHT pixels, row by row, each R, G, B, A bytes in memory. The
-        /// pointer changes at every vertical blank (the buffers swap): ask again each time.
+        /// The last finished frame: frame_width() x frame_height() pixels (WIDTH x HEIGHT but in another screen
+        /// mode), row by row, each R, G, B, A bytes in memory. The pointer and the size change at a vertical blank
+        /// (the buffers swap): ask again each time.
         const uint32_t *frame() const { return front_.data(); }
+        unsigned frame_width() const { return front_w_; }
+        unsigned frame_height() const { return front_h_; }
+        /// The screen mode the beam is drawing: an index into modes() (SCREEN as the last vertical blank took it).
+        unsigned screen() const { return screen_; }
+        const Mode &mode() const { return modes()[screen_]; }
         /// Frames finished since power-on.
         uint64_t frames() const { return frames_; }
-        /// The line the beam is on, 0-524 (480 on: vertical blank).
+        /// The line the beam is on, 0 to the mode's VTOTAL less 1 (its HEIGHT on: vertical blank).
         unsigned beam_line() const { return y_; }
         /// The splash's frame on the screen now, or -1 when the layers are.
         int splash_frame() const { return splash_live_ ? static_cast<int>(splash_frame_) : -1; }
@@ -226,7 +278,7 @@ namespace ooe::emu
             uint16_t map{0}, tile{0};
             uint16_t hscroll{0}, vscroll{0};
             uint8_t palofs{0};
-            std::array<uint8_t, 4> cells{}; ///< CELLW, CELLH, COLS, ROWS as written
+            std::array<uint8_t, 6> cells{}; ///< CELLW, CELLH, COLS, ROWS, COLSHI, ROWSHI as written
         };
         /// A handle as the last vertical blank looked it up: what the display reads until the next.
         struct Latched
@@ -263,9 +315,13 @@ namespace ooe::emu
         bool palette_ok() const { return pal_.exists && pal_.size >= 512; }
         bool sprites_ok() const { return sprtab_.exists && sprtab_.size >= 512 && sprimg_.exists; }
         void latch_all();
-        /// Pixel clocks: draw each line as it ends, start each one.
-        void advance(uint64_t clocks);
-        void start_line(unsigned y);
+        /// Pixel clocks up to `to_dots`: draw each line as it ends, start each one. @return true if a vertical
+        /// blank changed the screen mode, the beam rebased on the new dot clock, before it got there
+        bool advance(uint64_t to_dots);
+        /// The start of line `y`. @return true if it changed the screen mode (the vertical blank's latch)
+        bool start_line(unsigned y);
+        /// The beam into mode `n`: its dot clock from now (the dot count rebased), at its line HEIGHT.
+        void enter_mode(unsigned n);
         void draw_line(unsigned y);
         void splash_vblank();
         void plan();
@@ -274,6 +330,8 @@ namespace ooe::emu
         // the registers
         uint8_t ctrl_{0}, border_{0}, ien_{0}, isr_{0}, splash_{0}, sprctl_{0};
         uint16_t match_line_{0};
+        uint16_t screen_reg_{0}, modesel_{0}; ///< SCREEN as written (latched into screen_), MODESEL
+        unsigned screen_{0};                  ///< the mode the beam is drawing
         uint16_t pal_reg_{0}, sprtab_reg_{0}, sprimg_reg_{0}, splashsrc_reg_{0};
         std::array<Layer, 2> layers_{};
         std::array<uint8_t, 0x80> low_{}; ///< a 16-bit register's low byte, until its high byte comes
@@ -281,7 +339,7 @@ namespace ooe::emu
         Latched pal_, sprtab_, sprimg_;
         std::array<Latched, 2> map_{}, tile_{};
         std::array<uint16_t, 2> live_hscroll_{}, live_vscroll_{};
-        std::array<std::array<uint8_t, 4>, 2> live_cells_{}; ///< each layer's CELLW, CELLH, COLS, ROWS
+        std::array<std::array<uint8_t, 6>, 2> live_cells_{}; ///< each layer's CELLW, CELLH, COLS, ROWS, the highs
         bool surfbad_{false};
         uint8_t coll_{0}, frame_coll_{0};
         // the splash
@@ -297,6 +355,7 @@ namespace ooe::emu
         unsigned x_{0}, y_{0};
         uint64_t frames_{0};
         std::vector<uint32_t> front_, back_;
+        unsigned front_w_{WIDTH}, front_h_{HEIGHT};
         // Apple II modes
         const uint8_t *apple_ram_{nullptr};
         const Oo2Bridge *bridge_{nullptr};
