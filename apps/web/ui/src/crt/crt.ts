@@ -15,7 +15,9 @@
  *
  * Scenes are the monitor's input select. "text" is the serial terminal.
  * "vga" is the video card: its frames (setVideo()), drawn pixel for pixel
- * at the canvas's scale, in colour, or on a monochrome phosphor as a mono
+ * at the canvas's scale (a frame of another size, the OO-2's 800x600,
+ * scaled to fill the same glass, softened), in colour, or on a monochrome
+ * phosphor as a mono
  * monitor shows them (brightness in the phosphor's colour). Without a card
  * it shows NO SIGNAL. "apple" is Apple II mode as an Apple monitor shows
  * it: the video card's frame cut to the IIe's 560x384 picture and filling
@@ -66,7 +68,8 @@ export class Crt {
   private videoIn: Uint8ClampedArray | null = null;
   private videoDirty = false;
   private readonly videoCanvas: HTMLCanvasElement;
-  private readonly videoImage: ImageData;
+  /** The frame's size: VGA's 640x480, or the card's screen mode's (the OO-2's 800x600). */
+  private videoImage: ImageData;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -98,6 +101,13 @@ export class Crt {
 
   /** A new frame from the video card (FrameState.video); kept until the next. */
   setVideo(frame: VideoFrame): void {
+    if (frame.width !== this.videoImage.width || frame.height !== this.videoImage.height) {
+      // A new screen mode: the frame's own size, scaled to the same glass (both are 4:3).
+      this.videoCanvas.width = frame.width;
+      this.videoCanvas.height = frame.height;
+      this.videoImage = new ImageData(frame.width, frame.height);
+      this.full = true;
+    }
     this.videoIn = frame.pixels;
     this.videoDirty = true;
   }
@@ -260,7 +270,9 @@ export class Crt {
   }
 
   /** The frame, through the phosphor: all of it scaled up by whole pixels, or a part of it filling the screen. */
-  private drawVideo(part: { x: number; y: number; w: number; h: number } = { x: 0, y: 0, w: W, h: H }): void {
+  private drawVideo(
+    part: { x: number; y: number; w: number; h: number } = { x: 0, y: 0, w: this.videoImage.width, h: this.videoImage.height },
+  ): void {
     const src = this.videoIn!;
     const out = this.videoImage.data;
     const rgb = PHOSPHORS[this.phosphor].rgb;

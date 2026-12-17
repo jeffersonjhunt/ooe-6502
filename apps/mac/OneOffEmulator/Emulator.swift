@@ -347,12 +347,13 @@ final class Emulator: ObservableObject {
         let frames = machine.videoFrames
         guard frames != videoSeen else { return }
         videoSeen = frames
+        let size = machine.videoSize // the frame's: 640 x 480, or the card's screen mode's (800 x 600)
         let image = machine.withVideoFrame { px -> CGImage? in
             guard let data = CFDataCreate(nil, px.baseAddress, px.count), let provider = CGDataProvider(data: data) else {
                 return nil
             }
-            return CGImage(width: Machine.videoWidth, height: Machine.videoHeight, bitsPerComponent: 8, bitsPerPixel: 32,
-                           bytesPerRow: Machine.videoWidth * 4, space: Self.colorSpace,
+            return CGImage(width: size.width, height: size.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: size.width * 4, space: Self.colorSpace,
                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }

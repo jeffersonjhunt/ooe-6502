@@ -418,11 +418,14 @@ function start(root: HTMLElement, port: MachinePort): void {
   let mirrored = "";
   let lastMirror = 0;
   let wasPowered = false; // the page starts the machine off
+  let vgaSize = "640×480"; // the video card's frame: 640x480, or its screen mode's (the OO-2's 800x600)
   port.onFrame((f) => {
-    if (f.apple !== apple) {
+    const size = f.video ? `${f.video.width}×${f.video.height}` : vgaSize;
+    if (f.apple !== apple || size !== vgaSize) {
       apple = f.apple;
+      vgaSize = size;
       crt.setApple(f.apple);
-      strip.signal.textContent = f.apple ? "APPLE IIe" : "VGA 640×480";
+      strip.signal.textContent = f.apple ? "APPLE IIe" : `VGA ${vgaSize}`;
     }
     // The video card's splash covering the screen (SPLASH bit 0), on the glass as data-splash: the page's own
     // readout of it, which the e2e waits on before it looks for the BIOS's screen. Set only on a change.

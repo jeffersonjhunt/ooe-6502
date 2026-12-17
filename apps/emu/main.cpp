@@ -248,8 +248,8 @@ namespace
                                      if (args.size() != 1)
                                          return "screen FILE: the last frame, as a PPM\n";
                                      const bool ok = video ? write_ppm(*video, args[0])
-                                                           : write_frame_ppm(dp->frame(), DpVideo::WIDTH,
-                                                                             DpVideo::HEIGHT, args[0]);
+                                                           : write_frame_ppm(dp->frame(), dp->frame_width(),
+                                                                             dp->frame_height(), args[0]);
                                      return ok ? "wrote " + args[0] + "\n" : "cannot write " + args[0] + "\n";
                                  });
         if (dp)
@@ -301,7 +301,7 @@ namespace
         if (settings.screen_path)
         {
             const bool ok = video ? write_ppm(*video, settings.screen_path)
-                                  : dp && write_frame_ppm(dp->frame(), DpVideo::WIDTH, DpVideo::HEIGHT,
+                                  : dp && write_frame_ppm(dp->frame(), dp->frame_width(), dp->frame_height(),
                                                           settings.screen_path);
             if (!ok)
             {

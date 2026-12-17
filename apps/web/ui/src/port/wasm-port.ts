@@ -103,6 +103,9 @@ export interface CoreMachine {
   hasVideo(): boolean;
   videoFrames(): number;
   videoFrame(): Uint8Array;
+  /** The frame's size: 640 x 480, or the OO-2's card's screen mode's (800 x 600). */
+  videoWidth(): number;
+  videoHeight(): number;
   /** The video card's CTRL and SPLASH, either card's (the OO-1's or the OO-2's protocol card); 0 without one. */
   videoCtrl(): number;
   videoSplash(): number;
@@ -527,7 +530,7 @@ export class WasmPort implements MachinePort {
     const frames = m.videoFrames();
     if (frames === this.videoSeen) return null;
     this.videoSeen = frames;
-    return { width: 640, height: 480, frames, pixels: new Uint8ClampedArray(m.videoFrame()) };
+    return { width: m.videoWidth(), height: m.videoHeight(), frames, pixels: new Uint8ClampedArray(m.videoFrame()) };
   }
 
   setClock(clock: Clock): void {

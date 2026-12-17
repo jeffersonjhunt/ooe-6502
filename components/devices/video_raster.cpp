@@ -12,6 +12,7 @@
 #include "apple_io.h"
 
 #include <algorithm>
+#include <vector>
 
 namespace ooe::emu::raster
 {
@@ -82,13 +83,13 @@ namespace ooe::emu::raster
         if (!t.ok)
             return t;
         // 0: as many as fit the screen, by the cell's shown width (doubled for text 40) and its height.
-        t.cols = l.cols ? l.cols : WIDTH / (t.cell_w * (wide ? 2 : 1));
-        t.rows = l.rows ? l.rows : HEIGHT / t.cell_h;
+        t.cols = l.cols ? l.cols : l.screen_w / (t.cell_w * (wide ? 2 : 1));
+        t.rows = l.rows ? l.rows : l.screen_h / t.cell_h;
         t.row_bytes = t.cell_w > 8 ? 2 : 1;
         t.stride = t.row_bytes * (t.cell_h > 16 ? 32 : 16);
         t.extent_w = t.cols * t.cell_w;
         t.extent_h = t.rows * t.cell_h;
-        t.ok = t.extent_w <= 1024 && t.extent_h <= 1024; // the scroll registers' reach
+        t.ok = t.extent_w <= 0xFFFF && t.extent_h <= 0xFFFF; // the scroll registers' reach, 16 bits
         return t;
     }
 
@@ -98,7 +99,7 @@ namespace ooe::emu::raster
         if (!t.ok)
             return; // out of range: the layer shows nothing (its card says SURFBAD)
         // The layer covers its extent from the top left, up to the screen's edges; past it the border shows.
-        const unsigned cover_w = std::min(WIDTH, t.extent_w * (wide ? 2 : 1));
+        const unsigned cover_w = std::min(l.screen_w, t.extent_w * (wide ? 2 : 1));
         if (y >= t.extent_h)
             return;
         const unsigned sy = (y + l.vscroll) % t.extent_h;
@@ -137,7 +138,7 @@ namespace ooe::emu::raster
     {
         const unsigned sy = (y + l.vscroll) % l.wrap_h;
         const uint32_t row = l.map + sy * l.stride;
-        for (unsigned x = 0; x < WIDTH; ++x)
+        for (unsigned x = 0; x < l.screen_w; ++x)
         {
             const unsigned sx = (x + l.hscroll) % l.wrap_w;
             put(line[x], (vram(row + sx / 8) >> (7 - sx % 8)) & 1, l.palofs);
@@ -146,14 +147,23 @@ namespace ooe::emu::raster
 
     void draw_bitmap(const Memory &vram, const LayerView &l, unsigned y, int16_t *line, bool bpp8)
     {
-        // Centred, x 64-575: 256x240 at 8 bits doubled, or 512x480 at 4 bits, left pixel high.
-        constexpr unsigned LEFT = (WIDTH - 512) / 2;
+        // 512x480, centred both ways (x 64-575 at 640x480, where the centring down is 0; halves rounded down, and
+        // a screen smaller than 512x480 cuts it at the edges): 256x240 at 8 bits doubled, or 512x480 at 4 bits,
+        // left pixel high.
+        auto half_down = [](int n) { return n >= 0 ? n / 2 : -((1 - n) / 2); };
+        const int left = half_down(static_cast<int>(l.screen_w) - 512), top = half_down(static_cast<int>(l.screen_h) - 480);
+        const int ry = static_cast<int>(y) - top;
+        if (ry < 0 || ry >= 480)
+            return; // above or below it: the border
         const unsigned h = l.wrap_h, w = l.wrap_w;
-        const unsigned sy = ((bpp8 ? y / 2 : y) + l.vscroll) % h;
+        const unsigned sy = ((bpp8 ? static_cast<unsigned>(ry) / 2 : static_cast<unsigned>(ry)) + l.vscroll) % h;
         const uint32_t row = l.map + sy * l.stride;
-        for (unsigned x = LEFT; x < LEFT + 512; ++x)
+        const unsigned from = static_cast<unsigned>(std::max(0, left)),
+                       to = static_cast<unsigned>(std::clamp(left + 512, 0, static_cast<int>(l.screen_w)));
+        for (unsigned x = from; x < to; ++x)
         {
-            const unsigned sx = ((bpp8 ? (x - LEFT) / 2 : x - LEFT) + l.hscroll) % w;
+            const unsigned rx = static_cast<unsigned>(static_cast<int>(x) - left);
+            const unsigned sx = ((bpp8 ? rx / 2 : rx) + l.hscroll) % w;
             if (bpp8)
                 put(line[x], vram(row + sx), 0); // PALOFS is for 4-bit pixels
             else
@@ -169,7 +179,7 @@ namespace ooe::emu::raster
         // The whole screen at 8 bits a pixel; the colour is the pixel: PALOFS isn't used.
         const unsigned sy = (y + l.vscroll) % l.wrap_h;
         const uint32_t row = l.map + sy * l.stride;
-        for (unsigned x = 0; x < WIDTH; ++x)
+        for (unsigned x = 0; x < l.screen_w; ++x)
             put(line[x], vram(row + ((x + l.hscroll) % l.wrap_w)), 0);
     }
 
@@ -181,7 +191,7 @@ namespace ooe::emu::raster
         const uint32_t row = l.map + sy * l.stride;
         const unsigned w = l.wrap_w;
         unsigned sx = l.hscroll % w;
-        for (unsigned x = 0; x < WIDTH; ++x, sx = sx + 1 == w ? 0 : sx + 1)
+        for (unsigned x = 0; x < l.screen_w; ++x, sx = sx + 1 == w ? 0 : sx + 1)
         {
             const uint32_t at = row + sx * 2;
             const unsigned v = vram(at) | unsigned{vram(at + 1)} << 8;
@@ -194,7 +204,7 @@ namespace ooe::emu::raster
 
     void draw_tiles(const Memory &vram, const LayerView &l, unsigned y, int16_t *line)
     {
-        // 320x240, doubled. The map is 32 or 64 entries each way of 2 bytes (VERA's): tile number
+        // Half the screen each way (320x240 at 640x480), doubled. The map is 32 or 64 entries each way of 2 bytes (VERA's): tile number
         // bits 0-7, then bits 0-1 tile bits 8-9, bit 2 H flip, bit 3 V flip, bits 4-7 palette offset.
         const unsigned size = l.config & TILE16 ? 16 : 8;
         const bool bpp8 = l.config & TILE8BPP;
@@ -203,7 +213,7 @@ namespace ooe::emu::raster
         const unsigned ly = (y / 2 + l.vscroll) % (map_h * size);
         const uint32_t map_row = l.map + (ly / size) * map_w * 2;
         const uint32_t tiles = l.tile;
-        for (unsigned x = 0; x < WIDTH; ++x)
+        for (unsigned x = 0; x < l.screen_w; ++x)
         {
             const unsigned lx = (x / 2 + l.hscroll) % (map_w * size);
             const uint32_t entry = map_row + (lx / size) * 2;
@@ -222,16 +232,29 @@ namespace ooe::emu::raster
         }
     }
 
-    void draw_sprites640(const Memory &vram, uint32_t table, uint32_t images, unsigned y, SpritePixel *line,
-                         uint8_t &coll)
+    namespace
     {
-        // SPRCTL 1: the line 640 wide. An entry with byte 3 bit 7 set is full resolution: its row from the screen
-        // line, its pixel at x (0-639). The others are doubled: the row from y / 2, the pixel at 2x and 2x + 1
-        // (x 0-319). One count of 32 and one front order cover both sizes; each screen pixel has its own
-        // collision mask, so two doubled sprites collide just as in the 320-wide space.
-        std::array<uint8_t, WIDTH> masks{};
+        /// A line's collision masks, the screen's width, all 0.
+        uint8_t *clear_masks(unsigned width)
+        {
+            static thread_local std::vector<uint8_t> masks;
+            masks.assign(width, 0);
+            return masks.data();
+        }
+    } // namespace
+
+    void draw_sprites640(const Memory &vram, uint32_t table, uint32_t images, unsigned y, SpritePixel *line,
+                         uint8_t &coll, const SpriteSpace &space)
+    {
+        // SPRCTL 1: the line the screen's width (640). An entry with byte 3 bit 7 set is full resolution: its row
+        // from the screen line, its pixel at x (0-639). The others are doubled: the row from y / 2, the pixel at
+        // 2x and 2x + 1 (x 0-319). One count (32) and one front order cover both sizes; each screen pixel has its
+        // own collision mask, so two doubled sprites collide just as in the 320-wide space. X and Y are 15 bits,
+        // taken modulo the wrap (1,024).
+        uint8_t *masks = clear_masks(space.width);
+        const unsigned wrap = space.wrap - 1;
         unsigned drawn = 0;
-        for (unsigned n = 0; n < SPRITES && drawn < SPRITES_PER_LINE; ++n)
+        for (unsigned n = 0; n < SPRITES && drawn < space.per_line; ++n)
         {
             const uint32_t e = table + n * 8;
             const uint8_t flags = vram(e + 6), size = vram(e + 7), xhi = vram(e + 3);
@@ -240,9 +263,9 @@ namespace ooe::emu::raster
                 continue;
             const bool one = xhi & SPRX_FULL;
             const unsigned w = 8u << ((size >> 4) & 3), h = 8u << (size >> 6);
-            const unsigned sx = (vram(e + 2) | (xhi & 3u) << 8);
-            const unsigned sy = (vram(e + 4) | (vram(e + 5) & 3u) << 8);
-            const unsigned row = ((one ? y : y / 2) - sy) & 0x3FF;
+            const unsigned sx = (vram(e + 2) | unsigned{xhi} << 8) & SPRITE_POS & wrap;
+            const unsigned sy = (vram(e + 4) | unsigned{vram(e + 5)} << 8) & SPRITE_POS & wrap;
+            const unsigned row = ((one ? y : y / 2) - sy) & wrap;
             if (row >= h)
                 continue;
             ++drawn;
@@ -251,10 +274,10 @@ namespace ooe::emu::raster
             const unsigned ty = flags & 0x02 ? h - 1 - row : row;
             const uint32_t at = images + uint32_t{image} * 256 + ty * (bpp8 ? w : w / 2);
             const uint8_t group = flags >> 4, palofs = size & 0x0F;
-            const unsigned span = one ? WIDTH : SPRITE_WIDTH, k = one ? 1 : 2; // k: screen pixels a sprite pixel
+            const unsigned span = one ? space.width : space.width / 2, k = one ? 1 : 2; // k: screen pixels a sprite pixel
             for (unsigned i = 0; i < w; ++i)
             {
-                const unsigned x = (sx + i) & 0x3FF;
+                const unsigned x = (sx + i) & wrap;
                 if (x >= span)
                     continue;
                 const unsigned tx = flags & 0x01 ? w - 1 - i : i;
@@ -284,13 +307,14 @@ namespace ooe::emu::raster
     }
 
     void draw_sprites320(const Memory &vram, uint32_t table, uint32_t images, unsigned ly, SpritePixel *line,
-                         uint8_t &coll)
+                         uint8_t &coll, const SpriteSpace &space)
     {
-        // 64 entries of 8 bytes (VERA's): the lowest-numbered 32 on this line are drawn, and a
-        // lower number is in front. Collision groups (masks) record where opaque pixels overlap.
-        std::array<uint8_t, SPRITE_WIDTH> masks{};
+        // 64 entries of 8 bytes (VERA's): the lowest-numbered 32 (the screen's count) on this line are drawn,
+        // and a lower number is in front. Collision groups (masks) record where opaque pixels overlap.
+        const unsigned span = space.width / 2, wrap = space.wrap - 1;
+        uint8_t *masks = clear_masks(span);
         unsigned drawn = 0;
-        for (unsigned n = 0; n < SPRITES && drawn < SPRITES_PER_LINE; ++n)
+        for (unsigned n = 0; n < SPRITES && drawn < space.per_line; ++n)
         {
             const uint32_t e = table + n * 8;
             const uint8_t flags = vram(e + 6), size = vram(e + 7);
@@ -298,9 +322,9 @@ namespace ooe::emu::raster
             if (!depth)
                 continue;
             const unsigned w = 8u << ((size >> 4) & 3), h = 8u << (size >> 6);
-            const unsigned sx = (vram(e + 2) | (vram(e + 3) & 3u) << 8);
-            const unsigned sy = (vram(e + 4) | (vram(e + 5) & 3u) << 8);
-            const unsigned row = (ly - sy) & 0x3FF;
+            const unsigned sx = (vram(e + 2) | unsigned{vram(e + 3)} << 8) & SPRITE_POS & wrap;
+            const unsigned sy = (vram(e + 4) | unsigned{vram(e + 5)} << 8) & SPRITE_POS & wrap;
+            const unsigned row = (ly - sy) & wrap;
             if (row >= h)
                 continue;
             ++drawn;
@@ -312,8 +336,8 @@ namespace ooe::emu::raster
             const uint8_t group = flags >> 4, palofs = size & 0x0F;
             for (unsigned i = 0; i < w; ++i)
             {
-                const unsigned x = (sx + i) & 0x3FF;
-                if (x >= SPRITE_WIDTH)
+                const unsigned x = (sx + i) & wrap;
+                if (x >= span)
                     continue;
                 const unsigned tx = flags & 0x01 ? w - 1 - i : i;
                 unsigned v;
@@ -346,24 +370,27 @@ namespace ooe::emu::raster
     void compose_line(const Memory &vram, const Scene &s, unsigned y, uint64_t frames, uint8_t &coll, uint32_t *out)
     {
         const std::array<uint32_t, 256> &pal = *s.palette;
-        std::array<int16_t, WIDTH> l0, l1;
-        l0.fill(UNCOVERED);
-        l1.fill(UNCOVERED);
+        const unsigned width = s.space.width;
+        // The line's buffers, the screen's width (640 at 640x480, the OO-1's one timing).
+        static thread_local std::vector<int16_t> l0, l1;
+        static thread_local std::vector<SpritePixel> spr;
+        l0.assign(width, UNCOVERED);
+        l1.assign(width, UNCOVERED);
         if ((s.ctrl & LAYER0_ON) && s.layer0)
             draw_layer(vram, *s.layer0, y, l0.data(), frames);
         if ((s.ctrl & LAYER1_ON) && s.layer1)
             draw_layer(vram, *s.layer1, y, l1.data(), frames);
-        // SPRCTL 0: the 320-wide sprite line, read at x / 2. SPRCTL 1: the 640-wide one.
-        std::array<SpritePixel, WIDTH> spr{};
+        // SPRCTL 0: the half-width sprite line, read at x / 2. SPRCTL 1: the screen-wide one.
+        spr.assign(width, SpritePixel{});
         if ((s.ctrl & SPRITES_ON) && s.sprites)
         {
             if (s.full)
-                draw_sprites640(vram, s.sprtab, s.sprimg, y, spr.data(), coll);
+                draw_sprites640(vram, s.sprtab, s.sprimg, y, spr.data(), coll, s.space);
             else
-                draw_sprites320(vram, s.sprtab, s.sprimg, y / 2, spr.data(), coll);
+                draw_sprites320(vram, s.sprtab, s.sprimg, y / 2, spr.data(), coll, s.space);
         }
         const unsigned shift = s.full ? 0 : 1;
-        for (unsigned x = 0; x < WIDTH; ++x)
+        for (unsigned x = 0; x < width; ++x)
         {
             const SpritePixel sp = spr[x >> shift];
             int c = l0[x] == UNCOVERED && l1[x] == UNCOVERED ? UNCOVERED : 0;

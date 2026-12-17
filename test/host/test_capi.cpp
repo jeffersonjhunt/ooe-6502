@@ -13,7 +13,9 @@
  * after an EXAM, the USB keyboard's Caps Lock light on from power-up and turned over by the key, and the trace's bank
  * on a fetch; and what each says on the OO-1. And 0.6.0's ooe_speeds(): the kits' default list and a machine file's
  * own `speeds` line. And 0.7.0's ooe_usb_mouse_mode(): the USB card's mode and limits as the program set them, on
- * the OO-1 ($C580) and the OO-2 ($F8B000) alike, with the machine's own monitor setting and reading the card.
+ * the OO-1 ($C580) and the OO-2 ($F8B000) alike, with the machine's own monitor setting and reading the card. And
+ * 0.8.0's ooe_video_width() and ooe_video_height(): the frame's size, 640 x 480 on both until a program chooses
+ * another screen mode (test_dpvideo shows 800 x 600's frame), 0 with no machine.
  */
 
 #include "harness.h"
@@ -154,6 +156,8 @@ TEST(the_video_card_finishes_frames_the_app_can_draw)
     CHECK(ooe_video_frames(m.get()) >= before + 59); // a frame a frame, at the machine's own clock
     const uint8_t *pixels = ooe_video_frame(m.get());
     REQUIRE(pixels != nullptr);
+    CHECK_EQ(ooe_video_width(m.get()), unsigned{OOE_VIDEO_WIDTH}); // the OO-1's card: its one size
+    CHECK_EQ(ooe_video_height(m.get()), unsigned{OOE_VIDEO_HEIGHT});
     bool lit = false;
     for (size_t i = 0; i < size_t{OOE_VIDEO_WIDTH} * OOE_VIDEO_HEIGHT * 4 && !lit; i += 4)
         lit = pixels[i] | pixels[i + 1] | pixels[i + 2];
@@ -212,6 +216,8 @@ TEST(a_machine_not_open_answers_quietly)
     CHECK(!ooe_is_open(m.get()));
     CHECK_EQ(ooe_run(m.get(), 1000), static_cast<int>(OOE_STOP_BUDGET));
     CHECK(ooe_video_frame(m.get()) == nullptr);
+    CHECK_EQ(ooe_video_width(m.get()), 0u);
+    CHECK_EQ(ooe_video_height(m.get()), 0u);
     CHECK_EQ(ooe_sd_info(m.get()), -1);
     size_t n = 1;
     ooe_take_output(m.get(), &n);
@@ -290,6 +296,8 @@ TEST(the_oo2_proof_machine_runs_and_its_65816_shows_in_the_debugger)
     CHECK(ooe_video_frames(m.get()) > frames);
     const uint8_t *f = ooe_video_frame(m.get());
     REQUIRE(f != nullptr);
+    CHECK_EQ(ooe_video_width(m.get()), unsigned{OOE_VIDEO_WIDTH}); // entry 0, the default screen mode
+    CHECK_EQ(ooe_video_height(m.get()), unsigned{OOE_VIDEO_HEIGHT});
     bool lit = false;
     for (size_t i = 0; i < size_t{OOE_VIDEO_WIDTH} * OOE_VIDEO_HEIGHT * 4 && !lit; i += 4)
         lit = f[i] | f[i + 1] | f[i + 2];

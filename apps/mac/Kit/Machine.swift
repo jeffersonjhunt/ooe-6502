@@ -28,6 +28,8 @@ public final class Machine {
     public static let headerVersion = "\(OOE_C_VERSION_MAJOR).\(OOE_C_VERSION_MINOR).\(OOE_C_VERSION_PATCH)"
     public static var libraryVersion: String { String(cString: ooe_version()) }
 
+    /// The frame's default size, 640 x 480 (the OO-1's only one): its 4:3 is the window's shape. The frame's size now
+    /// is `videoSize`.
     public static let videoWidth = Int(OOE_VIDEO_WIDTH)
     public static let videoHeight = Int(OOE_VIDEO_HEIGHT)
 
@@ -103,10 +105,15 @@ public final class Machine {
     /// Frames the card has finished: a new one is ready when this moves.
     public var videoFrames: UInt64 { ooe_video_frames(m) }
 
-    /// The last finished frame, 640 x 480 x RGBA, lent to `body` (the card's own buffer: don't keep it).
+    /// The last finished frame's size (C API 0.8.0): 640 x 480, or the OO-2's card's screen mode's (800 x 600). It
+    /// changes with the frame: read it with the frame.
+    public var videoSize: (width: Int, height: Int) { (Int(ooe_video_width(m)), Int(ooe_video_height(m))) }
+
+    /// The last finished frame, videoSize x RGBA, lent to `body` (the card's own buffer: don't keep it).
     public func withVideoFrame<R>(_ body: (UnsafeBufferPointer<UInt8>) throws -> R) rethrows -> R? {
         guard let p = ooe_video_frame(m) else { return nil }
-        return try body(UnsafeBufferPointer(start: p, count: Self.videoWidth * Self.videoHeight * 4))
+        let size = videoSize
+        return try body(UnsafeBufferPointer(start: p, count: size.width * size.height * 4))
     }
 
     // MARK: the USB card

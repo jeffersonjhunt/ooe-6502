@@ -20,6 +20,11 @@
  * and rows (the OO-2's CELLW, CELLH, COLS and ROWS, oo-2 issue 16) are the LayerView's too; the OO-1's card leaves
  * them 0, which is its fixed 8 x 16 layer.
  *
+ * The screen's size is the LayerView's and the Scene's too (the OO-2's screen modes, oo-2 issue 17): WIDTH x
+ * HEIGHT, 640 x 480, by default, which is the OO-1's one timing and the OO-2's entry 0. In another size text, tile,
+ * mono, bitmap 640 and direct 640 cover the screen, bitmap 256 and 512 keep their 512 x 480 centred both ways, and
+ * the sprites' space is the screen's (half of it each way, doubled), with the Scene's wrap and count a line.
+ *
  * A layer's line is int16_t a pixel: UNCOVERED (-1) where the layer doesn't reach (the border shows), 0
  * transparent, 1-255 a palette entry, DIRECT | 12 bits a direct 640 colour.
  *
@@ -76,10 +81,13 @@ namespace ooe::emu::raster
         /// A bitmap or mono layer's: a row's bytes, and the width and height its scrolls wrap at.
         uint32_t stride{0};
         unsigned wrap_w{1}, wrap_h{1};
-        /// A text layer's cell, columns and rows (the OO-2's CELLW, CELLH, COLS and ROWS, as latched). 0 in each
-        /// is the default, 8 x 16 cells and as many as fit the screen: the OO-1's fixed layer, which its card
-        /// draws by leaving them 0.
-        uint8_t cell_w{0}, cell_h{0}, cols{0}, rows{0};
+        /// A text layer's cell, columns and rows (the OO-2's CELLW, CELLH, COLS and ROWS, as latched; COLS and
+        /// ROWS 16 bits with COLSHI and ROWSHI). 0 in each is the default, 8 x 16 cells and as many as fit the
+        /// screen: the OO-1's fixed layer, which its card draws by leaving them 0.
+        uint8_t cell_w{0}, cell_h{0};
+        uint16_t cols{0}, rows{0};
+        /// The screen the layer is drawn on: the OO-2's screen mode's WIDTH and HEIGHT (the OO-1's, 640 x 480).
+        unsigned screen_w{WIDTH}, screen_h{HEIGHT};
     };
 
     /// A text layer's shape, its settings resolved (oo-2's hw/design.md, "The text layer's cells").
@@ -90,7 +98,7 @@ namespace ooe::emu::raster
         unsigned row_bytes{1}; ///< a glyph row's bytes: 1 for a cell up to 8 wide, 2 for one 9-16 wide
         uint32_t stride{16};   ///< a glyph's bytes: a row's x 16 up to 16 high, x 32 for 17-32
         unsigned extent_w{640}, extent_h{480}; ///< COLS x CELLW by ROWS x CELLH: where the scrolls wrap
-        bool ok{true}; ///< in range: a cell of 4-16 by 4-32 and an extent of at most 1,024 each way
+        bool ok{true}; ///< in range: a cell of 4-16 by 4-32 and an extent of at most 65,535 each way
         uint32_t map_bytes() const { return uint32_t{cols} * rows * 2; }
         uint32_t font_bytes() const { return 256 * stride; }
     };
@@ -113,13 +121,24 @@ namespace ooe::emu::raster
     void draw_tiles(const Memory &vram, const LayerView &l, unsigned y, int16_t *line);
 
     constexpr unsigned SPRITES = 64, SPRITES_PER_LINE = 32, SPRITE_WIDTH = WIDTH / 2;
-    /// Line `ly` of the 320x240 sprite space, every sprite doubled (SPRCTL 0), from the table at `table` and the
-    /// images at `images` + an entry's offset x 256; collisions' groups ORed into `coll`.
+    constexpr unsigned SPRITE_WRAP = 1024; ///< 640 x 480's (and 800 x 600's): X and Y taken modulo it
+    constexpr unsigned SPRITE_POS = 0x7FFF; ///< an entry's X and Y: 15 bits (X's bit 15 is FULL)
+    /// How a screen draws its sprites: its width (the doubled space is half), the most drawn a line, the wrap.
+    struct SpriteSpace
+    {
+        unsigned width{WIDTH};
+        unsigned per_line{SPRITES_PER_LINE};
+        unsigned wrap{SPRITE_WRAP}; ///< a power of two
+    };
+    /// Line `ly` of the half-size sprite space (320 x 240 at 640 x 480), every sprite doubled (SPRCTL 0), from
+    /// the table at `table` and the images at `images` + an entry's offset x 256; collisions' groups ORed into
+    /// `coll`.
     void draw_sprites320(const Memory &vram, uint32_t table, uint32_t images, unsigned ly, SpritePixel *line,
-                         uint8_t &coll);
-    /// Screen line `y`, 640 wide (SPRCTL 1): doubled and full-resolution sprites; collisions per screen pixel.
+                         uint8_t &coll, const SpriteSpace &space = {});
+    /// Screen line `y`, the screen's width (SPRCTL 1): doubled and full-resolution sprites; collisions per screen
+    /// pixel.
     void draw_sprites640(const Memory &vram, uint32_t table, uint32_t images, unsigned y, SpritePixel *line,
-                         uint8_t &coll);
+                         uint8_t &coll, const SpriteSpace &space = {});
 
     /// The compositor's inputs for a line: the palette (256 entries already looked up), CTRL, BORDER, the
     /// layers to draw (nullptr: that layer shows nothing), and the sprites' table and images (`sprites` false: none).
@@ -131,8 +150,11 @@ namespace ooe::emu::raster
         const LayerView *layer0{nullptr}, *layer1{nullptr};
         bool sprites{false};
         uint32_t sprtab{0}, sprimg{0};
+        /// The screen's width, and its sprites' count a line and wrap (the OO-1's: 640, 32, 1,024). The layers
+        /// carry the screen's size each (LayerView's screen_w and screen_h).
+        SpriteSpace space{};
     };
-    /// Line `y` of the display, CTRL's display bit set: back to front the border or entry 0, depth-1 sprites,
+    /// Line `y` of the display, s.space.width pixels into `out`, CTRL's display bit set: back to front the border or entry 0, depth-1 sprites,
     /// layer 0, depth-2 sprites, layer 1, depth-3 sprites. Sprite collisions ORed into `coll`.
     void compose_line(const Memory &vram, const Scene &s, unsigned y, uint64_t frames, uint8_t &coll, uint32_t *out);
     /// The palette at card address `at` (256 entries of 2 bytes, `$0RGB`), as compose_line() takes it.

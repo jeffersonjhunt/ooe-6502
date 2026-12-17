@@ -1,7 +1,8 @@
 /**
  * @file test_dpvideo.cpp
  * @brief The OO-2's video card on the device protocol (dp_video.h): its identity and registers, surfaces and their
- * formats, each class command, the latch at vertical blank and SURFBAD, the text layer's cells, the splash, the interrupt, the aperture on
+ * formats, each class command, the latch at vertical blank and SURFBAD, the text layer's cells, the screen modes (800 x 600
+ * and back, and the modes' limits), the splash, the interrupt, the aperture on
  * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -111,7 +112,8 @@ TEST(the_identity_and_features)
     CHECK_EQ(c.peek(dp::MEMSIZE), 128);
     CHECK_EQ(c.peek(dp::FEATURES), 0x1F);
     CHECK_EQ(c.peek(dp::FEATURES + 1), 0);
-    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE); // APPLE since Apple IIe mode (0.2.0)
+    // APPLE since Apple IIe mode (0.2.0); MODES since the screen modes (0.3.0, oo-2 issue 17)
+    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE | V::F_MODES);
     CHECK_EQ(c.peek(V::APBASE) | c.peek(V::APBASE + 1), 0);
     up(c);
     const auto id = call(c, dp::IDENTIFY);
@@ -166,7 +168,8 @@ TEST(the_registers_take_16_bits_at_the_high_byte_and_reset_to_0)
     CHECK_EQ(c.peek(V::PAL), 0x34);
     CHECK_EQ(c.peek(V::PAL + 1), 0x12);
     reg16(c, V::LAYER1 + V::HSCROLL, 0xFFFF);
-    CHECK_EQ(c.peek(V::LAYER1 + V::HSCROLL) | c.peek(V::LAYER1 + V::HSCROLL + 1) << 8, 0x3FF); // 10 bits
+    // 16 bits since oo-2 issue 17 (10 until then)
+    CHECK_EQ(c.peek(V::LAYER1 + V::HSCROLL) | c.peek(V::LAYER1 + V::HSCROLL + 1) << 8, 0xFFFF);
     c.write(V::VMODE, 1); // the SNES mode, reserved: ignored
     CHECK_EQ(c.peek(V::VMODE), 0);
     c.write(V::CTRL, 0xFF);
@@ -213,7 +216,9 @@ TEST(surf_alloc_pitches_and_formats)
     CHECK_EQ(alloc(20, 8, 8, 0).status, dp::E_PARAM);
     CHECK_EQ(alloc(20, 8, 8, 5).status, dp::E_PARAM);
     CHECK_EQ(alloc(20, 0, 8, V::FMT_I8).status, dp::E_PARAM);
-    CHECK_EQ(alloc(20, 4097, 1, V::FMT_I8).status, dp::E_PARAM);
+    CHECK_EQ(alloc(20, 8, 0, V::FMT_I8).status, dp::E_PARAM);
+    // 1-65,535 each way since oo-2 issue 17 (1-4,096 until then), as card memory allows.
+    CHECK_EQ(alloc(21, 4097, 1, V::FMT_I8).status, 0);
     CHECK_EQ(alloc(20, 4096, 4096, V::FMT_RGB444).status, dp::E_MEMORY); // 32 MB: past the card
     CHECK_EQ(alloc(1, 8, 8, V::FMT_I8).status, dp::E_HANDLE);           // in use
 }
@@ -748,8 +753,8 @@ TEST(an_out_of_range_shape_shows_nothing_and_sets_surfbad)
         {17, 0, 0, 0},  // over 16
         {0, 3, 0, 0},   // CELLH 1-3
         {0, 33, 0, 0},  // over 32
-        {8, 0, 129, 0}, // 1,032 across: past the scrolls' 1,024
-        {0, 16, 0, 65}, // 1,040 down
+        {8, 0, 129, 0}, // 129 x 30 cells: past the 4,800-byte cells handle (and once the scrolls' 1,024)
+        {0, 16, 0, 65}, // 80 x 65 cells, likewise
     };
     for (const auto &b : bad)
     {
@@ -928,6 +933,233 @@ TEST(the_splash_plays_from_a_handle_and_a_bad_one_sets_surfbad)
     CHECK_EQ(call(k.c, dp::STOP).status, 0); // STOP ends it
     CHECK_EQ(k.c.splash_frame(), -1);
     CHECK_EQ(k.c.peek(V::SPLASH), 0);
+}
+
+// --- screen modes (oo-2's hw/design.md, "Screen modes"; ooe-6502 issue 29) ----------------------------------
+
+namespace
+{
+    /// 800 x 600's dot clock, 40 MHz.
+    const timebase::ClockDomain DOT800 = *timebase::ClockDomain::rational({40'000'000, 1});
+
+    uint32_t peek16(const V &c, uint32_t at) { return c.peek(at) | uint32_t{c.peek(at + 1)} << 8; }
+    /// Entry `n` of the list, through MODESEL and MODEINFO.
+    std::vector<uint8_t> entry(V &c, uint16_t n)
+    {
+        reg16(c, V::MODESEL, n);
+        std::vector<uint8_t> e;
+        for (uint32_t i = 0; i < 32; ++i)
+            e.push_back(c.peek(V::MODEINFO + i));
+        return e;
+    }
+    /// Event by event to the start of the next vertical blank: there exactly. @return its tick
+    timebase::Tick to_vblank(V &c)
+    {
+        const uint64_t f = c.frames();
+        while (c.frames() == f)
+            c.advance_to(c.next_event());
+        return c.now();
+    }
+    /// The frame's pixel (x, y), at its own width.
+    uint32_t at(const V &c, unsigned x, unsigned y) { return c.frame()[y * c.frame_width() + x]; }
+    /// The dot clocks a frame took, from one vertical blank to the next, in `dot`: within one of `want` (the
+    /// ticks a dot starts on are rounded up).
+    bool frame_takes(V &c, const timebase::ClockDomain &dot, uint64_t want)
+    {
+        const timebase::Tick t1 = to_vblank(c), t2 = to_vblank(c);
+        const uint64_t got = dot.cycles_at(t2 - t1);
+        if (got + 1 < want || got > want)
+            std::printf("  a frame took %llu dot clocks, not %llu\n", static_cast<unsigned long long>(got),
+                        static_cast<unsigned long long>(want));
+        return got + 1 >= want && got <= want;
+    }
+    /// From the start of a vertical blank, a line of the mode is `htotal` dot clocks: one fewer is still the line.
+    bool line_takes(V &c, const timebase::ClockDomain &dot, unsigned htotal)
+    {
+        const timebase::Tick t = to_vblank(c);
+        const unsigned line = c.beam_line();
+        c.advance_to(t + dot.time_of(htotal - 1));
+        const bool same = c.beam_line() == line;
+        c.advance_to(t + dot.time_of(htotal));
+        return same && c.beam_line() == line + 1;
+    }
+
+    /// A card with palette 1 (entry 1 white, 2 red, 3 blue, the border, 4 green) and nothing on.
+    struct Painted : Card
+    {
+        Painted()
+        {
+            CHECK_EQ(surf(c, 1, 256, 1, V::FMT_RGB444), 0);
+            CHECK(c.handle_write(1, 2, {0xFF, 0x0F, 0x00, 0x0F, 0x0F, 0x00, 0xF0, 0x00}));
+            reg16(c, V::PAL, 1);
+            c.write(V::BORDER, 3);
+        }
+        void plain(uint16_t h, uint32_t size)
+        {
+            CHECK_EQ(call(c, dp::MEM_ALLOC, cat({le16(h), le32(size), {dp::MA_CLEAR, 0}})).status, 0);
+        }
+        void put(uint16_t h, unsigned x, unsigned y, uint8_t v)
+        {
+            const auto *s = c.handle(h);
+            c.memory()[s->addr + y * s->pitch + x] = v;
+        }
+        void layer(unsigned n, uint8_t type, uint16_t map, uint16_t tile = 0)
+        {
+            const uint32_t l = n ? V::LAYER1 : V::LAYER0;
+            c.write(l + V::CONFIG, type);
+            reg16(c, l + V::MAP, map);
+            reg16(c, l + V::TILE, tile);
+        }
+        bool surfbad() const { return c.peek(V::STATUS) & V::ST_SURFBAD; }
+        /// Latched at one vertical blank, drawn by the next.
+        void show()
+        {
+            to_vblank(c);
+            to_vblank(c);
+        }
+    };
+    const uint32_t GREEN = raster::rgba(0x0F0);
+} // namespace
+
+TEST(the_card_lists_its_modes_and_shows_800x600_then_640x480_again)
+{
+    Painted k;
+    V &c = k.c;
+    // The list: two entries, read through MODESEL and MODEINFO; 0 past the end.
+    CHECK_EQ(peek16(c, V::MODES), 2u);
+    const std::vector<uint8_t> e0 = entry(c, 0), e1 = entry(c, 1);
+    CHECK(e0 == cat({words({640, 480, 5994, 800, 525}), le32(25175), {0, 10, 2, 32, 32, 0}, words({290}),
+                     std::vector<uint8_t>(10, 0)}));
+    CHECK(e1 == cat({words({800, 600, 6032, 1056, 628}), le32(40000), {V::MF_HPOS | V::MF_VPOS, 10, 1, 32, 16, 0},
+                     words({240}), std::vector<uint8_t>(10, 0)}));
+    CHECK(entry(c, 2) == std::vector<uint8_t>(32, 0));
+    CHECK_EQ(peek16(c, V::MODESEL), 2u);
+    CHECK_EQ(c.screen(), 0u); // MODESEL changes nothing on the screen
+    CHECK_EQ(peek16(c, V::SCREEN), 0u);
+
+    // A bitmap 640 on layer 0, an I8 surface of 800 x 600, and a text layer of 8 x 16 cells on layer 1 whose
+    // COLS and ROWS are 0: as many as fit, 100 x 37 at 800 x 600. Its cells (7,400 bytes) in handle 2, its font
+    // in 3 (glyph 1 solid).
+    CHECK_EQ(surf(c, 4, 800, 600, V::FMT_I8), 0);
+    k.put(4, 700, 500, 2);
+    k.put(4, 799, 599, 4);
+    k.put(4, 639, 479, 4);
+    k.plain(2, 7400);
+    k.plain(3, 4096);
+    CHECK(c.handle_write(3, 16, std::vector<uint8_t>(16, 0xFF)));
+    CHECK(c.handle_write(2, 0, {1, 0x01}));                 // cell (0, 0): white
+    CHECK(c.handle_write(2, (36 * 100 + 99) * 2, {1, 0x01})); // cell (99, 36), the last that fits
+    k.layer(0, V::BITMAP640, 4);
+    k.layer(1, V::TEXT80, 2, 3);
+    c.write(V::CTRL, V::DISPLAY | V::LAYER0_ON | V::LAYER1_ON);
+
+    // SCREEN 1: taken at the next vertical blank. That frame is 640 x 480's; the next 800 x 600's.
+    reg16(c, V::SCREEN, 1);
+    CHECK_EQ(peek16(c, V::SCREEN), 1u);
+    CHECK_EQ(c.screen(), 0u);
+    to_vblank(c);
+    CHECK_EQ(c.frame_width(), 640u);
+    CHECK_EQ(c.frame_height(), 480u);
+    CHECK_EQ(c.screen(), 1u);
+    CHECK_EQ(c.beam_line(), 600u); // the new mode's blank
+    to_vblank(c);
+    CHECK_EQ(c.frame_width(), 800u);
+    CHECK_EQ(c.frame_height(), 600u);
+    CHECK(!k.surfbad());
+    CHECK_EQ(at(c, 0, 0), WHITE);     // the text layer's cell (0, 0)
+    CHECK_EQ(at(c, 799, 591), WHITE); // its cell (99, 36): 800 x 592 covered
+    CHECK_EQ(at(c, 700, 500), RED);   // the bitmap under it, the whole screen
+    CHECK_EQ(at(c, 799, 599), GREEN); // below the text's 37 rows
+    CHECK_EQ(at(c, 8, 0), BLACK);     // transparent both: entry 0
+    // 800 x 600's timing: 1,056 x 628 dot clocks at 40 MHz.
+    CHECK(frame_takes(c, DOT800, 1056 * 628));
+    CHECK(line_takes(c, DOT800, 1056));
+    CHECK_EQ(c.beam_line(), 601u);
+
+    // Back to 640 x 480: the same registers, the text layer 80 x 30 of the same cells, the bitmap's top left.
+    reg16(c, V::SCREEN, 0);
+    to_vblank(c);
+    CHECK_EQ(c.frame_width(), 800u); // the frame drawn before the latch
+    CHECK_EQ(c.beam_line(), 480u);
+    to_vblank(c);
+    CHECK_EQ(c.frame_width(), 640u);
+    CHECK_EQ(c.frame_height(), 480u);
+    CHECK(!k.surfbad());
+    CHECK_EQ(at(c, 0, 0), WHITE);
+    CHECK_EQ(at(c, 639, 479), GREEN); // the surface's (639, 479), under a transparent cell
+    CHECK(frame_takes(c, V::DOT, 800 * 525));
+    CHECK(line_takes(c, V::DOT, 800));
+}
+
+namespace
+{
+    /// Painted, with 64 sprites' table in handle 10 (all off) and an 8 x 8 image of 8 bits, every pixel 1
+    /// (white), in handle 11.
+    struct Sprites : Painted
+    {
+        Sprites()
+        {
+            plain(10, 512);
+            plain(11, 256);
+            CHECK(c.handle_write(11, 0, std::vector<uint8_t>(64, 1)));
+            reg16(c, V::SPRTAB, 10);
+            reg16(c, V::SPRIMG, 11);
+            c.write(V::CTRL, V::DISPLAY | V::SPRITES_ON);
+        }
+        /// Sprite `n` at (x, y), in front, 8 x 8 at 8 bits; `full` full resolution.
+        void sprite(unsigned n, uint16_t x, uint16_t y, bool full = true)
+        {
+            const uint16_t xx = static_cast<uint16_t>(x | (full ? 0x8000 : 0));
+            CHECK(c.handle_write(10, n * 8, cat({words({0x8000, xx, y}), {0x0C, 0x00}})));
+        }
+    };
+} // namespace
+
+// Kept beside the done-when test: the card enforces DIRECT and SPRDIRECT itself (a program relies on exactly what
+// shows), and nothing else reaches that code.
+TEST(the_modes_limits_are_enforced_direct_and_sprdirect)
+{
+    Sprites k;
+    V &c = k.c;
+    // Two direct 640 layers: both at 640 x 480 (DIRECT 2); at 800 x 600 (DIRECT 1) layer 1 shows nothing.
+    CHECK_EQ(surf(c, 4, 800, 600, V::FMT_RGB444), 0);
+    CHECK_EQ(surf(c, 5, 800, 600, V::FMT_RGB444), 0);
+    CHECK_EQ(call(c, V::FILL, words({4, 0, 0, 800, 600, 0x00F0})).status, 0); // green
+    CHECK_EQ(call(c, V::FILL, words({5, 0, 0, 800, 600, 0x0F00})).status, 0); // red, in front
+    k.layer(0, V::DIRECT640, 4);
+    k.layer(1, V::DIRECT640, 5);
+    c.write(V::CTRL, V::DISPLAY | V::LAYER0_ON | V::LAYER1_ON);
+    k.show();
+    CHECK(!k.surfbad());
+    CHECK_EQ(at(c, 10, 10), RED);
+    reg16(c, V::SCREEN, 1);
+    k.show();
+    CHECK(k.surfbad());
+    CHECK_EQ(at(c, 10, 10), GREEN); // layer 1 past DIRECT: nothing
+    CHECK_EQ(at(c, 799, 599), GREEN);
+    // With layer 0 off, layer 1 is the one direct layer shown.
+    c.write(V::CTRL, V::DISPLAY | V::LAYER1_ON);
+    k.show();
+    CHECK(!k.surfbad());
+    CHECK_EQ(at(c, 10, 10), RED);
+    // SPRDIRECT: 20 sprites on one line, 10 apart. While a direct 640 layer shows, 800 x 600 draws 16.
+    c.write(V::SPRCTL, V::SPR_FULL);
+    for (unsigned n = 0; n < 20; ++n)
+        k.sprite(n, static_cast<uint16_t>(n * 10), 50);
+    c.write(V::CTRL, V::DISPLAY | V::LAYER1_ON | V::SPRITES_ON);
+    k.show();
+    CHECK_EQ(at(c, 150, 50), WHITE); // sprite 15
+    CHECK_EQ(at(c, 160, 50), RED);   // sprite 16: not drawn
+    // Without a direct layer, SPRITES: 32, so all 20.
+    c.write(V::CTRL, V::DISPLAY | V::SPRITES_ON);
+    k.show();
+    CHECK_EQ(at(c, 160, 50), WHITE);
+    CHECK_EQ(at(c, 190, 50), WHITE);
+    // At 640 x 480 SPRDIRECT is 32: all 20 with the direct layer.
+    reg16(c, V::SCREEN, 0);
+    c.write(V::CTRL, V::DISPLAY | V::LAYER1_ON | V::SPRITES_ON);
+    k.show();
+    CHECK_EQ(at(c, 190, 50), WHITE);
 }
 
 // --- on the machine ------------------------------------------------------------------------------------------

@@ -15,9 +15,6 @@ namespace ooe::emu
 {
     namespace
     {
-        constexpr uint16_t SCROLL_MASK = 0x3FF;
-        constexpr unsigned SHOWN_MAX = 1024; ///< the display shows a surface up to 1,024 each way
-
         uint8_t lo(uint32_t v) { return static_cast<uint8_t>(v); }
         uint8_t hi(uint32_t v) { return static_cast<uint8_t>(v >> 8); }
 
@@ -30,7 +27,7 @@ namespace ooe::emu
             i.hwrev = 1;
             i.memsize = 128; // 8 MB
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_APERTURE | dp::F_SELFTEST; // $1F
-            i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE; // SNES reserved
+            i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE | DpVideo::F_MODES; // SNES reserved
             i.name = "OO-2 video";
             i.run_base = 0;
             i.run_size = DpVideo::APERTURE_SIZE;
@@ -71,6 +68,44 @@ namespace ooe::emu
             }
         }
     } // namespace
+
+    // ---- the screen modes ------------------------------------------------------------------------------------
+
+    const std::array<DpVideo::Mode, DpVideo::MODE_COUNT> &DpVideo::modes()
+    {
+        // hw/design.md, "A mode's entry": 640 x 480 (the OO-1's timing, /RESET's) and VESA's 800 x 600 at 60 Hz
+        // (40 pixels of front porch, 128 of sync, 88 of back; 1 line, 4, 23), the syncs positive. DIRECT,
+        // SPRITES, SPRDIRECT and FETCHES are "The bandwidth budget by mode"'s.
+        static const std::array<Mode, MODE_COUNT> list = {{
+            {640, 480, 5994, 800, 525, 25'175, 0, 10, 2, 32, 32, 290, DOT},
+            {800, 600, 6032, 1056, 628, 40'000, MF_HPOS | MF_VPOS, 10, 1, 32, 16, 240,
+             *timebase::ClockDomain::rational({40'000'000, 1})},
+        }};
+        return list;
+    }
+
+    std::array<uint8_t, 32> DpVideo::Mode::info() const
+    {
+        std::array<uint8_t, 32> b{}; // the reserved bytes 0
+        auto put16 = [&](unsigned at, uint32_t v) {
+            b[at] = static_cast<uint8_t>(v);
+            b[at + 1] = static_cast<uint8_t>(v >> 8);
+        };
+        put16(0x00, width);
+        put16(0x02, height);
+        put16(0x04, refresh);
+        put16(0x06, htotal);
+        put16(0x08, vtotal);
+        put16(0x0A, pclk_khz);
+        put16(0x0C, pclk_khz >> 16);
+        b[0x0E] = flags;
+        b[0x0F] = sprwrap;
+        b[0x10] = direct;
+        b[0x11] = sprites;
+        b[0x12] = sprdirect;
+        put16(0x14, fetches);
+        return b;
+    }
 
     DpVideo::DpVideo()
         : DpCard(video_identity()), front_(size_t{WIDTH} * HEIGHT, raster::BLACK), back_(size_t{WIDTH} * HEIGHT, raster::BLACK)
@@ -121,10 +156,14 @@ namespace ooe::emu
             case CELLW:
             case CELLH:
             case COLS:
-            case ROWS: return l.cells[(o & 0xF) - CELLW];
+            case ROWS:
+            case COLSHI:
+            case ROWSHI: return l.cells[(o & 0xF) - CELLW];
             default: return 0; // reserved
             }
         }
+        if (o >= MODEINFO && o < MODEINFO + 32)
+            return modesel_ < MODE_COUNT ? modes()[modesel_].info()[o - MODEINFO] : 0; // 0 past the end
         const uint32_t apbase = identity().run_base >> 16;
         switch (o)
         {
@@ -135,7 +174,7 @@ namespace ooe::emu
         case LINE: return lo(y_);
         case LINE + 1: return hi(y_);
         case STATUS:
-            return static_cast<uint8_t>((y_ >= HEIGHT ? ST_VBLANK : 0) | (surfbad_ ? ST_SURFBAD : 0) | coll_);
+            return static_cast<uint8_t>((y_ >= mode().height ? ST_VBLANK : 0) | (surfbad_ ? ST_SURFBAD : 0) | coll_);
         case SPLASH: return splash_;
         case PAL: return lo(pal_reg_);
         case PAL + 1: return hi(pal_reg_);
@@ -149,6 +188,12 @@ namespace ooe::emu
         case SPLASHSRC + 1: return hi(splashsrc_reg_);
         case APBASE: return lo(apbase);
         case APBASE + 1: return hi(apbase);
+        case SCREEN: return lo(screen_reg_);
+        case SCREEN + 1: return hi(screen_reg_);
+        case MODES: return lo(static_cast<uint32_t>(MODE_COUNT));
+        case MODES + 1: return hi(static_cast<uint32_t>(MODE_COUNT));
+        case MODESEL: return lo(modesel_);
+        case MODESEL + 1: return hi(modesel_);
         case ID_REG: return ID;
         default: return 0; // reserved
         }
@@ -168,13 +213,15 @@ namespace ooe::emu
             case CONFIG: l.config = data; break;
             case MAP + 1: high(l.map, o - 1, 0xFFFF); break;
             case TILE + 1: high(l.tile, o - 1, 0xFFFF); break;
-            case HSCROLL + 1: high(l.hscroll, o - 1, SCROLL_MASK); break;
-            case VSCROLL + 1: high(l.vscroll, o - 1, SCROLL_MASK); break;
+            case HSCROLL + 1: high(l.hscroll, o - 1, 0xFFFF); break; // 16 bits, taken modulo the extent
+            case VSCROLL + 1: high(l.vscroll, o - 1, 0xFFFF); break;
             case PALOFS: l.palofs = data & 0x0F; break;
             case CELLW:
             case CELLH:
             case COLS:
-            case ROWS: l.cells[(o & 0xF) - CELLW] = data; break; // as written: a value out of range shows nothing
+            case ROWS:
+            case COLSHI:
+            case ROWSHI: l.cells[(o & 0xF) - CELLW] = data; break; // as written: a value out of range shows nothing
             case MAP:
             case TILE:
             case HSCROLL:
@@ -189,7 +236,7 @@ namespace ooe::emu
         case BORDER: border_ = data; break;
         case IEN: ien_ = data & 0x07; break;
         case ISR: isr_ = static_cast<uint8_t>(isr_ & ~data); break;
-        case LINE + 1: high(match_line_, LINE, SCROLL_MASK); break;
+        case LINE + 1: high(match_line_, LINE, 0xFFFF); break; // one of VTOTAL or more never matches
         case SPLASH:
             if (!(data & SPLASH_ON))
                 splash_ = 0; // it stops at the next vertical blank
@@ -211,12 +258,22 @@ namespace ooe::emu
         case SPRCTL: sprctl_ = data & SPR_FULL; break;
         case SPRIMG + 1: high(sprimg_reg_, SPRIMG, 0xFFFF); break;
         case SPLASHSRC + 1: high(splashsrc_reg_, SPLASHSRC, 0xFFFF); break;
+        case SCREEN + 1:
+        {
+            const uint16_t n = static_cast<uint16_t>(low_[SCREEN] | data << 8);
+            if (n < MODE_COUNT)
+                screen_reg_ = n; // taken at the next vertical blank; an index past the list is ignored
+            break;
+        }
+        case MODESEL + 1: high(modesel_, MODESEL, 0xFFFF); break; // at once; past the list MODEINFO reads 0
         case LINE:
         case PAL:
         case SPRTAB:
         case SPRIMG:
-        case SPLASHSRC: low_[o] = data; break;
-        default: break; // VMODE (only native), STATUS, APBASE and ID read-only; the rest reserved
+        case SPLASHSRC:
+        case SCREEN:
+        case MODESEL: low_[o] = data; break;
+        default: break; // VMODE (only native), STATUS, APBASE, MODES, MODEINFO and ID read-only; the rest reserved
         }
     }
 
@@ -224,6 +281,16 @@ namespace ooe::emu
     {
         ctrl_ = border_ = ien_ = isr_ = splash_ = sprctl_ = 0;
         match_line_ = 0;
+        screen_reg_ = modesel_ = 0;
+        if (screen_ != 0) // the screen at entry 0 at once: the beam starts its frame at line 0
+        {
+            from_ = now();
+            dots_ = 0;
+            screen_ = 0;
+            x_ = y_ = 0;
+            back_.assign(size_t{WIDTH} * HEIGHT, raster::BLACK);
+            plan();
+        }
         pal_reg_ = sprtab_reg_ = sprimg_reg_ = splashsrc_reg_ = 0;
         layers_ = {};
         low_ = {};
@@ -318,8 +385,11 @@ namespace ooe::emu
         v.palofs = l.palofs;
         v.cell_w = live_cells_[n][0];
         v.cell_h = live_cells_[n][1];
-        v.cols = live_cells_[n][2];
-        v.rows = live_cells_[n][3];
+        v.cols = static_cast<uint16_t>(live_cells_[n][2] | live_cells_[n][4] << 8);
+        v.rows = static_cast<uint16_t>(live_cells_[n][3] | live_cells_[n][5] << 8);
+        const Mode &md = mode();
+        v.screen_w = md.width;
+        v.screen_h = md.height;
         auto bytes = [](const Latched &h, uint32_t need) {
             if (!h.name)
                 return SHOW_NONE;
@@ -359,16 +429,27 @@ namespace ooe::emu
                 s = surface(m, FMT_I8, 256, 240);
             else if (type == BITMAP512)
                 s = surface(m, FMT_I4, 512, HEIGHT);
-            else if (type == MONO)
-                s = surface(m, FMT_I1, WIDTH, HEIGHT);
+            else if (type == MONO) // these three cover the screen: a surface at least its size
+                s = surface(m, FMT_I1, md.width, md.height);
             else if (type == BITMAP640)
-                s = surface(m, FMT_I8, WIDTH, HEIGHT);
+                s = surface(m, FMT_I8, md.width, md.height);
             else
-                s = surface(m, FMT_RGB444, WIDTH, HEIGHT);
+            {
+                s = surface(m, FMT_RGB444, md.width, md.height);
+                // The mode's DIRECT: a direct 640 layer past the most shown at once shows nothing. Layer 0 is
+                // counted first, if it is shown.
+                raster::LayerView v0;
+                const unsigned before = n == 1 && (ctrl_ & LAYER0_ON) && (layers_[0].config & 0x07) == DIRECT640 &&
+                                                layer_view(0, v0) == SHOW_OK
+                                            ? 1
+                                            : 0;
+                if (s == SHOW_OK && before >= md.direct)
+                    s = SHOW_BAD;
+            }
             v.map = m.addr;
             v.stride = m.pitch;
-            v.wrap_w = std::max(1u, std::min<unsigned>(m.width, SHOWN_MAX));
-            v.wrap_h = std::max(1u, std::min<unsigned>(m.height, SHOWN_MAX));
+            v.wrap_w = std::max<unsigned>(1, m.width); // the whole surface: 16-bit scrolls reach it all
+            v.wrap_h = std::max<unsigned>(1, m.height);
             break;
         }
         }
@@ -437,22 +518,43 @@ namespace ooe::emu
 
     void DpVideo::draw_line(unsigned y)
     {
-        uint32_t *out = &back_[static_cast<size_t>(y) * WIDTH];
+        const Mode &md = mode();
+        const unsigned width = md.width;
+        uint32_t *out = &back_[static_cast<size_t>(y) * width];
+        const bool vga = width == WIDTH && md.height == HEIGHT; // entry 0's 640 x 480
         if (apple_mode()) // the IIe's display; the native one isn't drawn
         {
-            raster::draw_apple(raster::Memory{chars_.data(), chars_.size()}, 0, apple_ram_,
-                               bridge_->apple_switches(), frames_, y, out);
+            if (vga) // always, but for a mode a program set before the /RESET that entered it had its effect
+                raster::draw_apple(raster::Memory{chars_.data(), chars_.size()}, 0, apple_ram_,
+                                   bridge_->apple_switches(), frames_, y, out);
+            else
+                std::fill_n(out, width, raster::BLACK);
             return;
         }
         if (splash_live_)
         {
+            // The whole screen, whatever CTRL says; at 640 x 480 in any mode, centred, black round it.
             const raster::Splash image(memory() + splash_src_.addr, splash_src_.size);
-            image.draw_line(splash_frame_, y, out); // the whole screen, whatever CTRL says
+            if (vga)
+            {
+                image.draw_line(splash_frame_, y, out);
+                return;
+            }
+            std::fill_n(out, width, raster::BLACK);
+            const int left = (static_cast<int>(width) - static_cast<int>(WIDTH)) / 2,
+                      top = (static_cast<int>(md.height) - static_cast<int>(HEIGHT)) / 2;
+            const int sy = static_cast<int>(y) - top;
+            if (sy < 0 || sy >= static_cast<int>(HEIGHT))
+                return;
+            std::array<uint32_t, WIDTH> line;
+            image.draw_line(splash_frame_, static_cast<unsigned>(sy), line.data());
+            for (int x = std::max(0, left); x < std::min(static_cast<int>(width), left + static_cast<int>(WIDTH)); ++x)
+                out[x] = line[static_cast<size_t>(x - left)];
             return;
         }
         if (!(ctrl_ & DISPLAY))
         {
-            std::fill_n(out, WIDTH, raster::BLACK);
+            std::fill_n(out, width, raster::BLACK);
             return;
         }
         const raster::Memory mem{memory(), memory_size()};
@@ -472,6 +574,13 @@ namespace ooe::emu
         scene.sprites = sprites_ok();
         scene.sprtab = sprtab_.addr;
         scene.sprimg = sprimg_.addr;
+        // The mode's sprites a line: SPRDIRECT while a direct 640 layer is shown, else SPRITES.
+        auto direct = [&](const raster::LayerView *v, uint8_t on) {
+            return v && (ctrl_ & on) && (v->config & 0x07) == DIRECT640;
+        };
+        scene.space.width = width;
+        scene.space.per_line = direct(scene.layer0, LAYER0_ON) || direct(scene.layer1, LAYER1_ON) ? md.sprdirect : md.sprites;
+        scene.space.wrap = 1u << md.sprwrap;
         raster::compose_line(mem, scene, y, frames_, frame_coll_, out);
     }
 
@@ -479,57 +588,84 @@ namespace ooe::emu
 
     void DpVideo::plan()
     {
-        const unsigned to = (x_ < WIDTH ? WIDTH : LINE_CLOCKS) - x_; // the dot clocks to the next event
-        event_ = from_ + DOT.time_of(dots_ + to);
+        const Mode &md = mode();
+        const unsigned to = (x_ < md.width ? md.width : md.htotal) - x_; // the dot clocks to the next event
+        event_ = from_ + md.dot.time_of(dots_ + to);
     }
 
     void DpVideo::class_advance(Tick t)
     {
         if (t < event_)
             return; // the beam is between its events: nothing it does shows until the next
-        const uint64_t dots = DOT.cycles_at(t - from_);
-        advance(dots - dots_);
-        dots_ = dots;
+        while (advance(mode().dot.cycles_at(t - from_)))
+        {
+        } // a new screen mode: on in its dot clock, from where the old one stopped
         plan();
     }
 
-    void DpVideo::advance(uint64_t clocks)
+    bool DpVideo::advance(uint64_t to_dots)
     {
-        while (clocks)
+        while (dots_ < to_dots)
         {
-            const unsigned to = (x_ < WIDTH ? WIDTH : LINE_CLOCKS) - x_;
+            const Mode &md = mode();
+            const unsigned to = (x_ < md.width ? md.width : md.htotal) - x_;
+            const uint64_t clocks = to_dots - dots_;
             if (clocks < to)
             {
                 x_ += static_cast<unsigned>(clocks);
-                return;
+                dots_ = to_dots;
+                return false;
             }
-            clocks -= to;
-            if (x_ < WIDTH)
+            dots_ += to;
+            if (x_ < md.width)
             {
-                x_ = WIDTH;
-                if (y_ < HEIGHT)
+                x_ = md.width;
+                if (y_ < md.height)
                     draw_line(y_);
             }
             else
             {
                 x_ = 0;
-                y_ = y_ + 1 == LINES ? 0 : y_ + 1;
-                start_line(y_);
+                y_ = y_ + 1 == md.vtotal ? 0 : y_ + 1;
+                if (start_line(y_))
+                    return true;
             }
         }
+        return false;
     }
 
-    void DpVideo::start_line(unsigned y)
+    void DpVideo::enter_mode(unsigned n)
+    {
+        from_ += mode().dot.time_of(dots_); // the old clock's last event: the new one counts from there
+        dots_ = 0;
+        screen_ = n;
+        const Mode &md = mode();
+        x_ = 0;
+        y_ = md.height; // the blank, the syncs and the next frame are the new mode's
+        if (y_ == match_line_)
+            isr_ |= IRQ_LINE;
+    }
+
+    bool DpVideo::start_line(unsigned y)
     {
         if (y == match_line_)
             isr_ |= IRQ_LINE;
-        if (y != HEIGHT)
-            return;
-        // The vertical blank: the handles and scrolls latched, the splash on or off, held memory let go.
+        if (y != mode().height)
+            return false;
+        // The vertical blank: the frame drawn is done, in its mode; SCREEN, the handles and scrolls latched (in
+        // the new mode, if SCREEN changed it), the splash on or off, held memory let go.
+        front_.swap(back_);
+        front_w_ = mode().width;
+        front_h_ = mode().height;
+        const bool changed = screen_reg_ != screen_;
+        if (changed)
+            enter_mode(screen_reg_);
+        const size_t size = size_t{mode().width} * mode().height;
+        if (back_.size() != size) // the frame to draw is the mode's size (the buffer swapped in may be another's)
+            back_.assign(size, raster::BLACK);
         latch_all();
         splash_vblank();
         release_held();
-        front_.swap(back_);
         ++frames_;
         isr_ |= IRQ_VBLANK;
         if (frame_coll_) // the frame just drawn had a collision
@@ -544,6 +680,7 @@ namespace ooe::emu
             vsync_wait_ = false;
             pump();
         }
+        return changed;
     }
 
     // ---- the class's commands ----------------------------------------------------------------------------
@@ -713,19 +850,20 @@ namespace ooe::emu
     {
         const unsigned w = c.u16(2), h = c.u16(4);
         const uint8_t format = c.args[6];
-        if (w < 1 || w > 4096 || h < 1 || h > 4096 || !bits_of(format))
+        if (w < 1 || h < 1 || !bits_of(format)) // 1-65,535 each way
         {
             r.status = dp::E_PARAM;
             return Outcome::Done;
         }
-        const uint32_t pitch = pitch_of(w, format), size = pitch * h;
+        const uint32_t pitch = pitch_of(w, format);
+        const uint64_t size = uint64_t{pitch} * h;
         if (size > memory_size())
         {
             r.status = dp::E_MEMORY;
             return Outcome::Done;
         }
         Handle *n = nullptr;
-        r.status = allocate(c.u16(0), size, c.args[7], n);
+        r.status = allocate(c.u16(0), static_cast<uint32_t>(size), c.args[7], n);
         if (r.status)
             return Outcome::Done;
         n->width = static_cast<uint16_t>(w);
@@ -733,7 +871,7 @@ namespace ooe::emu
         n->format = format;
         n->pitch = pitch;
         r.u16(pitch);
-        r.u32(size);
+        r.u32(static_cast<uint32_t>(size));
         return Outcome::Done;
     }
 

@@ -119,7 +119,9 @@ namespace ooe::emu
                 (type != DpVideo::TEXT80 && type != DpVideo::TEXT40))
                 continue;
             auto reg16 = [&](uint32_t at) { return static_cast<unsigned>(v.peek(layer + at) | v.peek(layer + at + 1) << 8); };
-            const unsigned cols = type == DpVideo::TEXT80 ? 80 : 40, rows = DpVideo::HEIGHT / 16;
+            // 8 x 16 cells, as many as fit the screen mode's (80 or 40 by 30 at 640 x 480, 100 or 50 by 37 at
+            // 800 x 600).
+            const unsigned cols = v.mode().width / (type == DpVideo::TEXT80 ? 8 : 16), rows = v.mode().height / 16;
             const std::vector<uint8_t> map =
                 v.handle_read(static_cast<uint16_t>(reg16(DpVideo::MAP)), 0, size_t{cols} * 2 * rows);
             if (map.empty())
@@ -128,7 +130,7 @@ namespace ooe::emu
                 return {};
             }
             // As the drawing scrolls it (video_raster.cpp's draw_text()), to the cell at each cell's top left.
-            const unsigned first = (reg16(DpVideo::VSCROLL) & 0x3FF) / 16, left = (reg16(DpVideo::HSCROLL) & 0x3FF) / 8;
+            const unsigned first = reg16(DpVideo::VSCROLL) / 16, left = reg16(DpVideo::HSCROLL) / 8; // modulo, below
             auto at = [&](unsigned r, unsigned c) { return ((first + r) % rows) * cols * 2 + ((left + c) % cols) * 2; };
             std::string chars, cells;
             for (unsigned r = 0; r < rows; ++r)

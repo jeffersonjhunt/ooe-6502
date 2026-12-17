@@ -69,7 +69,7 @@ enum Crt {
 
         // Scanlines: a dark line at the foot of each of the picture's rows, as the page's 2 px on, 1 px off;
         // faded out below two device pixels a row, where they would beat against the display's.
-        float rows = 480 * look.crop.w;
+        float rows = frame.get_height() * look.crop.w;
         float perRow = look.size.y / rows;
         float strength = clamp(perRow - 1.5, 0.0, 1.0) * 0.24;
         float f = fract(uv.y * rows);
@@ -93,7 +93,9 @@ final class CrtRenderer {
     let layer = CAMetalLayer()
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
-    private let texture: MTLTexture
+    private let device: MTLDevice
+    /// The frame's size: 640 x 480, or the card's screen mode's (the OO-2's 800 x 600), made anew when it changes.
+    private var texture: MTLTexture
     private var hasFrame = false
     /// The Apple II picture's crop, or the whole frame.
     var apple = false
@@ -115,10 +117,10 @@ final class CrtRenderer {
         describe.fragmentFunction = library.makeFunction(name: "crt_fragment")
         describe.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipeline = try device.makeRenderPipelineState(descriptor: describe)
-        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: Machine.videoWidth,
-                                                          height: Machine.videoHeight, mipmapped: false)
-        t.usage = .shaderRead
-        guard let texture = device.makeTexture(descriptor: t) else { throw MachineError.failed("no texture for the screen") }
+        guard let texture = Self.texture(device, Machine.videoWidth, Machine.videoHeight) else {
+            throw MachineError.failed("no texture for the screen")
+        }
+        self.device = device
         self.queue = queue
         self.texture = texture
         layer.device = device
@@ -130,11 +132,24 @@ final class CrtRenderer {
         layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     }
 
-    /// The card's frame (RGBA), copied into the texture.
-    func upload(_ px: UnsafeBufferPointer<UInt8>) {
-        guard let base = px.baseAddress else { return }
-        texture.replace(region: MTLRegionMake2D(0, 0, Machine.videoWidth, Machine.videoHeight), mipmapLevel: 0,
-                        withBytes: base, bytesPerRow: Machine.videoWidth * 4)
+    private static func texture(_ device: MTLDevice, _ width: Int, _ height: Int) -> MTLTexture? {
+        let t = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: width, height: height,
+                                                         mipmapped: false)
+        t.usage = .shaderRead
+        return device.makeTexture(descriptor: t)
+    }
+
+    /// The card's frame (RGBA), `size` pixels, copied into the texture: a new one at a new size, which the look
+    /// scales to the same picture (both of the card's sizes are 4:3).
+    func upload(_ px: UnsafeBufferPointer<UInt8>, size: (width: Int, height: Int)) {
+        guard let base = px.baseAddress, size.width > 0, size.height > 0, px.count >= size.width * size.height * 4
+        else { return }
+        if texture.width != size.width || texture.height != size.height {
+            guard let t = Self.texture(device, size.width, size.height) else { return }
+            texture = t
+        }
+        texture.replace(region: MTLRegionMake2D(0, 0, size.width, size.height), mipmapLevel: 0,
+                        withBytes: base, bytesPerRow: size.width * 4)
         hasFrame = true
     }
 

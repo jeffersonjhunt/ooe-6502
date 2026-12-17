@@ -432,6 +432,10 @@ const uint8_t *ooe_video_frame(const ooe_machine *m)
     return f ? reinterpret_cast<const uint8_t *>(f) : nullptr;
 }
 
+unsigned ooe_video_width(const ooe_machine *m) { return open(m) ? open(m)->video_width() : 0; }
+
+unsigned ooe_video_height(const ooe_machine *m) { return open(m) ? open(m)->video_height() : 0; }
+
 uint32_t ooe_vram_size(const ooe_machine *m) { return ooe_has_video(m) ? VideoCard::MEMORY_SIZE : 0; }
 
 uint8_t ooe_vram_peek(const ooe_machine *m, uint32_t addr)
