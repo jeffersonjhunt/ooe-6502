@@ -28,6 +28,7 @@ let cxxSources = [
     "components/cpu6502/cpu6502.cpp",
     "components/cpu65816/cpu65816.cpp",
     "components/debug/bus_trace.cpp",
+    "components/debug/cycle_profiler.cpp",
     "components/debug/debugger.cpp",
     "components/debug/debugger816.cpp",
     "components/debug/disasm.cpp",
