@@ -80,3 +80,31 @@ func openedOO2() throws -> Machine {
     let said = run(m, until: "\r\n*", frames: 60)
     #expect(said.contains("F8B012: 40 01 F0 00"), "\(said)")
 }
+
+@Test func theGamepadsAreTheUsbCardsPads() throws {
+    let m = try openedOO2()
+    #expect(m.hasPads)
+    _ = run(m, until: oo2Monitor, frames: 900)
+    /// PAD0 to PAD3 at $F8B040-$F8B047 as a program reads them: by the ROM's monitor.
+    func pads() -> String {
+        m.send("F8B040.F8B047\r")
+        return run(m, until: "\r\n*", frames: 60)
+    }
+    m.setPad(0, [.left, .a, .start])
+    m.setPad(3, .b)
+    #expect(m.pad(0) == [.left, .a, .start])
+    var said = pads()
+    #expect(said.contains("F8B040: 14 08 00 00 00 00 20 00"), "\(said)")
+    m.unplugPad(0)
+    said = pads()
+    #expect(said.contains("F8B040: 00 00 00 00 00 00 20 00"), "\(said)")
+}
+
+@Test func aControllerKeepsItsGamepadNumberUntilItGoes() {
+    var n = PadNumbers<String>()
+    #expect(n.update(["p", "q", "r", "s", "t"]) == [])
+    #expect(["p", "q", "r", "s"].map { n.number(of: $0) } == [0, 1, 2, 3] && n.number(of: "t") == nil)
+    #expect(n.update(["q", "r", "s", "t"]) == [0])
+    #expect(n.number(of: "t") == 0 && n.number(of: "q") == 1)
+    #expect(PadBits(directions: [.up, .right, .fire]) == [.up, .right])
+}

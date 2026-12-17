@@ -12,21 +12,31 @@
 // button. And the keys (Machine ▸ Joystick Keys, off by default, remembered): joystick 1 the arrows and Space,
 // joystick 2 W A S D and the left Shift (OOEKit's Joysticks, which keeps who has a key until it is let go).
 // Controllers are read each frame, and only changes go to the machine.
+//
+// The OO-2's USB card's four gamepads, from the same controllers: each is the lowest free number until it
+// disconnects, and is a joystick too, as above, so a program finds it whichever it reads. The left stick past half
+// way is the d-pad; the face buttons go by place as on a SNES-style pad, the card's set (A right, B below, X above, Y
+// left; GameController names them by an Xbox pad's places), then the shoulders, Start the menu button and Select the
+// options one.
+// The keys drive only the joysticks. Every frame sends every pad (the card notes only a change), so that another
+// machine loaded has them too.
 
 import AppKit
 import GameController
 import OOEKit
 
-/// The game controllers, each on a stick.
+/// The game controllers, each on a stick, and each one of the USB card's gamepads.
 @MainActor
 final class GamePads {
     /// A controller's stick, by the controller.
     private var sticks: [ObjectIdentifier: Int] = [:]
     /// Their names, for the menu ("Joystick 1: Xbox Wireless Controller").
     private(set) var names: [Int: String] = [:]
+    /// The USB card's gamepads' numbers.
+    private var numbers = PadNumbers<ObjectIdentifier>()
 
-    /// Read every controller, and give the sticks what they press.
-    func poll(_ joysticks: Joysticks) {
+    /// Read every controller, and give the sticks and the USB card's gamepads what they press.
+    func poll(_ joysticks: Joysticks, _ machine: Machine) {
         let pads = GCController.controllers().filter { $0.extendedGamepad != nil || $0.microGamepad != nil }
         let present = Set(pads.map(ObjectIdentifier.init))
         for (id, n) in sticks where !present.contains(id) { // gone: its stick is free, and let go
@@ -43,6 +53,34 @@ final class GamePads {
             }
             joysticks.setPad(sticks[id]!, Self.bits(pad))
         }
+        for n in numbers.update(pads.map(ObjectIdentifier.init)) { machine.unplugPad(n) }
+        guard machine.hasPads else { return }
+        for pad in pads {
+            if let n = numbers.number(of: ObjectIdentifier(pad)) { machine.setPad(n, Self.usbBits(pad)) }
+        }
+    }
+
+    /// A controller's buttons as the USB card has them.
+    static func usbBits(_ pad: GCController) -> PadBits {
+        var b = PadBits(directions: bits(pad))
+        func add(_ button: GCControllerButtonInput?, _ bit: PadBits) {
+            if button?.isPressed == true { b.insert(bit) }
+        }
+        if let g = pad.extendedGamepad {
+            add(g.buttonB, .a) // the right
+            add(g.buttonA, .b) // below
+            add(g.buttonY, .x) // above
+            add(g.buttonX, .y) // left
+            add(g.leftShoulder, .l)
+            add(g.rightShoulder, .r)
+            add(g.buttonOptions, .select)
+            add(g.buttonMenu, .start)
+        } else if let g = pad.microGamepad {
+            add(g.buttonA, .b)
+            add(g.buttonX, .y)
+            add(g.buttonMenu, .start)
+        }
+        return b
     }
 
     static func bits(_ pad: GCController) -> StickBits {

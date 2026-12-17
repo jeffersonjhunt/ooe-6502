@@ -7,7 +7,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, test } from "vitest";
 import { PROFILES } from "../machine";
-import type { FrameState } from "./machine-port";
+import { PAD, type FrameState } from "./machine-port";
 import { WasmPort, type CoreModule, type Scheduler } from "./wasm-port";
 
 describe("WasmPort on the OO-2's core", () => {
@@ -93,6 +93,27 @@ describe("WasmPort on the OO-2's core", () => {
       port.close();
     }
   }, 60_000);
+  test("the USB card's gamepads: PAD0-PAD3 at $F8B040 and PADS at $F8B048 read what the port is given", async () => {
+    expect(existsSync(core), `${core}: run npm test (copies it; needs tools/web_build.sh)`).toBe(true);
+    const load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();
+    const p = PROFILES.oo2;
+    const port = new WasmPort({ load, scheduler: clock, core: p.core, machine: p.machineFile, cpuBits: p.cpuBits, ioSize: p.ioSize, caps: { cartridge: false, disk: false } });
+    expect(port.caps.pads).toBe(false); // not open: nothing to say yet
+    await port.connect();
+    const card = async () => Array.from(await port.readMemory(0xb040, 9, "io"));
+    try {
+      expect(port.caps.pads).toBe(true);
+      expect(await card()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      port.setPad(0, PAD.LEFT | PAD.A); // the low bytes: a high one is latched by a program's read, which this isn't
+      port.setPad(3, PAD.B);
+      expect(await card()).toEqual([0x14, 0, 0, 0, 0, 0, 0x20, 0, 0x09]);
+      port.unplugPad(0);
+      expect(await card()).toEqual([0, 0, 0, 0, 0, 0, 0x20, 0, 0x08]);
+    } finally {
+      port.close();
+    }
+  }, 60_000);
+
   test("the debugger's (W4): PBR:PC in regs816, the trace's bank, 24-bit physical() and resolve(), the TOPRAM lamp", async () => {
     expect(existsSync(core), `${core}: run npm test (copies it; needs tools/web_build.sh)`).toBe(true);
     const load = async () => ((await import(pathToFileURL(core).href)) as { default: () => Promise<CoreModule> }).default();

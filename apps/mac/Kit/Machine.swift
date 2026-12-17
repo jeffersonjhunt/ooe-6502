@@ -340,6 +340,13 @@ public final class Machine {
     public func setJoystick(_ n: Int, _ bits: StickBits) { ooe_set_joystick(m, UInt32(n & 1), bits.rawValue & 0x1F) }
     public func joystick(_ n: Int) -> StickBits { StickBits(rawValue: ooe_joystick(m, UInt32(n & 1))) }
 
+    /// The USB card has gamepads (the OO-2's).
+    public var hasPads: Bool { ooe_has_pads(m) }
+    /// Gamepad n (0-3): what is pressed, plugged in by that number if it isn't; held through power cycles.
+    public func setPad(_ n: Int, _ bits: PadBits) { ooe_set_pad(m, UInt32(n & 3), bits.rawValue & 0xFFF) }
+    public func unplugPad(_ n: Int) { ooe_unplug_pad(m, UInt32(n & 3)) }
+    public func pad(_ n: Int) -> PadBits { PadBits(rawValue: ooe_pad(m, UInt32(n & 3))) }
+
     // MARK: Apple II mode: the cartridge and the Disk II
 
     /// The owner's IIe ROM (16 KB), its character ROM and the Disk II's two PROMs, as files; nil leaves one out
@@ -469,6 +476,26 @@ public struct StickBits: OptionSet, Sendable, Hashable {
     public static let left = StickBits(rawValue: 0x04)
     public static let right = StickBits(rawValue: 0x08)
     public static let fire = StickBits(rawValue: 0x10)
+}
+
+/// A gamepad's buttons on the OO-2's USB card (the page's PAD): PAD0-PAD3's bits.
+public struct PadBits: OptionSet, Sendable, Hashable {
+    public let rawValue: UInt16
+    public init(rawValue: UInt16) { self.rawValue = rawValue }
+    public static let up = PadBits(rawValue: 0x001)
+    public static let down = PadBits(rawValue: 0x002)
+    public static let left = PadBits(rawValue: 0x004)
+    public static let right = PadBits(rawValue: 0x008)
+    public static let a = PadBits(rawValue: 0x010)
+    public static let b = PadBits(rawValue: 0x020)
+    public static let x = PadBits(rawValue: 0x040)
+    public static let y = PadBits(rawValue: 0x080)
+    public static let l = PadBits(rawValue: 0x100)
+    public static let r = PadBits(rawValue: 0x200)
+    public static let select = PadBits(rawValue: 0x400)
+    public static let start = PadBits(rawValue: 0x800)
+    /// A stick's directions, the same four bits.
+    public init(directions: StickBits) { self.init(rawValue: UInt16(directions.rawValue & 0x0F)) }
 }
 
 public enum DiskFormat: Int32, Sendable {

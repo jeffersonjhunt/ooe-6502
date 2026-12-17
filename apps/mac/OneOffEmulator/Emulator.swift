@@ -72,6 +72,7 @@ final class Emulator: ObservableObject {
     lazy var keyboard = UsbKeyboard { [machine] usage, down in machine.usbKey(usage, down: down) }
     /// The serial card's joysticks, from keys (off by default) and game controllers (Input.swift).
     lazy var joysticks = Joysticks { [machine] n, bits in machine.setJoystick(n, bits) }
+    /// The game controllers: the joysticks', and the OO-2's USB card's gamepads.
     let pads = GamePads()
     /// The debugger's breakpoints, kept between runs, a list for each kind of machine: the OO-1's 20-bit one and the
     /// OO-2's 24-bit one (none armed at the start, as the page).
@@ -287,7 +288,7 @@ final class Emulator: ObservableObject {
             // The DS3231 counts the CPU's time, so a slow frame leaves it behind: it catches up as the machine
             // runs. Max is meant to run ahead of it.
             if ran > 0 && clock != nil { machine.syncRtc() }
-            pads.poll(joysticks)
+            pads.poll(joysticks, machine)
             let serial = machine.takeOutput()
             if !serial.isEmpty {
                 terminal.write(serial)

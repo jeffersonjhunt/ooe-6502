@@ -238,6 +238,12 @@ Settings, in sections:
   d-pad, and any of its four face buttons fires; another pad fires with
   button 0. Each stick's row names its pad, with a light while anything
   is pressed (a screen reader reads what).
+  On the OO-2 a pad is also one of the USB card's four gamepads, which
+  OODOS programs read: the lowest free number, 0-3, kept until it
+  disconnects. The d-pad or left stick, and by place as on a SNES-style
+  pad, the card's set: A right, B below, X above, Y left (an Xbox pad's
+  letters are swapped); the shoulders, Select and Start. The USB
+  gamepads row names each and lights while anything is pressed.
   **Keys**, off by default, adds a keyboard for those without a pad: the
   arrows and Space are joystick 1, W A S D and the left Shift joystick 2,
   by physical key. While it is on those keys go to the joysticks, not the
