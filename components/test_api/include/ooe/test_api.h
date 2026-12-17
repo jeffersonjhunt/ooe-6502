@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.12.0
- * @date 2026-12-05
+ * @version 0.13.0
+ * @date 2026-12-17
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -44,7 +44,9 @@
  * no card or the module named, dropped when the CPU fetches its vector (OODOS S2's P12, the owner, 2026-12-04).
  * 0.12.0 (additive) fault_sd_read(unit, lba): a READ failed on any of the SD card's units, an image unit's (1-7)
  * sector the one within the unit, so a sector of a volume mounted from an image file can fail (OODOS S12e, the
- * owner, 2026-12-05); fault_sd_read(lba) stays unit 0's.
+ * owner, 2026-12-05); fault_sd_read(lba) stays unit 0's. 0.13.0 (additive) set_observer(): a caller's cycle observer
+ * on the machine, kept through power_cycle() and every later load(), as the cycle profiler (cycle_profiler.h,
+ * docs/PROFILE.md) wants.
  */
 
 #include "ooe/test_time.h"
@@ -122,6 +124,10 @@ namespace ooe::test_api
         /// (0.8.0) The keyswitch OFF and back to RUN (Session::power_cycle()): a new machine from the same files, so
         /// every fault is gone with the old one, and forgotten. @return false, with error()
         bool power_cycle();
+        /// (0.13.0) A caller's observer (Session::set_observer(); nullptr: none) on the loaded machine, and on every
+        /// one after it, power_cycle()'s and load()'s, from before their reset: a MachineObserver (the cycle profiler,
+        /// cycle_profiler.h) is attached to each. Not owned: it must outlive the Rig, or be taken off first.
+        void set_observer(ooe::emu::CycleObserver *observer);
 
         // ---- time --------------------------------------------------------------------------------------------
 
@@ -417,6 +423,7 @@ namespace ooe::test_api
         FaultId next_fault_{1};
 
         std::unique_ptr<Session> session_;
+        ooe::emu::CycleObserver *observer_{nullptr}; ///< set_observer()'s, for each machine
         std::string output_; ///< taken from the session, not yet by take_output()
         Labels labels_;
         std::string error_;

@@ -366,6 +366,10 @@ emu_add_test(test_debugger)
 # The 65816's debugger on the OO-2 proof machine (its file only: the program is poked into RAM).
 target_compile_definitions(test_debugger PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
+# The cycle profiler (components/debug, docs/PROFILE.md; issue 33): a small 65816 ROM's known counts, on the test
+# API's Rig through a power cycle and a reload.
+emu_add_test(test_cycle_profiler)
+target_link_libraries(test_cycle_profiler PRIVATE emu_test_api)
 emu_add_test(test_backplane)
 emu_add_test(test_flash) # the flash's two chips (step B5): commands, busy times, status
 emu_add_test(test_ds3231)
@@ -713,6 +717,7 @@ set(EMU_TEST_LABELS
     test_eater                  "emu eater lcd via acia"
     test_disasm                 "emu debug"
     test_debugger               "emu debug pia"
+    test_cycle_profiler         "emu debug dma"
     test_backplane              "emu bridge pia backplane"
     test_flash                  "emu flash bridge"
     test_ds3231                 "emu rtc"
