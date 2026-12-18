@@ -12,7 +12,8 @@ The OO-2's text layer takes a cell size, columns and rows (oo-2's configurable t
 CELLH, COLS and ROWS at a layer's `+$A-$D`, latched at the vertical blank, so a program can show 80×60 text with an
 8×8 font or 106×43 with a 6×11 one, the border past what the cells cover; a shape out of range shows nothing and
 sets SURFBAD. DRAWTEXT takes a glyph width (its flags' bits 7-3) and heights to 32. With the registers at 0, as
-every program today leaves them, the picture is unchanged.
+every program today leaves them, the picture is unchanged. DP_FEATURES says CELLS (byte 2 bit 4, oo-2 issue 24,
+ooe-6502 issue 41), so a program can tell this card from one without the settings.
 
 The OO-2's video card has screen modes (oo-2 issue 17, ooe-6502 issue 29): it lists its own modes (SCREEN, MODES,
 MODESEL and the 32-byte MODEINFO at `$46-$6F`), 640×480 at 59.94 Hz (entry 0, the default) and VESA 800×600 at

@@ -112,8 +112,9 @@ TEST(the_identity_and_features)
     CHECK_EQ(c.peek(dp::MEMSIZE), 128);
     CHECK_EQ(c.peek(dp::FEATURES), 0x1F);
     CHECK_EQ(c.peek(dp::FEATURES + 1), 0);
-    // APPLE since Apple IIe mode (0.2.0); MODES since the screen modes (0.3.0, oo-2 issue 17)
-    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE | V::F_MODES);
+    // APPLE since Apple IIe mode (0.2.0); MODES since the screen modes (0.3.0, oo-2 issue 17); CELLS for the
+    // configurable text layer (oo-2 issue 24, ooe-6502 issue 41)
+    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE | V::F_MODES | V::F_CELLS);
     CHECK_EQ(c.peek(V::APBASE) | c.peek(V::APBASE + 1), 0);
     up(c);
     const auto id = call(c, dp::IDENTIFY);

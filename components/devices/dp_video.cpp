@@ -27,7 +27,7 @@ namespace ooe::emu
             i.hwrev = 1;
             i.memsize = 128; // 8 MB
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_APERTURE | dp::F_SELFTEST; // $1F
-            i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE | DpVideo::F_MODES; // SNES reserved
+            i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE | DpVideo::F_MODES | DpVideo::F_CELLS; // SNES reserved
             i.name = "OO-2 video";
             i.run_base = 0;
             i.run_size = DpVideo::APERTURE_SIZE;

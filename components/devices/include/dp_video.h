@@ -206,7 +206,8 @@ namespace ooe::emu
         static constexpr uint8_t TX_TRANSP = 0x01, TX_WIDTH = 0xF8; ///< DRAWTEXT's flags: bits 7-3 the width
         static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
         static constexpr uint8_t E_FORMAT = 0x40;
-        static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08; ///< DP_FEATURES byte 2
+        static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08,
+                                 F_CELLS = 0x10; ///< DP_FEATURES byte 2 (CELLS: oo-2 issue 24)
 
         DpVideo();
 
