@@ -31,10 +31,9 @@ still to come is on the OOCS board.
   `oo1/`, `oo2/`, `test/` or any fixtures folder; no Apple ROM (Apple II mode takes the owner's own, as ever).
 - **The OODOS card isn't bundled:** the app runs the latest OODOS 2.x, which the pointer
   `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json` names (apps/mac/README.md, "The OODOS card"), and
-  `oo2-card.json` pins the card it falls back on, OODOS 2.4's for kit `oo2/0.12`
-  (`https://assets.oneoffendeavors.com/oo-2/oodos/2.4/oodos2-2.4.img.gz`, gzip sha256 `ed8b3f45…12ebd7d3`, image
-  sha256 `7ac44033…5de54487`; both checked against the published file on 2026-12-09). Until 1.1 it pinned OODOS
-  2.2's, for kit `oo2/0.11`.
+  `oo2-card.json` pins the card it falls back on, from 1.5 OODOS 2.12's for kit `oo2/0.12`
+  (`https://assets.oneoffendeavors.com/oo-2/oodos/2.12/oodos2-2.12.img.gz`, its gzip's and image's sha256s in the
+  file). 1.4 pinned OODOS 2.8's, 1.2 to 1.3.1 OODOS 2.4's, and until 1.1 OODOS 2.2's, for kit `oo2/0.11`.
 - **The notices,** in the app's Resources and in the DMG: `LICENSE` (MIT), `TRADEMARKS.md` (the names and logos
   are One Off Endeavors, LLC's trademarks; the logo, in the boot splash the app draws, and the icon are all rights
   reserved), `licenses/mos6502_LICENSE` (the CPU core's origin, MIT), `licenses/minimp3_LICENSE` (CC0), and the
@@ -80,7 +79,7 @@ Fails the release on any of these:
   .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON,
   the notices and `en.lproj/InfoPlist.strings` (and Xcode's own);
 - the kits: `Resources/1.0` and `Resources/0.12` identical to the checkout's `oo1/1.0` and `oo2/0.12`;
-- `oo2-card.json` naming OODOS 2.4's card, for kit `oo2/0.12`;
+- `oo2-card.json` naming OODOS 2.12's card, for kit `oo2/0.12`;
 - the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks,
   and ending with its source; its title, CFBundleDisplayName, One Off Emulator; the menu bar's name, the localised
   CFBundleName and CFBundleDisplayName in `en.lproj/InfoPlist.strings`, One Off Emulator;
@@ -150,7 +149,7 @@ result bundle's attachments. On the build Mac, awake, unlocked and idle, from a 
 
 - `OOE_UI_CARD` is a path or a URL (`file:` or `https:`) of the card, `.img` or `.img.gz`; the test checks the sum,
   unzips a gzip, and puts a copy in, so the file named is never written. Without it the card is the one the app opens
-  with for a person, the published pointer's (the app's own pin, OODOS 2.4, has no EDIT): that run needs the network.
+  with for a person, the published pointer's (else the app's own pin, OODOS 2.12's from 1.5): that run needs the network.
 - `TEST_RUNNER_OOE_UI_APP=/path/to/One\ Off\ Emulator.app` drives that app in place of the one built (the release
   people have), with the same tests.
 - The scheme `OODOSCard` runs only these tests, on a Release build, as people have the app: under a Debug core the
