@@ -14,6 +14,7 @@
  */
 
 #include "harness.h"
+#include "perf_ledger.h"
 #include "test_support.h"
 
 #include "minimp3.h"
@@ -930,7 +931,7 @@ TEST(sixty_four_kb_with_no_frame_is_error_81)
 TEST(hostile_frames_cost_little_and_end_in_81)
 {
     // 128 KB of 4-byte free-format "frames" (FF F2 00 00), and of layer I frames: refused, they are junk, passed
-    // over cheaply (given, then 10 ms of the card in 4-cycle ticks: under a second of host time), and 64 KB of them is $81.
+    // over cheaply (given, then 10 ms of the card in 4-cycle ticks; the host's time reported), and 64 KB is $81.
     constexpr size_t BYTES = 0x20000;
     std::vector<uint8_t> fake;
     for (size_t i = 0; i < BYTES / 4; ++i)
@@ -943,9 +944,10 @@ TEST(hostile_frames_cost_little_and_end_in_81)
             for (uint64_t t = 0; t < HZ / 100; t += 4)
                 c.run(4);
         });
-        std::printf("  %s: 10 ms emulated, %.3f s of host time, state $%02X\n",
-                    bytes[1] == 0xF2 ? "free-format 4-byte frames" : "layer I frames", secs, c.state());
-        CHECK(secs < 1.0);
+        std::printf("  %s: 10 ms emulated, state $%02X\n",
+                    bytes[1] == 0xF2 ? "free-format 4-byte frames" : "layer I frames", c.state());
+        perf_record(bytes[1] == 0xF2 ? "stream3.hostile_free_format_host" : "stream3.hostile_layer_i_host",
+                    static_cast<uint64_t>(secs * 1e6), "host-us"); // the host's time reported, not held
         CHECK_EQ(c.state(), SoundFw::S_NO_SYNC);
         CHECK(frames_played(c) == 0u);
     }
@@ -967,8 +969,8 @@ TEST(layer_iii_frames_that_make_nothing_end_in_81)
         for (uint64_t t = 0; t < HZ / 10; t += 4)
             c.run(4);
     });
-    std::printf("  100 ms emulated: %.3f s of host time, state $%02X\n", secs, c.state());
-    CHECK(secs < 1.0);
+    std::printf("  100 ms emulated: state $%02X\n", c.state());
+    perf_record("stream3.empty_layer_iii_host", static_cast<uint64_t>(secs * 1e6), "host-us"); // reported, not held
     CHECK_EQ(c.state(), SoundFw::S_NO_SYNC);
     CHECK(frames_played(c) == 0u);
 }

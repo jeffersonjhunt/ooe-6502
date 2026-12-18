@@ -363,7 +363,7 @@ describe("the drive", () => {
   });
 
   test("names: the stem, the format's extension", () => {
-    expect(savedName("The Oregon Trail.dsk", "woz")).toBe("The Oregon Trail.woz");
+    expect(savedName("A Game, Side A.dsk", "woz")).toBe("A Game, Side A.woz");
     expect(savedName("X.PO", "po")).toBe("X.po");
     expect(savedName("image", "dsk")).toBe("image.dsk");
   });

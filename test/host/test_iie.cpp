@@ -7,14 +7,15 @@
  * IIe ROM in ROM A's image 0: C806R, then the IIe's own boot, Applesoft, the
  * USB keyboard as the IIe's, and its resets. Then the Disk II with the
  * owner's PROMs and disks (fixtures/disks): DOS 3.3 booting, saving and
- * meeting write protect, and The Oregon Trail's WOZ booting to its menu.
+ * meeting write protect, and a WOZ disk booting to its hi-res menu.
  * The IIe's screen is read from text page 1 in memory. Apple's ROMs and the
- * disks are never in the repo: without fixtures/apple2e (see its index.txt)
- * the suite skips; without a disk, its tests do nothing.
+ * disks are never in the repo: without fixtures/apple2e (found by their bytes:
+ * fixture_find.h) the suite skips; without a disk, its tests do nothing.
  */
 
 #include "harness.h"
 #include "test_support.h"
+#include "fixture_find.h"
 
 #include "backplane_bridge.h"
 #include "session.h"
@@ -34,15 +35,15 @@ using namespace ooe::emu;
 namespace
 {
     const std::string MACHINE = EMU_MACHINE_DIR "/backplane.machine";
-    const std::string ROMS = EMU_FIXTURE_DIR "/apple2e/";
-    const std::string IIE = ROMS + "iie-enhanced-c000-ffff.bin";
-    const std::string CHARS = ROMS + "iie-video-enhanced-342-0265-a.bin";
+    const std::string ROMS = EMU_FIXTURE_DIR "/apple2e";
+    const std::string IIE = fixture::find(ROMS, fixture::IIE_ROM);
+    const std::string CHARS = fixture::find(ROMS, fixture::IIE_CHARS);
     constexpr uint64_t FRAME = 17'030; // an Apple frame of cycles
-    const std::string P5 = ROMS + "disk2-16-p5-boot-341-0027-a.bin";
-    const std::string P6 = ROMS + "disk2-16-p6-sequencer-341-0028-a.bin";
-    const std::string DISKS = EMU_FIXTURE_DIR "/disks/";
-    const std::string TRAIL_DSK = DISKS + "The Oregon Trail.dsk";
-    const std::string TRAIL_WOZ = DISKS + "The Oregon Trail - Disk 1, Side A.woz";
+    const std::string P5 = fixture::find(ROMS, fixture::DISK2_P5);
+    const std::string P6 = fixture::find(ROMS, fixture::DISK2_P6);
+    const std::string DISKS = EMU_FIXTURE_DIR "/disks";
+    const std::string DOS_DSK = fixture::find(DISKS, fixture::DOS_DISK);
+    const std::string MENU_WOZ = fixture::find(DISKS, fixture::WOZ_DISK);
 
     std::vector<uint8_t> bytes_of(const std::string &path)
     {
@@ -337,11 +338,14 @@ TEST(hgr_and_hplot_on_the_hires_screen)
 
 TEST(a_dos_3_3_dsk_boots_and_runs_its_hello_program)
 {
-    // The owner's .dsk fixture is the DOS 3.3 System Master: DOS boots from it, then its HELLO
+    // The owner's DOS 3.3 .dsk fixture: DOS boots from it, then its HELLO
     // program reads on across the disk to load Integer BASIC.
-    if (!have(TRAIL_DSK) || !have(P5))
-        return; // no disk among the fixtures
-    IIe e(IIE, TRAIL_DSK);
+    if (!have(DOS_DSK) || !have(P5))
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
+        return;
+    }
+    IIe e(IIE, DOS_DSK);
     REQUIRE(e.ok());
     int seconds = 0;
     for (; seconds < 20 && !e.screen_has("LOADING INTEGER BASIC"); ++seconds)
@@ -353,13 +357,16 @@ TEST(a_dos_3_3_dsk_boots_and_runs_its_hello_program)
         e.dump();
 }
 
-TEST(a_woz_boots_oregon_trail_to_its_menu)
+TEST(a_woz_boots_to_its_menu)
 {
-    // The owner's WOZ of The Oregon Trail, disk 1 side A: about 14 s of loading across the
+    // The owner's WOZ disk, booting from the
     // disk (its own loader, not DOS's), then its menu, drawn on hi-res page 2.
-    if (!have(TRAIL_WOZ) || !have(P5))
+    if (!have(MENU_WOZ) || !have(P5))
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
         return;
-    IIe e(IIE, TRAIL_WOZ);
+    }
+    IIe e(IIE, MENU_WOZ);
     REQUIRE(e.ok());
     unsigned furthest = 0;
     int seconds = 0;
@@ -373,7 +380,7 @@ TEST(a_woz_boots_oregon_trail_to_its_menu)
     const AppleSwitches &sw = *e.s->apple_switches();
     CHECK(!sw.text && sw.hires && sw.page2 && !sw.mixed);
     e.run(30 * FRAME);
-    // The menu's title, "The Oregon Trail", in white across the top: lit dots on hi-res rows 18-28.
+    // The menu's title in white across the top: lit dots on hi-res rows 18-28.
     size_t lit = 0;
     for (unsigned y = 18; y < 29; ++y)
         for (unsigned x = 0; x < 280; ++x)
@@ -384,7 +391,7 @@ TEST(a_woz_boots_oregon_trail_to_its_menu)
 
 namespace
 {
-    /// The System Master's HELLO goes on to run a menu: let it load, then Ctrl-Reset, which DOS
+    /// The disk's HELLO goes on to run a menu: let it load, then Ctrl-Reset, which DOS
     /// takes back to the ] prompt.
     void to_dos_prompt(IIe &e)
     {
@@ -397,9 +404,12 @@ namespace
 
 TEST(dos_saves_a_program_and_the_disk_reads_back_as_sectors)
 {
-    if (!have(TRAIL_DSK) || !have(P5))
+    if (!have(DOS_DSK) || !have(P5))
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
         return;
-    IIe e(IIE, TRAIL_DSK);
+    }
+    IIe e(IIE, DOS_DSK);
     REQUIRE(e.ok());
     to_dos_prompt(e);
     const auto settle = [&] {
@@ -440,9 +450,12 @@ TEST(dos_saves_a_program_and_the_disk_reads_back_as_sectors)
 
 TEST(a_write_protected_disk_says_so_to_dos)
 {
-    if (!have(TRAIL_DSK) || !have(P5))
+    if (!have(DOS_DSK) || !have(P5))
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
         return;
-    IIe e(IIE, TRAIL_DSK);
+    }
+    IIe e(IIE, DOS_DSK);
     REQUIRE(e.ok());
     e.s->disk(0)->set_write_protected(true);
     to_dos_prompt(e);
@@ -457,7 +470,7 @@ int main()
 {
     if (!have(IIE))
     {
-        std::printf("SKIP: no %s (the owner's Apple IIe ROMs; see fixtures/apple2e/index.txt)\n", IIE.c_str());
+        std::printf("SKIP: no enhanced IIe ROM among the fixtures (fixtures/apple2e)\n");
         return SKIP;
     }
     return run_all();

@@ -10,7 +10,7 @@ import { typeText, usageFor } from "../crt/usb-keyboard";
 import { startApple, typeReset } from "../ui/apple-bar";
 import { fakeIIeRom } from "./fake-iie";
 import { fakeSid } from "./fake-sid";
-import { biosVersion, coreUrl, MAX_BIOS, MAX_FRAME_BUDGET_MS, MAX_SLICE, WasmPort, wallClock, type CoreModule, type Scheduler } from "./wasm-port";
+import { biosVersion, coreUrl, MAX_BIOS, MAX_FRAME_BUDGET_MS, MAX_SLICE, WasmPort, wallClock, type CoreMachine, type CoreModule, type Scheduler } from "./wasm-port";
 
 const core = fileURLToPath(new URL("../../public/core/oo1.mjs", import.meta.url));
 const GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
@@ -930,5 +930,153 @@ describe("opened with the power off, as the page does", () => {
     port.frame();
     expect(f!.powered).toBe(true);
     port.close();
+  });
+});
+
+// The core's own calls under node, below WasmPort: what apps/web/test/boot.mjs checked (it ran as the web preset's
+// web_boot until 2026-12-18) that the port's cases above don't. Every check must see something: a missing module is
+// a failure (beforeAll), never a skip.
+describe("the core's own calls", () => {
+  type Opened = { m: CoreMachine; frame: number; until: (want: string, frames?: number) => string };
+  const opened: CoreMachine[] = [];
+  afterEach(() => {
+    for (const m of opened.splice(0)) m.delete();
+  });
+  /** The OO-1's embedded machine opened, as the page opens it; booted to the greeting unless `boot` is false. */
+  async function open(boot = true): Promise<Opened> {
+    const core = await load();
+    const m = new core.Machine();
+    opened.push(m);
+    expect(m.open("/machines/backplane.machine", "/roms/bios.rom", "/roms/bios.rom.lbl"), m.error()).toBe(true);
+    const frame = Math.floor(m.nativeHz() / 60); // a 60th of a second of native cycles
+    const until = (want: string, frames = 60): string => {
+      let out = "";
+      for (let i = 0; i < frames && !out.includes(want); ++i) {
+        m.run(frame);
+        out += m.takeOutput();
+      }
+      expect(out).toContain(want);
+      return out;
+    };
+    if (boot) until(GREETING);
+    return { m, frame, until };
+  }
+
+  test("a missing machine is refused, by name", async () => {
+    const core = await load();
+    const bad = new core.Machine();
+    opened.push(bad);
+    expect(bad.open("/machines/nope.machine", "", "")).toBe(false);
+    expect(bad.error()).toContain("nope.machine");
+  });
+
+  test("run takes a frame's budget, and the boot is the banner and the prompt alone", async () => {
+    const { m, frame, until } = await open(false);
+    expect(m.run(frame)).toBe(0);
+    expect(m.lastCycles()).toBeGreaterThanOrEqual(frame);
+    expect(m.lastCycles()).toBeLessThan(frame + 16); // one instruction over at most
+    expect(m.takeOutput() + until(GREETING)).toBe(GREETING);
+  });
+
+  test("the video card: the BIOS's text in its frame and its memory, and 60 frames a second at any clock", async () => {
+    const { m, frame } = await open();
+    expect(m.hasVideo()).toBe(true);
+    expect(m.peekIo(0x489) & 1).toBe(1); // SPLASH, on behind the greeting,
+    expect(m.soundDevice().boot).toBe(true); //   with its boot sound
+    m.run(Math.floor((m.nativeHz() * 51) / 10)); // the splash's 5 s (300 frames), and 0.1 s
+    expect(m.peekIo(0x489)).toBe(0);
+    expect(m.soundDevice().boot).toBe(false);
+    const pixels = m.videoFrame();
+    expect(pixels.length).toBe(640 * 480 * 4);
+    const at = (x: number, y: number) => Array.from(pixels.subarray((y * 640 + x) * 4, (y * 640 + x) * 4 + 4)).join(",");
+    expect(at(0, 18)).toBe("170,170,170,255"); // the B of BACKPLANE, row 1, glyph row 2, lit in light grey
+    expect(at(6, 18)).toBe("0,0,0,255"); //       and dark beside it
+    // The card's own memory: 2 MB, the BIOS's text at $002000.
+    expect(m.vramSize()).toBe(0x200000);
+    expect(m.vramPeek(0x2000 + 160)).toBe(0x42); // the banner's B, one row down
+    const spare = 0x1e1000; // the Apple region's spare: nothing draws it
+    m.vramPoke(spare, 0x5a);
+    expect(m.vramPeek(spare)).toBe(0x5a);
+    m.vramPoke(spare, 0);
+    expect(m.vramPeek(0x200000)).toBe(0xff); // past the fitted memory
+    const second = (n: number) => n === 59 || n === 60; // 59.94 Hz: where the beam starts decides
+    let before = m.videoFrames();
+    m.run(frame * 60);
+    expect(second(m.videoFrames() - before), String(m.videoFrames() - before)).toBe(true);
+    m.setClock(1_020_484);
+    before = m.videoFrames();
+    m.run(1_020_484);
+    expect(second(m.videoFrames() - before), String(m.videoFrames() - before)).toBe(true);
+    expect(m.powerCycle(), m.error()).toBe(true); // and through a power cycle, the clock kept
+    m.run(1_020_484);
+    expect(second(m.videoFrames()), String(m.videoFrames())).toBe(true);
+  }, 30_000); // 8 s of the machine's: the host's time, not the core's speed
+
+  test("bytes go in and out as Latin-1, one byte each, not UTF-8", async () => {
+    // Woz echoes what it receives, so $E9 must go out and come back as one byte (UTF-8 would send C3 A9). ESC drops
+    // the line.
+    const { m, until } = await open();
+    m.send("é\u001b");
+    const echoed = until("\u001b");
+    expect(m.peek(0x200)).toBe(0xe9); // Woz's input buffer
+    expect(echoed).toContain("é\u001b");
+  });
+
+  test("a breakpoint on a label through the card's registers halts there, and says so in STATUS", async () => {
+    const { m, frame } = await open();
+    const echo = m.resolve("ECHO");
+    expect(echo).toBeGreaterThan(0);
+    const phys = m.physical(echo);
+    [0, 1, 2].forEach((i) => m.cardWrite(0x08 + i, (phys >> (8 * i)) & 0xff));
+    m.cardWrite(0x0b, 0x03); // enable, fetch
+    m.send("A");
+    let why = 0;
+    for (let i = 0; i < 10 && why !== 1; ++i) why = m.run(frame);
+    expect(why).toBe(1);
+    expect(m.regs().pc).toBe(echo);
+    expect(m.cardRead(0x0c) & 0x03).toBe(0x03); // STATUS: halted and hit
+  });
+
+  test("the trace's newest row is now", async () => {
+    const { m } = await open();
+    m.setTrace(true, 256);
+    m.run(2000);
+    const rows = m.trace(100);
+    expect(rows.length).toBe(400); // 100 rows of 4 words
+    const newest = rows[4 * 99] + rows[4 * 99 + 1] * 2 ** 32;
+    expect(newest).toBeLessThanOrEqual(m.cycles());
+    expect(newest).toBeGreaterThan(m.cycles() - 16);
+  });
+
+  test("an SD card's save whose copy fails leaves the writes unsaved, and the next save takes them", async () => {
+    const { m, frame } = await open();
+    const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, "0");
+    const wozmon = m.resolve("WOZMON");
+    expect(wozmon).toBeGreaterThan(0);
+    // In at the prompt: a card in at power-on would be booted, and a blank one can't be.
+    expect(m.insertSd(new Uint8Array(64 * 512), "card.img"), m.error()).toBe(true);
+    // WRITE sector 0, $AA throughout, by a CPU loop typed at the monitor (as e2e/sd.spec.ts does), then the monitor.
+    m.send("1000: A9 01 8D 8A C3 9C 8B C3 9C 84 C3 9C 86 C3 A9 30 8D 83 C3\r");
+    m.send(`1013: A0 00 A9 AA 8D 8C C3 C8 D0 FA 8D 8C C3 C8 D0 FA 4C ${hex2(wozmon & 0xff)} ${hex2(wozmon >> 8)}\r`);
+    m.send("1000R\r");
+    let out = "";
+    for (let i = 0; i < 120 && !(m.sdInfo() & 1 && out.endsWith("\\\r")); ++i) {
+      m.run(frame);
+      out += m.takeOutput();
+    }
+    expect(m.sdInfo() & 1).toBe(1); // written to
+    expect(out).toContain("1000R");
+    expect(out.endsWith("\\\r") && !out.includes(GREETING)).toBe(true); // back at the monitor, not started again
+    const spy = vi.spyOn(Uint8Array.prototype, "slice").mockImplementation(() => {
+      throw new RangeError("out of memory");
+    });
+    expect(() => m.sdSave()).toThrow(RangeError);
+    spy.mockRestore();
+    expect(m.sdInfo() & 1).toBe(1); // still unsaved
+    const saved = m.sdSave();
+    expect(saved?.length).toBe(64 * 512);
+    expect(saved?.[0]).toBe(0xaa);
+    expect(saved?.[512]).toBe(0);
+    expect(m.sdInfo() & 1).toBe(0);
   });
 });

@@ -1,4 +1,5 @@
-// The OO-2's WebAssembly build, headless under node, as the browser will use it (boot.mjs is the OO-1's): boot
+// The OO-2's WebAssembly build, headless under node, as the browser will use it (the OO-1's calls are vitest's, in
+// ui/src/port/wasm-port.test.ts): boot
 // the embedded kit's BIOS in one-frame budgets to its banner and the monitor's `*` on COM1, with no card in the
 // slot; examine at a 24-bit address; see the screen move and the splash's sound come; read A20-A23 on the panel;
 // and time it. W4's debugger calls too: the trace's bank, physicalLong and resolveLong, the TOPRAM lamp, the video
@@ -11,7 +12,7 @@
 
 import { pathToFileURL } from "node:url";
 
-const BANNER = "\r\nOO-2 BIOS 0.12\r\n"; // oo2/0.12's, on a line of its own
+const BANNER = /\r\nOO-2 BIOS \d+\.\d+\r\n/; // the embedded kit's, on a line of its own
 const READY = "? for its commands\r\n*"; // the monitor's first prompt
 const failures = [];
 const check = (name, ok, detail = "") => {
@@ -62,7 +63,7 @@ for (; framesToReady < 60 * 30 && !out.includes(READY); ++framesToReady) {
   bootSoundSeen ||= m.soundDevice().boot;
 }
 const bootSecs = (performance.now() - t0) / 1000;
-check("boot: the banner", out.includes(BANNER), show(out));
+check("boot: the banner", BANNER.test(out), show(out));
 check("boot: SD: no card", out.includes("SD: no card"), show(out));
 check("boot: the monitor's prompt", out.includes(READY), show(out));
 check("splash: played", splashSeen);
@@ -160,7 +161,7 @@ check("rtc: the DS3231's registers", m.rtc().length === 35, String(m.rtc().lengt
 check("timebase: TBCTL, MS0-MS3, MSS", m.timebase().length === 7, String(m.timebase().length));
 check("random: RNGST and RNGCNT", m.random().length === 2, String(m.random().length));
 
-// Speed, measured as boot.mjs measures the OO-1's: 60 one-frame budgets at the monitor's prompt.
+// Speed, measured with OOE_MEASURE=1: 60 one-frame budgets at the monitor's prompt.
 const t1 = performance.now();
 let ran = 0;
 for (let i = 0; i < 60; ++i) {
@@ -169,8 +170,10 @@ for (let i = 0; i < 60; ++i) {
 }
 const secs = (performance.now() - t1) / 1000;
 const mhz = ran / secs / 1e6;
-console.log(`speed: ${mhz.toFixed(1)} MHz emulated at the monitor's prompt; real time at ${MHZ.toFixed(2)} MHz takes ${(100 * secs).toFixed(0)}% of a core`);
-console.log(`speed: ${(bootCycles / bootSecs / 1e6).toFixed(1)} MHz emulated through the boot (${framesToReady} frames, splash and sound)`);
+if (process.env.OOE_MEASURE === "1") { // a measurement of the host as much as the core: asked for, never in the gate
+  console.log(`speed: ${mhz.toFixed(1)} MHz emulated at the monitor's prompt; real time at ${MHZ.toFixed(2)} MHz takes ${(100 * secs).toFixed(0)}% of a core`);
+  console.log(`speed: ${(bootCycles / bootSecs / 1e6).toFixed(1)} MHz emulated through the boot (${framesToReady} frames, splash and sound)`);
+}
 
 // A fetch breakpoint at a 24-bit ROM address (the Console card's revision 2): the monitor's loop's fetch, from the
 // trace, halts the CPU with PBR:PC on it, and the lamps show it (A0-A23 lit to match).

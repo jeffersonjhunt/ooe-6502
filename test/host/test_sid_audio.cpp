@@ -15,6 +15,7 @@
  */
 
 #include "harness.h"
+#include "perf_ledger.h"
 
 #include "sid.h"
 #include "sound_card.h"
@@ -465,8 +466,9 @@ TEST(a_full_buffer_costs_a_sid_write_little)
         card.write(SoundCard::SID_A + MODE_VOL, i & 1 ? 0x00 : 0x0F);
         card.advance_clocks(21);
     }
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-    CHECK(ms < 500);
+    const auto us =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    perf_record("sid_audio.full_buffer_writes_host", static_cast<uint64_t>(us), "host-us"); // reported, not held
     CHECK_EQ(card.audio_frames(), 24'000u);
 }
 

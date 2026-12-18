@@ -1,7 +1,7 @@
 // OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7, M8 and "The latest OODOS"):
 // the app opens the 0.12 kit at launch, its OODOS card is fetched from the site into the run's own support folder and
-// checked, and the machine boots OODOS 2.8 to SYSTEM:/>, where VER answers, and File ▸ OO-1 1.0 Kit and OO-2 0.12
-// Kit switch machines; a pointer naming OODOS 2.3.1 has that card fetched and booted at launch instead; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
+// checked, and the machine boots the app's own OODOS card to SYSTEM:/>, where VER answers, and File ▸ OO-1 1.0 Kit
+// and OO-2 0.12 Kit switch machines; a pointer naming OODOS 2.3.1 has that card fetched and booted at launch instead; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
 // halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
 // changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
 // card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
@@ -11,7 +11,7 @@
 // The OODOS card is the real one, fetched by the app as a person's first run fetches it: those tests need the
 // network, as the catalog's does, and fail (never skip) without it. Each run has its own support folder
 // (OOE_SUPPORT_DIR), so each fetches afresh. No test reads the published pointer (OOE_OODOS_LATEST empty: the app's
-// own card, 2.8), so a later OODOS published doesn't change what they boot; the pointer's test writes its own. The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment,
+// own card, oo2-card.json's), so a later OODOS published doesn't change what they boot; the pointer's test writes its own. The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment,
 // -ApplePersistenceIgnoreState).
 
 import AppKit
@@ -20,6 +20,8 @@ import XCTest
 @MainActor
 final class OOEOO2UITests: XCTestCase {
     private var support: URL!
+    /// The support folder's cards, where the app keeps the card it fetched.
+    private var cards: URL { support.appendingPathComponent("Cards") }
 
     /// OODOS 2.x's shell prompt at the system volume's root (the terminal's text has no trailing spaces).
     private let prompt = "SYSTEM:/>"
@@ -32,6 +34,15 @@ final class OOEOO2UITests: XCTestCase {
     }()
     /// The ROM's monitor's line before its prompt.
     private let monitor = "monitor: ? for its commands"
+    /// The app's own card's version, read from its pointer (OneOffEmulator/oo2-card.json, beside these tests in the
+    /// repository), not typed again here: "" if it can't be read, which fails the tests that use it.
+    private let appCard: String = {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("OneOffEmulator/oo2-card.json")
+        let json = (try? Data(contentsOf: file))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return json?["version"] as? String ?? ""
+    }()
 
     override func setUp() async throws {
         support = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
@@ -142,11 +153,13 @@ final class OOEOO2UITests: XCTestCase {
         // The title, then the subtitle's clock and card.
         XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-2 ") }, main.title)
         let terminal = atThePrompt(app)
-        XCTAssertTrue(terminalText(app).contains("OO-2 BIOS 0.12"), terminalText(app))
+        XCTAssertNotNil(terminalText(app).range(of: #"OO-2 BIOS \d+\.\d+"#, options: .regularExpression),
+                        terminalText(app))
         // The card was kept in the support folder, with its record, where it goes in from next time.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.8.img").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.8.img.json").path))
-        verAnswers(app, terminal, "OODOS 2.8")
+        XCTAssertFalse(appCard.isEmpty, "the app's oo2-card.json not read")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cards.appendingPathComponent("oodos2-\(appCard).img").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cards.appendingPathComponent("oodos2-\(appCard).img.json").path))
+        verAnswers(app, terminal, "OODOS \(appCard)")
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
         // File has the way to the OO-1, and back.
         menu(app, "File", "OO-1 1.0 Kit")
@@ -167,7 +180,7 @@ final class OOEOO2UITests: XCTestCase {
         let app = launch(["OOE_OODOS_LATEST": pointer.absoluteString])
         let terminal = atThePrompt(app)
         XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.3.1.img").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.8.img").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cards.appendingPathComponent("oodos2-\(appCard).img").path))
         verAnswers(app, terminal, "OODOS 2.3.1")
     }
 
@@ -452,7 +465,7 @@ final class OOEOO2UITests: XCTestCase {
         // No writing back while it runs (OOE_SD_AUTOSAVE 0): the card's file changes when it is saved or comes out.
         let app = launch(["OOE_MACHINE": "oo2", "OOE_SD_AUTOSAVE": "0"])
         let terminal = atThePrompt(app)
-        let kept = support.appendingPathComponent("Cards/oodos2-2.8.img")
+        let kept = support.appendingPathComponent("Cards/oodos2-\(appCard).img")
         let original = try Data(contentsOf: kept)
         typeCommand(app, terminal, "mkdir m8a")
         RunLoop.current.run(until: Date().addingTimeInterval(2))

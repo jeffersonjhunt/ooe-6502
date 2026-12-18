@@ -146,19 +146,11 @@ test/host/sid_known_failures.txt                test_sid_corpus
 test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
-test/host/oo2_diag.h                            test_oo2_diag oo2diagslow test_ooap_diag
+test/host/fixture_find.h                        test_iie test_oo2_kit_12 test_disk2_prom
+test/host/oo2_diag.h                            test_oo2_diag test_ooap_diag
 test/host/ooap_vectors.h                        ooap
-# test_oo2_kit_04's cases run on oo2/0.5 to oo2/0.12 too, and test_oo2_kit_05's to _11's on the later kits,
-# by the later suites, which include them.
-test/host/test_oo2_kit_04.cpp                   test_oo2_kit_04 test_oo2_kit_05_carried test_oo2_kit_06_carried test_oo2_kit_07_carried test_oo2_kit_08_carried test_oo2_kit_09_carried test_oo2_kit_11_carried test_oo2_kit_12_carried
-test/host/test_oo2_kit_05.cpp                   test_oo2_kit_05 test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_11 test_oo2_kit_12
-test/host/test_oo2_kit_06.cpp                   test_oo2_kit_06 test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_11 test_oo2_kit_12
-test/host/test_oo2_kit_07.cpp                   test_oo2_kit_07 test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_11 test_oo2_kit_12
-test/host/test_oo2_kit_08.cpp                   test_oo2_kit_08 test_oo2_kit_09 test_oo2_kit_11 test_oo2_kit_12
-test/host/test_oo2_kit_09.cpp                   test_oo2_kit_09 test_oo2_kit_11 test_oo2_kit_12
-test/host/test_oo2_kit_11.cpp                   test_oo2_kit_11 test_oo2_kit_12
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session test_cycle_profiler
-test/host/perf_ledger.h                         test_bios_diag test_session
+test/host/perf_ledger.h                         test_bios test_bios_diag test_session test_sid test_sid_audio test_sound_stream3
 # The perf ledger (docs/testing.md, "The perf ledger"): figures compared, never asserted, so a change to them or
 # to the update tool fails nothing.
 test/perf.json                                  none
@@ -181,50 +173,35 @@ tools/web_build.sh                              web
 tools/perf_ledger.py                            none
 
 # --- the OO-1 1.0 kit (frozen: tools/check_kit.py holds it to its MANIFEST) ---------------------------
-# The machine file builds every backplane suite's machine; the ROM is what they boot (its diagnostics the
-# slow share's, Apple II mode the IIe suite's); the cards' companions are one suite's each.
+# The machine file builds every backplane suite's machine; the ROM is what they boot (Apple II mode the IIe suite's;
+# its diagnostics' slow share runs in the full check alone, tools/test_map.py's SLOW); the cards' companions are one
+# suite's each.
 oo1/1.0/backplane.machine                       all
 oo1/1.0/diskdefs                                test_oodos_card
 oo1/1.0/ooldr.lbl                               test_oodos_boot
 oo1/1.0/LICENSE*                                web
-oo1/1.0/                                        bios diagslow apple oodos backplane web
+oo1/1.0/                                        bios apple oodos backplane web
 
 # --- the OO-2 kits (frozen: tools/check_kit.py holds each to its MANIFEST) ----------------------------
-# oo2/0.1, oo-2's machine file and ROM BIOS, is its suite's alone; the font's licence goes with the ROM.
+# oo2/0.1 to oo2/0.11 are frozen, held by tools/check_kit.py alone: their cases run on the latest kit, oo2/0.12 (the
+# owner, 2026-12-18). oo2/0.1's machine file is test_oo2_faults's and test_oo2_irq's as well, oo2/0.11's test_capi's.
 oo2/0.1/LICENSE*                                none
-oo2/0.1/                                        test_oo2_kit
-# oo2/0.2 (BIOS 0.2: the splash and the flash update) is its own suite's.
-oo2/0.2/LICENSE*                                none
-oo2/0.2/                                        test_oo2_kit_02
-# oo2/0.3 (BIOS 0.3: the diagnostics in pages 6-7): frozen, held by tools/check_kit.py alone. Its diagnostics run
-# NB4, which the bridge no longer answers since BIOS 0.6 removed EMUCTL, so test_oo2_diag moved to oo2/0.6.
+oo2/0.1/                                        test_oo2_faults test_oo2_irq
+oo2/0.2/                                        none
 oo2/0.3/                                        none
-# oo2/0.4 (BIOS 0.4: the sound card's splash sound, bell, BEEP and STOP, and stage 10) is its suite's.
-oo2/0.4/LICENSE*                                none
-oo2/0.4/                                        test_oo2_kit_04
-# oo2/0.5 (BIOS 0.5: Apple IIe mode's launcher, the Disk II fitted) is its suite's, and BIOS 0.4's cases run on it.
-oo2/0.5/LICENSE*                                none
-oo2/0.5/                                        test_oo2_kit_05 test_oo2_kit_05_carried
-# oo2/0.6 (BIOS 0.6: EMUCTL gone, NB4 retired) is its suites'.
-oo2/0.6/LICENSE*                                none
-oo2/0.6/                                        test_oo2_kit_06 test_oo2_kit_06_carried
-# oo2/0.7 (BIOS 0.7: the OS boot, BOOT.BIN and the boot record) is its suites'.
-oo2/0.7/LICENSE*                                none
-oo2/0.7/                                        test_oo2_kit_07 test_oo2_kit_07_carried
-# oo2/0.8 (BIOS 0.8: BIOS_MONITOR and BIOS_APPLE safe after a take-over) is its suites'.
-oo2/0.8/LICENSE*                                none
-oo2/0.8/                                        test_oo2_kit_08 test_oo2_kit_08_carried
-# oo2/0.9 (BIOS 0.9: the IRQ handlers keep Y at 16 bits) is its suites'.
-oo2/0.9/LICENSE*                                none
-oo2/0.9/                                        test_oo2_kit_09 test_oo2_kit_09_carried
-# oo2/0.11 (BIOS 0.11: the USB card at $B2, its Caps Lock firmware 1.1's) is its suites'.
-oo2/0.11/LICENSE*                               none
-oo2/0.11/                                       test_oo2_kit_11 test_oo2_kit_11_carried
-# oo2/0.12 (BIOS 0.12: the monitor's dump stops at FFFFFF) is its suites', the diagnostics' with their slow share
-# (oo2diagslow), and test_app_headless's: they run on the latest kit. The web build embeds it (apps/web/CMakeLists.txt, oo2.wasm), so `web`;
+oo2/0.4/                                        none
+oo2/0.5/                                        none
+oo2/0.6/                                        none
+oo2/0.7/                                        none
+oo2/0.8/                                        none
+oo2/0.9/                                        none
+oo2/0.11/                                       test_capi
+# oo2/0.12 (BIOS 0.12: the monitor's dump stops at FFFFFF) is its suites', the diagnostics' (their slow share in the
+# full check alone), and test_app_headless's: they run on the latest kit. The web build embeds it
+# (apps/web/CMakeLists.txt, oo2.wasm), so `web`;
 # and the OO-2's page carries the font's licence (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
 oo2/0.12/LICENSE*                               web
-oo2/0.12/                                       test_oo2_kit_12 test_oo2_kit_12_carried test_oo2_diag oo2diagslow test_ooap_diag test_app_headless web
+oo2/0.12/                                       test_oo2_kit_12 test_oo2_kit_12_carried test_oo2_diag test_ooap_diag test_app_headless web
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap

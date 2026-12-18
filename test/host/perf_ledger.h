@@ -20,12 +20,21 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <string>
 
 namespace ooe::test
 {
+    /// OOE_MEASURE=1: the measurements kept out of the gate (a demo's pixels, say), taken and printed, never checked
+    /// (the owner, 2026-12-18). Unset, a suite leaves them out.
+    inline bool measuring()
+    {
+        const char *v = std::getenv("OOE_MEASURE");
+        return v != nullptr && std::string(v) == "1";
+    }
+
     /// test/perf.json, beside test/host/ (this header's folder).
     inline std::string perf_ledger_path()
     {

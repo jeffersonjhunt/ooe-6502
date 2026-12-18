@@ -1412,7 +1412,9 @@ TEST(an_aperture_fault_fails_v6_and_not_v4)
     Rig r;
     REQUIRE(r.ok());
     FaultyMemory f;
-    REQUIRE(fault_at(*r.machine, f, 0x84123, 0xF7, 0x00)); // aperture slot 1 (block 33), bit 3 stuck at 0
+    // Aperture slot 1, bit 3 stuck at 0: the card's memory at $4123, which V4-V7 reach at $E04123 (WIN1H $0E, AP8
+    // clear: R7) as at $84123.
+    REQUIRE(fault_at(*r.machine, f, 0x84123, 0xF7, 0x00));
     faulted_run(r);
     CHECK(ends(test_line(r, "V4"), "PASS")); // V4 goes through slot 0 alone
     CHECK(ends(test_line(r, "V6"), "FAIL"));
@@ -1962,32 +1964,6 @@ TEST(with_the_card_a_stuck_bit_in_bank_8s_ram_is_found)
     CHECK(report(r).find("BLOCK 33 +0123 (84123): READ ") != std::string::npos);
     CHECK(ends(test_line(r, "V4"), "PASS")); // the aperture is another thing
     CHECK(ends(test_line(r, "V6"), "PASS"));
-}
-
-TEST(v4_to_v7_pass_through_e00000_and_an_aperture_fault_still_fails_v6)
-{
-    // R7. With AP8 clear, V4-V7 reach the aperture by WIN1H $0E and BLOCK the slot: they pass on a good machine,
-    // with bank 8's RAM tested beside them; an aperture fault at $E04123 (slot 1) fails V6 and not V4.
-    {
-        Rig r(0, EMU_BIOS_ROM);
-        REQUIRE(r.ok());
-        faulted_run(r);
-        for (const char *t : {"V4", "V5", "V6", "V7"})
-            CHECK(ends(test_line(r, t), "PASS"));
-        CHECK(report(r).find("RESULT: ALL PASSED") != std::string::npos);
-    }
-    {
-        Rig r(0, EMU_BIOS_ROM);
-        REQUIRE(r.ok());
-        FaultyMemory f;
-        REQUIRE(fault_at(*r.machine, f, 0xE04123, 0xF7, 0x00)); // aperture slot 1, bit 3 stuck at 0
-        faulted_run(r);
-        CHECK(ends(test_line(r, "V4"), "PASS"));
-        CHECK(ends(test_line(r, "V6"), "FAIL"));
-        CHECK(after_test(r, "V6").find("CARD $004123: READ 30, WROTE 38, BITS 3") != std::string::npos);
-        CHECK(ends(stage_line(r, 5), "PASS")); // RAM's stages never see the aperture
-        CHECK(ends(stage_line(r, 6), "PASS"));
-    }
 }
 
 TEST(break_in_v6_with_win1h_on_0e_boots_with_w1_on_ram_block_1)

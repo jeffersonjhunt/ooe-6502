@@ -27,7 +27,7 @@ func openedOO2() throws -> Machine {
     #expect(m.hasVideo && m.hasCard && m.hasUsb && m.hasSd)
     #expect(m.registers816.e) // out of reset in emulation mode
     let said = run(m, until: oo2Monitor, frames: 900)
-    #expect(said.contains("OO-2 BIOS 0.12"), "\(said)")
+    #expect(said.range(of: #"OO-2 BIOS \d+\.\d+"#, options: .regularExpression) != nil, "\(said)")
     #expect(said.contains("boot: SD: no card\r\n") && said.contains(oo2Monitor), "\(said)")
     let lit = m.withVideoFrame { px in stride(from: 0, to: px.count, by: 4).contains { px[$0] | px[$0 + 1] | px[$0 + 2] != 0 } }
     #expect(lit == true)

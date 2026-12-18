@@ -37,6 +37,10 @@ TREE_SAMPLES = ("components/devices/include/usb_card.h", "apps/web/ui/src/main.t
                 "tools/mksndfw.py")
 # The steps a label adds beyond its ctest suites.
 STEPS = {"web": ["web"]}
+# A slow share's entries (test/host/CMakeLists.txt, EMU_SLOW_<name>: <name>_slow_KofM): the diagnostics' long
+# cases, re-proving frozen ROMs, run in the full check alone (the owner, 2026-12-18), so `select` never chooses
+# them, and the labels they carry alone need no rule.
+SLOW = re.compile(r"_slow_\d+of\d+$")
 
 
 def die(msg):
@@ -404,12 +408,55 @@ def blocks_suites(tests, path, base, texts=None):
     return labels, got
 
 
+# A host tests' CMakeLists.txt in small, with each kind of statement `blocks` reads: the selftests' sample, so they
+# check `blocks` itself and not what the real file holds today.
+SAMPLE_CMAKE = """\
+function(emu_add_test name)
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "${EMU_TEST_ENV_CLEAR}"
+            SKIP_RETURN_CODE 77 TIMEOUT 120) # a hang fails, not stalls
+endfunction()
+
+if(EMSCRIPTEN)
+    foreach(name test_backplane test_oodos_card)
+        emu_add_test(${name})
+    endforeach()
+    target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
+    return()
+endif()
+
+emu_add_test(test_lcd)
+emu_add_test(test_oodos_e2e)
+set_tests_properties(test_oodos_e2e PROPERTIES TIMEOUT 600)
+# Its cases in three.
+set(EMU_SPLIT_test_bios_sd 3)
+emu_add_test(test_bios_sd)
+emu_add_test(test_oodos_card)
+target_compile_definitions(test_oodos_card PRIVATE EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
+set(EMU_TEST_ROMS "${CMAKE_CURRENT_LIST_DIR}/roms")
+emu_add_test(test_disasm)
+if(EMU_CA65 AND EMU_LD65)
+    target_compile_definitions(test_disasm PRIVATE EMU_CA65="${EMU_CA65}" EMU_LD65="${EMU_LD65}")
+endif()
+emu_add_test(test_trace_diff)
+
+set(EMU_TEST_LABELS
+    test_lcd                    "emu lcd"
+    test_oodos_e2e              "oodos"
+    test_bios_sd                "bios sd"
+    test_oodos_card             "oodos bios sd"
+    test_disasm                 "debug"
+    test_trace_diff             "debug"
+)
+"""
+
+
 def selftest_cmake_blocks():
-    """`blocks` on doctored copies of the host tests' CMakeLists.txt (check runs it): a line of one suite's
-    definition chooses that suite alone, a shared line every suite. The number of problems."""
-    text = in_tree(HOST_CMAKE)
-    if text is None or line_owners(text) is None:
-        print(f"blocks: {HOST_CMAKE} doesn't parse")
+    """`blocks` on doctored copies of SAMPLE_CMAKE (check runs it): a line of one suite's definition chooses that
+    suite alone, a shared line every suite. The number of problems."""
+    text = SAMPLE_CMAKE
+    if line_owners(text) is None:
+        print("blocks: the sample doesn't parse")
         return 1
     problems = 0
 
@@ -418,7 +465,7 @@ def selftest_cmake_blocks():
         new = text
         for old, rep in pairs:
             if text.count(old) != 1:
-                print(f"blocks: {why}: {old!r} isn't in {HOST_CMAKE} once (the sample wants updating)")
+                print(f"blocks: {why}: {old!r} isn't in the sample once")
                 problems += 1
                 return
             new = new.replace(old, rep)
@@ -479,14 +526,22 @@ def selftest_blocks_suites(text):
     split = text[i:text.index("\n", i)] if i >= 0 else "set(EMU_SPLIT_test_bios_sd "
     for old in (card, demos, split):
         if text.count(old) != 1:
-            print(f"blocks_suites: {old!r} isn't in {HOST_CMAKE} once (the sample wants updating)")
+            print(f"blocks_suites: {old!r} isn't in the sample once")
             problems += 1
     if problems:
         return problems
 
     def run(old, new, base, why, check):
         nonlocal problems
-        got = blocks_suites(tests, HOST_CMAKE, base, (text, text.replace(old, new)))
+        kept = _texts.get(HOST_CMAKE)
+        _texts[HOST_CMAKE] = text  # web_suites(): the sample's list
+        try:
+            got = blocks_suites(tests, HOST_CMAKE, base, (text, text.replace(old, new)))
+        finally:
+            if kept is None:
+                _texts.pop(HOST_CMAKE, None)
+            else:
+                _texts[HOST_CMAKE] = kept
         msg = check(got)
         if msg:
             print(f"blocks_suites: {why}: {msg}")
@@ -662,7 +717,8 @@ def cmd_check(args):
                     print(f"{args.map}:{n}: {label} is no suite's label")
                     problems += 1
                 chosen_by_map.add(label)
-        for label in sorted(all_labels - chosen_by_map - {EMU}):
+        slow_only = {l for l in all_labels if all(SLOW.search(t) for t, (ls, _) in tests.items() if l in ls)}
+        for label in sorted(all_labels - chosen_by_map - slow_only - {EMU}):
             print(f"label {label}: no path chooses it, but a suite carries it")
             problems += 1
         # A change under a tree TREES names chooses its suite, whatever the path's rule (a sample of each kind).
@@ -737,6 +793,10 @@ def cmd_select(args):
     if unmapped:
         print(f"{len(unmapped)} path(s) not in {args.map}: add a rule for each", file=sys.stderr)
         return 1
+    slow = {t for t in chosen if SLOW.search(t)}
+    if slow:
+        chosen -= slow
+        print(f"left to the full check: {' '.join(sorted(slow))} (a slow share)")
     if chose_nothing:
         print(f"{len(chose_nothing)} path(s) whose rule chose no suite and no step: register the suite "
               f"(emu_add_test, a line in the labels table) or fix the rule", file=sys.stderr)
