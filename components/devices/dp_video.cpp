@@ -27,7 +27,8 @@ namespace ooe::emu
             i.hwrev = 1;
             i.memsize = 128; // 8 MB
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_APERTURE | dp::F_SELFTEST; // $1F
-            i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE | DpVideo::F_MODES; // SNES reserved
+            i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE | DpVideo::F_MODES | DpVideo::F_CURSOR |
+                            DpVideo::F_POINTER; // SNES reserved
             i.name = "OO-2 video";
             i.run_base = 0;
             i.run_size = DpVideo::APERTURE_SIZE;
@@ -194,6 +195,25 @@ namespace ooe::emu
         case MODES + 1: return hi(static_cast<uint32_t>(MODE_COUNT));
         case MODESEL: return lo(modesel_);
         case MODESEL + 1: return hi(modesel_);
+        case PTRCTL: return pointer_.ctl;
+        case PTRPAL: return pointer_.pal;
+        case PTRX: return lo(pointer_.x);
+        case PTRX + 1: return hi(pointer_.x);
+        case PTRY: return lo(pointer_.y);
+        case PTRY + 1: return hi(pointer_.y);
+        case PTRHOTX: return pointer_.hot_x;
+        case PTRHOTY: return pointer_.hot_y;
+        case PTRIMG: return lo(pointer_.img);
+        case PTRIMG + 1: return hi(pointer_.img);
+        case CURCTL: return cursor_.ctl;
+        case CURBLINK: return cursor_.blink;
+        case CURTOP: return cursor_.top;
+        case CURBOT: return cursor_.bottom;
+        case CURX: return lo(cursor_.x);
+        case CURX + 1: return hi(cursor_.x);
+        case CURY: return lo(cursor_.y);
+        case CURY + 1: return hi(cursor_.y);
+        case CURCOL: return cursor_.colour;
         case ID_REG: return ID;
         default: return 0; // reserved
         }
@@ -266,6 +286,36 @@ namespace ooe::emu
             break;
         }
         case MODESEL + 1: high(modesel_, MODESEL, 0xFFFF); break; // at once; past the list MODEINFO reads 0
+        // The pointer and the cursor: as written, taken at the next vertical blank (latch_all()). A write to
+        // CURCTL, CURX or CURY restarts the cursor's blink, shown, from the frame that takes it.
+        case PTRCTL: pointer_.ctl = data & PTR_SHOW; break;
+        case PTRPAL: pointer_.pal = data & 0x0F; break;
+        case PTRX + 1: high(pointer_.x, PTRX, 0xFFFF); break;
+        case PTRY + 1: high(pointer_.y, PTRY, 0xFFFF); break;
+        case PTRHOTX: pointer_.hot_x = data; break;
+        case PTRHOTY: pointer_.hot_y = data; break;
+        case PTRIMG + 1: high(pointer_.img, PTRIMG, 0xFFFF); break;
+        case CURCTL:
+            cursor_.ctl = data & (CUR_SHOW | CUR_L1 | CUR_OWNCOL);
+            cursor_moved_ = true;
+            break;
+        case CURBLINK: cursor_.blink = data; break;
+        case CURTOP: cursor_.top = data; break;
+        case CURBOT: cursor_.bottom = data; break;
+        case CURX + 1:
+            high(cursor_.x, CURX, 0xFFFF);
+            cursor_moved_ = true;
+            break;
+        case CURY + 1:
+            high(cursor_.y, CURY, 0xFFFF);
+            cursor_moved_ = true;
+            break;
+        case CURCOL: cursor_.colour = data; break;
+        case PTRX:
+        case PTRY:
+        case PTRIMG:
+        case CURX:
+        case CURY:
         case LINE:
         case PAL:
         case SPRTAB:
@@ -300,6 +350,11 @@ namespace ooe::emu
         live_hscroll_ = {};
         live_vscroll_ = {};
         live_cells_ = {};
+        cursor_ = live_cursor_ = Cursor{};
+        cursor_moved_ = false;
+        cursor_frames_ = 0;
+        pointer_ = live_pointer_ = Pointer{};
+        latch_pointer(); // the default arrow, hidden
         surfbad_ = false;
         coll_ = frame_coll_ = 0;
         stop_splash();
@@ -390,6 +445,7 @@ namespace ooe::emu
         const Mode &md = mode();
         v.screen_w = md.width;
         v.screen_h = md.height;
+        v.cursor = cursor_for(n);
         auto bytes = [](const Latched &h, uint32_t need) {
             if (!h.name)
                 return SHOW_NONE;
@@ -469,6 +525,12 @@ namespace ooe::emu
             live_vscroll_[n] = layers_[n].vscroll;
             live_cells_[n] = layers_[n].cells; // with MAP and TILE: a font, its cell and its cells in one frame
         }
+        // The cursor's registers with the layer's, so a scroll and the cursor's new row show in one frame. Its
+        // blink counts this frame, or starts again, shown, if it was written since the last.
+        live_cursor_ = cursor_;
+        cursor_frames_ = cursor_moved_ ? 0 : cursor_frames_ + 1;
+        cursor_moved_ = false;
+        const bool pointer_bad = latch_pointer();
         // SURFBAD: a handle in use that is named and shows nothing. A register naming none (0) isn't one.
         bool bad = false;
         if (ctrl_ & DISPLAY)
@@ -483,8 +545,122 @@ namespace ooe::emu
             }
             if ((ctrl_ & SPRITES_ON) && sprtab_.name && sprimg_.name && !sprites_ok())
                 bad = true;
+            if ((live_pointer_.ctl & PTR_SHOW) && pointer_bad) // in use: shown, as the default arrow
+                bad = true;
         }
         surfbad_ = bad;
+    }
+
+    raster::TextCursor DpVideo::cursor_for(unsigned n) const
+    {
+        const Cursor &k = live_cursor_;
+        raster::TextCursor t;
+        // Shown: SHOW set, on this layer, and steady or in the first half of its blink's period.
+        t.on = (k.ctl & CUR_SHOW) && ((k.ctl & CUR_L1) ? 1u : 0u) == n &&
+               (k.blink == 0 || (cursor_frames_ / k.blink) % 2 == 0);
+        t.x = k.x;
+        t.y = k.y;
+        t.top = k.top;
+        t.bottom = k.bottom;
+        t.own = k.ctl & CUR_OWNCOL;
+        t.colour = k.colour;
+        return t;
+    }
+
+    namespace
+    {
+        /// The card's default arrow (hw/design.md, "The mouse pointer"): 8 x 16, its hotspot (0, 0). K black,
+        /// W white, . clear.
+        constexpr const char *ARROW[DpVideo::ARROW_H] = {
+            "K.......", "KK......", "KWK.....", "KWWK....", "KWWWK...", "KWWWWK..", "KWWWWWK.", "KWWWWWWK",
+            "KWWWWKKK", "KWKWWK..", "KK.KWWK.", "K..KWWK.", "....KWWK", "....KWWK", ".....KK.", "........",
+        };
+    } // namespace
+
+    bool DpVideo::latch_pointer()
+    {
+        live_pointer_ = pointer_;
+        const Pointer &p = live_pointer_;
+        // A loaded shape: an I4, I8 or RGB444 surface of 1-64 each way, read whole now, as the card reads it
+        // into its own buffer in the vertical blank.
+        const Latched h = latch(p.img);
+        const bool fits = h.exists && (h.format == FMT_I4 || h.format == FMT_I8 || h.format == FMT_RGB444) &&
+                          h.width >= 1 && h.width <= PTR_MAX && h.height >= 1 && h.height <= PTR_MAX &&
+                          h.size >= h.pitch * h.height;
+        if (p.img && fits)
+        {
+            const raster::Memory mem{memory(), memory_size()};
+            shape_w_ = h.width;
+            shape_h_ = h.height;
+            shape_hot_x_ = p.hot_x;
+            shape_hot_y_ = p.hot_y;
+            for (unsigned y = 0; y < shape_h_; ++y)
+            {
+                const uint32_t row = h.addr + y * h.pitch;
+                for (unsigned x = 0; x < shape_w_; ++x)
+                {
+                    uint16_t v = 0; // clear
+                    if (h.format == FMT_I8)
+                        v = mem(row + x);
+                    else if (h.format == FMT_I4)
+                    {
+                        const uint8_t b = mem(row + x / 2), px = x & 1 ? b & 0x0F : b >> 4;
+                        v = px ? static_cast<uint16_t>(p.pal << 4 | px) : 0; // clear before PTRPAL is added
+                    }
+                    else
+                    {
+                        const unsigned w = mem(row + 2 * x) | unsigned{mem(row + 2 * x + 1)} << 8;
+                        v = w & 0x8000 ? 0 : static_cast<uint16_t>(raster::DIRECT | (w & 0x0FFF));
+                    }
+                    shape_[y * shape_w_ + x] = v;
+                }
+            }
+            return false;
+        }
+        // PTRIMG 0, or a shape it can't show: the default arrow, at its own hotspot.
+        shape_w_ = ARROW_W;
+        shape_h_ = ARROW_H;
+        shape_hot_x_ = shape_hot_y_ = 0;
+        for (unsigned y = 0; y < ARROW_H; ++y)
+            for (unsigned x = 0; x < ARROW_W; ++x)
+            {
+                const char c = ARROW[y][x];
+                shape_[y * ARROW_W + x] = c == 'K'   ? uint16_t{raster::DIRECT | 0x000}
+                                          : c == 'W' ? uint16_t{raster::DIRECT | 0xFFF}
+                                                     : uint16_t{0};
+            }
+        return p.img != 0;
+    }
+
+    void DpVideo::draw_pointer(unsigned y, uint32_t *out, unsigned width) const
+    {
+        if (!(live_pointer_.ctl & PTR_SHOW))
+            return;
+        // The shape's top left at the place less the hotspot, one pixel to one; clipped at every edge, never
+        // moved. Drawn last, over everything: the border, the layers, every sprite, the cursor.
+        const int row = static_cast<int>(y) - (static_cast<int>(live_pointer_.y) - static_cast<int>(shape_hot_y_));
+        if (row < 0 || row >= static_cast<int>(shape_h_))
+            return;
+        const int left = static_cast<int>(live_pointer_.x) - static_cast<int>(shape_hot_x_);
+        const uint16_t *px = &shape_[static_cast<size_t>(row) * shape_w_];
+        for (int i = std::max(0, -left), end = std::min(static_cast<int>(shape_w_), static_cast<int>(width) - left);
+             i < end; ++i)
+        {
+            const uint16_t v = px[i];
+            if (!v)
+                continue; // clear
+            uint32_t c;
+            if (v & raster::DIRECT)
+                c = raster::DIRECT_RGBA[v & 0x0FFF];
+            else if (palette_ok()) // the palette as it shows now
+            {
+                const uint32_t at = pal_.addr + 2u * v;
+                c = raster::rgba(static_cast<uint16_t>((memory()[at + 1] & 0x0F) << 8 | memory()[at]));
+            }
+            else
+                c = raster::BLACK; // no palette: as the layers show it
+            out[left + i] = c;
+        }
     }
 
     void DpVideo::splash_vblank()
@@ -536,20 +712,24 @@ namespace ooe::emu
             // The whole screen, whatever CTRL says; at 640 x 480 in any mode, centred, black round it.
             const raster::Splash image(memory() + splash_src_.addr, splash_src_.size);
             if (vga)
-            {
                 image.draw_line(splash_frame_, y, out);
-                return;
+            else
+            {
+                std::fill_n(out, width, raster::BLACK);
+                const int left = (static_cast<int>(width) - static_cast<int>(WIDTH)) / 2,
+                          top = (static_cast<int>(md.height) - static_cast<int>(HEIGHT)) / 2;
+                const int sy = static_cast<int>(y) - top;
+                if (sy >= 0 && sy < static_cast<int>(HEIGHT))
+                {
+                    std::array<uint32_t, WIDTH> line;
+                    image.draw_line(splash_frame_, static_cast<unsigned>(sy), line.data());
+                    for (int x = std::max(0, left); x < std::min(static_cast<int>(width), left + static_cast<int>(WIDTH));
+                         ++x)
+                        out[x] = line[static_cast<size_t>(x - left)];
+                }
             }
-            std::fill_n(out, width, raster::BLACK);
-            const int left = (static_cast<int>(width) - static_cast<int>(WIDTH)) / 2,
-                      top = (static_cast<int>(md.height) - static_cast<int>(HEIGHT)) / 2;
-            const int sy = static_cast<int>(y) - top;
-            if (sy < 0 || sy >= static_cast<int>(HEIGHT))
-                return;
-            std::array<uint32_t, WIDTH> line;
-            image.draw_line(splash_frame_, static_cast<unsigned>(sy), line.data());
-            for (int x = std::max(0, left); x < std::min(static_cast<int>(width), left + static_cast<int>(WIDTH)); ++x)
-                out[x] = line[static_cast<size_t>(x - left)];
+            if (ctrl_ & DISPLAY) // the pointer over a splash too, but not with the display off
+                draw_pointer(y, out, width);
             return;
         }
         if (!(ctrl_ & DISPLAY))
@@ -582,6 +762,7 @@ namespace ooe::emu
         scene.space.per_line = direct(scene.layer0, LAYER0_ON) || direct(scene.layer1, LAYER1_ON) ? md.sprdirect : md.sprites;
         scene.space.wrap = 1u << md.sprwrap;
         raster::compose_line(mem, scene, y, frames_, frame_coll_, out);
+        draw_pointer(y, out, width); // in front of everything, and not a sprite: no count, no collisions
     }
 
     // ---- time --------------------------------------------------------------------------------------------

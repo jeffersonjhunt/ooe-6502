@@ -2,7 +2,7 @@
  * @file test_dpvideo.cpp
  * @brief The OO-2's video card on the device protocol (dp_video.h): its identity and registers, surfaces and their
  * formats, each class command, the latch at vertical blank and SURFBAD, the text layer's cells, the screen modes (800 x 600
- * and back, and the modes' limits), the splash, the interrupt, the aperture on
+ * and back, and the modes' limits), the text cursor and the mouse pointer, the splash, the interrupt, the aperture on
  * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace ooe::test;
@@ -112,8 +113,11 @@ TEST(the_identity_and_features)
     CHECK_EQ(c.peek(dp::MEMSIZE), 128);
     CHECK_EQ(c.peek(dp::FEATURES), 0x1F);
     CHECK_EQ(c.peek(dp::FEATURES + 1), 0);
-    // APPLE since Apple IIe mode (0.2.0); MODES since the screen modes (0.3.0, oo-2 issue 17)
-    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE | V::F_MODES);
+    // APPLE since Apple IIe mode (0.2.0); MODES since the screen modes (0.3.0, oo-2 issue 17); CURSOR and POINTER
+    // since the text cursor and the mouse pointer (0.4.0, oo-2 issues 23 and 29): byte 2 bits 4 and 5
+    CHECK_EQ(c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE | V::F_MODES | V::F_CURSOR | V::F_POINTER);
+    CHECK_EQ(V::F_CURSOR, 0x10);
+    CHECK_EQ(V::F_POINTER, 0x20);
     CHECK_EQ(c.peek(V::APBASE) | c.peek(V::APBASE + 1), 0);
     up(c);
     const auto id = call(c, dp::IDENTIFY);
@@ -1160,6 +1164,322 @@ TEST(the_modes_limits_are_enforced_direct_and_sprdirect)
     c.write(V::CTRL, V::DISPLAY | V::LAYER1_ON | V::SPRITES_ON);
     k.show();
     CHECK_EQ(at(c, 190, 50), WHITE);
+}
+
+// --- the text cursor and the mouse pointer (oo-2's hw/design.md, "The text cursor" and "The mouse pointer";
+// ooe-6502 issues 40 and 45) -----------------------------------------------------------------------------------
+
+namespace
+{
+    /// The cursor's registers, all of them written.
+    void cursor(V &c, uint8_t ctl, uint16_t x, uint16_t y, uint8_t top, uint8_t bottom, uint8_t blink = 0,
+                uint8_t colour = 0)
+    {
+        c.write(V::CURCTL, ctl);
+        c.write(V::CURBLINK, blink);
+        c.write(V::CURTOP, top);
+        c.write(V::CURBOT, bottom);
+        reg16(c, V::CURX, x);
+        reg16(c, V::CURY, y);
+        c.write(V::CURCOL, colour);
+    }
+    /// The pointer shown, its hotspot at (x, y), its shape `img`.
+    void pointer(V &c, uint16_t x, uint16_t y, uint16_t img = 0, uint8_t hot_x = 0, uint8_t hot_y = 0)
+    {
+        c.write(V::PTRCTL, V::PTR_SHOW);
+        reg16(c, V::PTRX, x);
+        reg16(c, V::PTRY, y);
+        c.write(V::PTRHOTX, hot_x);
+        c.write(V::PTRHOTY, hot_y);
+        reg16(c, V::PTRIMG, img);
+    }
+    /// Lines `from` to `to` of cell (col, row) of 8-wide cells, at (x0, y0), are glyph 2's with its colours
+    /// swapped: red where row r's pixel r mod 8 is, white elsewhere.
+    bool swapped_lines(const TextShown &t, unsigned x0, unsigned y0, unsigned from, unsigned to)
+    {
+        for (unsigned y = from; y <= to; ++y)
+            for (unsigned x = 0; x < t.cw; ++x)
+                if (t.pixel(x0 + x, y0 + y) != (x == y % t.cw ? RED : WHITE))
+                    return false;
+        return true;
+    }
+    /// Every pixel of lines `from` to `to` of a cell at (x0, y0), `w` wide, is `colour`.
+    bool lines_are(const TextShown &t, unsigned x0, unsigned y0, unsigned w, unsigned from, unsigned to,
+                   uint32_t colour)
+    {
+        for (unsigned y = from; y <= to; ++y)
+            for (unsigned x = 0; x < w; ++x)
+                if (t.pixel(x0 + x, y0 + y) != colour)
+                    return false;
+        return true;
+    }
+} // namespace
+
+TEST(the_cursor_draws_at_its_cell_a_block_or_an_underline_in_swapped_or_its_own_colours)
+{
+    // 8 x 16: cell (3, 2) is glyph 2, white on red.
+    TextShown t(V::TEXT80, 8, 16, 80, 30);
+    t.cell(3, 2, 2);
+    t.show();
+    CHECK(t.diag_at(24, 32)); // no cursor: the cell as it is
+    cursor(t.c, V::CUR_SHOW, 3, 2, 0, 15); // a block, the cell's colours swapped
+    t.show();
+    CHECK(swapped_lines(t, 24, 32, 0, 15));
+    CHECK_EQ(t.pixel(32, 32), BLACK); // the next cell untouched
+    cursor(t.c, V::CUR_SHOW, 3, 2, 14, 15); // an underline
+    t.show();
+    for (unsigned y = 0; y < 14; ++y)
+        for (unsigned x = 0; x < 8; ++x)
+            CHECK_EQ(t.pixel(24 + x, 32 + y), x == y % 8 ? WHITE : RED);
+    CHECK(swapped_lines(t, 24, 32, 14, 15));
+    cursor(t.c, V::CUR_SHOW | V::CUR_OWNCOL, 3, 2, 14, 15, 0, 3); // its own colour: entry 3, blue
+    t.show();
+    CHECK(lines_are(t, 24, 32, 8, 14, 15, BLUE));
+    CHECK_EQ(t.pixel(24, 32), WHITE);
+    cursor(t.c, V::CUR_SHOW, 3, 2, 15, 14); // CURTOP past CURBOT: nothing
+    t.show();
+    CHECK(t.diag_at(24, 32));
+    // A smaller cell, 8 x 8: its underline is lines 6-7, and one of 14-15 left set is past the cell: nothing.
+    TextShown s(V::TEXT80, 8, 8, 80, 60);
+    s.shape(8, 8, 0, 0);
+    s.cell(5, 40, 2);
+    cursor(s.c, V::CUR_SHOW, 5, 40, 6, 7);
+    s.show();
+    CHECK(swapped_lines(s, 40, 320, 6, 7));
+    CHECK_EQ(s.pixel(41, 321), WHITE);
+    cursor(s.c, V::CUR_SHOW, 5, 40, 14, 15);
+    s.show();
+    CHECK(s.diag_at(40, 320));
+    CHECK_EQ(s.pixel(40, 328), BLACK); // not into the cell below
+    // Text 40: the cursor covers the cell's shown width, doubled.
+    TextShown w(V::TEXT40, 8, 16, 40, 30);
+    cursor(w.c, V::CUR_SHOW | V::CUR_OWNCOL, 39, 29, 0, 15, 0, 1);
+    w.show();
+    CHECK(lines_are(w, 624, 464, 16, 0, 15, WHITE));
+    CHECK_EQ(w.pixel(623, 464), BLACK);
+}
+
+TEST(the_cursor_follows_a_scroll_and_isnt_drawn_off_the_layer)
+{
+    // 6 x 11, 106 x 43 covering 636 x 473; the cursor a block of white on cell (0, 0), which is transparent.
+    TextShown t(V::TEXT80, 6, 11, 106, 43);
+    t.shape(6, 11, 0, 0);
+    cursor(t.c, V::CUR_SHOW | V::CUR_OWNCOL, 0, 0, 0, 10, 0, 1);
+    t.show();
+    CHECK(lines_are(t, 0, 0, 6, 0, 10, WHITE));
+    CHECK_EQ(t.pixel(6, 0), BLACK);
+    // A row up and a column left: the cell, and its cursor, at the bottom right, above and left of the border.
+    reg16(t.c, V::LAYER0 + V::VSCROLL, 11);
+    reg16(t.c, V::LAYER0 + V::HSCROLL, 6);
+    t.show();
+    CHECK(lines_are(t, 630, 462, 6, 0, 10, WHITE));
+    CHECK_EQ(t.pixel(0, 0), BLACK);
+    CHECK_EQ(t.pixel(636, 462), BLUE);
+    // A scroll that isn't a whole cell: the cursor moves with its cell, a pixel at a time, cut at the top.
+    reg16(t.c, V::LAYER0 + V::VSCROLL, 5);
+    reg16(t.c, V::LAYER0 + V::HSCROLL, 0);
+    t.show();
+    CHECK(lines_are(t, 0, 0, 6, 0, 5, WHITE));
+    CHECK_EQ(t.pixel(0, 6), BLACK);
+    CHECK(lines_are(t, 0, 468, 6, 0, 4, WHITE)); // its first 5 lines, wrapped round to the bottom row
+    CHECK_EQ(t.pixel(0, 473), BLUE);
+    // The last column: the cursor ends where its cell does, never into the border.
+    reg16(t.c, V::LAYER0 + V::VSCROLL, 0);
+    reg16(t.c, V::CURX, 105);
+    t.show();
+    CHECK(lines_are(t, 630, 0, 6, 0, 10, WHITE));
+    CHECK_EQ(t.pixel(636, 0), BLUE);
+    // Outside the layer (column 106, row 43): not drawn, no wrap and no clamp; the registers keep their values.
+    for (auto [x, y] : {std::pair<uint16_t, uint16_t>{106, 0}, {0, 43}, {0xFFFF, 0xFFFF}})
+    {
+        reg16(t.c, V::CURX, x);
+        reg16(t.c, V::CURY, y);
+        t.show();
+        CHECK_EQ(t.pixel(0, 0), BLACK);
+        CHECK_EQ(t.pixel(0, 11), BLACK);
+        CHECK_EQ(t.pixel(630, 0), BLACK);
+        CHECK_EQ(t.pixel(636, 0), BLUE);
+        CHECK_EQ(t.c.peek(V::CURX) | t.c.peek(V::CURX + 1) << 8, x);
+    }
+    // A layer that isn't shown: no cursor (layer 1 named, layer 0 holds the cell).
+    cursor(t.c, V::CUR_SHOW | V::CUR_L1 | V::CUR_OWNCOL, 0, 0, 0, 10, 0, 1);
+    t.show();
+    CHECK_EQ(t.pixel(0, 0), BLACK);
+}
+
+TEST(the_cursor_blinks_at_its_rate_and_a_write_restarts_it_shown)
+{
+    TextShown t(V::TEXT80, 8, 16, 80, 30);
+    // A half-period of 3 frames: shown for the frames counted 0-2 from the write, hidden 3-5, shown from 6.
+    cursor(t.c, V::CUR_SHOW | V::CUR_OWNCOL, 0, 0, 0, 15, 3, 1);
+    vblank(t.c); // the latch: the next frame is the blink's 0
+    std::vector<bool> shown;
+    for (unsigned f = 0; f < 8; ++f)
+    {
+        vblank(t.c);
+        shown.push_back(t.pixel(0, 0) == WHITE);
+    }
+    CHECK(shown == std::vector<bool>({true, true, true, false, false, false, true, true}));
+    // Hidden at frame 3; a write of CURX (the same column) starts it again, shown, from the frame that takes it.
+    vblank(t.c); // frame 8 drawn
+    vblank(t.c); // frame 9: hidden
+    CHECK_EQ(t.pixel(0, 0), BLACK);
+    reg16(t.c, V::CURX, 0);
+    vblank(t.c); // frame 10 drawn, hidden; the latch restarts the count
+    CHECK_EQ(t.pixel(0, 0), BLACK);
+    vblank(t.c);
+    CHECK_EQ(t.pixel(0, 0), WHITE); // without the write it would be frame 11's: hidden
+    // Steady: CURBLINK 0. SHOW clear hides it whatever the blink.
+    t.c.write(V::CURBLINK, 0);
+    for (unsigned f = 0; f < 6; ++f)
+    {
+        vblank(t.c);
+        CHECK_EQ(t.pixel(0, 0), WHITE);
+    }
+    t.c.write(V::CURCTL, V::CUR_OWNCOL);
+    t.show();
+    CHECK_EQ(t.pixel(0, 0), BLACK);
+}
+
+TEST(the_pointer_shows_the_default_arrow_at_its_place_over_everything)
+{
+    Painted k;
+    V &c = k.c;
+    c.write(V::CTRL, V::DISPLAY); // no layers: the border (entry 3, blue) everywhere
+    pointer(c, 100, 50, 0, 5, 5); // PTRIMG 0: the arrow's own hotspot (0, 0); PTRHOTX and PTRHOTY ignored
+    k.show();
+    const uint32_t K = raster::rgba(0x000), W = raster::rgba(0xFFF);
+    CHECK_EQ(at(c, 100, 50), K); // the hotspot, the arrow's top left
+    CHECK_EQ(at(c, 101, 50), BLUE);
+    CHECK_EQ(at(c, 101, 52), W);
+    CHECK_EQ(at(c, 107, 57), K);
+    CHECK_EQ(at(c, 106, 57), W);
+    CHECK_EQ(at(c, 104, 62), K);
+    CHECK_EQ(at(c, 99, 50), BLUE);
+    CHECK_EQ(at(c, 100, 65), BLUE); // row 15 is clear
+    // Its colours are the card's own: a palette whose entries are all black still shows it.
+    CHECK(c.handle_write(1, 0, std::vector<uint8_t>(512, 0)));
+    k.show();
+    CHECK_EQ(at(c, 101, 52), W);
+    // A new screen mode keeps the registers: the same place in 800 x 600's pixels.
+    reg16(c, V::SCREEN, 1);
+    k.show();
+    CHECK_EQ(c.frame_width(), 800u);
+    CHECK_EQ(at(c, 101, 52), W);
+    CHECK_EQ(c.peek(V::PTRX), 100);
+    reg16(c, V::SCREEN, 0);
+    // SHOW clear, or the display off: no pointer.
+    c.write(V::PTRCTL, 0);
+    k.show();
+    CHECK_EQ(at(c, 101, 52), BLACK);
+    c.write(V::PTRCTL, V::PTR_SHOW);
+    c.write(V::CTRL, 0);
+    k.show();
+    CHECK_EQ(at(c, 101, 52), BLACK);
+}
+
+TEST(a_loaded_i8_shape_draws_at_its_hotspot_clipped_at_every_edge)
+{
+    Painted k;
+    V &c = k.c;
+    c.write(V::CTRL, V::DISPLAY);
+    // A 4 x 3 I8 shape of entry 4 (green), its top left pixel clear and its bottom right red (2); hotspot (1, 1).
+    CHECK_EQ(surf(c, 20, 4, 3, V::FMT_I8), 0);
+    CHECK(c.handle_write(20, 0, {0, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 2}));
+    pointer(c, 300, 200, 20, 1, 1);
+    k.show();
+    CHECK(!k.surfbad());
+    CHECK_EQ(at(c, 299, 199), BLUE); // clear
+    CHECK_EQ(at(c, 300, 199), GREEN);
+    CHECK_EQ(at(c, 300, 200), GREEN);
+    CHECK_EQ(at(c, 302, 201), RED);
+    CHECK_EQ(at(c, 303, 200), BLUE);
+    // The bottom right: the hotspot on the last pixel, what falls off not drawn, nothing wrapped.
+    pointer(c, 639, 479, 20, 1, 1);
+    k.show();
+    CHECK_EQ(at(c, 639, 479), GREEN);
+    CHECK_EQ(at(c, 638, 478), BLUE);
+    CHECK_EQ(at(c, 0, 479), BLUE);
+    CHECK_EQ(at(c, 639, 0), BLUE);
+    // The top left: the hotspot reaches the first pixel, the shape's clear corner cut off.
+    pointer(c, 0, 0, 20, 1, 1);
+    k.show();
+    CHECK_EQ(at(c, 0, 0), GREEN);
+    CHECK_EQ(at(c, 2, 1), RED);
+    // Past the screen: nothing.
+    pointer(c, 645, 100, 20, 1, 1);
+    k.show();
+    CHECK_EQ(at(c, 639, 100), BLUE);
+}
+
+TEST(the_pointer_is_in_front_of_a_sprite)
+{
+    Sprites k;
+    V &c = k.c;
+    c.write(V::SPRCTL, V::SPR_FULL);
+    k.sprite(0, 100, 50); // 8 x 8 of entry 1, white, at depth 3, full resolution
+    pointer(c, 100, 50);
+    k.show();
+    CHECK_EQ(at(c, 100, 50), raster::rgba(0x000)); // the arrow's outline over the sprite
+    CHECK_EQ(at(c, 101, 50), WHITE);              // its clear pixel: the sprite shows
+    CHECK_EQ(at(c, 100, 57), raster::rgba(0x000));
+}
+
+TEST(a_shape_the_pointer_cant_show_gives_the_default_arrow_and_surfbad)
+{
+    Painted k;
+    V &c = k.c;
+    c.write(V::CTRL, V::DISPLAY);
+    k.plain(21, 64);                                    // a plain handle
+    CHECK_EQ(surf(c, 22, 8, 8, V::FMT_I1), 0);          // I1
+    CHECK_EQ(surf(c, 23, 65, 4, V::FMT_I8), 0);         // over 64 wide
+    for (uint16_t img : {uint16_t{99}, uint16_t{21}, uint16_t{22}, uint16_t{23}})
+    {
+        pointer(c, 100, 50, img, 4, 4);
+        k.show();
+        CHECK(k.surfbad());
+        CHECK_EQ(at(c, 100, 50), raster::rgba(0x000)); // the arrow, at its own hotspot
+        CHECK_EQ(at(c, 101, 52), raster::rgba(0xFFF));
+    }
+    reg16(c, V::PTRIMG, 0); // back to the default: nothing wrong
+    k.show();
+    CHECK(!k.surfbad());
+}
+
+TEST(the_cursor_and_pointer_registers_read_as_written_latch_at_the_vertical_blank_and_reset_to_0)
+{
+    TextShown t(V::TEXT80, 8, 16, 80, 30);
+    cursor(t.c, V::CUR_SHOW | V::CUR_OWNCOL, 0, 0, 0, 15, 0, 1);
+    pointer(t.c, 300, 300);
+    t.show();
+    CHECK_EQ(t.pixel(0, 0), WHITE);
+    CHECK_EQ(t.pixel(301, 302), WHITE); // the arrow's inside
+    // Each reads its value at once; the picture takes it at the next vertical blank.
+    reg16(t.c, V::CURY, 1);
+    reg16(t.c, V::PTRX, 320);
+    CHECK_EQ(t.c.peek(V::CURY), 1);
+    CHECK_EQ(t.c.peek(V::PTRX) | t.c.peek(V::PTRX + 1) << 8, 320);
+    t.c.advance_to(t.c.now() + V::DOT.time_of(800 * 100)); // into the frame
+    vblank(t.c); // this frame was drawn before the latch
+    CHECK_EQ(t.pixel(0, 0), WHITE);
+    CHECK_EQ(t.pixel(301, 302), WHITE);
+    vblank(t.c); // drawn with the latched registers
+    CHECK_EQ(t.pixel(0, 0), BLACK);
+    CHECK_EQ(t.pixel(0, 16), WHITE);
+    CHECK_EQ(t.pixel(301, 302), BLACK);
+    CHECK_EQ(t.pixel(321, 302), WHITE);
+    // Reserved bits read 0; /RESET clears them all: hidden.
+    t.c.write(V::CURCTL, 0xFF);
+    t.c.write(V::PTRCTL, 0xFF);
+    t.c.write(V::PTRPAL, 0xFF);
+    CHECK_EQ(t.c.peek(V::CURCTL), 0x07);
+    CHECK_EQ(t.c.peek(V::PTRCTL), 0x01);
+    CHECK_EQ(t.c.peek(V::PTRPAL), 0x0F);
+    t.c.write(dp::CTRL, dp::CTRL_RESET);
+    for (uint32_t r = V::PTRCTL; r <= V::PTRIMG + 1; ++r)
+        CHECK_EQ(t.c.peek(r), 0);
+    for (uint32_t r = V::CURCTL; r <= V::CURCOL; ++r)
+        CHECK_EQ(t.c.peek(r), 0);
 }
 
 // --- on the machine ------------------------------------------------------------------------------------------
