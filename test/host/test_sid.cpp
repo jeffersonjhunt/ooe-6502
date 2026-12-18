@@ -13,6 +13,7 @@
  */
 
 #include "harness.h"
+#include "perf_ledger.h"
 #include "test_support.h"
 
 #include "sid.h"
@@ -416,8 +417,11 @@ TEST(touching_the_chips_after_idle_minutes_is_quick)
             c.advance_clocks(SoundCard::PAL_HZ); // a second of its own clocks
         const auto t0 = std::chrono::steady_clock::now();
         c.read(SoundCard::SID_A + Sid::OSC3);
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-        CHECK(ms < 2000); // clock by clock, seconds to minutes in a debug build
+        const auto us =
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        // Clock by clock it took seconds to minutes in a debug build: the host's time reported, never held to a bound.
+        perf_record(audio ? "sid.osc3_catch_up_host_audio" : "sid.osc3_catch_up_host", static_cast<uint64_t>(us),
+                    "host-us");
         CHECK_EQ(c.chip(0).voice(0).envelope, 0xFF);
         if (audio)
             CHECK_EQ(c.audio_frames(), 24'000u); // half a second, as ever

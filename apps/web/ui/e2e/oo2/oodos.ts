@@ -17,6 +17,8 @@ const repo = fileURLToPath(new URL("../../../../../", import.meta.url));
 export const CARD: { url: string; gzipSha256: string; imageSha256: string } = JSON.parse(readFileSync(new URL("../../src/oo2-card.json", import.meta.url), "utf8"));
 /** Its name in the slot: the published file's, without .gz (as src/machine.ts names it). */
 export const CARD_NAME = CARD.url.slice(CARD.url.lastIndexOf("/") + 1).replace(/\.gz$/, "");
+/** Its OODOS version, from the folder its URL names (".../oodos/<version>/..."): not typed again here. */
+export const OODOS_VERSION = CARD.url.split("/").at(-2) ?? "";
 
 /** The card as published (.img.gz), fetched (once) and checked by the tool, which prints its path. */
 let zipped: Buffer | null = null;
@@ -51,6 +53,14 @@ export const test = base.extend<{ cardFetches: () => number }>({
 
 /** OODOS 2.x's shell prompt at the system volume's root (the User's Guide, chapter 1). */
 export const PROMPT = "SYSTEM:/> ";
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** VER's answer after the prompt and VER typed: the card's OODOS at any build, then the ROM's BIOS and the shell. */
+export const VER_ANSWER = new RegExp(
+  `${escaped(PROMPT)}VER\nOODOS ${escaped(OODOS_VERSION)} build \\d+\nROM BIOS \\d+\\.\\d+\nOOShell \\d+`,
+);
+/** VER's first line: the card's OODOS, any build. */
+export const VER_LINE = new RegExp(`OODOS ${escaped(OODOS_VERSION)} build \\d+`);
 
 /** The screen as text: COM1's, on Terminal (OODOS says everything on COM1 and the screen alike). */
 export const said = (page: Page) => page.getByTestId("crt-text");

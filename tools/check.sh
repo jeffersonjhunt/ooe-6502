@@ -26,12 +26,13 @@
 #   path the map doesn't cover, an untracked file (unless --allow-untracked), a tool the choice needs
 #   that isn't here (docker for web), a ctest run whose
 #   every entry skipped, and an empty diff, a check that examined nothing (unless --allow-empty).
-# quick: the kit's sums; every native test, built optimised without the
+# quick: the kit's sums; every native test but the diagnostics' slow shares, built optimised without the
 #   sanitizers (the `fast` preset, under a minute); the WebAssembly build
 #   and its tests; vitest; the page build; the e2e smoke set (the tests
 #   tagged @smoke, a few of each part of the page). Each page: the OO-1's
 #   and the OO-2's (--url is the OO-1's).
-# full: quick's steps, and the emulator's own suites (label emu: never the
+# full: quick's steps with the slow shares (the release check: the long diagnostics' cases, which re-prove frozen
+#   ROMs, run here alone; the owner, 2026-12-18), and the emulator's own suites (label emu: never the
 #   OODOS, BIOS or Apple-mode suites) under ASan/UBSan (the `dev`
 #   preset); the whole e2e suite (Chromium; WebKit's smoke set), each page.
 #
@@ -208,6 +209,10 @@ native() { # $1: the preset; $2: the jobs; then ctest's own arguments (-L, -R)
             $(echo "$exclude" | tr '|' ' ') >"$logs/excluded-$preset" || return 1
         [ -s "$logs/excluded-$preset" ] || { echo "tools/check.sh: --exclude $exclude: no entries"; return 1; }
         excluded="^($(paste -sd'|' "$logs/excluded-$preset"))\$"
+    fi
+    # quick leaves out the slow shares' entries (<suite>_slow_KofM, tools/test_map.py's SLOW): full runs them.
+    if [ "$tier" = quick ]; then
+        excluded="${excluded:+$excluded|}_slow_[0-9]+of[0-9]+\$"
     fi
     ctest --preset "$preset" -j"$j" ${excluded:+-E "$excluded"} "$@"
     rc=$?

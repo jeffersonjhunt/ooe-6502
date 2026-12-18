@@ -340,7 +340,10 @@ TEST(a_dos_3_3_dsk_boots_and_runs_its_hello_program)
     // The owner's .dsk fixture is the DOS 3.3 System Master: DOS boots from it, then its HELLO
     // program reads on across the disk to load Integer BASIC.
     if (!have(TRAIL_DSK) || !have(P5))
-        return; // no disk among the fixtures
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
+        return;
+    }
     IIe e(IIE, TRAIL_DSK);
     REQUIRE(e.ok());
     int seconds = 0;
@@ -358,7 +361,10 @@ TEST(a_woz_boots_oregon_trail_to_its_menu)
     // The owner's WOZ of The Oregon Trail, disk 1 side A: about 14 s of loading across the
     // disk (its own loader, not DOS's), then its menu, drawn on hi-res page 2.
     if (!have(TRAIL_WOZ) || !have(P5))
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
         return;
+    }
     IIe e(IIE, TRAIL_WOZ);
     REQUIRE(e.ok());
     unsigned furthest = 0;
@@ -398,7 +404,10 @@ namespace
 TEST(dos_saves_a_program_and_the_disk_reads_back_as_sectors)
 {
     if (!have(TRAIL_DSK) || !have(P5))
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
         return;
+    }
     IIe e(IIE, TRAIL_DSK);
     REQUIRE(e.ok());
     to_dos_prompt(e);
@@ -441,7 +450,10 @@ TEST(dos_saves_a_program_and_the_disk_reads_back_as_sectors)
 TEST(a_write_protected_disk_says_so_to_dos)
 {
     if (!have(TRAIL_DSK) || !have(P5))
+    {
+        std::printf("  SKIP: no disk or Disk II boot PROM among the fixtures\n");
         return;
+    }
     IIe e(IIE, TRAIL_DSK);
     REQUIRE(e.ok());
     e.s->disk(0)->set_write_protected(true);

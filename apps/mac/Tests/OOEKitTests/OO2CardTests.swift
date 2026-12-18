@@ -145,8 +145,14 @@ private func latest(_ folder: URL, pointer: Data?, published: [OO2Card] = []) as
 let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2-card.json")
 
 @Test func theAppsCardAndTheWebsitesAreReadByTheOneParser() throws {
-    let app = try OO2Card.pointer(Data(contentsOf: appCardJSON))
-    #expect(app.version == "2.8" && app.kit == "oo2/0.12" && app.name == "oodos2-2.8.img")
+    let data = try Data(contentsOf: appCardJSON)
+    let app = try OO2Card.pointer(data)
+    // The parser's reading against the file's own fields, not a version typed again here.
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let link = try #require(json["url"] as? String)
+    let url = try #require(URL(string: link))
+    #expect(app.version == json["version"] as? String && app.kit == json["kit"] as? String)
+    #expect(app.name + ".gz" == url.lastPathComponent && app.name == "oodos2-\(app.version ?? "").img")
     // The website's names no version or kit: a card, but not a pointer.
     let web = try Data(contentsOf: repository.appendingPathComponent("apps/web/ui/src/oo2-card.json"))
     #expect(try OO2Card.parse(web).url.scheme == "https")
@@ -155,7 +161,7 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
 
 @Test func theRealCardIsFetchedCheckedAndBootsTheOO2ToOODOSsPrompt() async throws {
     let c = try OO2Card.pointer(Data(contentsOf: appCardJSON))
-    #expect(c.name == "oodos2-2.8.img")
+    #expect(c.name == "oodos2-\(c.version ?? "").img")
     let f = try folder()
     defer { try? FileManager.default.removeItem(at: f) }
     let file: URL
@@ -168,5 +174,5 @@ let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2
     let m = try openedOO2()
     try m.insertSd(Data(contentsOf: file), name: c.name)
     let said = run(m, until: "SYSTEM:/> ", frames: 1800)
-    #expect(said.contains("OODOS 2.8") && said.contains("SYSTEM:/> "), "\(said)")
+    #expect(said.contains("OODOS \(c.version ?? "")") && said.contains("SYSTEM:/> "), "\(said)")
 }

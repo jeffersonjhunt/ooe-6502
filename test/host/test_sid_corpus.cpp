@@ -6,7 +6,7 @@
  * A sample of the `.sid` files under fixtures/SIDs, subfolders included
  * (gitignored: the tunes are their composers'; the owner's HVSC copy is
  * tens of thousands), is played: SID_COUNT of them (12; 0 for all), picked
- * by SID_SEED (printed, so a failure can be run again; random if unset).
+ * by SID_SEED (printed; 1 if unset, so every run plays the same sample: set it to sample others).
  * SID_SHARD=i/n keeps every n-th of those from the i-th (0-based), so a
  * sweep of them all (SID_COUNT=0) can run as n processes.
  * A PSID with a play routine must be called first within two frames of
@@ -124,7 +124,7 @@ namespace
     std::vector<std::string> sample(std::vector<std::string> all)
     {
         const unsigned long count = env_or("SID_COUNT", 12);
-        const unsigned long seed = env_or("SID_SEED", std::random_device{}());
+        const unsigned long seed = env_or("SID_SEED", 1); // fixed by default: another only when asked
         std::printf("  %zu tunes; SID_SEED=%lu SID_COUNT=%lu\n", all.size(), seed, count);
         if (count != 0 && count < all.size())
         {

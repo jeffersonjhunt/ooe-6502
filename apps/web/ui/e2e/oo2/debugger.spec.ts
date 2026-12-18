@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { onTerminal, openDebugger, powerOn } from "../ui";
 import { test } from "./oodos";
+import { BANNER } from "./ui";
 
 // The OO-2's debugger (docs/plans/oo2-web.md, W4): the 65C816's registers, 24-bit breakpoints on the Console card's
 // revision 2, the trace's bank and the Devices tab over the OO-2's cards. The OO-1's is e2e/debugger.spec.ts's.
@@ -12,7 +13,7 @@ async function atMonitor(page: Page): Promise<void> {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await powerOn(page);
-  await expect(page.getByTestId("crt-text")).toContainText("OO-2 BIOS 0.12", { timeout: 20_000 });
+  await expect(page.getByTestId("crt-text")).toContainText(BANNER, { timeout: 20_000 });
   await expect(page.getByTestId("crt-text")).toHaveText(/\*$/, { timeout: 20_000 });
   await openDebugger(page);
 }

@@ -58,8 +58,8 @@ endfunction()
 # And set(EMU_SLOW_<name> case...) with set(EMU_SLOW_SPLIT_<name> M) and set(EMU_SLOW_LABEL_<name> label)
 # puts those cases in M entries of their own, <name>_slow_KofM (OOE_TEST_CASES and OOE_TEST_SHARD), the N
 # shares taking the rest: the slow share (hw/testing.md, item 8). Those entries carry only their own label,
-# not the suite's, so a path that chooses the suite's labels doesn't choose them; a rule naming the suite
-# (test_NAME, or self) or the slow label does, and every whole-suite tier (quick, full) runs them.
+# not the suite's, and the full check alone runs them (the owner, 2026-12-18: they re-prove frozen ROMs):
+# tools/test_map.py never chooses them for `changed`, and `quick` leaves them out.
 # Every entry sets all four selection variables (empty is unset), so one exported by hand changes nothing.
 set(EMU_TEST_ENV_CLEAR "OOE_TEST_LIST=" "OOE_TEST_SHARD=" "OOE_TEST_CASES=" "OOE_TEST_EXCEPT=")
 function(emu_add_test name)
@@ -164,10 +164,10 @@ set(EMU_SPLIT_ALONE_test_session the_speaker_and_the_sound_card_mix_into_the_sam
 set(EMU_SPLIT_test_bios_sd 3)
 # test_bios_diag with B7's revision 2 default (fast, alone, 2026-11-17): 923 s, over its 900; each half ~460.
 # Its slow share (the owner, 2026-11-18; hw/testing.md, item 8): the cases of 13 s or more that each make a
-# whole diagnostics run (37 timed one by one at main b0100305, 1,030 s in all, 904 of them these; 36 since the
-# revision 1 bridge's went). Four whole runs stay in the two shares every gate runs: the golden quick run, the
-# card stages on a good machine, bank 8's stuck bit, and block 0's stuck bit. The slow share runs when the diagnostics' own
-# files change (tools/test-map.txt, label diagslow) and in quick and full.
+# whole diagnostics run (37 timed one by one at main b0100305, 1,030 s in all, 904 of them these; fewer since the
+# revision 1 bridge's went and the cleanup of 2026-12-18). Four whole runs stay in the two shares every gate runs:
+# the golden quick run, the card stages on a good machine, bank 8's stuck bit, and block 0's stuck bit. The slow
+# share runs in the full check alone (the owner, 2026-12-18: the OO-1 1.0 ROM it re-proves is frozen).
 set(EMU_SPLIT_test_bios_diag 2)
 set(EMU_SLOW_SPLIT_test_bios_diag 4)
 set(EMU_SLOW_LABEL_test_bios_diag diagslow)
@@ -181,7 +181,6 @@ set(EMU_SLOW_test_bios_diag
         stage_10_s_event_path_catches_a_dead_interrupt
         a_full_run_never_writes_the_sd_card
         an_sd_card_that_stays_busy_is_reset_and_given_no_command
-        v4_to_v7_pass_through_e00000_and_an_aperture_fault_still_fails_v6
         a_pass_count_above_255_is_printed_whole
         a_loop_runs_two_passes_and_a_key_ends_it_after_the_second
         no_sound_card_skips_stage_10_and_no_dma_skips_stage_8_v7_s3_and_sd3
@@ -255,91 +254,20 @@ emu_add_test(test_oo2_proof)
 target_link_libraries(test_oo2_proof PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_proof PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
-# The OO-2's first kit (oo2/0.1, oo-2's own ROM BIOS): booted to the kickoff's "done" on the test API's Rig.
 # Apple IIe mode on the OO-2 (stage A1): the bridge's IIe map and clock, the $C000 page, $C019, the Disk II, the
-# controller held idle, on the proof machine's bus by hand. The IIe booted by the ROM's launcher is test_oo2_kit_05's.
+# controller held idle, on the proof machine's bus by hand. The IIe booted by the ROM's launcher is test_oo2_kit_12's.
 emu_add_test(test_oo2_apple)
 target_compile_definitions(test_oo2_apple PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
-emu_add_test(test_oo2_kit)
-target_link_libraries(test_oo2_kit PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
-# Its second (oo2/0.2, BIOS 0.2, oo-2's R2a): the boot splash from flash page 8 and the monitor's flash update.
-emu_add_test(test_oo2_kit_02)
-target_link_libraries(test_oo2_kit_02 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_02 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.2")
-# Its fourth (oo2/0.4, BIOS 0.4, oo-2's sound card fitted): the splash's sound from flash pages 9-10, Break stopping
-# it, BEL ringing the card's bell, the jump table's BEEP and STOP, and the machine with no sound card.
-emu_add_test(test_oo2_kit_04)
-target_link_libraries(test_oo2_kit_04 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_04 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.4")
-# Its fifth (oo2/0.5, BIOS 0.5, oo-2's stage A2): the ROM's launcher entering Apple IIe mode (the monitor's I, switch 20,
-# BIOS_APPLE) with the owner's IIe ROMs (fixtures/apple2e; its IIe cases do nothing without them), the Disk II in
-# slot 6, START; and with no image, the monitor kept. test_oo2_kit_05_carried is test_oo2_kit_04's cases on it.
-emu_add_test(test_oo2_kit_05)
-target_link_libraries(test_oo2_kit_05 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_05 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.5")
-set_tests_properties(test_oo2_kit_05 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_05_carried)
-target_link_libraries(test_oo2_kit_05_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_05_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.5")
-# Its sixth (oo2/0.6, BIOS 0.6: EMUCTL gone, oo-2's spec of 2026-12-04): test_oo2_kit_05's cases and NB + $03 free;
-# test_oo2_kit_06_carried is test_oo2_kit_04's cases on it.
-emu_add_test(test_oo2_kit_06)
-target_link_libraries(test_oo2_kit_06 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_06 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.6")
-set_tests_properties(test_oo2_kit_06 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_06_carried)
-target_link_libraries(test_oo2_kit_06_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_06_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.6")
-# Its seventh (oo2/0.7, BIOS 0.7: the OS boot, OODOS 2.x's D7): BOOT.BIN from a FAT card made in the test, called with
-# the boot record, checked against the machine; the key, the failures, a whole bank, the monitor's S; and
-# test_oo2_kit_06's cases. test_oo2_kit_07_carried is test_oo2_kit_04's cases on it.
-emu_add_test(test_oo2_kit_07)
-target_link_libraries(test_oo2_kit_07 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_07 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.7"
-        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
-set_tests_properties(test_oo2_kit_07 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_07_carried)
-target_link_libraries(test_oo2_kit_07_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_07_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.7")
-# Its eighth (oo2/0.8, BIOS 0.8: BIOS_MONITOR and BIOS_APPLE safe after a booted system took bank 0): a BOOT.BIN that
-# wrecks the system area and IVBASE, then leaves by each entry; and test_oo2_kit_07's cases. test_oo2_kit_08_carried is
-# test_oo2_kit_04's cases on it.
-emu_add_test(test_oo2_kit_08)
-target_link_libraries(test_oo2_kit_08 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_08 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.8"
-        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
-set_tests_properties(test_oo2_kit_08 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_08_carried)
-target_link_libraries(test_oo2_kit_08_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_08_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.8")
-# Its ninth (oo2/0.9, BIOS 0.9: the IRQ handlers keep Y at 16 bits): an MVN under the ROM interrupted by a COM1 byte
-# and by a USB key copies whole, and A, X and Y come back from each handler; and test_oo2_kit_08's cases.
-# test_oo2_kit_09_carried is test_oo2_kit_04's cases on it.
-emu_add_test(test_oo2_kit_09)
-target_link_libraries(test_oo2_kit_09 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_09 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.9"
-        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
-set_tests_properties(test_oo2_kit_09 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_09_carried)
-target_link_libraries(test_oo2_kit_09_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_09_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.9")
-# Its eleventh (oo2/0.11, BIOS 0.11: the USB card back at $B2, its Caps Lock firmware 1.1's, in LOCKS; every card taken
-# at its revision or later): Caps Lock on and lit from power-up through the boot, LOCKS untouched by the ROM; set off
-# through LOCKS, kept off through START; and test_oo2_kit_09's cases. test_oo2_kit_11_carried is test_oo2_kit_04's
-# cases on it. Its diagnostics are test_oo2_diag's.
-emu_add_test(test_oo2_kit_11)
-target_link_libraries(test_oo2_kit_11 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_11 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11"
-        EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
-set_tests_properties(test_oo2_kit_11 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_11_carried)
-target_link_libraries(test_oo2_kit_11_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_11_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11")
-# Its twelfth (oo2/0.12, BIOS 0.12: the monitor's dump stops at FFFFFF, the owner's report of 2026-12-07): FFFFF0.FFFFFF
-# and FFFFFF.FFFFFF print their one row and the prompt, '.' goes on from 000000, 1000.101F its two rows; and
-# test_oo2_kit_11's cases. test_oo2_kit_12_carried is test_oo2_kit_04's cases on it. Its diagnostics are test_oo2_diag's.
+# The OO-2's kit (oo2/0.12, the latest): what each ROM BIOS added, every case still true of BIOS 0.12, run on it. The
+# earlier kits (oo2/0.1 to oo2/0.11) are frozen, held to their MANIFESTs by tools/check_kit.py alone: their own runs
+# only repeated these (the owner, 2026-12-18). test_oo2_kit_12 has BIOS 0.5's to 0.12's: Apple IIe mode's launcher
+# with the owner's IIe ROMs (fixtures/apple2e; those cases say SKIP without them), the flash kept through a power
+# cycle, EMUCTL gone, the OS boot (BOOT.BIN from a FAT card made in the test), BIOS_MONITOR and BIOS_APPLE after a
+# booted system took bank 0, the IRQ handlers keeping Y, the USB card's Caps Lock, and the monitor's dump stopping at
+# FFFFFF. test_oo2_kit_12_carried has BIOS 0.1's, 0.2's and 0.4's: the banner and card table, the monitor on the USB
+# keyboard, the splash and the flash update, the splash's sound, the bell, BEEP and STOP. Its diagnostics are
+# test_oo2_diag's.
 emu_add_test(test_oo2_kit_12)
 target_link_libraries(test_oo2_kit_12 PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_12 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12"
@@ -410,10 +338,10 @@ target_compile_definitions(test_oo2_irq PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DI
 # The OO-2's ROM diagnostics (kit oo2/0.12, BIOS 0.12, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
 # the sound card's stage 10 from the retired test_oo2_diag_04 and _05), a clean machine and each fault the test API
 # applies, named by the stage that should. Each case is a whole quick run (about 45 s of the machine's, 12 s of the
-# host's) unless the fault stops it at the memory stages. Its slow share (test_bios_diag's form): 31 cases of a whole
+# host's) unless the fault stops it at the memory stages. Its slow share (test_bios_diag's form): the cases of a whole
 # run (the interactive tests, no sound card, and a fault each, of stage 4's last and stages 6-13); the two shares every
-# gate runs keep the clean run, the monitor's T and the faults of stages 1-4. The slow share runs when the kit or the suite changes
-# (tools/test-map.txt) and in quick and full.
+# gate runs keep the clean run, the monitor's T and the faults of stages 1-4. The slow share runs in the full check
+# alone (the owner, 2026-12-18: the kit's ROM it re-proves is frozen).
 set(EMU_SPLIT_test_oo2_diag 2)
 set(EMU_SLOW_SPLIT_test_oo2_diag 8)
 set(EMU_SLOW_LABEL_test_oo2_diag oo2diagslow)
@@ -441,7 +369,6 @@ set(EMU_SLOW_test_oo2_diag
         stage_9_a_bad_card_memory_cell
         stage_9_the_cards_line_dead
         with_no_sound_card_stage_10_is_skip
-        stage_10_dp_magic_wrong
         stage_10_selftest_failing_the_codecs_loop
         stage_10_the_codec_25_percent_fast
         stage_12_an_sd_read_error
@@ -687,23 +614,8 @@ set(EMU_TEST_LABELS
     test_cpu65816               "emu cpu65816"
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
     test_oo2_apple              "oo2 cpu65816 machine iie disk2 dma dp video usb"
-    test_oo2_kit                "oo2 cpu65816 machine serial flash dma sd dp usb console"
-    test_oo2_kit_02             "oo2 cpu65816 machine serial flash dma dp video"
-    test_oo2_kit_04             "oo2 cpu65816 machine serial flash dma dp video sound usb"
-    test_oo2_kit_05             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console"
-    test_oo2_kit_05_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
-    test_oo2_kit_06             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console"
-    test_oo2_kit_06_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
-    test_oo2_kit_07             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_07_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
-    test_oo2_kit_08             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_08_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
-    test_oo2_kit_09             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_09_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
-    test_oo2_kit_11             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_11_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
     test_oo2_kit_12             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_12_carried     "oo2 cpu65816 machine serial flash dma dp video sound usb"
+    test_oo2_kit_12_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"

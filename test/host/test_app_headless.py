@@ -3,7 +3,7 @@
 
   test_app_headless.py <emulator binary> <oo-2.machine> <a1mon.rom>
 
-The OO-2 is the kit's machine (oo2/0.12) with no SD card: BIOS 0.12 boots to its monitor, which prints on COM1
+The OO-2 is the kit's machine (the latest kit) with no SD card: its BIOS boots to its monitor, which prints on COM1
 and draws the same text on the screen's text layer, and answers COM1 and the USB keyboard alike. The 6502's run
 loop is the Apple-1's with our test monitor (roms/a1mon.rom), whose banner is "OOE TEST ROM".
 
@@ -27,7 +27,7 @@ import tempfile
 import time
 
 MONITOR = "monitor: ? for its commands\\r\\n*"  # the BIOS's prompt, as TEXT with escapes
-BANNER = b"OO-2 BIOS 0.12"
+BANNER = re.compile(rb"OO-2 BIOS \d+\.\d+")  # the kit's, whichever it is
 
 
 def run(binary, args, cwd, stdin=b"", timeout=60):
@@ -90,12 +90,12 @@ def main():
             lines = f.read().split(b"\n")
         check(failures, "--screen-text: the heading", lines[0] == b"text layer 0, 80 x 30", f"{lines[0]!r}")
         check(failures, "--screen-text: 30 rows of 80 characters, the banner first",
-              all(len(r) == 80 for r in lines[1:31]) and lines[1].startswith(BANNER) and
+              all(len(r) == 80 for r in lines[1:31]) and BANNER.match(lines[1]) and
               any(r.startswith(b"monitor: ? for its commands") for r in lines[1:31]), f"{lines[1:31]!r}")
         cells = lines[32:62]
         check(failures, "--screen-text: 30 rows of 80 cells, CCAA", len(cells) == 30 and
               all(re.fullmatch(rb"[0-9A-F]{4}( [0-9A-F]{4}){79}", r) for r in cells) and
-              cells[0][:2] == b"%02X" % BANNER[0], f"{lines[31:33]!r}")
+              cells[0][:2] == b"%02X" % ord("O"), f"{lines[31:33]!r}")  # the banner's first character
         a1 = os.path.join(cwd, "a1.txt")
         rc, out, err, _ = run(binary, ["--clock", "0", "--cycles", "1000", "--screen-text", a1, a1mon], cwd)
         check(failures, "--screen-text without the OO-2's video card", rc == 1 and b"no OO-2 video card" in err,

@@ -6,8 +6,8 @@ import { powerOn } from "../ui";
 
 export { powerOn };
 
-/** The BIOS's banner, kit oo2/0.12's. */
-export const BANNER = "OO-2 BIOS 0.12";
+/** The BIOS's banner, whichever kit the page embeds. */
+export const BANNER = /OO-2 BIOS \d+\.\d+/;
 
 /** The screen as text: COM1's, on Terminal. */
 export const said = (page: Page) => page.getByTestId("crt-text");

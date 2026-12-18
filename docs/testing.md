@@ -70,9 +70,9 @@ change affects: that has to be written down, and checked against coverage.
 
 | Tier | When | What |
 | --- | --- | --- |
-| `quick` | Before staging, as now | Unchanged: every suite, fast build, a few minutes; the oodos checks and the GW-BASIC locale check |
+| `quick` | Before staging, as now | Unchanged: every suite (but the diagnostics' slow shares since 2026-12-18, item 8), fast build, a few minutes; the oodos checks and the GW-BASIC locale check |
 | `changed` | Each branch, before review and merge | The suites the branch's paths choose, in the fast build; sanitizers on those that are emulator suites (`emu`), when emulator C++ changed; the oodos checks if `oodos` is chosen, the books' check if `docs` is; if `web` is, the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and WebKit's smoke set; interop if `oodos` or `sd` is; the GW-BASIC locale check if `gwlocale` is (`oodos/gwbasic/`, `oodos/lib/`) |
-| `full` | A release whose emulator C++ changed | `quick`, plus the sanitizer build of the emulator suites only (label `emu`), the whole e2e suite on Chromium and WebKit's smoke set, interop |
+| `full` | A release whose emulator C++ changed | `quick` with the slow shares, plus the sanitizer build of the emulator suites only (label `emu`), the whole e2e suite on Chromium and WebKit's smoke set, interop |
 
 `quick` already runs every suite in the fast build, so nothing goes untested. What goes is the sanitizers on
 suites where they find nothing.
@@ -263,6 +263,11 @@ What chooses the slow share: a rule naming the suite (`test_bios_diag`: its gold
 `diagslow`; not `bios.s` (its entries are the short cases'), nor another BIOS file or a device. `quick` and
 `full` run every case, so all of it runs before a release. The risk taken: a device change that breaks only a
 long fault case's text is found at the release's `quick` run, not at the branch's gate.
+
+Since 2026-12-18 (the owner, from the test audit, oocs issue 20) the slow shares, `test_bios_diag`'s and
+`test_oo2_diag`'s (label `oo2diagslow`), run in `full` alone: they re-prove ROMs that are frozen (the OO-1 1.0 kit's,
+the latest OO-2 kit's), so `changed` never chooses them (`tools/test_map.py`'s `SLOW`) and `quick` leaves them out.
+The risk taken moves to the release's `full` run.
 
 **9. The retool, R1 and R2** (the owner, 2026-11-30, from the roadmap review's section 3: the first two of its
 options, test tooling only; no case or expectation changed).
@@ -713,8 +718,13 @@ The ledger holds the emulator-level costs only (the owner, 2026-12-01: OODOS's c
 6502 archive): the diagnostics' quick run in cycles (test_bios_diag; it had a 30-75 s band, now to_result's 90 s
 budget alone) and the BIOS's boot to its greeting in frames (test_session; its 15-frame budget, a quarter second,
 stays). The emulator's own speed (emulated MHz) is not in it: it is the host's as much as the code's, so a figure in
-a reviewed file would change with every machine it ran on. The web build's "at least real time" (`boot.mjs`) is its
-budget, and `trace_probe SCENARIO --bench` measures it by hand.
+a reviewed file would change with every machine it ran on. The web build's speed is printed by `boot-oo2.mjs`, never held,
+and `trace_probe SCENARIO --bench` measures it by hand.
+
+`OOE_MEASURE=1` (the owner, 2026-12-18, from the test audit): the measurements kept out of the gate are taken and
+printed, never checked: the demo's golden frames (`test_bios`) and the OO-2 web build's speed (`boot-oo2.mjs`).
+The host's own time in a suite (a SID's catch-up, a full audio buffer's writes, hostile MP3 frames) is printed
+through `perf_record()` as `host-us`, never held to a bound, and kept out of the ledger.
 
 ## Open questions ##
 

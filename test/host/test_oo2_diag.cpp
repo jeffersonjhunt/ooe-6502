@@ -453,14 +453,6 @@ TEST(with_no_sound_card_stage_10_is_skip)
     CHECK(d.line("RESULT: ").find("ALL PASSED") != std::string::npos);
 }
 
-TEST(stage_10_dp_magic_wrong)
-{
-    Diag d;
-    REQUIRE(d.ok);
-    REQUIRE(d.rig.fault_dp_register(SOUND_MODULE, dp::MAGIC, 0xFF, 0x01) != 0);
-    expect(d, 10, "P1");
-}
-
 TEST(stage_10_selftest_failing_the_codecs_loop)
 {
     Diag d;

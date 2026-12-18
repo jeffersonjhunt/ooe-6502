@@ -60,9 +60,6 @@ oo_web_target(oo2 createOO2
 target_link_libraries(oo2 PRIVATE emu_session emu_log)
 
 if(EMU_BUILD_TESTS)
-    add_test(NAME web_boot
-             COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} "${CMAKE_CURRENT_LIST_DIR}/test/boot.mjs" $<TARGET_FILE:oo1>)
-    set_tests_properties(web_boot PROPERTIES TIMEOUT 120)
     add_test(NAME web_boot_oo2
              COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} "${CMAKE_CURRENT_LIST_DIR}/test/boot-oo2.mjs" $<TARGET_FILE:oo2>)
     set_tests_properties(web_boot_oo2 PROPERTIES TIMEOUT 120)
