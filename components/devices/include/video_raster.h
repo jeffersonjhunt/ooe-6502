@@ -18,7 +18,8 @@
  * fixed rows (256, 80, 1,024 or 1,280 bytes) and wraps; the OO-2's gives a surface's pitch, width and height. The
  * arithmetic is the OO-1's, unchanged, so the OO-1's card draws exactly as before. A text layer's cell, columns
  * and rows (the OO-2's CELLW, CELLH, COLS and ROWS, oo-2 issue 16) are the LayerView's too; the OO-1's card leaves
- * them 0, which is its fixed 8 x 16 layer.
+ * them 0, which is its fixed 8 x 16 layer. The OO-2's hardware text cursor (oo-2 issue 23) is the LayerView's too,
+ * drawn into a text layer's pixels; the OO-1's card leaves it off.
  *
  * The screen's size is the LayerView's and the Scene's too (the OO-2's screen modes, oo-2 issue 17): WIDTH x
  * HEIGHT, 640 x 480, by default, which is the OO-1's one timing and the OO-2's entry 0. In another size text, tile,
@@ -71,6 +72,18 @@ namespace ooe::emu::raster
         uint8_t operator()(uint32_t addr) const { return addr < size ? bytes[addr] : 0xFF; }
     };
 
+    /// A text layer's hardware cursor (the OO-2's CURCTL to CURCOL, oo-2 issue 23), as its card resolves it for a
+    /// frame: `on` only while it is shown this frame (SHOW set and in the blink's shown half). Its cell is the one
+    /// at column `x`, row `y` of the layer's map; its lines `top` to `bottom` of the cell, clipped to the cell.
+    struct TextCursor
+    {
+        bool on{false};
+        uint16_t x{0}, y{0};
+        uint8_t top{0}, bottom{0};
+        bool own{false};   ///< drawn in `colour`, a palette index taken whole; else the cell's colours swapped
+        uint8_t colour{0}; ///< CURCOL
+    };
+
     /// One layer as it is drawn: CONFIG, and where its registers point now.
     struct LayerView
     {
@@ -88,6 +101,8 @@ namespace ooe::emu::raster
         uint16_t cols{0}, rows{0};
         /// The screen the layer is drawn on: the OO-2's screen mode's WIDTH and HEIGHT (the OO-1's, 640 x 480).
         unsigned screen_w{WIDTH}, screen_h{HEIGHT};
+        /// A text layer's cursor, drawn into the layer's pixels (the OO-1's card leaves it off).
+        TextCursor cursor{};
     };
 
     /// A text layer's shape, its settings resolved (oo-2's hw/design.md, "The text layer's cells").

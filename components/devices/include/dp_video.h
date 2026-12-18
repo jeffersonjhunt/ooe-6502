@@ -4,8 +4,8 @@
  * @file dp_video.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's video card (module 9, ID $93) on the device protocol's base, and its 512 KB aperture.
- * @version 0.3.0
- * @date 2026-12-17
+ * @version 0.4.0
+ * @date 2026-12-18
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -15,8 +15,9 @@
  * card read card addresses. Milestone M4b builds:
  *
  * - **The identity:** DP_CLASS 1, DP_DEVICE $0093, DP_HWREV 1, DP_MEMSIZE 128 (8 MB), "OO-2 video";
- *   DP_FEATURES byte 0 $1F (FWUPDATE, READ, WIDE, APERTURE, SELFTEST) and byte 2 $0B (DRAW; APPLE since
- *   0.2.0, the Apple II modes and APPLE_CHARS, below; MODES since 0.3.0, the screen modes, below).
+ *   DP_FEATURES byte 0 $1F (FWUPDATE, READ, WIDE, APERTURE, SELFTEST) and byte 2 $3B (DRAW; APPLE since
+ *   0.2.0, the Apple II modes and APPLE_CHARS, below; MODES since 0.3.0, the screen modes, below; CURSOR and
+ *   POINTER since 0.4.0, the text cursor and the mouse pointer, below).
  *   The aperture's run is card memory 0-512 KB (APBASE 0), shown at $F00000.
  * - **Its own registers** (+$00-$7F, revision 2's offsets where revision 2 had them):
  *
@@ -31,9 +32,13 @@
  *     layer n at $10 + n x $10: +0 CONFIG, +1-2 MAP, +3-4 TILE (handles, latched), +5-6 HSCROLL, +7-8 VSCROLL
  *                  (16 bits, latched), +9 PALOFS, +A-F CELLW, CELLH, COLS, ROWS, COLSHI, ROWSHI (bytes, latched;
  *                  below)
+ *     $30 PTRCTL, $31 PTRPAL, $32-$35 PTRX and PTRY, $36-$37 PTRHOTX and PTRHOTY, $38-$39 PTRIMG: the mouse
+ *                  pointer (latched; below)
  *     $40-$41 SPRIMG, $42-$43 SPLASHSRC handles; $44-$45 APBASE (read: 0)
  *     $46-$47 SCREEN the screen mode, an index into the list (latched); $48-$49 MODES (read: 2);
- *     $4A-$4B MODESEL the entry MODEINFO shows; $50-$6F MODEINFO (read) the entry's 32 bytes; $7F ID $93
+ *     $4A-$4B MODESEL the entry MODEINFO shows; $50-$6F MODEINFO (read) the entry's 32 bytes
+ *     $70 CURCTL, $71 CURBLINK, $72 CURTOP, $73 CURBOT, $74-$77 CURX and CURY, $78 CURCOL: the text cursor
+ *                  (latched; below); $7F ID $93
  *
  *   A 16-bit register takes its value when its high byte is written. Every other byte reads 0. /RESET, CTRL's
  *   RESET and FWRESTART set them all to 0 but ID, APBASE, MODES and MODEINFO: the display off, every handle
@@ -84,6 +89,23 @@
  *   SPRDIRECT lowest-numbered sprites while a direct 640 layer is shown, else its SPRITES. The splash is drawn at
  *   640 x 480, centred, black round it; Apple IIe mode is entry 0's (its entry and exit are a /RESET).
  * - **Sprites** (an entry's X and Y): 15 bits each (X's byte 3 bit 7 is FULL), taken modulo the mode's wrap.
+ *
+ * - **The text cursor** (oo-2 issue 23; ooe-6502 issue 40; hw/design.md, "The text cursor"): drawn by
+ *   draw_text() into the pixels of the text layer CURCTL's LAYER names, on the cell at column CURX, row CURY of
+ *   its map, so it moves with the scrolls, is cut where its cell is, and isn't drawn for a cell outside the layer
+ *   or on a layer that shows nothing. Its lines are CURTOP to CURBOT of the cell, those of CELLH or more not
+ *   drawn; each pixel the cell's other colour (PALOFS and the attribute blink as the cell shows them) or, with
+ *   OWNCOL, CURCOL whole; a colour 0 is transparent. CURBLINK counts frames on a count of its own: shown for
+ *   CURBLINK frames, hidden for as many; a write to CURCTL (any byte) or CURX or CURY (the high byte, which takes
+ *   the value) starts it again, shown, from the frame whose vertical blank takes the write.
+ * - **The mouse pointer** (oo-2 issue 29; ooe-6502 issue 45; hw/design.md, "The mouse pointer"): drawn over
+ *   each finished line, after the layers, the sprites, the border and a splash, at (PTRX - the hotspot,
+ *   PTRY - the hotspot), clipped at every edge; not a sprite (no count, no collisions). PTRIMG 0 is the card's
+ *   arrow (8 x 16, black $000 and white $FFF, its hotspot 0, 0; PTRHOTX and PTRHOTY ignored). A loaded shape is an
+ *   I8, I4 (PTRPAL x 16 + the pixel) or RGB444 surface of 1-64 each way, read whole at each vertical blank, 0 (bit
+ *   15 on RGB444) clear, its palette colours as the line shows them; any other PTRIMG shows the arrow, and sets
+ *   SURFBAD while the pointer is shown with the display on. None with the display off or in Apple II mode.
+ *   Every register is kept across a screen mode change.
  *
  * Time: the VGA timing as the OO-1's card keeps it (video_card.h) at entry 0: 800 dot clocks a line at 25.175 MHz,
  * 525 lines (1,056 at 40 MHz, 628 lines at 800 x 600), each line drawn as its visible pixels end, from card memory
@@ -165,6 +187,13 @@ namespace ooe::emu
             VMODE = 0x0F,
             LAYER0 = 0x10,
             LAYER1 = 0x20,
+            PTRCTL = 0x30,  ///< the mouse pointer (oo-2 issue 29): bit 0 SHOW; latched, as all of the pointer's
+            PTRPAL = 0x31,  ///< an I4 shape's palette offset, bits 3-0
+            PTRX = 0x32,    ///< 16 bits: the hotspot's X on the screen, in the mode's pixels
+            PTRY = 0x34,    ///< 16 bits: its Y
+            PTRHOTX = 0x36, ///< the hotspot in the loaded shape: X
+            PTRHOTY = 0x37, ///< Y
+            PTRIMG = 0x38,  ///< 16 bits: the loaded shape's handle; 0 the card's default arrow
             SPRIMG = 0x40,
             SPLASHSRC = 0x42,
             APBASE = 0x44,
@@ -172,6 +201,14 @@ namespace ooe::emu
             MODES = 0x48,    ///< 16 bits, read: the entries in the list
             MODESEL = 0x4A,  ///< 16 bits: the entry MODEINFO shows
             MODEINFO = 0x50, ///< 32 bytes, read: the entry MODESEL names
+            CURCTL = 0x70,   ///< the text cursor (oo-2 issue 23): bit 0 SHOW, 1 LAYER, 2 OWNCOL; latched, as all
+                             ///< of the cursor's
+            CURBLINK = 0x71, ///< 0 steady; 1-255 the blink's half-period in frames
+            CURTOP = 0x72,   ///< the first of its lines in the cell
+            CURBOT = 0x73,   ///< the last
+            CURX = 0x74,     ///< 16 bits: its column
+            CURY = 0x76,     ///< 16 bits: its row
+            CURCOL = 0x78,   ///< its colour with OWNCOL, a palette index
             ID_REG = 0x7F,
         };
         /// A layer's registers, from LAYER0 or LAYER1.
@@ -194,6 +231,10 @@ namespace ooe::emu
         static constexpr uint8_t IRQ_VBLANK = 0x01, IRQ_LINE = 0x02, IRQ_COLLIDE = 0x04;               ///< IEN, ISR
         static constexpr uint8_t ST_VBLANK = 0x80, ST_SURFBAD = 0x40;                                  ///< STATUS
         static constexpr uint8_t SPLASH_ON = 0x01, SPR_FULL = 0x01;
+        static constexpr uint8_t CUR_SHOW = 0x01, CUR_L1 = 0x02, CUR_OWNCOL = 0x04; ///< CURCTL
+        static constexpr uint8_t PTR_SHOW = 0x01;                                   ///< PTRCTL
+        /// The pointer's largest loaded shape, each way; the default arrow's size.
+        static constexpr unsigned PTR_MAX = 64, ARROW_W = 8, ARROW_H = 16;
         static constexpr uint8_t TEXT80 = 0, TEXT40 = 1, TILE_T = 2, BITMAP256 = 3, BITMAP512 = 4, MONO = 5,
                                  BITMAP640 = 6, DIRECT640 = 7; ///< CONFIG's TYPE
         /// The surface formats (VIDEO_FMT_).
@@ -206,7 +247,8 @@ namespace ooe::emu
         static constexpr uint8_t TX_TRANSP = 0x01, TX_WIDTH = 0xF8; ///< DRAWTEXT's flags: bits 7-3 the width
         static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
         static constexpr uint8_t E_FORMAT = 0x40;
-        static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08; ///< DP_FEATURES byte 2
+        static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08, F_CURSOR = 0x10,
+                                 F_POINTER = 0x20; ///< DP_FEATURES byte 2
 
         DpVideo();
 
@@ -323,6 +365,13 @@ namespace ooe::emu
         /// The beam into mode `n`: its dot clock from now (the dot count rebased), at its line HEIGHT.
         void enter_mode(unsigned n);
         void draw_line(unsigned y);
+        /// The pointer over line `y` of the screen, `width` pixels at `out`, if it is shown.
+        void draw_pointer(unsigned y, uint32_t *out, unsigned width) const;
+        /// The vertical blank's pointer: its registers taken, its shape read (the default arrow for PTRIMG 0 or
+        /// a shape it can't show). @return true if PTRIMG names a shape it can't show
+        bool latch_pointer();
+        /// The cursor for layer `n` this frame, as draw_text() takes it.
+        raster::TextCursor cursor_for(unsigned n) const;
         void splash_vblank();
         void plan();
         void stop_splash();
@@ -335,11 +384,36 @@ namespace ooe::emu
         uint16_t pal_reg_{0}, sprtab_reg_{0}, sprimg_reg_{0}, splashsrc_reg_{0};
         std::array<Layer, 2> layers_{};
         std::array<uint8_t, 0x80> low_{}; ///< a 16-bit register's low byte, until its high byte comes
+        /// The text cursor's registers (CURCTL to CURCOL).
+        struct Cursor
+        {
+            uint8_t ctl{0}, blink{0}, top{0}, bottom{0};
+            uint16_t x{0}, y{0};
+            uint8_t colour{0};
+        };
+        /// The mouse pointer's registers (PTRCTL to PTRIMG).
+        struct Pointer
+        {
+            uint8_t ctl{0}, pal{0};
+            uint16_t x{0}, y{0};
+            uint8_t hot_x{0}, hot_y{0};
+            uint16_t img{0};
+        };
+        Cursor cursor_{};
+        bool cursor_moved_{false}; ///< CURCTL, CURX or CURY written since the last vertical blank: the blink restarts
+        Pointer pointer_{};
         // what the last vertical blank latched
         Latched pal_, sprtab_, sprimg_;
         std::array<Latched, 2> map_{}, tile_{};
         std::array<uint16_t, 2> live_hscroll_{}, live_vscroll_{};
         std::array<std::array<uint8_t, 6>, 2> live_cells_{}; ///< each layer's CELLW, CELLH, COLS, ROWS, the highs
+        Cursor live_cursor_{};
+        uint64_t cursor_frames_{0}; ///< the cursor's own blink count: frames since it last restarted
+        Pointer live_pointer_{};
+        /// The pointer's shape as the last vertical blank read it, row by row: 0 clear, 1-255 a palette entry,
+        /// raster::DIRECT | 12 bits a colour of its own (an RGB444 shape's, the default arrow's black and white).
+        std::array<uint16_t, PTR_MAX * PTR_MAX> shape_{};
+        unsigned shape_w_{0}, shape_h_{0}, shape_hot_x_{0}, shape_hot_y_{0};
         bool surfbad_{false};
         uint8_t coll_{0}, frame_coll_{0};
         // the splash
