@@ -605,7 +605,7 @@ namespace ooe::emu
                     else if (h.format == FMT_I4)
                     {
                         const uint8_t b = mem(row + x / 2), px = x & 1 ? b & 0x0F : b >> 4;
-                        v = px ? static_cast<uint16_t>(p.pal << 4 | px) : 0; // clear before PTRPAL is added
+                        v = px ? static_cast<uint16_t>(unsigned{p.pal} << 4 | px) : uint16_t{0}; // clear before PTRPAL is added
                     }
                     else
                     {
