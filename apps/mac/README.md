@@ -261,7 +261,7 @@ or `swift build` / `swift test` at the top of the repository for the package alo
 
 ## Releasing
 
-The download (version 1.1, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on a
+The download (the version in `project.yml`'s `MARKETING_VERSION`, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on a
 Mac, from a clean detached checkout; `make adhoc` is the same build ad-hoc signed, with no Apple account, and
 `tools/check-release.sh` is its audit. The decisions and the steps:
 [docs/mac-releasing.md](../../docs/mac-releasing.md).

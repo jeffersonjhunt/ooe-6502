@@ -70,9 +70,9 @@ change affects: that has to be written down, and checked against coverage.
 
 | Tier | When | What |
 | --- | --- | --- |
-| `quick` | Before staging, as now | Unchanged: every suite (but the diagnostics' slow shares since 2026-12-18, item 8), fast build, a few minutes; the oodos checks and the GW-BASIC locale check |
-| `changed` | Each branch, before review and merge | The suites the branch's paths choose, in the fast build; sanitizers on those that are emulator suites (`emu`), when emulator C++ changed; the oodos checks if `oodos` is chosen, the books' check if `docs` is; if `web` is, the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and WebKit's smoke set; interop if `oodos` or `sd` is; the GW-BASIC locale check if `gwlocale` is (`oodos/gwbasic/`, `oodos/lib/`) |
-| `full` | A release whose emulator C++ changed | `quick` with the slow shares, plus the sanitizer build of the emulator suites only (label `emu`), the whole e2e suite on Chromium and WebKit's smoke set, interop |
+| `quick` | Before staging, as now | Unchanged: every suite (but the diagnostics' slow shares since 2026-12-18, item 8), fast build, a few minutes; the kit's sums, the WebAssembly build and its tests, vitest, the page build and the e2e smoke set, for each page |
+| `changed` | Each branch, before review and merge | The suites the branch's paths choose, in the fast build; sanitizers on those that are emulator suites (`emu`), when emulator C++ changed; if `web` is chosen, the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and WebKit's smoke set, for each page |
+| `full` | A release whose emulator C++ changed | `quick` with the slow shares, plus the sanitizer build of the emulator suites only (label `emu`), the whole e2e suite on Chromium and WebKit's smoke set |
 
 `quick` already runs every suite in the fast build, so nothing goes untested. What goes is the sanitizers on
 suites where they find nothing.
@@ -80,7 +80,7 @@ suites where they find nothing.
 **A branch of several units (the owner, 2026-11-27).** It replaces one `changed` gate per commit:
 - **Per unit:** only the suites the unit's paths choose (`tools/test_map.py select`, as `changed` calls it), run
   by ctest on the `fast` build, with the unit's new cases and their mutants. Still one commit a unit.
-- **Per branch:** `tools/check.sh changed` (against origin/main, fetched first) and `make -C docs check`, once, at the branch's end, after
+- **Per branch:** `tools/check.sh changed` (against origin/main, fetched first), once, at the branch's end, after
   `origin/main` is merged in (a merge, never a rebase).
 - **One gate on the host at a time:** nothing else heavy (no other ctest or e2e run) while it runs.
 - **A brittle case that bites,** one that stops the CPU at a moment and reads a half-finished state, is

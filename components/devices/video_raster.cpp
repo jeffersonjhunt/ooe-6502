@@ -107,6 +107,11 @@ namespace ooe::emu::raster
         const uint32_t font = l.tile + (sy % t.cell_h) * t.row_bytes;
         const bool blink_mode = l.config & BLINK;
         const bool blink_off = (frames / BLINK_FRAMES) & 1;
+        // The cursor (oo-2 issue 23) is on this line if its cell is in this row and the line within the cell is
+        // one of its lines; a line past the cell never is, since the line is less than CELLH.
+        const TextCursor &cur = l.cursor;
+        const unsigned cell_line = sy % t.cell_h;
+        const bool cursor_line = cur.on && cur.y == sy / t.cell_h && cell_line >= cur.top && cell_line <= cur.bottom;
         // Walk the row's cells from where HSCROLL puts the left edge, wrapping at the extent.
         const unsigned sx = l.hscroll % t.extent_w;
         unsigned col = sx / t.cell_w, px = sx % t.cell_w;
@@ -122,7 +127,15 @@ namespace ooe::emu::raster
                     on = false;
                 bg &= 0x07;
             }
-            put(line[x], on ? fg : bg, l.palofs);
+            if (cursor_line && col == cur.x) // the cursor: its own colour whole, or the cell's other colour
+            {
+                if (cur.own)
+                    put(line[x], cur.colour, 0);
+                else
+                    put(line[x], on ? bg : fg, l.palofs);
+            }
+            else
+                put(line[x], on ? fg : bg, l.palofs);
             if (wide && !(x & 1))
                 continue; // text 40: each of the layer's pixels twice across
             if (++px == t.cell_w)

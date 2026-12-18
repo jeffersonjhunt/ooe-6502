@@ -18,6 +18,14 @@ their own in Settings ▸ Keyboard, on by default; ⌘↑ and ⌘↓ no longer c
 apart. The keys sent with the defaults are as before. The card's UI tests gain check 12 (issue 19): Shift with the
 arrows marks text in EDIT.
 
+The OO-2's video card draws a hardware text cursor and a hardware mouse pointer (oo-2 issues 23 and 29, ooe-6502
+issues 40 and 45), for OODOS 2.13, in the app and the web page. The cursor (CURCTL to CURCOL at `$70-$78`) sits on
+a text layer's cell, a block or an underline at any cell size, in the cell's colours swapped or a palette entry of
+its own, blinking on its own count, and moves with the layer's scrolling. The pointer (PTRCTL to PTRIMG at
+`$30-$39`) is the card's own black-and-white arrow, or a shape a program loads from an I8, I4 or RGB444 surface of
+up to 64×64, drawn at its hotspot in front of everything, clipped at the screen's edges. Both latch at the vertical
+blank; DP_FEATURES says CURSOR and POINTER. A program that doesn't use them sees the same picture as before.
+
 The OO-2's USB card's four gamepads (issue 10), in the app and the web page: a game controller is a gamepad, by the
 lowest free number, as well as a joystick as before. OODOS programs read them as input events.
 

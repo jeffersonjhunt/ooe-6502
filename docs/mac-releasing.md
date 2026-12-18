@@ -73,7 +73,7 @@ check but the signature's authority and timestamp.
 
 Fails the release on any of these:
 
-- the version (`1.0`) and the build number archived;
+- the version (`project.yml`'s `MARKETING_VERSION`) and the build number archived;
 - universal: `lipo -archs` on the executable, and every Mach-O in the bundle, both arm64 and x86_64;
 - no path in the bundle naming fixtures; no ROM, card, disk, tune or archive (`.rom .bin .machine .sparse .img .dsk
   .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON,
