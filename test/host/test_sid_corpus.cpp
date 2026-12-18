@@ -114,6 +114,18 @@ namespace
         return names;
     }
 
+    /// A tune's id: FNV-1a (64 bits) of its path relative to FOLDER, 16 hex digits. The lists and the logs say
+    /// this, never the tune's name (AGENTS.md: the fixtures are never named).
+    std::string tune_id(const std::string &name)
+    {
+        uint64_t h = 0xcbf29ce484222325ull;
+        for (const unsigned char c : name)
+            h = (h ^ c) * 0x100000001b3ull;
+        char id[17];
+        std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(h));
+        return id;
+    }
+
     unsigned long env_or(const char *name, unsigned long dflt)
     {
         const char *v = std::getenv(name);
@@ -702,7 +714,7 @@ namespace
     /// The record's window: two seconds of the tune's clock, which every run lasts unless it jams.
     uint64_t record_window(const SidFile &f) { return 2ull * (f.ntsc() ? SoundCard::NTSC_HZ : SoundCard::PAL_HZ); }
 
-    /// `o`'s record as SID_RECORD's line: the name, then tab-separated fields.
+    /// `o`'s record as SID_RECORD's line: the tune's tune_id(), then tab-separated fields.
     std::string record_line(const std::string &name, const Outcome &o)
     {
         const Record &k = o.rec;
@@ -710,7 +722,7 @@ namespace
         std::snprintf(line, sizeof line,
                       "%s\t%s\tsids=%u\tok=%d\twrites=%llu\twh=%016llx\tcalls=%llu\ta=%016llx\tb=%016llx\tmix=%016llx"
                       "\tsamples=%zu\tmap=%d",
-                      name.c_str(), o.f ? (o.f->rsid ? "RSID" : "PSID") : "-", o.f && o.f->sid2 ? 2u : 1u, o.ok ? 1 : 0,
+                      tune_id(name).c_str(), o.f ? (o.f->rsid ? "RSID" : "PSID") : "-", o.f && o.f->sid2 ? 2u : 1u, o.ok ? 1 : 0,
                       static_cast<unsigned long long>(k.writes), static_cast<unsigned long long>(k.writes_hash),
                       static_cast<unsigned long long>(k.calls), static_cast<unsigned long long>(k.chip_hash[0]),
                       static_cast<unsigned long long>(k.chip_hash[1]), static_cast<unsigned long long>(k.mix_hash),
@@ -758,7 +770,7 @@ namespace
     }
 
     /// sid_known_failures.txt (or `path`, sid_device_known_failures.txt for the device's): the tunes passes()
-    /// fails today, path to what they did (a tab between; '#' a comment). The sample leaves them out;
+    /// fails today, tune_id() to what they did (a tab between; '#' a comment). The sample leaves them out;
     /// the_known_failures_still_fail plays them.
     std::map<std::string, std::string> known_failures(const char *path = EMU_SID_KNOWN_FAILURES)
     {
@@ -815,17 +827,19 @@ namespace
     }
     const std::map<std::string, std::string> known = known_failures();
     REQUIRE(!known.empty()); // the list read: an empty one would let them all into the sample
-    all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string &n) { return known.count(n) != 0; }), all.end());
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string &n) { return known.count(tune_id(n)) != 0; }),
+              all.end());
     std::printf("  %zu known failures left out (sid_known_failures.txt)\n", known.size());
     if (device) // and the device's own (T1: the owner's decided ones)
     {
         const std::map<std::string, std::string> dev = known_failures(EMU_SID_DEVICE_KNOWN_FAILURES);
         REQUIRE(!dev.empty());
-        all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string &n) { return dev.count(n) != 0; }), all.end());
+        all.erase(std::remove_if(all.begin(), all.end(), [&](const std::string &n) { return dev.count(tune_id(n)) != 0; }),
+                  all.end());
         std::printf("  %zu more on the device (sid_device_known_failures.txt)\n", dev.size());
     }
     std::printf("  %s\n", device ? "on the device (revision 3, by its records)" : "on the chips' registers (sound_card.h)");
-    std::map<std::string, std::map<std::string, std::string>> baseline; // SID_COMPARE's, by name
+    std::map<std::string, std::map<std::string, std::string>> baseline; // SID_COMPARE's, by tune_id()
     if (const char *path = std::getenv("SID_COMPARE"); device && path && *path)
     {
         std::ifstream in(path);
@@ -852,7 +866,7 @@ namespace
     {
         const Outcome o = judge(name, out != nullptr || !baseline.empty(), device);
         if (!o.ok)
-            std::printf("  %s\t%s\n", name.c_str(), o.why.c_str()); // a line for sid_known_failures.txt
+            std::printf("  %s\t%s\n", tune_id(name).c_str(), o.why.c_str()); // a line for sid_known_failures.txt
         CHECK(o.ok);
         if (out)
         {
@@ -861,7 +875,7 @@ namespace
         }
         if (!baseline.empty() && o.f && !o.basic)
         {
-            const auto it = baseline.find(name);
+            const auto it = baseline.find(tune_id(name));
             if (it == baseline.end())
                 ++absent;
             else
@@ -876,7 +890,7 @@ namespace
                 same += alike;
                 mix_moved += now["mix"] != was.at("mix");
                 if (!alike)
-                    std::printf("  %s\tdiffers from its baseline record\n", name.c_str());
+                    std::printf("  %s\tdiffers from its baseline record\n", tune_id(name).c_str());
                 CHECK(alike);
             }
         }
@@ -892,7 +906,7 @@ namespace
             const double frames = static_cast<double>(r.late) / (f.ntsc() ? SoundCard::FRAME_NTSC : SoundCard::FRAME_PAL);
             double &most = f.cia_timed(f.start_song) ? latest_cia : latest_vbi;
             if (frames > most)
-                most = frames, (f.cia_timed(f.start_song) ? latest_cia_name : latest_vbi_name) = name;
+                most = frames, (f.cia_timed(f.start_song) ? latest_cia_name : latest_vbi_name) = tune_id(name);
         }
         if (!f.play)
             ++ran;
@@ -951,20 +965,25 @@ TEST(the_known_failures_still_fail)
         std::printf("  SKIP: no .sid files in %s\n", FOLDER.c_str());
         return;
     }
+    std::map<std::string, std::string> named; // tune_id() to the tune, for the lists' ids
+    for (const std::string &n : tunes())
+        named[tune_id(n)] = n;
     const std::map<std::string, std::string> known = known_failures();
     REQUIRE(!known.empty());
     unsigned failing = 0;
-    for (const auto &[name, was] : known)
+    for (const auto &[id, was] : known)
     {
-        const Outcome o = judge(name);
-        if (!o.f && o.why.rfind("not in ", 0) == 0)
+        const auto it = named.find(id);
+        if (it == named.end())
         {
-            std::printf("  %s: not in the collection; take it off sid_known_failures.txt\n", name.c_str());
-            CHECK(o.f.has_value());
+            std::printf("  %s: not in the collection; take it off sid_known_failures.txt\n", id.c_str());
+            CHECK(it != named.end());
+            continue;
         }
-        else if (o.ok)
+        const Outcome o = judge(it->second);
+        if (o.ok)
         {
-            std::printf("  %s: passes now (it was: %s); take it off sid_known_failures.txt\n", name.c_str(), was.c_str());
+            std::printf("  %s: passes now (it was: %s); take it off sid_known_failures.txt\n", id.c_str(), was.c_str());
             CHECK(!o.ok);
         }
         else
@@ -975,12 +994,19 @@ TEST(the_known_failures_still_fail)
     const std::map<std::string, std::string> dev = known_failures(EMU_SID_DEVICE_KNOWN_FAILURES);
     REQUIRE(!dev.empty());
     unsigned dev_failing = 0;
-    for (const auto &[name, was] : dev)
+    for (const auto &[id, was] : dev)
     {
-        const Outcome o = judge(name, false, true);
+        const auto it = named.find(id);
+        if (it == named.end())
+        {
+            std::printf("  %s: not in the collection; take it off sid_device_known_failures.txt\n", id.c_str());
+            CHECK(it != named.end());
+            continue;
+        }
+        const Outcome o = judge(it->second, false, true);
         if (o.ok)
-            std::printf("  %s: passes on the device now (it was: %s); take it off sid_device_known_failures.txt\n", name.c_str(),
-                        was.c_str());
+            std::printf("  %s: passes on the device now (it was: %s); take it off sid_device_known_failures.txt\n",
+                        id.c_str(), was.c_str());
         CHECK(!o.ok);
         dev_failing += !o.ok;
     }

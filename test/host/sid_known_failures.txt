@@ -1,156 +1,156 @@
 # The tunes in the owner's HVSC copy (fixtures/SIDs, gitignored) that test_sid_corpus fails today, found by
-# playing all 61,349 on 2026-11-04 (SID_COUNT=0, SID_SHARD=i/16): 148 of them. One was a second copy of Flotsam's
-# Kinesys_6510.sid kept outside HVSC; that copy is gone and the HVSC one is listed, so 147. All 147 still fail on
+# playing all 61,349 on 2026-11-04 (SID_COUNT=0, SID_SHARD=i/16): 148 of them. One was a second copy of a tune
+# kept outside HVSC; that copy is gone and the HVSC one is listed, so 147. All 147 still fail on
 # HVSC Release 85 (2026-12-09). The sample leaves them out, so it
 # fails only on something new. With SID_KNOWN_FAILURES=1 (for work on them; the tiers don't),
-# the_known_failures_still_fail plays every one and fails when one passes, so a fix takes it off here. A path
-# relative to fixtures/SIDs, a tab, what the test saw: its error, the frames played on time from the first call,
-# how late that call came after init returned, the interrupts taken, and whether it was heard. Only the paths
-# are here, never a tune.
-C64Music/DEMOS/A-F/Amiga.sid	129 frames from 0.02 s (1.10 frames after init), 641 IRQs, silent
-C64Music/DEMOS/A-F/Compotune_Digi.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/DEMOS/M-R/Red_Baron_Birthday_Disk_III.sid	101 frames from 0.02 s (1.18 frames after init), 501 IRQs, silent
-C64Music/DEMOS/UNKNOWN/Floppy_Disk_Construction_Set.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 47 IRQs, silent
-C64Music/DEMOS/UNKNOWN/Master_Composer/O_Holy_Night.sid	121 frames from 0.02 s (0.98 frames after init), 600 IRQs, silent
-C64Music/DEMOS/UNKNOWN/Xmas_Demo.sid	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
-C64Music/GAMES/A-F/Atock.sid	121 frames from 0.02 s (0.86 frames after init), 599 IRQs, silent
-C64Music/GAMES/A-F/Blockbusters_1988.sid	97 frames from 0.02 s (0.99 frames after init), 101 IRQs, sounded
-C64Music/GAMES/A-F/Circus_Charlie.sid	120 frames from 0.02 s (0.25 frames after init), 598 IRQs, silent
-C64Music/GAMES/A-F/Cliffhanger.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 141 IRQs, silent
-C64Music/GAMES/A-F/Death_Trap_64.sid	120 frames from 0.02 s (0.83 frames after init), 599 IRQs, silent
-C64Music/GAMES/G-L/Heli-Jump.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 11422 IRQs, silent
-C64Music/GAMES/G-L/Hole_in_One.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 453 IRQs, silent
-C64Music/GAMES/G-L/Ice_Palace_1984.sid	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
-C64Music/GAMES/M-R/Man_from_N-10.sid	121 frames from 0.02 s (1.01 frames after init), 599 IRQs, silent
-C64Music/GAMES/M-R/Mysterious_Mountain.sid	121 frames from 0.02 s (0.31 frames after init), 599 IRQs, silent
-C64Music/GAMES/M-R/Phalsberg.sid	11 frames from 0.37 s (9.24 frames after init), 12 IRQs, sounded
-C64Music/GAMES/M-R/Plumb_Crazy.sid	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
-C64Music/GAMES/M-R/Quest.sid	120 frames from 0.02 s (0.55 frames after init), 599 IRQs, silent
-C64Music/GAMES/M-R/Reversi.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 34430 IRQs, sounded
-C64Music/GAMES/S-Z/Space_Ace_2101.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/GAMES/S-Z/Titans.sid	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
-C64Music/GAMES/S-Z/Toccata.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/GAMES/S-Z/Trener.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/GAMES/S-Z/Trouble_Bubble.sid	121 frames from 0.02 s (0.86 frames after init), 599 IRQs, silent
-C64Music/GAMES/S-Z/UFO_Strike.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 6186 IRQs, silent
-C64Music/MUSICIANS/0-9/4-Mat/MiniSEQ_Demo_Songs.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1408 IRQs, silent
-C64Music/MUSICIANS/0-9/4-Mat/MiniSEQ_Loop_Song.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1408 IRQs, silent
-C64Music/MUSICIANS/A/Ames_John/Teen_Spirit_4_melody.sid	120 frames from 0.02 s (1.04 frames after init), 598 IRQs, silent
-C64Music/MUSICIANS/A/Anakonda/BPM_Record_2.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/A/Ash_and_Dave/Digital_Acid.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
-C64Music/MUSICIANS/A/Astovel/Trance_digi.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 448 IRQs, silent
-C64Music/MUSICIANS/B/Bakewell_Dwayne/Misfortune.sid	0 frames from 0.00 s (-0.00 frames after init), 753283 IRQs, silent
-C64Music/MUSICIANS/B/Bakewell_Dwayne/My_Cherie_Amour.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/B/Bakewell_Dwayne/Olympic_Fanfare.sid	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/B/Bjerregaard_Johannes/Dragon_Sword.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/B/Bjerregaard_Johannes/Spy_vs_Spy_III.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/B/Blanchette_Francois/Creepspread_II.sid	121 frames from 0.02 s (0.85 frames after init), 599 IRQs, silent
-C64Music/MUSICIANS/B/Blues_Muz/Gallefoss_Glenn/Leon_Latex.sid	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/B/Blues_Muz/Roestoeen_Kristian/In_Memoriam_BHF.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/B/Bond_Alan/Aztec_quick-step.sid	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
-C64Music/MUSICIANS/B/Bond_Alan/Blizzard.sid	2 frames from 0.02 s (1.09 frames after init), 2 IRQs, sounded
-C64Music/MUSICIANS/B/Bond_Alan/Darkness.sid	2 frames from 0.02 s (1.09 frames after init), 2 IRQs, sounded
-C64Music/MUSICIANS/B/Bond_Alan/Egypt.sid	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
-C64Music/MUSICIANS/B/Bond_Alan/Rocks_in_Space_Deluxe.sid	61 frames from 0.05 s (2.12 frames after init), 62 IRQs, sounded
-C64Music/MUSICIANS/B/Bond_Alan/Soulless.sid	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
-C64Music/MUSICIANS/B/Bond_Alan/Toothpaste.sid	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
-C64Music/MUSICIANS/B/Bosch_Roel/Super_Deal.sid	101 frames from 0.02 s (1.06 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/B/Brandt_Georg/Street_Gang.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
-C64Music/MUSICIANS/C/Callet_Charles/Iznogoud.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/C/Cane/Starlight.sid	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/C/Cannon_Matthew/Navy_Seals.sid	0 frames from 0.00 s (-0.00 frames after init), 752688 IRQs, silent
-C64Music/MUSICIANS/C/Cannon_Matthew/Untouchables.sid	0 frames from 0.00 s (-0.00 frames after init), 1399320 IRQs, silent
-C64Music/MUSICIANS/C/Clarke_Peter/Tai-Pan_tape_version.sid	0 frames from 0.00 s (-0.00 frames after init), 262718 IRQs, silent
-C64Music/MUSICIANS/C/Crowley_Owen/Worktunes/Experiment_001.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/C/Crowley_Owen/Worktunes/Owen_014.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/C/Cyberbrain/Voodoo_People_part_1.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/D/Denithor/Affections.sid	0 frames from 0.00 s (-0.00 frames after init), 101 IRQs, sounded
-C64Music/MUSICIANS/D/Detert_Thomas/Parsec.sid	0 frames from 0.00 s (-0.00 frames after init), 886798 IRQs, silent
-C64Music/MUSICIANS/D/Drumtex/Captain_Cloudberry_loader.sid	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/E/Eclipse/Night.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/E/Eclipse/Suicide.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/F/FAME/Hendriks_Michael/Shogun.sid	0 frames from 0.00 s (-0.00 frames after init), 1397919 IRQs, silent
-C64Music/MUSICIANS/F/FieserWolF/All_the_Way_to_Reusel.sid	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/F/Flotsam/Kinesys_6510.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/F/Follin_Tim/Peter_Pack_Rat.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 67 IRQs, silent
-C64Music/MUSICIANS/F/Fredrik/Vals_i_Gryning.sid	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/H/Haard_Lars/Blood_n_Guts.sid	0 frames from 0.00 s (-0.00 frames after init), 120 IRQs, sounded
-C64Music/MUSICIANS/H/Hawes_Chuck/Ave_Maria.sid	123 frames from 0.02 s (0.97 frames after init), 613 IRQs, silent
-C64Music/MUSICIANS/H/Hawes_Chuck/Widor.sid	123 frames from 0.02 s (0.97 frames after init), 613 IRQs, silent
-C64Music/MUSICIANS/H/Hermit/3SID_Tracker_Demo_1_3SID.sid	1 frames from 0.00 s (0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/H/Hermit/Earmind_3SID.sid	1 frames from 0.00 s (0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/H/Hoernell_Karl/Scuttlebutt_64.sid	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/J/Joeli_Jani/Nine_Nights_from_the_Black_Moon.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/J/Joseph_Richard/Wicked.sid	jammed, 121 frames from 0.10 s (0.04 frames after init), 120 IRQs, silent
-C64Music/MUSICIANS/K/Koloncsak_Zsolt/Novotrade_Intro.sid	0 frames from 0.00 s (-0.00 frames after init), 747773 IRQs, silent
-C64Music/MUSICIANS/K/Kramer_Cees/Snoopy.sid	80 frames from 0.02 s (0.41 frames after init), 100 IRQs, sounded
-C64Music/MUSICIANS/L/Lft/Foerklaedd_Gud_beta.sid	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
-C64Music/MUSICIANS/L/Lft/Foerklaedd_Gud_delta.sid	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
-C64Music/MUSICIANS/L/Lft/Foerklaedd_Gud_epsilon.sid	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
-C64Music/MUSICIANS/L/Lft/Foerklaedd_Gud_eta.sid	84 frames from 0.02 s (0.87 frames after init), 418 IRQs, silent
-C64Music/MUSICIANS/L/Lft/Foerklaedd_Gud_gamma.sid	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
-C64Music/MUSICIANS/L/Lft/Foerklaedd_Gud_zeta.sid	84 frames from 0.02 s (0.87 frames after init), 418 IRQs, silent
-C64Music/MUSICIANS/L/Lft/Fratres_Arvo_Paert_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 106 IRQs, sounded
-C64Music/MUSICIANS/M/Mad_Scientist/Cursed_Key.sid	13 frames from 0.33 s (8.26 frames after init), 14 IRQs, sounded
-C64Music/MUSICIANS/M/Magnar/Lash_tune_1.sid	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/M/Maktone/Explorer.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/M/Martinland/Koalaminne.sid	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/M/Mcee/Finally_I-Play.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/M/Mcee/No_Limits.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/M/Mcee/She_Drives_Me_Crazy.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/M/Mercury/Yeti.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/M/Mindflow/Matador.sid	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/M/Monte_Boyd/Snow_Wars.sid	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/O/Ouwehand_Reyn/Help.sid	101 frames from 0.02 s (1.00 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/P/Peet/Harvy.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/P/Peet/Revolution_glenz.sid	101 frames from 0.02 s (1.00 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/P/Peet/Vari.sid	0 frames from 0.00 s (-0.00 frames after init), 753426 IRQs, silent
-C64Music/MUSICIANS/P/Pernet/Mega_Digi.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/P/Psych858o/Industrial_Dawn.sid	101 frames from 0.02 s (0.99 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/P/Puterman/Re_struction.sid	101 frames from 0.02 s (1.06 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/R/Ramos/Gouitar_Song.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/R/Recanatese_Luigi/Arrivo_v1.sid	69 frames from 0.02 s (0.84 frames after init), 343 IRQs, silent
-C64Music/MUSICIANS/R/Recanatese_Luigi/El_Joe.sid	0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
-C64Music/MUSICIANS/R/Recanatese_Luigi/Elia.sid	69 frames from 0.02 s (0.84 frames after init), 343 IRQs, silent
-C64Music/MUSICIANS/R/Recanatese_Luigi/Guerra.sid	69 frames from 0.02 s (0.84 frames after init), 343 IRQs, silent
-C64Music/MUSICIANS/R/Red_Duijckaerts_Roger/Big_Fun.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/R/Rockin_Limited/Schaefers_Joerg/Dreamix.sid	0 frames from 0.00 s (-0.00 frames after init), 96 IRQs, sounded
-C64Music/MUSICIANS/S/SIDwave/Mazza_Blauze.sid	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/S/Sanyo/Tropical_Storm_tune_3.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/S/Sanyo/Tropical_Storm_tune_6.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/S/Shock/Buddha.sid	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/S/Shock/Its_Too_Late.sid	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/S/Shock/Road_Running.sid	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/S/Shock/Suns_Shining.sid	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/S/Shogoon/Lullaby_for_Teddy_Bear_2SID.sid	1 frames from 0.02 s (0.91 frames after init), 2 IRQs, silent
-C64Music/MUSICIANS/S/Sir/Megablast_part_3.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 689 IRQs, silent
-C64Music/MUSICIANS/S/Sorex/Utter_hardcore_power_mix.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/S/Stainless_Steel/Cosmic.sid	101 frames from 0.02 s (1.06 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/S/Street_Tuff/G-Spot_tinitus_remix.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/S/Summers_Paul/Strategic_Defence_Initiative.sid	1 frames from 0.02 s (1.07 frames after init), 819284 IRQs, silent
-C64Music/MUSICIANS/S/Svensson_Roger/Jump.sid	0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, sounded
-C64Music/MUSICIANS/T/TSM/Fiki_Fiki_2SID.sid	1 frames from 0.02 s (1.06 frames after init), 1 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Aliens_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Cybo_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Eviltwin_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Fidelity_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Finity_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Giovanni_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Ring-a-sync_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Sauceage_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/Televicious/Symphonic_2SID.sid	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/T/The_Gee/Ready_or_Not.sid	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/T/Toy/BrumBrum.sid	121 frames from 0.02 s (0.86 frames after init), 599 IRQs, silent
-C64Music/MUSICIANS/U/Uctumi/Power_of_Two_2SID.sid	1 frames from 0.02 s (1.06 frames after init), 1 IRQs, silent
-C64Music/MUSICIANS/V/Vincenzo/Butterfly_Effect.sid	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/V/Vincenzo/Quad_Core_tune_3.sid	101 frames from 0.02 s (0.95 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/W/Walt/Amiga_Works_part_1.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 112 IRQs, silent
-C64Music/MUSICIANS/W/Warlock/Their_Law.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/W/Warner_Silas/Beyond_Castle_Wolfenstein.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 259 IRQs, silent
-C64Music/MUSICIANS/W/Warner_Silas/Castle_Wolfenstein.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 259 IRQs, silent
-C64Music/MUSICIANS/W/Waz/Digital_Acid_Zaw_Remix.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
-C64Music/MUSICIANS/W/Widding_Roy_Johan/City_Bomber_4k.sid	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/W/Widding_Roy_Johan/Panic_in_the_Bank.sid	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
-C64Music/MUSICIANS/Y/Yaemon/Echo_Hawk.sid	jammed, 0 frames from 0.00 s (-0.00 frames after init), 4 IRQs, silent
-C64Music/MUSICIANS/Y/Yattaman/Disco_Invader.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
-C64Music/MUSICIANS/Y/Yattaman/Piejo_kury_piejo.sid	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+# the_known_failures_still_fail plays every one and fails when one passes, so a fix takes it off here. A tune's
+# id (FNV-1a, 64 bits, of its path relative to fixtures/SIDs, as test_sid_corpus prints it), a tab, what the test
+# saw: its error, the frames played on time from the first call, how late that call came after init returned, the
+# interrupts taken, and whether it was heard. No tune is named here, nor its path (AGENTS.md, the fixtures).
+a49f0edd4e42929f	129 frames from 0.02 s (1.10 frames after init), 641 IRQs, silent
+98a4d1ae7a537be6	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+9305bd8aa4f32c60	101 frames from 0.02 s (1.18 frames after init), 501 IRQs, silent
+4723ddf58a211725	jammed, 0 frames from 0.00 s (-0.00 frames after init), 47 IRQs, silent
+60feabcb4c4806b3	121 frames from 0.02 s (0.98 frames after init), 600 IRQs, silent
+860f8f97a54007ab	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
+bdc43d47e3c8418d	121 frames from 0.02 s (0.86 frames after init), 599 IRQs, silent
+2fec7b6ca741a48d	97 frames from 0.02 s (0.99 frames after init), 101 IRQs, sounded
+355fde81095e9b05	120 frames from 0.02 s (0.25 frames after init), 598 IRQs, silent
+19b40fde8ff25708	jammed, 0 frames from 0.00 s (-0.00 frames after init), 141 IRQs, silent
+232f29684cca878e	120 frames from 0.02 s (0.83 frames after init), 599 IRQs, silent
+9655d67c29e71f4e	jammed, 0 frames from 0.00 s (-0.00 frames after init), 11422 IRQs, silent
+6e0f989428bd5e92	jammed, 0 frames from 0.00 s (-0.00 frames after init), 453 IRQs, silent
+48caf3a765d7da96	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
+bbe9f6bc5ac1b607	121 frames from 0.02 s (1.01 frames after init), 599 IRQs, silent
+3b7ad21aa7800849	121 frames from 0.02 s (0.31 frames after init), 599 IRQs, silent
+0215964bda8feb91	11 frames from 0.37 s (9.24 frames after init), 12 IRQs, sounded
+66104d15b143d833	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
+a7501cb7c2cba59f	120 frames from 0.02 s (0.55 frames after init), 599 IRQs, silent
+fbe0d2e321a1b493	jammed, 0 frames from 0.00 s (-0.00 frames after init), 34430 IRQs, sounded
+aa4dc103713d7e5c	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+0b48390dea290ede	120 frames from 0.02 s (0.84 frames after init), 599 IRQs, silent
+167364eedf10c142	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+b508ca32dc203f57	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+30dcec62cd0df643	121 frames from 0.02 s (0.86 frames after init), 599 IRQs, silent
+7d2f55e2571dd3e2	jammed, 0 frames from 0.00 s (-0.00 frames after init), 6186 IRQs, silent
+34ad6c836478d6e7	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1408 IRQs, silent
+d7fd403e97e0bd3d	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1408 IRQs, silent
+e633afc6d89fce96	120 frames from 0.02 s (1.04 frames after init), 598 IRQs, silent
+9d795c4f49fa8d9b	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+ef4f3d274436c349	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
+059943bcd04dff4d	jammed, 0 frames from 0.00 s (-0.00 frames after init), 448 IRQs, silent
+1da5e90711368817	0 frames from 0.00 s (-0.00 frames after init), 753283 IRQs, silent
+34a20a768b7ed73b	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+54205e86c3b15df4	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
+96e798c965d4e1f6	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+a1f08785a4caefe0	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+33440c095b65e03a	121 frames from 0.02 s (0.85 frames after init), 599 IRQs, silent
+d93ff73c0d8208b0	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
+058b643b0c6d669a	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+13bdf74cd458fa99	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
+1b01d32a2c8650f9	2 frames from 0.02 s (1.09 frames after init), 2 IRQs, sounded
+b60bc8d8f860e864	2 frames from 0.02 s (1.09 frames after init), 2 IRQs, sounded
+33d1cce72533c7d2	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
+ae7bd67ac53388c4	61 frames from 0.05 s (2.12 frames after init), 62 IRQs, sounded
+72a5578234410831	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
+4b7112a500c0a0d2	2 frames from 0.02 s (1.12 frames after init), 2 IRQs, sounded
+af7944c455d21c73	101 frames from 0.02 s (1.06 frames after init), 501 IRQs, silent
+7cdccfcb892f1e18	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
+1b7e72d6c2c6df75	jammed, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+c895e2953e341305	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
+b34e6a833768a6e9	0 frames from 0.00 s (-0.00 frames after init), 752688 IRQs, silent
+c17db4501f6c18e3	0 frames from 0.00 s (-0.00 frames after init), 1399320 IRQs, silent
+3ef2612f0ba4c815	0 frames from 0.00 s (-0.00 frames after init), 262718 IRQs, silent
+a9a6d5ef958e394d	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+3968f51ded6c306d	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+b8e257f91e6a0771	jammed, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+a46c21174cbb08b2	0 frames from 0.00 s (-0.00 frames after init), 101 IRQs, sounded
+c055545a16c2f978	0 frames from 0.00 s (-0.00 frames after init), 886798 IRQs, silent
+8008bb5ff48ec736	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
+9f99909d764e0caf	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+a1b8de623e90d135	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+025eade73cbb8431	0 frames from 0.00 s (-0.00 frames after init), 1397919 IRQs, silent
+c82840007aa53bcd	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
+745c55689fbc5e2c	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+7189bb6a69844022	jammed, 0 frames from 0.00 s (-0.00 frames after init), 67 IRQs, silent
+f997e064b1cdcc85	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
+3f4a0071476f1a79	0 frames from 0.00 s (-0.00 frames after init), 120 IRQs, sounded
+b8d31c15c1bab363	123 frames from 0.02 s (0.97 frames after init), 613 IRQs, silent
+9f46eb5091924135	123 frames from 0.02 s (0.97 frames after init), 613 IRQs, silent
+af985afd1ae2062c	1 frames from 0.00 s (0.00 frames after init), 0 IRQs, silent
+bb58e9a0edcb2aae	1 frames from 0.00 s (0.00 frames after init), 0 IRQs, silent
+8e65a9124dffc82d	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
+61463232476c56b6	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+e776f0e697af35b5	jammed, 121 frames from 0.10 s (0.04 frames after init), 120 IRQs, silent
+e2e7195052b229d3	0 frames from 0.00 s (-0.00 frames after init), 747773 IRQs, silent
+746765dba05c5875	80 frames from 0.02 s (0.41 frames after init), 100 IRQs, sounded
+8a4be709c4d73b04	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
+611f3bcca6da3a10	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
+fa3c239adcaf84e4	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
+71a94cd4adfb5b52	84 frames from 0.02 s (0.87 frames after init), 418 IRQs, silent
+ade3428b6391a2db	84 frames from 0.02 s (0.85 frames after init), 418 IRQs, silent
+625a24b1083fd03c	84 frames from 0.02 s (0.87 frames after init), 418 IRQs, silent
+52276f721c39d8c1	0 frames from 0.00 s (-0.00 frames after init), 106 IRQs, sounded
+9b39c539fec099eb	13 frames from 0.33 s (8.26 frames after init), 14 IRQs, sounded
+79268da96681b071	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
+d0b9c68be16a5eda	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+9fae86f7b91fb3c7	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
+9b986b9374231c24	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+66e83ebb57526830	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+5214e7752e652a4f	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+ca417dfaa6765656	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+07da30c4ebfb4d14	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
+4cebfc250aba83b1	101 frames from 0.02 s (1.01 frames after init), 501 IRQs, silent
+5cf8d2c17d42bea1	101 frames from 0.02 s (1.00 frames after init), 501 IRQs, silent
+b5e1944e885d7f6b	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+2267176e0d3a0f35	101 frames from 0.02 s (1.00 frames after init), 501 IRQs, silent
+3d1281c8bf4c9bd7	0 frames from 0.00 s (-0.00 frames after init), 753426 IRQs, silent
+875dc5a199ea57c5	jammed, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+039f9ccaea0c9134	101 frames from 0.02 s (0.99 frames after init), 501 IRQs, silent
+b3e933f3a1665140	101 frames from 0.02 s (1.06 frames after init), 501 IRQs, silent
+bb208f67c72aaed4	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+2ac1c1b4a5903c60	69 frames from 0.02 s (0.84 frames after init), 343 IRQs, silent
+3d1a7b7a56104f7d	0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
+6cd5428cfc09b2be	69 frames from 0.02 s (0.84 frames after init), 343 IRQs, silent
+4c9a072965be8dd3	69 frames from 0.02 s (0.84 frames after init), 343 IRQs, silent
+d92dd1988459e106	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+3d2940116e04eef3	0 frames from 0.00 s (-0.00 frames after init), 96 IRQs, sounded
+687c85ce55231cbe	101 frames from 0.02 s (1.05 frames after init), 501 IRQs, silent
+f42691b66e62f983	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+5c25c3c14a80914c	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+d5fda14f646b488e	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
+1fa40ac2671033e4	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
+4506d711f0736e3e	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
+9e0c3093745fc19c	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
+09ca4bbcf2c544cd	1 frames from 0.02 s (0.91 frames after init), 2 IRQs, silent
+3fb65dea59e21cd2	jammed, 0 frames from 0.00 s (-0.00 frames after init), 689 IRQs, silent
+9947b850e55edd9d	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+800a2b7b01625764	101 frames from 0.02 s (1.06 frames after init), 501 IRQs, silent
+94b28e1fcfbf3700	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+332262f12a0c9ef3	1 frames from 0.02 s (1.07 frames after init), 819284 IRQs, silent
+fc88d007c462970f	0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, sounded
+a29d9a284431cfff	1 frames from 0.02 s (1.06 frames after init), 1 IRQs, silent
+0bfdb404f7c698e2	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+42a0db4bcb27b893	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+92da5984aa21cd42	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+71479ca39b021058	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+f386fa5f0fdf5deb	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+2a9e213e648a795f	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+b0874044db23a79c	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+7c1d7da94591b290	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+0a1b29e1bc40ec82	0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+72aa49d5c3dcdc8f	101 frames from 0.02 s (1.02 frames after init), 501 IRQs, silent
+cedeb90bc8248391	121 frames from 0.02 s (0.86 frames after init), 599 IRQs, silent
+061c4575f991bd6a	1 frames from 0.02 s (1.06 frames after init), 1 IRQs, silent
+821caedbcdd71b98	101 frames from 0.02 s (1.04 frames after init), 501 IRQs, silent
+716976f95786b899	101 frames from 0.02 s (0.95 frames after init), 501 IRQs, silent
+0b9a1bd24ebe1728	jammed, 0 frames from 0.00 s (-0.00 frames after init), 112 IRQs, silent
+be7995a555436ee0	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+060a94bd3977317f	jammed, 0 frames from 0.00 s (-0.00 frames after init), 259 IRQs, silent
+9ef9ba8d3bb36be3	jammed, 0 frames from 0.00 s (-0.00 frames after init), 259 IRQs, silent
+6cde8c91c276ffeb	jammed, 0 frames from 0.00 s (-0.00 frames after init), 1 IRQs, silent
+608fc18d422b65f3	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
+b38cc052f8b6c7f4	101 frames from 0.02 s (1.03 frames after init), 501 IRQs, silent
+19f48623bd5faa6c	jammed, 0 frames from 0.00 s (-0.00 frames after init), 4 IRQs, silent
+7c96559602af4f25	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent
+94568073b262a6ee	the tune covers the 6510's vectors, 0 frames from 0.00 s (-0.00 frames after init), 0 IRQs, silent

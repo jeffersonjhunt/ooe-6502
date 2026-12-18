@@ -54,6 +54,7 @@
 #include "harness.h"
 #include "scratch.h"
 #include "test_support.h"
+#include "fixture_find.h"
 
 #include "console_card.h"
 #include "dp_video.h"
@@ -83,12 +84,12 @@ namespace
     const std::string BANNER = "\r\n" EMU_OO2_BANNER "\r\n"; // the BIOS's banner, on a line of its own
     const std::string READY = "? for its commands\r\n*"; // the monitor's first prompt
     const std::string ASK = "Enter it? (Y/N) ";
-    const std::string ROMS = EMU_FIXTURE_DIR "/apple2e/";
-    const std::string IIE = ROMS + "iie-enhanced-c000-ffff.bin";
-    const std::string CHARS = ROMS + "iie-video-enhanced-342-0265-a.bin";
-    const std::string P5 = ROMS + "disk2-16-p5-boot-341-0027-a.bin";
-    const std::string P6 = ROMS + "disk2-16-p6-sequencer-341-0028-a.bin";
-    const std::string TRAIL_DSK = EMU_FIXTURE_DIR "/disks/The Oregon Trail.dsk"; // test_iie's DOS 3.3 disk
+    const std::string ROMS = EMU_FIXTURE_DIR "/apple2e";
+    const std::string IIE = fixture::find(ROMS, fixture::IIE_ROM);
+    const std::string CHARS = fixture::find(ROMS, fixture::IIE_CHARS);
+    const std::string P5 = fixture::find(ROMS, fixture::DISK2_P5);
+    const std::string P6 = fixture::find(ROMS, fixture::DISK2_P6);
+    const std::string DOS_DSK = fixture::find(EMU_FIXTURE_DIR "/disks", fixture::DOS_DISK); // test_iie's
     constexpr uint32_t SWITCH20 = 1u << 20;                                     // hw/bios.md: Apple IIe mode at a reset
     constexpr uint32_t BIOS_APPLE = 0xFF002C;
     constexpr uint32_t RESULT = 0x003000; // where the test program leaves its P
@@ -299,9 +300,9 @@ TEST(the_speaker_clicks_for_the_bell)
 
 TEST(dos_3_3_boots_from_the_disk_ii_in_slot_6)
 {
-    if (skip(!have_roms() || !have(TRAIL_DSK) || !have(P5) || !have(P6), "IIe ROMs, Disk II PROMs or DOS disk"))
+    if (skip(!have_roms() || !have(DOS_DSK) || !have(P5) || !have(P6), "IIe ROMs, Disk II PROMs or DOS disk"))
         return;
-    Kit k(true, TRAIL_DSK);
+    Kit k(true, DOS_DSK);
     REQUIRE(k.ok);
     REQUIRE(k.enter());
     for (int seconds = 0; seconds < 20 && !k.screen_has("LOADING INTEGER BASIC"); ++seconds)

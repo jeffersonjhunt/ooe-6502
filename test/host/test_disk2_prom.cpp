@@ -13,6 +13,7 @@
  */
 
 #include "harness.h"
+#include "fixture_find.h"
 
 #include "cpu6502.h"
 #include "decoder.h"
@@ -38,7 +39,7 @@ namespace
     /// (a step is 140 master ticks, a cycle 35): 256 and 32 at 8.18 MHz.
     constexpr uint64_t BYTE = 64 * 140 / 35;
     constexpr uint64_t HOLD8 = 8 * 140 / 35;
-    const std::string P6 = EMU_FIXTURE_DIR "/apple2e/disk2-16-p6-sequencer-341-0028-a.bin";
+    const std::string P6 = ooe::test::fixture::find(EMU_FIXTURE_DIR "/apple2e", ooe::test::fixture::DISK2_P6);
     bool have(const std::string &path) { return std::ifstream(path).good(); }
 
     constexpr unsigned PH0 = 0x0, MOTOR_OFF = 0x8, MOTOR_ON = 0x9, Q6L = 0xC, Q6H = 0xD, Q7L = 0xE, Q7H = 0xF;

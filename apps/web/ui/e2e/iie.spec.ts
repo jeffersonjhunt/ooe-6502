@@ -1,19 +1,44 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { openDebugger, openSettings, phosphor, powerOn } from "./ui";
 
 // The real enhanced IIe in the browser, when the owner's ROMs are in the
-// gitignored fixtures (test/host/fixtures/apple2e, index.txt): picked as
-// files, as a visitor would, and never part of the build. Skipped elsewhere.
+// gitignored fixtures (test/host/fixtures/apple2e): picked as files, as a
+// visitor would, and never part of the build. Skipped elsewhere.
 // OO1_IIE_DIR names another folder of them (a worktree has no fixtures).
+// No fixture is named here (AGENTS.md): each is found by its bytes, as
+// test/host/fixture_find.h finds them, and handed to the page by a plain name.
 
 const dir = process.env.OO1_IIE_DIR ? `${process.env.OO1_IIE_DIR}/` : fileURLToPath(new URL("../../../../test/host/fixtures/apple2e/", import.meta.url));
-const ROM = "iie-enhanced-c000-ffff.bin";
-const CHARS = "iie-video-enhanced-342-0265-a.bin";
-const P5 = "disk2-16-p5-boot-341-0027-a.bin";
-const P6 = "disk2-16-p6-sequencer-341-0028-a.bin";
-const have = existsSync(dir + ROM) && existsSync(dir + CHARS);
+const disks = process.env.OO1_DISKS_DIR ? `${process.env.OO1_DISKS_DIR}/` : fileURLToPath(new URL("../../../../test/host/fixtures/disks/", import.meta.url));
+
+/** FNV-1a, 64 bits, over a file's bytes: fixture_find.h's. */
+function fnv1a(bytes: Uint8Array) {
+  let h = 0xcbf29ce484222325n;
+  for (const b of bytes) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n);
+  return h;
+}
+
+/** The file in `folder` with this size and hash (fixture_find.h's ids), "" if none: its path, never said. */
+function find(folder: string, size: number, fnv: bigint) {
+  if (!existsSync(folder)) return "";
+  for (const f of readdirSync(folder)) {
+    const path = folder + f;
+    if (statSync(path).isFile() && statSync(path).size === size && fnv1a(readFileSync(path)) === fnv) return path;
+  }
+  return "";
+}
+
+const ROM = find(dir, 16384, 0xcfb83fb48221d0b1n);
+const CHARS = find(dir, 4096, 0x53b307c881cc1c24n);
+const P5 = find(dir, 256, 0x63abbd5c4e74e4f9n);
+const P6 = find(dir, 256, 0xc8f59dae160dc0b4n);
+const WOZ = find(disks, 234790, 0x243421aaae8d777bn); // a WOZ that boots to a hi-res menu
+const have = ROM !== "" && CHARS !== "";
+
+/** A fixture for the page's file picker, under a plain name. */
+const file = (name: string, path: string) => ({ name, mimeType: "application/octet-stream", buffer: readFileSync(path) });
 
 /** Lit canvas pixels in a box given in the screen's 640x480. */
 function lit(page: Page, x: number, y: number, w: number, h: number) {
@@ -40,8 +65,8 @@ test("the owner's enhanced IIe: boots to Applesoft, answers, Ctrl-Reset keeps th
   await powerOn(page);
   await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
   await page.getByTestId("apple-file").setInputFiles([
-    { name: ROM, mimeType: "application/octet-stream", buffer: readFileSync(dir + ROM) },
-    { name: CHARS, mimeType: "application/octet-stream", buffer: readFileSync(dir + CHARS) },
+    file("iie.bin", ROM),
+    file("chars.bin", CHARS),
   ]);
   await expect(page.getByTestId("apple-meta")).toHaveText("16 KB · yours, kept in this browser");
   await expect(page.getByTestId("apple-note")).toHaveText("The machine restarted. No Disk II PROMs: the drive needs its boot ROM and sequencer");
@@ -90,8 +115,8 @@ test("in Apple II mode F6 leaves the screen, and the key strip is hidden", async
   await powerOn(page);
   await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
   await page.getByTestId("apple-file").setInputFiles([
-    { name: ROM, mimeType: "application/octet-stream", buffer: readFileSync(dir + ROM) },
-    { name: CHARS, mimeType: "application/octet-stream", buffer: readFileSync(dir + CHARS) },
+    file("iie.bin", ROM),
+    file("chars.bin", CHARS),
   ]);
   await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
   await openSettings(page);
@@ -112,8 +137,8 @@ test("a program pasted into the IIe, faster than Applesoft takes it, arrives who
   await powerOn(page);
   await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
   await page.getByTestId("apple-file").setInputFiles([
-    { name: ROM, mimeType: "application/octet-stream", buffer: readFileSync(dir + ROM) },
-    { name: CHARS, mimeType: "application/octet-stream", buffer: readFileSync(dir + CHARS) },
+    file("iie.bin", ROM),
+    file("chars.bin", CHARS),
   ]);
   await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
   await openSettings(page);
@@ -136,22 +161,21 @@ test("a program pasted into the IIe, faster than Applesoft takes it, arrives who
   await page.screenshot({ path: `test-results/iie-lores-${test.info().project.name}.png` });
 });
 
-test("the Disk II boots The Oregon Trail from the owner's WOZ, the drive light on while it loads", async ({ page }) => {
-  const woz = `${process.env.OO1_DISKS_DIR ?? fileURLToPath(new URL("../../../../test/host/fixtures/disks/", import.meta.url))}/The Oregon Trail - Disk 1, Side A.woz`;
-  test.skip(!existsSync(woz) || !existsSync(dir + P5) || !existsSync(dir + P6), "no WOZ or Disk II PROMs among the fixtures");
+test("the Disk II boots a WOZ disk to its menu", async ({ page }) => {
+  test.skip(WOZ === "" || P5 === "" || P6 === "", "no WOZ or Disk II PROMs among the fixtures");
   test.setTimeout(120_000);
   await page.goto("./?sd=empty");
   await powerOn(page);
   await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
   await page.getByTestId("apple-file").setInputFiles([
-    { name: ROM, mimeType: "application/octet-stream", buffer: readFileSync(dir + ROM) },
-    { name: CHARS, mimeType: "application/octet-stream", buffer: readFileSync(dir + CHARS) },
-    { name: P5, mimeType: "application/octet-stream", buffer: readFileSync(dir + P5) },
-    { name: P6, mimeType: "application/octet-stream", buffer: readFileSync(dir + P6) },
+    file("iie.bin", ROM),
+    file("chars.bin", CHARS),
+    file("p5.bin", P5),
+    file("p6.bin", P6),
   ]);
   await expect(page.getByTestId("apple-note")).toHaveText("The machine restarted"); // nothing missing
-  await page.getByTestId("disk-file").setInputFiles({ name: "The Oregon Trail.woz", mimeType: "application/octet-stream", buffer: readFileSync(woz) });
-  await expect(page.getByTestId("disk-name")).toHaveText("Drive 1 · The Oregon Trail.woz");
+  await page.getByTestId("disk-file").setInputFiles(file("menu.woz", WOZ));
+  await expect(page.getByTestId("disk-name")).toHaveText("Drive 1 · menu.woz");
   await expect(page.getByTestId("disk-note")).toHaveText("Start Apple IIe boots it");
   await phosphor(page, "Colour");
   await openSettings(page);
@@ -163,28 +187,27 @@ test("the Disk II boots The Oregon Trail from the owner's WOZ, the drive light o
   const video = page.getByTestId("dev-apple").locator('[data-reg="Video"]');
   await expect(video).toHaveText("hi-res · page 2", { timeout: 30_000 });
   await expect(page.getByTestId("disk-light")).not.toHaveClass(/on/, { timeout: 60_000 }); // loaded: the drive stops
-  // "The Oregon Trail" in white across the top of the menu.
+  // The menu's title in white across the top.
   await expect.poll(() => lit(page, 0, 20, 640, 50)).toBeGreaterThan(2000);
-  await page.screenshot({ path: `test-results/oregon-trail-${test.info().project.name}.png` });
+  await page.screenshot({ path: `test-results/iie-woz-menu-${test.info().project.name}.png` });
 });
 
 test("a disk put in at BASIC's prompt boots on Reboot, and the drive says so", async ({ page }) => {
-  const woz = `${process.env.OO1_DISKS_DIR ?? fileURLToPath(new URL("../../../../test/host/fixtures/disks/", import.meta.url))}/The Oregon Trail - Disk 1, Side A.woz`;
-  test.skip(!existsSync(woz) || !existsSync(dir + P5) || !existsSync(dir + P6), "no WOZ or Disk II PROMs among the fixtures");
+  test.skip(WOZ === "" || P5 === "" || P6 === "", "no WOZ or Disk II PROMs among the fixtures");
   await page.goto("./?sd=empty");
   await powerOn(page);
   await expect(page.getByTestId("crt-text")).toContainText("BACKPLANE BIOS 0.26", { timeout: 15_000 });
   await page.getByTestId("apple-file").setInputFiles([
-    { name: ROM, mimeType: "application/octet-stream", buffer: readFileSync(dir + ROM) },
-    { name: P5, mimeType: "application/octet-stream", buffer: readFileSync(dir + P5) },
-    { name: P6, mimeType: "application/octet-stream", buffer: readFileSync(dir + P6) },
+    file("iie.bin", ROM),
+    file("p5.bin", P5),
+    file("p6.bin", P6),
   ]);
   await openSettings(page);
   await page.getByTestId("apple-start").click();
   await expect(page.getByTestId("disk-note")).toHaveText(/^No disk: the IIe waits for one/, { timeout: 10_000 });
   await page.getByTestId("apple-reset").click(); // to BASIC
   await expect(page.getByTestId("disk-light")).not.toHaveClass(/on/, { timeout: 10_000 });
-  await page.getByTestId("disk-file").setInputFiles({ name: "The Oregon Trail.woz", mimeType: "application/octet-stream", buffer: readFileSync(woz) });
+  await page.getByTestId("disk-file").setInputFiles(file("menu.woz", WOZ));
   await expect(page.getByTestId("disk-note")).toHaveText("Reboot boots it (or PR#6 in BASIC)");
   await page.waitForTimeout(1000);
   await expect(page.getByTestId("disk-light")).not.toHaveClass(/on/); // in, and nothing reads it: a real IIe's way

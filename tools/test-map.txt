@@ -146,6 +146,7 @@ test/host/sid_known_failures.txt                test_sid_corpus
 test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
+test/host/fixture_find.h                        test_iie test_oo2_kit_12 test_disk2_prom
 test/host/oo2_diag.h                            test_oo2_diag test_ooap_diag
 test/host/ooap_vectors.h                        ooap
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session test_cycle_profiler
