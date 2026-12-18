@@ -1,12 +1,13 @@
 The One Off Emulator for 6502 (ooe-6502)
 =========================================
 
-A cycle-accurate emulator of 6502 machines: an NMOS 6502 and W65C02S core that makes every bus access the chip
-makes, the devices around it, and machines built from plain-text descriptions. It runs the **OO-1** (the One Off
-One, a backplane computer with a W65C02S at 8.18 MHz, its north bridge, video, sound, storage, USB, serial, DMA, a
-Disk II and a front panel, and an Apple II mode) as its main machine, and also the Apple-1 and Ben Eater's
-breadboard computer. It has a terminal front end with a bring-up debugger, a `.sid` player, and a WebAssembly
-build with the web app that runs the OO-1 in a browser.
+A cycle-accurate emulator of 6502 machines: an NMOS 6502 and W65C02S core, and a W65C816S core, that make every
+bus access the chip makes, the devices around them, and machines built from plain-text descriptions. It runs the
+**OO-1** (the One Off One, a backplane computer with a W65C02S at 8.18 MHz, its north bridge, video, sound, storage,
+USB, serial, DMA, a Disk II and a front panel, and an Apple II mode) and the **OO-2** (its successor, on the
+W65C816S, from the kits in `oo2/`), and also the Apple-1 and Ben Eater's breadboard computer. It has a terminal
+front end with a bring-up debugger, a `.sid` player, a WebAssembly build with the web app that runs the OO-1 or
+the OO-2 in a browser, and a Mac app.
 
 Working on it? Read [AGENTS.md](AGENTS.md) first.
 
@@ -56,7 +57,7 @@ their sums (held by `tools/check_kit.py`), so they need neither cc65 nor a 6502 
 ## The test API
 
 A test outside this tree (OODOS's, OO-Amp's) drives a machine through `ooe::test_api` ([its
-header](components/test_api/include/ooe/test_api.h), version 0.8.0: reported, never checked): a `Rig` loads a machine
+header](components/test_api/include/ooe/test_api.h), which carries its version: reported, never checked): a `Rig` loads a machine
 file or a kit (`load_kit("oo1/1.0")`, its machine file the one its MANIFEST names or the folder's one `.machine`), runs for durations on the machine's own clock (`run_for(ms(500))`,
 [ooe/test_time.h](components/test_api/include/ooe/test_time.h)), types on the serial line (`type`) or the USB keyboard
 (`type_usb`), reads the serial output (`take_output`, `wait_for`) and the video card's text (`screen_text`), reads
@@ -86,26 +87,27 @@ fail to link. [test_api_consumer/](test/host/test_api_consumer/) is a consumer o
 
 ## The web app
 
-The same core, as an ES module (`apps/web`): `Session` (`components/session`) behind embind, with the OO-1's
-machine and ROM from the kit built in. It builds in a pinned emsdk image, so only Docker is needed:
+The same core, as an ES module (`apps/web`): `Session` (`components/session`) behind embind, a module for each
+machine with its kit's machine file and ROM built in: the OO-1's from `oo1/1.0`, the OO-2's from the kit
+`apps/web/CMakeLists.txt`'s `EMU_OO2_KIT` names. It builds in a pinned emsdk image, so only Docker is needed:
 
 ```
-tools/web_build.sh          # build/web/apps/web/oo1.mjs + oo1.wasm, then ctest --preset web
+tools/web_build.sh          # build/web/apps/web/oo1.mjs + oo1.wasm and oo2.mjs + oo2.wasm, then ctest --preset web
 ```
 
 The page that runs it is `apps/web/ui` (TypeScript and Vite; its own [README](apps/web/ui/README.md)): `npm ci`
 there, then `npm run dev`, `npm test` (vitest), `npm run build` and `npx playwright test` (e2e). It reaches the
 machine only through `MachinePort` ([docs/MACHINE_PORT.md](docs/MACHINE_PORT.md)), and puts the OODOS 1.0.1 demo card
-(`test/host/sd/demo.sparse`) in the SD slot. The site vendors the built page. The release tools are in
-[tools/release/](tools/release/README.md).
+(`test/host/sd/demo.sparse`) in the SD slot. The site vendors the built page.
+[tools/release/](tools/release/README.md) says where the catalog's cards are built.
 
 ## The Mac app
 
 The same core again, for macOS (`apps/mac`, stage 1; its own [README](apps/mac/README.md)): a SwiftUI app that runs
 the OO-1 1.0 kit with its screen, keyboard, sound, an SD card from a file, power, reset and the page's speeds, and
-the OO-2 0.11 kit with the OODOS 2.1 card (fetched from the assets site and checked, never bundled). It
-reaches the core only through the C API, [`ooe_c.h`](components/capi/include/ooe_c.h) (`components/capi`, version
-0.5.0: reported, never checked), which is the web page's bindings call for call. Swift Package Manager builds the
+the OO-2 0.12 kit with the latest OODOS 2.x card (fetched from the assets site and checked, never bundled). It
+reaches the core only through the C API, [`ooe_c.h`](components/capi/include/ooe_c.h) (`components/capi`, which
+carries its version: reported, never checked), which is the web page's bindings call for call. Swift Package Manager builds the
 core on the Mac from [`Package.swift`](Package.swift); nothing else is installed there. On Linux, `test_capi` holds
 the C API and `test_mac_sources` (`tools/check_mac_sources.py`) holds the package's source list to CMake's.
 
@@ -212,8 +214,8 @@ emulator --machine oo2/0.12/oo-2.machine --clock 0 --sd card.img --until 'PASS' 
 - The status when the run ends any other way (a limit, end of input, `q`, Ctrl-C): **254** if an `--until` was
   given and never met, else 0. 1 is an error (a file that can't be read or written), 2 a usage error.
 - `--screen-text FILE` writes the OO-2's text layer as the emulator exits: a heading, its 30 rows of 80
-  characters (any code outside `$20`-`$7E` as `.`), then the same rows as cells, `CCAA` each (the code and its
-  attribute in hex), so a test can check the screen without comparing images.
+  characters, or 40 for a 40-column layer (any code outside `$20`-`$7E` as `.`), then the same rows as cells,
+  `CCAA` each (the code and its attribute in hex), so a test can check the screen without comparing images.
 
 TEXT takes escapes: `\r` Return, `\n`, `\t`, `\e` Esc, `\\` a backslash, `\xHH` any byte.
 
@@ -369,11 +371,15 @@ components/
   session/     Session: a machine run a budget of cycles at a time (the web app's core)
   capi/        ooe_c.h: a C API over Session (the Mac app's way in), ooe_capi
   test_api/    ooe::test_api's Rig and ooe/test_time.h, with the build tree's CMake package and ooe-test-api.pc
+  timebase/    timebase.h: the master tick and the clock domains that count in it
 machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/;
                w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1-M5 with its test ROM, test/host/roms/oo2proof.s)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
+oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.12 the newest), each with its MANIFEST
+ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's header, test vectors and GW-BASIC's data
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player
+apps/trace_probe/ fixed OO-1 runs with every bus cycle digested, to compare a change's before and after
 apps/web/      the WebAssembly module (embind over Session), its Dockerfile and node test
 apps/web/ui/   the web app: TypeScript + Vite, MachinePort (its own README)
 apps/mac/      the Mac app: SwiftUI over OOEKit over the C API, its XcodeGen project (its own README)
@@ -381,7 +387,7 @@ Package.swift  the core for the Mac app, built by Swift Package Manager
 cmake/         roms.cmake: the kit (EMU_OO1_KIT); variants.cmake: the plain and testhooks libraries
 test/host/     tests (test/host/README.md), the frozen cards in sd/
 tools/         check.sh and the test map, fetch_fixtures.py, trace_diff.py, web_build.sh, release/, check_kit.py
-docs/          testing.md, the plan, results, BUS_TRACE.md, MACHINE_PORT.md
+docs/          testing.md, BUS_TRACE.md, MACHINE_PORT.md, PROFILE.md, mac-releasing.md
 split/         6502-commit-map.txt
 ```
 

@@ -1,13 +1,13 @@
 # Host tests
 
-Tests for the CPU core, the devices, the machines (the OO-1 on its 1.0 kit, the Apple-1, Ben Eater's) and
-the apps. They need a C++17 compiler; `python3` (for the app and tools suites) is optional. The Apple-1 and
+Tests for the CPU cores, the devices, the machines (the OO-1 on its 1.0 kit, the OO-2 on its kits and its proof
+machine, the Apple-1, Ben Eater's) and the apps. They need a C++17 compiler; `python3` (for the app and tools suites) is optional. The Apple-1 and
 Eater suites run our own test ROMs, committed built in `roms/` with their sums (`roms/MANIFEST`, held by
 `tools/check_kit.py`; `make -C test/host/roms check` reassembles them with cc65 and compares). From the
 repository's root:
 
 ```sh
-python3 tools/fetch_fixtures.py          # optional; without it two suites skip
+python3 tools/fetch_fixtures.py          # optional; without it the suites that need its fixtures skip
 cmake --preset dev
 cmake --build --preset dev
 ctest --preset dev
@@ -33,6 +33,9 @@ OOE_TEST_SHARD=2/3 ./build/fast/test/host/test_bios_sd           # the second of
 ```
 
 ## Suites
+
+A selection, the suites most often asked about; every suite and its labels is a line of
+[CMakeLists.txt](CMakeLists.txt)'s "Labels" table, which configuring holds to the suites.
 
 | Suite | Covers | Fixtures |
 |---|---|---|
@@ -84,7 +87,7 @@ OOE_TEST_SHARD=2/3 ./build/fast/test/host/test_bios_sd           # the second of
 | `test_sd` | the mass storage card: registers, start-up, READ/WRITE/FLUSH/IDENTIFY on the raw card with LBA and COUNT advancing, the two buffers' timing to the cycle, BUFPTR, every error, a command while BUSY, card in and out, /RESET, DRQ, a host file written through; 6502 code on a backplane reading by CPU loop and by DMA channel 0 both ways, at a byte a cycle; the session keeping the card through a power cycle | the kit's `bios.rom` for the last case |
 | `test_sd_fat` | the SD card's FAT against images mkfs.fat and mtools made (`sd/`, from `tools/make_sd_images.sh`): FAT12 on a whole card, FAT16 and FAT32 in a partition, long names and their checksums, case flags, a fragmented file, a directory over many clusters, clusters past 65,535, damaged chains; MOUNT, UNMOUNT and LIST through the card's registers, unit ranges and read-only rules, writes landing in the file's own clusters | none |
 | `test_bios_sd` | the BIOS's SD commands on backplane.machine: C809R lists a FAT12 card and a FAT32 one, C80CR boots fat12's BOOT.BIN by DMA and it prints through $C80F and returns; no BOOT.BIN, an empty one, no card in the slot, a card with no FAT, a card still starting up, a machine without the card | the kit |
-| `test_oodos_card` | OODOS 1.0's card, frozen in the kit (`sd/oodos.sparse`, made by oodos's `tools/make_card.sh`: cpmtools, mkfs.fat, mtools) and cpmtools, both ways: DRIVES.TXT read through the card, then A.IMG mounted by MOUNT as unit 1; the directory label, an SFCB every fourth entry, each file's entries, stamps and records at LBA = track × 16 + sector, by the DPB from the kit's `diskdefs`; OODOS's BDOS writes a file, the card booted in a Session and WRITEOO1.COM run at its prompt (`OODOS_CARD_FAULT`: phase 1's stand-in writer, wrong on purpose), and with `OODOS_CARD_OUT` the card is saved for oodos's `test/interop.sh`; the CCP's REN and ERA on A: (phase 4a), what they leave checked, and with `OODOS_CCP_OUT` that card saved for `interop.sh --ccp`; the card's own ERASE, RENAME, SET and INITDIR (phase 4b1) from A: on A: (`[CONFIRM]`, a wildcard rename, attributes, password protection and two files' passwords, INITDIR's SFCBs taken away and made again with the XFCBs moved out of their places, the label's stamp modes and name), what they say and leave checked, and with `OODOS_UTILS_OUT` that card saved for `interop.sh --utils` | the kit |
+| `test_oodos_card` | OODOS 1.0's card, frozen in the kit (`sd/oodos.sparse`, made by oodos's `oodos/tools/make_card.sh`: cpmtools, mkfs.fat, mtools) and cpmtools, both ways: DRIVES.TXT read through the card, then A.IMG mounted by MOUNT as unit 1; the directory label, an SFCB every fourth entry, each file's entries, stamps and records at LBA = track × 16 + sector, by the DPB from the kit's `diskdefs`; OODOS's BDOS writes a file, the card booted in a Session and WRITEOO1.COM run at its prompt (`OODOS_CARD_FAULT`: phase 1's stand-in writer, wrong on purpose), and with `OODOS_CARD_OUT` the card is saved for oodos's `test/interop.sh`; the CCP's REN and ERA on A: (phase 4a), what they leave checked, and with `OODOS_CCP_OUT` that card saved for `interop.sh --ccp`; the card's own ERASE, RENAME, SET and INITDIR (phase 4b1) from A: on A: (`[CONFIRM]`, a wildcard rename, attributes, password protection and two files' passwords, INITDIR's SFCBs taken away and made again with the XFCBs moved out of their places, the label's stamp modes and name), what they say and leave checked, and with `OODOS_UTILS_OUT` that card saved for `interop.sh --utils` | the kit |
 | `test_oodos_boot` | OOLDR (oodos's `ldr/`), the frozen card's `/BOOT.BIN`, booted by C80CR: the test OODOS.SYS's segments byte for byte at their physical addresses, the entry's windows, I and D, units 1 and 2 mounted with their flags; then every refusal with its message (DRIVES.TXT's by line, the drives, OODOS.SYS's header, the CP/M reader's damaged directories), on cards built in memory from the committed one's files, and an `oodos-32m` drive; the card changed under OOLDR at its labels (the kit's `ooldr.lbl`: a unit gone, a card that stays busy); its rigs are the test API's (`ooe::test_api::Rig`), the API's proof | the kit |
 | `test_oodos_e2e` | OODOS from the committed card as its owner would boot it: the monitor, C80CR, OOLDR, OODOS.SYS, `A>`; HELLO.COM from A: through the BDOS (the CCP's Open and Read), its tail (in capitals, phase 4a's CCP), its image byte for byte at `$0300` and nothing past its BSS touched, again after the warm boot; `NAME?` for a name not on A:; WRITEOO1 writing a file through the BDOS, HELLO after it, File Exists the second time | the kit |
 | `test_test_api` | the test API as a consumer outside the tree takes it: `test_api_consumer/` configured against the build tree's CMake package (`find_package(ooe-6502 COMPONENTS test_api)`) and built by its Makefile from `ooe-test-api.pc`, each `boot_kit` booting the kit to the monitor's greeting and driving it (the serial line, the USB keyboard, the screen's text, memory both ways, a break at `GETLINE`, the SD slot) | the kit, `python3`, `make` |
@@ -93,8 +96,8 @@ OOE_TEST_SHARD=2/3 ./build/fast/test/host/test_bios_sd           # the second of
 | `test_trace_diff` | `tools/trace_diff.py`: relative cycles and gaps, each field, `?` wildcards, `--from`, malformed traces exit 2 | `python3` |
 
 Suites with fixtures exit 77 when their fixtures are absent, which CTest reports
-as **Skipped**, not Passed. Check the skipped count: a green run with two
-skips has only run the smoke suite. `test_harte` fails, rather than passes,
+as **Skipped**, not Passed. Check the skipped count: a green run that skipped
+the CPU test suites hasn't run them. `test_harte` fails, rather than passes,
 if its fixture directory exists but holds no cases.
 
 ## Fixtures

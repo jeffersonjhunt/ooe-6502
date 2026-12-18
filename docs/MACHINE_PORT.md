@@ -16,13 +16,13 @@ Everything in the port is something the real board can also do:
 | Physical panel | `setSwitches`, `setPanel` (HALT/ENABLE, S INST/S BUS CYCLE), `setLock`, `press` (LOAD ADRS, EXAM, DEP, CONT, START), `setPower` | the Console card's switches and the keyswitch |
 | Card registers | `cardRead`, `cardWrite` | the card's SPI header, which the ESP32 plugs into |
 | Serial | `sendSerial`, `FrameState.serialOut` | the serial card |
-| Inspection | `readMemory`, `physical`, `resolve`, `readTrace`, `FrameState.lights`, `FrameState.regs` | memory and the latched cycle over SPI; the lamps; the bus spy's trace |
+| Inspection | `readMemory`, `physical`, `resolve`, `setTrace`, `readTrace`, `FrameState.lights`, `FrameState.regs` | memory and the latched cycle over SPI; the lamps; the bus spy's trace |
 | Video | `watchVideo`, `FrameState.video`, `FrameState.videoCard` | the video card's VGA output (a capture device, for the board); its CTRL and layer 0's setup, read without a bus cycle, so the page can tell a program's picture from the BIOS's text screen |
-| USB | `sendKey`, `sendMouse` | the USB card's keyboard and mouse (the board: a USB keyboard and mouse plugged into it) |
+| USB | `sendKey`, `stopTyping`, `sendMouse`, `mouseAbsolute` | the USB card's keyboard and mouse (the board: a USB keyboard and mouse plugged into it) |
 | Joysticks | `setJoystick` (`caps.joysticks`) | the serial card's two DE-9 joystick ports (the board: joysticks plugged into them; a backend without the ports says `joysticks: false`) |
 | Apple II mode | `insertCartridge`, `readApple`, `FrameState.apple` | ROM A's image 0 and set 0 with the owner's IIe ROM and character ROM in them (the board: the BIOS's flash update writes them from the SD card), and the Disk II card's PROMs; the north bridge's MODE and the IIe's switches, read without a bus cycle; the AMODE lamp |
 | Disk II | `insertDisk`, `ejectDisk`, `readDiskInfo`, `saveDisk`, `setWriteProtect`, `readDisk2`, `FrameState.disk` | the Floppy Emu in the drive's place: an image in, out, written back; the drive's light |
-| SD card | `insertSd`, `ejectSd`, `readSdInfo`, `saveSd`, `setSdWriteProtect`, `FrameState.sd` | the card in the mass storage card's slot: an image in, out, saved with the machine's writes; the card's light |
+| SD card | `hasSd`, `insertSd`, `ejectSd`, `readSdInfo`, `saveSd`, `setSdWriteProtect`, `FrameState.sd` | the card in the mass storage card's slot: an image in, out, saved with the machine's writes; the card's light |
 | Real-time clock | `readClock` | the north bridge's DS3231 and its registers, for the debugger; the emulator sets it from the page's clock at `connect`, as an owner sets a board's |
 | Sound card | `readSound`, and its registers through `readMemory(0xC500, 0x80, "io")` | the card's 6510 and its SIDs, for the debugger |
 | Video card memory | `readCardMemory`, `writeCardMemory` | a revision 2 card's own 2 MB (hw/video-rev2.md), for the debugger's `vram`, without bus cycles. Emulator only for now: the board has no way in but the CPU's (the aperture, the port), so a backend without one returns null |
@@ -60,8 +60,8 @@ Disk II PROMs alone, or passes the same bytes again, keeps what they hold. ROM A
 blocks 0-5 keep what they hold through power cycles, as flash does, whoever
 wrote them (the row or a program's flash update), until the page goes; they
 are never written back to a file. (The core's Session does the same for an
-OO-2's whole 2 MB flash, its IIe pages 4 and 5 included; the page runs the
-OO-1.) `WasmPort` writes the files into the
+OO-2's whole 2 MB flash, its IIe pages 4 and 5 included; the OO-2's page has
+no cartridge, `caps.cartridge` false.) `WasmPort` writes the files into the
 module's own memory file system and no further; the page keeps them in the
 browser's localStorage for next time (ui/cartridge.ts), and Eject forgets them. Disks are the same: the page keeps
 the last one in IndexedDB (ui/disk-store.ts), with what was written to it,
@@ -102,8 +102,10 @@ show the latched cycle, or what EXAM/DEP last touched.
   the last frame, capped at 100 ms so a tab back from the background does
   not race to catch up. "Max" runs 50,000-cycle slices until 10 ms of the
   frame are used.
-- **Files:** the module has `backplane.machine`, the BIOS and its labels
-  built in, so `connect()` needs no fetches beyond the module itself.
+- **Files:** each page's module has its machine's kit built in (the OO-1's
+  `backplane.machine`, the OO-2's `oo-2.machine`, the BIOS and its labels),
+  so `connect()` needs no fetches beyond the module itself (the OO-2's page
+  fetches its OODOS card apart).
   `connect()` answers the BIOS's version, read from the greeting in its ROM,
   and the machine's own CPU clock (`hz`: the core's `nativeHz()`, the machine
   file's `clock cpu` line), which the page shows and offers as native, and

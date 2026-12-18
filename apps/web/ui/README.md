@@ -191,7 +191,7 @@ Settings, in sections:
   (`oodos-demo.img`: OODOS, its utilities, OOUI's demo, GW-BASIC with its
   LICENSE.TXT and the 6502 archive's `basic/` programs, and a README, from
   `test/host/sd/demo.sparse`, OODOS 1.0.1's demo card, made by oodos's
-  `tools/make_card.sh` and frozen in the OO-1 1.0 kit; the build gzips it to `core/demo-card.img.gz`), so power-on boots
+  `oodos/tools/make_card.sh` and frozen in the OO-1 1.0 kit; the build gzips it to `core/demo-card.img.gz`), so power-on boots
   OODOS after the splash, and a key during the splash is the monitor.
   `?sd=empty` on the page's URL leaves the slot empty (the e2e tests that
   want the monitor use it). **Insert…** puts a card image of your own in
