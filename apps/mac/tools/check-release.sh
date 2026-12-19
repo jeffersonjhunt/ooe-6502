@@ -87,9 +87,9 @@ check_app() {
     [ "$e" = InfoPlist.strings ] || unknown="$unknown en.lproj/$e"
   done
   [ -z "$unknown" ] && ok "Resources: the kits, the card's JSON, the notices, the localised name only" || { bad "Resources has more: $(echo $unknown)"; }
-  # The card the app falls back on: OODOS 2.8's (from 1.4; 2.4's before), for the kit it carries.
-  grep -q 'oodos2-2.8.img.gz' "$res/oo2-card.json" 2>/dev/null && grep -q '"kit": "oo2/0.12"' "$res/oo2-card.json" \
-    && ok "the OODOS card: 2.8, for kit oo2/0.12" || bad "oo2-card.json doesn't name OODOS 2.8's card for kit oo2/0.12"
+  # The card the app falls back on: OODOS 2.12's (from 1.5; 2.8's in 1.4, 2.4's before), for the kit it carries.
+  grep -q 'oodos2-2.12.img.gz' "$res/oo2-card.json" 2>/dev/null && grep -q '"kit": "oo2/0.12"' "$res/oo2-card.json" \
+    && ok "the OODOS card: 2.12, for kit oo2/0.12" || bad "oo2-card.json doesn't name OODOS 2.12's card for kit oo2/0.12"
 
   # The notices.
   local n missing=""

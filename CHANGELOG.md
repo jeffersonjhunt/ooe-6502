@@ -3,7 +3,20 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
-## Unreleased
+## Mac app 1.5 (2026-12-18, with OODOS 2.12)
+
+The OO-2's video card's screen modes, 640×480 and 800×600, and its text layer's cell size; the OO-2's four gamepads
+from the Mac's game controllers; ⇧⌘↑ and ⇧⌘↓ as Shift+Page Up and Page Down, each its own switch; OODOS 2.12's card
+as the one it falls back on.
+
+The card the app falls back on is OODOS 2.12's (`apps/mac/OneOffEmulator/oo2-card.json`; 1.4 named 2.8's): it goes in
+only offline, or with a bad pointer, and no card kept for the kit. The kits (`oo1/1.0`, `oo2/0.12`) and the
+`latest.json` pointer the app reads are 1.4's.
+
+⇧⌘↑ and ⇧⌘↓ (issue 23) are Shift+Page Up and Shift+Page Down, for looking back at OODOS's console, as switches of
+their own in Settings ▸ Keyboard, on by default; ⌘↑ and ⌘↓ no longer carry Shift, so each pair can be turned off
+apart. The keys sent with the defaults are as before. The card's UI tests gain check 12 (issue 19): Shift with the
+arrows marks text in EDIT.
 
 The OO-2's video card draws a hardware text cursor and a hardware mouse pointer (oo-2 issues 23 and 29, ooe-6502
 issues 40 and 45), for OODOS 2.13, in the app and the web page. The cursor (CURCTL to CURCOL at `$70-$78`) sits on
@@ -30,7 +43,7 @@ hw/design.md says; the card enforces each mode's limits (one direct layer and 16
 65,535 each way; DP_FEATURES says MODES. The frame's size reaches the front ends: the C API's `ooe_video_width()` and
 `ooe_video_height()` (0.8.0), the page's `videoWidth()` and `videoHeight()`, the host's PPM screens; the Mac app and
 the page scale an 800×600 frame to the same 4:3 picture. A program that doesn't write SCREEN sees 640×480 exactly as
-before; nothing in OODOS uses the new modes yet (oodos issue 92).
+before; OODOS uses them from 2.12 (its `MODE`, and programs by the video group's interface 4).
 
 A cycle profiler for tools and tests (issue 33): `CycleProfiler` counts exactly where a run's CPU cycles go, by
 instruction, call and interrupt, with DMA and interrupt entries apart, and writes a text profile

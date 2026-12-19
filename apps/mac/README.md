@@ -124,15 +124,15 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
     the image's. The app reads it at each open of the OO-2 (a plain HTTPS GET, the catalog's generic User-Agent, 10
     seconds' wait at most). `oodos-v2-latest.img.gz` beside it is for people; the app doesn't use it.
   - **The card it names,** for the app's kit, goes in from the support folder, `~/Library/Application Support/One
-    Off Emulator/Cards/oodos2-2.8.img`, its changes and all, with no fetch. The first time, it is fetched, the
+    Off Emulator/Cards/oodos2-2.12.img`, its changes and all, with no fetch. The first time, it is fetched, the
     gzip's sum checked before anything is unzipped, then the image's, and kept there as a new file, with its
-    record beside it (`oodos2-2.8.img.json`, the pointer's JSON). Its changes are written back to it as any card's
+    record beside it (`oodos2-2.12.img.json`, the pointer's JSON). Its changes are written back to it as any card's
     are.
   - **A new OODOS is a new file:** the cards kept before it stay in `Cards/` as they were, the machine's changes
     to them and all; nothing of them is copied to the new card. The subtitle says so the first time, and
     Machine ▸ Insert SD Card… puts an old one in.
   - **Offline, or a pointer that can't be read or isn't a card's:** the newest card kept for the kit goes in (by
-    its record's version: 2.10 after 2.9); with none, the card `oo2-card.json` pins, OODOS 2.8's from 1.4 (2.4's before; the website's
+    its record's version: 2.10 after 2.9); with none, the card `oo2-card.json` pins, OODOS 2.12's from 1.5 (2.8's in 1.4, 2.4's before; the website's
     own `apps/web/ui/src/oo2-card.json` names its card, for its own kit), kept or fetched. A card kept by the app
     at 1.1 or before (OODOS 2.2's, for kit 0.11) has no record, so it isn't chosen: it stays in `Cards/`.
   - **A pointer naming a kit the app hasn't got** (a later OODOS for a later kit): the newest card kept for the
@@ -216,7 +216,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
   refused at the unsaved-changes prompt leaving the machine's window open and running (⌘Q and the close
   button), the OO-2 opened at launch, its card fetched and booted to `SYSTEM:/>`, `VER` answering
-  `OODOS 2.8`, and File ▸ OO-1 1.0 Kit and OO-2 0.12 Kit switching; a pointer of the test's naming OODOS 2.3.1
+  `OODOS 2.12`, and File ▸ OO-1 1.0 Kit and OO-2 0.12 Kit switching; a pointer of the test's naming OODOS 2.3.1
   booting that card at launch instead (`OOEOO2UITests`, which need the network for the card, and read no published
   pointer), Break (F15, then ⌘. twice) to the ROM's
   monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
