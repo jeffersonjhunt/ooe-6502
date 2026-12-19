@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <initializer_list>
@@ -95,6 +96,29 @@ namespace ooe::emu
                                 static_cast<unsigned>(local.tm_mday),      static_cast<unsigned>(local.tm_hour),
                                 static_cast<unsigned>(local.tm_min),       static_cast<unsigned>(local.tm_sec),
                                 static_cast<unsigned>(local.tm_wday + 1)}; // 1 = Sunday
+        }
+
+        /**
+         * @brief `SOURCE_DATE_EPOCH` (the reproducible-builds convention: whole seconds since 1970, UTC), if it is set
+         * and a number, as the time a new DS3231 starts at. Gates and benches set it so that no test sees the host's
+         * clock (oocs issue 24); the Mac app and the web page never do. A value that isn't a number is ignored, as if
+         * unset, and said once on stderr.
+         */
+        std::optional<Ds3231::Time> source_date_time()
+        {
+            const char *value = std::getenv("SOURCE_DATE_EPOCH");
+            if (!value)
+                return std::nullopt;
+            const std::string text(value);
+            if (text.empty() || text.size() > 18 || text.find_first_not_of("0123456789") != std::string::npos)
+            {
+                static bool said = false;
+                if (!said)
+                    std::fprintf(stderr, "SOURCE_DATE_EPOCH is not a number of seconds: the clock is the host's\n");
+                said = true;
+                return std::nullopt;
+            }
+            return Ds3231::from_seconds(std::stoll(text));
         }
 
         /// The OO-1's clocks, for a `northbridge backplane` file with no clock lines (deprecated: machine.h). The
@@ -413,6 +437,9 @@ namespace ooe::emu
                 std::shared_ptr<Ds3231> rtc = options.rtc;
                 if (!rtc && options.rtc_time)
                     rtc = std::make_shared<Ds3231>(*options.rtc_time);
+                if (!rtc)
+                    if (const std::optional<Ds3231::Time> fixed = source_date_time())
+                        rtc = std::make_shared<Ds3231>(*fixed);
                 if (!rtc)
                 {
                     unsigned ms = 0;
