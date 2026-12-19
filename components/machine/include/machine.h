@@ -194,7 +194,8 @@ namespace ooe::emu
         /// (`northbridge` line), or A16-A23 low. Not owned.
         NorthBridge *bridge{nullptr};
         /// The backplane's DS3231, kept from another machine (a power cycle): its battery
-        /// held the time. nullptr: a new chip, at `rtc_time`, or the host's local time.
+        /// held the time. nullptr: a new chip, at `rtc_time`, or at `SOURCE_DATE_EPOCH` (UTC) when
+        /// that is set, or the host's local time.
         std::shared_ptr<Ds3231> rtc;
         std::optional<Ds3231::Time> rtc_time;
         /// The random number chip's bytes (north bridge revision 3, atecc608.h): the native app's and the

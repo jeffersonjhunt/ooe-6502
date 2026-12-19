@@ -22,6 +22,7 @@
 #include "symbols.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -464,6 +465,28 @@ TEST(a_session_keeps_the_clock_through_a_power_cycle)
     REQUIRE(s->power_cycle(error));
     CHECK_EQ(s->bridge()->rtcctl(), BackplaneBridge::RTC_LOST);
     std::remove(image.c_str());
+}
+
+TEST(with_source_date_epoch_and_no_clock_given_the_clock_starts_at_it)
+{
+    // The gates' fixed time (oocs issue 24): no test sees the host's clock.
+    const char *was = std::getenv("SOURCE_DATE_EPOCH");
+    const std::string kept = was ? was : "";
+    setenv("SOURCE_DATE_EPOCH", "1796385600", 1); // 2026-12-04 12:00:00 UTC, a Friday
+    MachineOptions opt; // no rtc, no rtc_time
+    std::string error;
+    auto m = Machine::build("cpu w65c02s\nnorthbridge backplane bootsel\nram 00000-FFFFF module=0\n", "sde.machine",
+                            opt, error);
+    if (was)
+        setenv("SOURCE_DATE_EPOCH", kept.c_str(), 1);
+    else
+        unsetenv("SOURCE_DATE_EPOCH");
+    if (!m)
+        std::printf("  %s\n", error.c_str());
+    REQUIRE(m != nullptr);
+    const auto *bridge = m->find<BackplaneBridge>();
+    REQUIRE(bridge != nullptr);
+    CHECK(bridge->rtc()->time() == (Ds3231::Time{2026, 12, 4, 12, 0, 0, 6}));
 }
 
 int main()
