@@ -33,7 +33,6 @@ namespace ooe::emu::ooap
         __extension__ typedef __int128 Int128; // the CORDIC's products (__extension__: -Wpedantic)
 
         constexpr unsigned F = 61;          ///< the CORDIC's fraction bits
-        constexpr int64_t ONE = int64_t{1} << F;
         constexpr unsigned PI_BITS = 96;    ///< pi/2's and ln 2's fraction bits
         constexpr unsigned CIRC_STEPS = 34; ///< circular steps, i = 0-33
 

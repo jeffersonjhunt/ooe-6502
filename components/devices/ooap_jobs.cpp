@@ -760,7 +760,8 @@ namespace ooe::emu
     void JobRun::atof(const Operands &o)
     {
         const uint8_t *p = at(o.a, o.a.index(0));
-        const std::string t(reinterpret_cast<const char *>(p), std::find(p, p + TEXT_BYTES, uint8_t{0}) - p);
+        const uint8_t *end = std::find(p, p + TEXT_BYTES, uint8_t{0});
+        const std::string t(p, end);
         uint8_t f = 0;
         r_[j_.scalar] = ooap::atof(t, mode_, f);
         note(0, f);

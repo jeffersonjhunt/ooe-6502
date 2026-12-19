@@ -37,7 +37,6 @@ namespace ooe::emu::ooap
         // ---- GW-BASIC's double: a 56-bit mantissa (top bit set) and an exponent byte; 0 is exponent 0 -----------
 
         constexpr unsigned DP = 56, EXT = 8;
-        constexpr uint64_t M64 = ~uint64_t{0};
 
         struct D
         {
