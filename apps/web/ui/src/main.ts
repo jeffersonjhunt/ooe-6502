@@ -285,6 +285,9 @@ function start(root: HTMLElement, port: MachinePort): void {
   const follow = new ScreenFollow(saved, "terminal", { keep: (s) => prefs.set("screen", s), forget: () => prefs.remove("screen") });
   const sceneFor = (s: Screen): Scene => (s === "terminal" ? "text" : apple ? "apple" : "vga");
   const monLabel = h("span", { class: "lbl mon-label", "data-testid": "mon-label" });
+  let vgaSize = "640×480"; // the video card's frame: 640x480, or its screen mode's (the OO-2's 800x600)
+  const monText = (s: Scene) =>
+    s === "text" ? "TERMINAL · THE SERIAL LINE" : `${s === "apple" ? "DISPLAY · APPLE IIe 560×384" : `DISPLAY · VGA ${vgaSize}`} · US KEYBOARD`;
   // The video card's frames are copied out only while its scene is showing.
   const showScene = (s: Scene) => {
     if (s !== scene) usbKeys.releaseAll();
@@ -303,7 +306,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     glass.dataset.scene = s;
     port.watchVideo(s !== "text");
     if (s === "text") crt.clearVideo();
-    monLabel.textContent = s === "text" ? "TERMINAL · THE SERIAL LINE" : `${s === "apple" ? "DISPLAY · APPLE IIe 560×384" : "DISPLAY · VGA 640×480"} · US KEYBOARD`;
+    monLabel.textContent = monText(s);
     // The USB card makes characters from the keys as a US keyboard has them, as a real OO-1's does; the serial
     // terminal takes the browser's, in the visitor's own layout.
     monLabel.title = s === "text" ? "Your keyboard types in its own layout" : MACHINE.keyboardNote;
@@ -418,7 +421,6 @@ function start(root: HTMLElement, port: MachinePort): void {
   let mirrored = "";
   let lastMirror = 0;
   let wasPowered = false; // the page starts the machine off
-  let vgaSize = "640×480"; // the video card's frame: 640x480, or its screen mode's (the OO-2's 800x600)
   port.onFrame((f) => {
     const size = f.video ? `${f.video.width}×${f.video.height}` : vgaSize;
     if (f.apple !== apple || size !== vgaSize) {
@@ -426,6 +428,7 @@ function start(root: HTMLElement, port: MachinePort): void {
       vgaSize = size;
       crt.setApple(f.apple);
       strip.signal.textContent = f.apple ? "APPLE IIe" : `VGA ${vgaSize}`;
+      monLabel.textContent = monText(scene); // the label under the screen follows the mode too (ooe-6502 issue 54)
     }
     // The video card's splash covering the screen (SPLASH bit 0), on the glass as data-splash: the page's own
     // readout of it, which the e2e waits on before it looks for the BIOS's screen. Set only on a change.
