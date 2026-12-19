@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.8.0
- * @date 2026-12-10
+ * @version 0.9.0
+ * @date 2026-12-19
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -57,6 +57,10 @@
  * which is the OO-2 card's screen mode's (640 x 480 by default, 800 x 600 when a program chooses it; oo-2 issue 17).
  * OOE_VIDEO_WIDTH and OOE_VIDEO_HEIGHT stay, the default and the OO-1's only size. Additions only: every 0.7 call is
  * as it was, and a host that reads the size each frame shows either.
+ *
+ * 0.9.0 added ooe_set_ooap() and ooe_ooap(), at the end of the machine's group: the OO-AP switch (ooap's plan, APE6;
+ * the owner, 2026-12-06: the card is optional, fitted only when switched on, off by default). Set before ooe_open(),
+ * the only calls that do something on a machine that isn't open. Additions only: every 0.8 call is as it was.
  */
 
 #include <stdbool.h>
@@ -68,7 +72,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 8
+#define OOE_C_VERSION_MINOR 9
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
@@ -246,6 +250,13 @@ uint64_t ooe_last_cycles(const ooe_machine *m);
  * blocks 0-5, the OO-2's whole flash; ooe_open() starts it from the files again. @return false, with ooe_error()
  */
 bool ooe_power_cycle(ooe_machine *m);
+/**
+ * The OO-AP switch (0.9.0): on, the next ooe_open() fits a machine file's `ooap` line, the OO-2's optional math card
+ * at module 5; off, the default, its module is empty. A machine already open keeps the switch it was opened with,
+ * through ooe_power_cycle() too, until the next ooe_open(). ooe_ooap() says how the switch is set now.
+ */
+void ooe_set_ooap(ooe_machine *m, bool on);
+bool ooe_ooap(const ooe_machine *m);
 
 /* --- the Console card (the front panel) -------------------------------------------------------------- */
 

@@ -1,11 +1,11 @@
 /**
- * @file test_oo2_kit_12.cpp
- * @brief The OO-2's kit oo2/0.12, the latest: what each ROM BIOS from 0.5 to 0.12 added, on BIOS 0.12.
+ * @file test_oo2_kit_13.cpp
+ * @brief The OO-2's kit oo2/0.13, the latest: what each ROM BIOS from 0.5 to 0.12 added, on BIOS 0.13.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * oo2/0.12 is oo-2's machine file (oo2/0.11's: the sound card, the Disk II and the USB card at $B2 with firmware 1.1)
- * and ROM BIOS 0.12, as oo-2's tools/make_kit.py wrote them (its MANIFEST, held by tools/check_kit.py). The earlier
- * kits are frozen and held to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.12,
+ * oo2/0.13 is oo-2's machine file (oo2/0.12's: the sound card, the Disk II and the USB card at $B2 with firmware 1.1;
+ * and the OO-AP's line, fitted only with the emulator's OO-AP switch on, off here as by default) and ROM BIOS 0.13, as oo-2's tools/make_kit.py wrote them (its MANIFEST, held by tools/check_kit.py). The earlier
+ * kits are frozen and held to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.13,
  * run here on the latest one (the owner, 2026-12-18: the superseded kits' runs repeated these). In the order the BIOS
  * gained them:
  *
@@ -40,15 +40,17 @@
  * - BIOS 0.12, the monitor's dump stops at FFFFFF (decisions 41-42, the owner's report of 2026-12-07): FFFFF0.FFFFFF
  *   prints one row and the prompt; FFFFFF.FFFFFF one row of one byte, and '.' after it goes on from 000000; 1000.101F,
  *   the control, two rows.
+ * - BIOS 0.13 is 0.12's code, for the kit whose machine file has the OO-AP's line (oo-2's hw/bios.md, decision 43):
+ *   with the switch on, the card at the ROM's monitor is test_ooap_monitor's.
  *
- * test_oo2_kit_12_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
+ * test_oo2_kit_13_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
  */
 
 #ifndef EMU_OO2_BANNER
-#define EMU_OO2_BANNER "OO-2 BIOS 0.12"
+#define EMU_OO2_BANNER "OO-2 BIOS 0.13"
 #endif
 #ifndef EMU_OO2_MINOR
-#define EMU_OO2_MINOR 12 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
+#define EMU_OO2_MINOR 13 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
 #endif
 
 #include "harness.h"

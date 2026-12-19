@@ -582,12 +582,14 @@ namespace ooe::emu
         }
 
         // The OO-2's math card, the OO-AP, on the device protocol (ooap.h): a module's whole 4 KB block, ID $51.
-        // `engine=hle`, the only one there is yet; `hz=` its own clock's rate.
+        // `engine=hle`, the only one there is yet; `hz=` its own clock's rate. The card is optional: fitted only with
+        // the OO-AP switch on (MachineOptions::ooap), off by default (the owner's answer 9; ooap's plan, APE6).
         {
             DeviceType t;
             t.keyword = "ooap";
             t.unique = true;
             t.options = {{"engine", ""}, {"hz", ""}};
+            t.fitted = [](const MachineOptions &options) { return options.ooap; };
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 if (!ctx.machine.find<Oo2Bridge>() || line.space != Space::Io || size_of(line) != dp::BLOCK ||
                     line.map.first % dp::BLOCK)

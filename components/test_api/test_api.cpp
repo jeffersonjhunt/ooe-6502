@@ -170,6 +170,7 @@ namespace ooe::test_api
             session_->set_observer(nullptr); // one machine at a time: the new one's from its reset
         Session::Config config{machine, rom, labels};
         config.observer = observer_;
+        config.ooap = ooap_;
         auto s = Session::create(config, error);
         if (!s)
         {

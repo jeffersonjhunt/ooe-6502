@@ -1,6 +1,7 @@
 /**
  * @file test_ooap_timing.cpp
- * @brief The OO-AP's model in time (ooap.h): BUSY in the card's own microcycles, and the machine file's `hz=`.
+ * @brief The OO-AP's model in time (ooap.h): BUSY in the card's own microcycles, and the machine file's `ooap` line:
+ *        its `hz=`, and the OO-AP switch that fits it (off by default: the owner's answer 9, ooap's plan APE6).
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * The microcycles are ooap's docs/spec.md's table (section 7), what the model is asked to keep until the microcode
@@ -88,12 +89,13 @@ TEST(run_clear_halts_a_command_and_step_moves_it)
 TEST(the_machine_files_line)
 {
     ScratchDir scratch("ooap_timing");
-    const auto load = [&scratch](const std::string &options, ooe::test_api::Rig &rig) {
+    const auto load = [&scratch](const std::string &options, ooe::test_api::Rig &rig, bool ooap = true) {
         const std::string path = scratch.file("ooap.machine");
         std::ofstream(path) << "cpu w65c816s\nnorthbridge oo2\nclock master hz=6300000000/22\nclock osc ticks=20\n"
                                "clock cpu ticks=28\nclock apple ticks=280 long=320/65\nclock disk2 ticks=140\nram 000000-00FFFF name=ram0\n"
                                "flash 000000-1FFFFF space=rom name=flash -\nserial 6000-607F space=io name=serial irq drq\n"
                                "ooap 5000-5FFF space=io name=ooap irq drq " + options + "\n";
+        rig.set_ooap(ooap);
         return rig.load(path);
     };
     for (const auto &[options, hz] : {std::pair<const char *, uint64_t>{"", 25'000'000}, {"engine=hle hz=6000000", 6'000'000}})
@@ -111,11 +113,42 @@ TEST(the_machine_files_line)
         busy_for(*ap, *timebase::ClockDomain::rational({hz, 1}), FADD, 16);
     }
     for (const char *bad : {"engine=rtl", "hz=0", "hz=fast", "hz=999999999"})
-    {
-        ooe::test_api::Rig rig;
-        CHECK(!load(bad, rig));
-        CHECK(rig.error().find("ooap: ") != std::string::npos);
-    }
+        for (const bool ooap : {true, false}) // a wrong line is refused with the switch off too
+        {
+            ooe::test_api::Rig rig;
+            CHECK(!load(bad, rig, ooap));
+            CHECK(rig.error().find("ooap: ") != std::string::npos);
+        }
+}
+
+TEST(with_the_switch_off_the_line_leaves_module_5_empty)
+{
+    ScratchDir scratch("ooap_switch");
+    const std::string path = scratch.file("ooap.machine");
+    std::ofstream(path) << "cpu w65c816s\nnorthbridge oo2\nclock master hz=6300000000/22\nclock osc ticks=20\n"
+                           "clock cpu ticks=28\nclock apple ticks=280 long=320/65\nclock disk2 ticks=140\n"
+                           "ram 000000-00FFFF name=ram0\nflash 000000-1FFFFF space=rom name=flash -\n"
+                           "serial 6000-607F space=io name=serial irq drq\n"
+                           "ooap 5000-5FFF space=io name=ooap irq drq engine=hle hz=25000000\n";
+    ooe::test_api::Rig rig; // the switch as it comes: off
+    CHECK(!rig.ooap());
+    if (!rig.load(path))
+        std::printf("  %s\n", rig.error().c_str());
+    REQUIRE(rig.loaded());
+    CHECK(rig.dp_card(5) == nullptr);
+    CHECK(rig.session().machine().find<Ooap>() == nullptr);
+    CHECK(rig.session().machine().find("ooap") == nullptr);
+    CHECK_EQ(rig.peek_cpu(0xF8507F), 0xFF); // the ID byte's place: nothing answers
+    REQUIRE(rig.power_cycle());
+    CHECK(rig.dp_card(5) == nullptr);
+
+    rig.set_ooap(true); // the next load fits it; a power cycle keeps the switch it was loaded with
+    REQUIRE(rig.load(path));
+    REQUIRE(rig.dp_card(5) != nullptr);
+    CHECK_EQ(rig.peek_cpu(0xF8507F), 0x51);
+    rig.set_ooap(false);
+    REQUIRE(rig.power_cycle());
+    CHECK(rig.dp_card(5) != nullptr);
 }
 
 int main() { return ooe::test::run_all(); }

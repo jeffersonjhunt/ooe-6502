@@ -3,7 +3,8 @@
  * @brief The OO-2's ROM diagnostics' stage 11 on a machine with the OO-AP in it: the protocol's checks, P1-P6.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The kit's machine file (oo2/0.12) with an `ooap` line for its commented one: no machine anyone runs has the card.
+ * The latest kit (oo2/0.13), whose machine file has the `ooap` line, with the OO-AP switch on (off by default, the
+ * owner's answer 9): the card fitted at module 5.
  */
 
 #include "oo2_diag.h"
@@ -14,7 +15,7 @@ using namespace oo2diag;
 
 TEST(stage_11_passes_on_the_card)
 {
-    Diag d(kit_variant("ooap.machine", "# ooap    5000-5FFF", "ooap      5000-5FFF"));
+    Diag d("", true);
     REQUIRE(d.ok);
     REQUIRE(d.rig.session().machine().find<Ooap>() != nullptr);
     REQUIRE(d.run_by_switch());

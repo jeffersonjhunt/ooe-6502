@@ -4,8 +4,8 @@
  * @file device_registry.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The device types a machine file may name: each model's keyword, its line and its wiring.
- * @version 0.1.0
- * @date 2026-12-02
+ * @version 0.2.0
+ * @date 2026-12-19
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -122,6 +122,11 @@ namespace ooe::emu
         std::vector<std::pair<std::string, std::string>> clocks;
         /// The clocks a file with no clock lines gets for this device (deprecated; machine.h), or none.
         std::function<void(std::map<std::string, timebase::ClockDomain> &)> default_clocks;
+
+        /// An optional card's switch (MachineOptions::ooap, say), or none: always fitted. When it says no, the line is
+        /// still read and built, so a wrong line is refused either way, and then dropped: nothing is mapped, named
+        /// or wired, and its slot is empty.
+        std::function<bool(const MachineOptions &)> fitted;
 
         /// Build the device from its line. @return the device or peripheral, or neither with `error` set (without the
         /// "origin:line: " prefix, which Machine adds)
