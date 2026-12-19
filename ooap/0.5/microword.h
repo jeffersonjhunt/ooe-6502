@@ -1,0 +1,176 @@
+/* microword.h: the OO-AP's microword, made by ooap's tools/microword.py. Don't edit it. */
+/* ooap commit 3abaa432c76d4a6d6c7299b2ca9a4d0d8cc2bb17; what each code does is ooap's docs/microword.md */
+#ifndef OOAP_MICROWORD_H
+#define OOAP_MICROWORD_H
+
+#define OOAP_UW_WIDTH 72
+#define OOAP_UW_BYTES 9
+
+#define OOAP_UW_SEQ_SHIFT 68
+#define OOAP_UW_SEQ_WIDTH 4
+#define OOAP_UW_COND_SHIFT 64
+#define OOAP_UW_COND_WIDTH 4
+#define OOAP_UW_NEXT_SHIFT 52
+#define OOAP_UW_NEXT_WIDTH 12
+#define OOAP_UW_MI_SHIFT 43
+#define OOAP_UW_MI_WIDTH 9
+#define OOAP_UW_EI_SHIFT 34
+#define OOAP_UW_EI_WIDTH 9
+#define OOAP_UW_A_SHIFT 30
+#define OOAP_UW_A_WIDTH 4
+#define OOAP_UW_B_SHIFT 26
+#define OOAP_UW_B_WIDTH 4
+#define OOAP_UW_DSRC_SHIFT 23
+#define OOAP_UW_DSRC_WIDTH 3
+#define OOAP_UW_ALIGN_SHIFT 20
+#define OOAP_UW_ALIGN_WIDTH 3
+#define OOAP_UW_CARRY_SHIFT 17
+#define OOAP_UW_CARRY_WIDTH 3
+#define OOAP_UW_MSEL_SHIFT 13
+#define OOAP_UW_MSEL_WIDTH 4
+#define OOAP_UW_VMEM_SHIFT 9
+#define OOAP_UW_VMEM_WIDTH 4
+#define OOAP_UW_HOST_SHIFT 5
+#define OOAP_UW_HOST_WIDTH 4
+#define OOAP_UW_BANK_SHIFT 4
+#define OOAP_UW_BANK_WIDTH 1
+#define OOAP_UW_BRK_SHIFT 3
+#define OOAP_UW_BRK_WIDTH 1
+#define OOAP_UW_RSEL_SHIFT 1
+#define OOAP_UW_RSEL_WIDTH 2
+#define OOAP_UW_RSVD_SHIFT 0
+#define OOAP_UW_RSVD_WIDTH 1
+
+#define OOAP_SEQ_JZ 0
+#define OOAP_SEQ_CJS 1
+#define OOAP_SEQ_JMAP 2
+#define OOAP_SEQ_CJP 3
+#define OOAP_SEQ_PUSH 4
+#define OOAP_SEQ_JSRP 5
+#define OOAP_SEQ_CJV 6
+#define OOAP_SEQ_JRP 7
+#define OOAP_SEQ_RFCT 8
+#define OOAP_SEQ_RPCT 9
+#define OOAP_SEQ_CRTN 10
+#define OOAP_SEQ_CJPP 11
+#define OOAP_SEQ_LDCT 12
+#define OOAP_SEQ_LOOP 13
+#define OOAP_SEQ_CONT 14
+#define OOAP_SEQ_TWB 15
+
+#define OOAP_COND_ALWAYS 0
+#define OOAP_COND_Z 1
+#define OOAP_COND_N 2
+#define OOAP_COND_C 3
+#define OOAP_COND_V 4
+#define OOAP_COND_NORM 5
+#define OOAP_COND_ENEG 6
+#define OOAP_COND_EZERO 7
+#define OOAP_COND_STICKY 8
+#define OOAP_COND_CZERO 9
+#define OOAP_COND_HOST 10
+#define OOAP_COND_JOB 11
+#define OOAP_COND_Q0 12
+#define OOAP_COND_HALF 13
+#define OOAP_COND_HALT 14
+#define OOAP_COND_NEVER 15
+
+#define OOAP_SRC_AQ 0
+#define OOAP_SRC_AB 1
+#define OOAP_SRC_ZQ 2
+#define OOAP_SRC_ZB 3
+#define OOAP_SRC_ZA 4
+#define OOAP_SRC_DA 5
+#define OOAP_SRC_DQ 6
+#define OOAP_SRC_DZ 7
+
+#define OOAP_FUNC_ADD 0
+#define OOAP_FUNC_SUBR 1
+#define OOAP_FUNC_SUBS 2
+#define OOAP_FUNC_OR 3
+#define OOAP_FUNC_AND 4
+#define OOAP_FUNC_NOTRS 5
+#define OOAP_FUNC_EXOR 6
+#define OOAP_FUNC_EXNOR 7
+
+#define OOAP_DEST_QREG 0
+#define OOAP_DEST_NOP 1
+#define OOAP_DEST_RAMA 2
+#define OOAP_DEST_RAMF 3
+#define OOAP_DEST_RAMQD 4
+#define OOAP_DEST_RAMD 5
+#define OOAP_DEST_RAMQU 6
+#define OOAP_DEST_RAMU 7
+
+#define OOAP_DSRC_ZERO 0
+#define OOAP_DSRC_VMEM 1
+#define OOAP_DSRC_OPBUF 2
+#define OOAP_DSRC_CROM 3
+#define OOAP_DSRC_PROD 4
+#define OOAP_DSRC_ALIGN 5
+#define OOAP_DSRC_IMM 6
+#define OOAP_DSRC_LZC 7
+
+#define OOAP_ALIGN_PASS 0
+#define OOAP_ALIGN_RIMM 1
+#define OOAP_ALIGN_LIMM 2
+#define OOAP_ALIGN_REXP 3
+#define OOAP_ALIGN_LLZC 4
+#define OOAP_ALIGN_LDMA 6
+#define OOAP_ALIGN_LDMB 7
+
+#define OOAP_CARRY_Z 0
+#define OOAP_CARRY_ONE 1
+#define OOAP_CARRY_C 2
+#define OOAP_CARRY_F1 3
+#define OOAP_CARRY_FS 4
+#define OOAP_CARRY_FCO 5
+#define OOAP_CARRY_FN 6
+#define OOAP_CARRY_ONEF1 7
+
+#define OOAP_SGN_KEEP 0
+#define OOAP_SGN_COPY 1
+#define OOAP_SGN_NEG 2
+#define OOAP_SGN_CLR 3
+#define OOAP_SGN_SET 4
+#define OOAP_SGN_XOR 5
+#define OOAP_SGN_XBAR 6
+#define OOAP_SGN_INV 7
+#define OOAP_SGN_N 8
+#define OOAP_SGN_TSTA 9
+#define OOAP_SGN_TSTX 10
+
+#define OOAP_VMEM_NONE 0
+#define OOAP_VMEM_RDA 1
+#define OOAP_VMEM_RDB 2
+#define OOAP_VMEM_RDD 3
+#define OOAP_VMEM_WRA 4
+#define OOAP_VMEM_WRB 5
+#define OOAP_VMEM_WRD 6
+#define OOAP_VMEM_LDROM 7
+#define OOAP_VMEM_LDFMT 8
+#define OOAP_VMEM_RDA_STEP 9
+#define OOAP_VMEM_RDB_STEP 10
+#define OOAP_VMEM_RDD_STEP 11
+#define OOAP_VMEM_WRA_STEP 12
+#define OOAP_VMEM_WRB_STEP 13
+#define OOAP_VMEM_WRD_STEP 14
+
+#define OOAP_HOST_NONE 0
+#define OOAP_HOST_OPBUF 1
+#define OOAP_HOST_TEXT 2
+#define OOAP_HOST_DONE 3
+#define OOAP_HOST_ERR 4
+#define OOAP_HOST_CLRSTK 5
+#define OOAP_HOST_ENDEL 6
+#define OOAP_HOST_JOBEND 7
+
+#define OOAP_RSEL_NONE 0
+#define OOAP_RSEL_AS 1
+#define OOAP_RSEL_BD 2
+#define OOAP_RSEL_BOTH 3
+
+#define OOAP_HOST_FLAGS 8
+#define OOAP_MSEL_BYTES 4
+
+#endif

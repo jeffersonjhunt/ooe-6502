@@ -12,6 +12,13 @@ OO-AP switch is on: `--ooap` on the command line, `ooe_set_ooap()` in the C API 
 `$F85000`, and scalar add, multiply and divide can be typed at the ROM's monitor. The web page and the Mac app stay
 on kit `oo2/0.12`, without a setting for the switch, until their own re-vendor units.
 
+The OO-AP does everything ooap 0.5 defines but overlays (ooe-6502 issues 56 and 57): the transcendentals (SIN, COS,
+TAN, ATN, ATAN2, EXP, LN) by the card's own CORDIC, bit for bit what the card gives; FTOA and ATOF through TEXT, as
+GW-BASIC's STR$ and VAL in MBF mode with SINGLE; and JOB, every vector operation, over the card's 256 KB, with the
+protocol's MEM_WRITE and MEM_READ to move the data. All are held to ooap's own test vectors. `ooap/0.5` replaces
+`ooap/0.2`. A JOB runs at once in the emulator; the card's time for one isn't modelled yet. Overlays (UCLOAD) are
+still to come.
+
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
 The OO-2's video card's screen modes, 640×480 and 800×600, and its text layer's cell size; the OO-2's four gamepads

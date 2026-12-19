@@ -4,7 +4,7 @@
  * @file dp_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's device protocol, once: the base every protocol card's model is built on.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -374,6 +374,13 @@ namespace ooe::emu
         {
             (void)op;
             return 0;
+        }
+        /// A class command's REPLY carries its results with an error status too (0.4.0; the OO-AP's JOB, whose
+        /// class errors say a job ran with an exception). Default: no, an error's REPLY has none.
+        virtual bool class_results_with_error(uint8_t op) const
+        {
+            (void)op;
+            return false;
         }
         /// A class command opens a transfer (it waits while one is open).
         virtual bool class_opens(uint8_t op) const

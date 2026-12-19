@@ -3,13 +3,13 @@
  * @brief The OO-AP's model (ooap.h): its identity, its own registers, its resets, its interrupt and its refusals.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * Held to ooap's vendored host contract (ooap/0.2/ooap.h), whose names and numbers it checks the model by.
+ * Held to ooap's vendored host contract (ooap/0.5/ooap.h), whose names and numbers it checks the model by.
  */
 
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.2/ooap.h"
+#include "../../ooap/0.5/ooap.h"
 
 using namespace ooapvec;
 
@@ -39,7 +39,7 @@ TEST(the_card_says_what_it_is)
     CHECK_EQ(c.peek(dp::DEVICE) | c.peek(dp::DEVICE + 1) << 8, OOAP_DEVICE);
     CHECK_EQ(c.peek(dp::MEMSIZE) | c.peek(dp::MEMSIZE + 1) << 8, OOAP_MEMSIZE);
     CHECK_EQ(c.peek(dp::FEATURES), dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_SELFTEST);
-    CHECK_EQ(c.peek(dp::FEATURES + 2), 0); // no JOB and no UCLOAD yet
+    CHECK_EQ(c.peek(dp::FEATURES + 2), OOAP_F_JOBS); // JOB, and no UCLOAD yet
     CHECK_EQ(c.peek(dp::FWVER), OOAP_HOST_MAJOR);
     CHECK_EQ(c.peek(dp::FWVER + 1), OOAP_HOST_MINOR);
     CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
@@ -56,10 +56,11 @@ TEST(the_allocation_unit_is_a_slot)
     CHECK(size == (std::vector<uint8_t>{2 * OOAP_SLOT, 0, 0, 0}));
 }
 
-TEST(job_and_ucload_are_unknown)
+TEST(a_job_of_no_operation_is_refused_and_ucload_is_unknown)
 {
     Card c;
-    CHECK_EQ(call(c, OOAP_JOB, std::vector<uint8_t>(OOAP_J_LEN, 0)), dp::E_UNKNOWN);
+    CHECK_EQ(call(c, OOAP_JOB, std::vector<uint8_t>(OOAP_J_LEN, 0)), OOAP_E_BADJOB);
+    CHECK_EQ(call(c, OOAP_JOB, std::vector<uint8_t>(OOAP_J_LEN + 4, 0)), dp::E_LENGTH);
     CHECK_EQ(call(c, OOAP_UCLOAD, std::vector<uint8_t>(8, 0)), dp::E_UNKNOWN);
 }
 
@@ -120,8 +121,10 @@ TEST(what_the_card_hasnt_is_refused)
     c.write(OOAP_FMT, OOAP_FMT_MBF32);
     CHECK_EQ(c.command(0x3F), OOAP_EC_BADOP);
     CHECK_EQ(c.command(0x80 | OOAP_C_FADD), OOAP_EC_BADOP);
-    for (const int op : {OOAP_C_FSIN, OOAP_C_FLN, OOAP_C_FTOA, OOAP_C_ATOF}) // APE2's
-        CHECK_EQ(c.command(static_cast<uint8_t>(op)), OOAP_EC_NOUCODE);
+    c.write(OOAP_REGSEL, 0x70); // FATAN2's R[d+1], past R7
+    CHECK_EQ(c.command(OOAP_C_FATAN2), OOAP_EC_BADOP);
+    c.write(OOAP_REGSEL, 0x60);
+    CHECK_EQ(c.command(OOAP_C_FATAN2), OOAP_EC_OPERR); // atan2(0, 0): R6 and OPBUF's 0
     c.write(OOAP_FMT, 8);
     CHECK_EQ(c.command(OOAP_C_FLD), OOAP_EC_BADOP);
     CHECK_EQ(c.command(OOAP_C_FST), OOAP_EC_BADOP);

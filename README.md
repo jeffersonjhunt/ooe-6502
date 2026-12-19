@@ -206,6 +206,9 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   *F85008.F8500B              00 00 70 82, 3.75
   ```
 
+  The model is ooap 0.5's (`ooap/0.5`): every scalar command, the transcendentals, FTOA and ATOF included, and JOB's
+  vector operations over the card's 256 KB, held bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`).
+
 ## Running headless
 
 A program can run the emulator with no one at it, as the OO-2's SDK tests its programs: keys on stdin, COM1's
@@ -448,7 +451,7 @@ are WDC's NOPs.
 MIT ([LICENSE](LICENSE)). The CPU core is derived from [gianlucag/mos6502](https://github.com/gianlucag/mos6502)
 (MIT, `licenses/mos6502_LICENSE`). The sound card's MP3 codec is [lieff/minimp3](https://github.com/lieff/minimp3),
 vendored unchanged in `third_party/minimp3` (CC0, `licenses/minimp3_LICENSE`). The OO-AP's MBF
-arithmetic (`components/devices/ooap_math.cpp`) is derived from Microsoft GW-BASIC (1983; MIT, `licenses/gwbasic_LICENSE`). The kit's `bios.rom` holds the IBM
+arithmetic and its STR$ and VAL (`components/devices/ooap_math.cpp`, `ooap_text.cpp`) are derived from Microsoft GW-BASIC (1983; MIT, `licenses/gwbasic_LICENSE`). The kit's `bios.rom` holds the IBM
 VGA 8x16 font from VileR's Ultimate Oldschool PC Font Pack, under CC BY-SA 4.0
 ([oo1/1.0/LICENSE-CC-BY-SA-4.0.txt](oo1/1.0/LICENSE-CC-BY-SA-4.0.txt)); the demo card carries GW-BASIC, under
 Microsoft's MIT License ([oo1/1.0/LICENSE-gwbasic.txt](oo1/1.0/LICENSE-gwbasic.txt)). The One Off Endeavors

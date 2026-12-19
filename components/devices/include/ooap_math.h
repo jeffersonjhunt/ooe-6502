@@ -25,6 +25,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace ooe::emu::ooap
 {
@@ -79,6 +80,23 @@ namespace ooe::emu::ooap
     Value integer(Value v, bool down, Mode m, uint8_t &err);
     /// -1, 0 or 1 as `a` is less than, equal to or greater than `b`.
     int compare(Value a, Value b);
+
+    /// The transcendentals' commands, CMD's codes.
+    constexpr uint8_t T_FSIN = 0x18, T_FCOS = 0x19, T_FTAN = 0x1A, T_FATAN = 0x1B, T_FATAN2 = 0x1C, T_FEXP = 0x1D,
+                      T_FLN = 0x1E;
+    /// FSIN-FLN (`op`, T_*) of `src`, as the card's own algorithms give it (ooap's ref.card): bit for bit what every
+    /// build gives. FATAN2 is atan2(`a`, `src`) (`a` R[d]) and its magnitude goes to `second` (R[d+1]); the others
+    /// leave `second` 0. FLN of 0 or less, and FATAN2(0, 0), are 0 with OPERR; FEXP saturates with OVF and flushes
+    /// with UNF.
+    Value transcendental(uint8_t op, Value a, Value src, Mode m, uint8_t &err, Value &second);
+
+    /// FTOA: R[s]'s text, as GW-BASIC's STR$ writes a single in MBF mode with SINGLE, else the fewest digits that
+    /// ATOF reads back (ooap's docs/ref.md): a space or '-' first, at most 31 characters.
+    std::string ftoa(Value v, Mode m);
+    /// ATOF: the number in `text` (up to its NUL), as GW-BASIC's VAL reads it in MBF mode with SINGLE, else correctly
+    /// rounded. What ooap's reference leaves out (a control character, VAL's &H and &O forms) the model reads as
+    /// VAL's syntax does any other character: it ends the number (so "&H10" is 0). That is the owner's to decide.
+    Value atof(const std::string &text, Mode m, uint8_t &err);
 
     // Fixed point, 16.16 (ooap's docs/spec.md, section 5), on the registers' 32-bit patterns.
     uint32_t fixed_mul(uint32_t a, uint32_t b);
