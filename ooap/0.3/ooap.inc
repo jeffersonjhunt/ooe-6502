@@ -1,5 +1,5 @@
 ; ooap.inc: the OO-AP's host interface, contract (a)
-; host contract 0.1, ooap commit b7a32cb6a665023493401a08ec5e7ec3f1f7a758
+; host contract 0.1, ooap commit ac5ac01079c9fd22fb538fa8c79c52e396eaeda1
 ; Made by ooap's tools/gen_host.py from contracts/host.toml; don't edit it, change the table.
 ; The includer defines OOAP, the module's block ($F85000), before it uses a register's name.
 ; OOAP_ID, OOAP_ID_V1 and OOAP_DEVICE are the machine's (oo-2's backplane.inc).

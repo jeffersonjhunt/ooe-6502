@@ -3,13 +3,13 @@
  * @brief The OO-AP's model (ooap.h): its identity, its own registers, its resets, its interrupt and its refusals.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * Held to ooap's vendored host contract (ooap/0.2/ooap.h), whose names and numbers it checks the model by.
+ * Held to ooap's vendored host contract (ooap/0.3/ooap.h), whose names and numbers it checks the model by.
  */
 
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.2/ooap.h"
+#include "../../ooap/0.3/ooap.h"
 
 using namespace ooapvec;
 
@@ -120,8 +120,10 @@ TEST(what_the_card_hasnt_is_refused)
     c.write(OOAP_FMT, OOAP_FMT_MBF32);
     CHECK_EQ(c.command(0x3F), OOAP_EC_BADOP);
     CHECK_EQ(c.command(0x80 | OOAP_C_FADD), OOAP_EC_BADOP);
-    for (const int op : {OOAP_C_FSIN, OOAP_C_FLN, OOAP_C_FTOA, OOAP_C_ATOF}) // APE2's
-        CHECK_EQ(c.command(static_cast<uint8_t>(op)), OOAP_EC_NOUCODE);
+    c.write(OOAP_REGSEL, 0x70); // FATAN2's R[d+1], past R7
+    CHECK_EQ(c.command(OOAP_C_FATAN2), OOAP_EC_BADOP);
+    c.write(OOAP_REGSEL, 0x60);
+    CHECK_EQ(c.command(OOAP_C_FATAN2), OOAP_EC_OPERR); // atan2(0, 0): R6 and OPBUF's 0
     c.write(OOAP_FMT, 8);
     CHECK_EQ(c.command(OOAP_C_FLD), OOAP_EC_BADOP);
     CHECK_EQ(c.command(OOAP_C_FST), OOAP_EC_BADOP);

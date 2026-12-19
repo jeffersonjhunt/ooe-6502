@@ -6,6 +6,9 @@
 
 #include "ooap.h"
 
+#include <algorithm>
+#include <string>
+
 namespace ooe::emu
 {
     namespace
@@ -27,6 +30,8 @@ namespace ooe::emu
             FINT = 0x10,
             FTRUNC = 0x11,
             FSIN = 0x18, // to FLN: the transcendentals
+            FATAN2 = 0x1C,
+            FEXP = 0x1D,
             FLN = 0x1E,
             FXMUL = 0x20,
             FXDIV = 0x21,
@@ -73,7 +78,7 @@ namespace ooe::emu
         if (o >= OPBUF && o < OPBUF + state_.opbuf.size())
             return state_.opbuf[o - OPBUF];
         if (o >= TEXT && o < TEXT + TEXT_SIZE)
-            return text_[o - TEXT];
+            return state_.text[o - TEXT];
         switch (o)
         {
         case VER:
@@ -109,7 +114,7 @@ namespace ooe::emu
         }
         if (o >= TEXT && o < TEXT + TEXT_SIZE)
         {
-            text_[o - TEXT] = data;
+            state_.text[o - TEXT] = data;
             return;
         }
         switch (o)
@@ -175,7 +180,6 @@ namespace ooe::emu
     void Ooap::class_empty()
     {
         state_ = {};
-        text_ = {};
         ubrk_ = 0;
         regsel_ = fmt_ = 0;
     }
@@ -260,14 +264,36 @@ namespace ooe::emu
             put32(buf, ooap::fixed_recip(get32(buf, 0)));
             return 40;
         case FTOA:
+        {
+            const std::string t = ooap::ftoa(s, mode);
+            next_.text = {};
+            std::copy_n(t.begin(), std::min(t.size(), size_t{TEXT_SIZE - 1}), next_.text.begin());
+            return 1200;
+        }
         case ATOF:
-            err |= ooap::NOUCODE;
-            return REFUSED;
+        {
+            const auto &t = state_.text;
+            d = ooap::atof(std::string(t.begin(), std::find(t.begin(), t.end(), uint8_t{0})), mode, err);
+            return 1200;
+        }
         default:
             if (op >= FSIN && op <= FLN)
             {
-                err |= ooap::NOUCODE;
-                return REFUSED;
+                const bool reg = (cmd & OP_REG) != 0;
+                const uint8_t dn = regsel_ >> 4 & 7;
+                if (op == FATAN2 && dn == 7) // R[d+1] isn't there
+                {
+                    err |= ooap::BADOP;
+                    return REFUSED;
+                }
+                const ooap::Value src = reg ? s : ooap::load(buf, fmt_, mode, err);
+                if (err & ooap::BADOP)
+                    return REFUSED;
+                ooap::Value second;
+                d = ooap::transcendental(op, d, src, mode, err, second);
+                if (op == FATAN2)
+                    next_.r[dn + 1] = second;
+                return op == FEXP || op == FLN ? 600 : 500;
             }
             break;
         case FLD:

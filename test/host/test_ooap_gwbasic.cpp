@@ -49,15 +49,16 @@ TEST(every_answer_is_gw_basics_but_where_the_owner_ruled)
             {
                 const uint8_t *r = &f[i * RECORD];
                 const std::string where = name + " #" + std::to_string(i);
-                uint8_t got[8];
-                const uint8_t err = answer(c, r, got);
+                const Answer a = answer(c, r);
+                const uint8_t(&got)[8] = a.result;
+                const uint8_t err = a.err;
                 // 3, and underflow's: the flags the card may set where GW-BASIC has none.
                 const unsigned may = ooap::UNF | (r[0] == FLD && r[3] == ooap::MBF64 ? ooap::INEXACT : 0u);
                 const bool flags = (err & ~may) == (r[36] & ~may) && (r[36] & ~unsigned{err}) == 0;
                 flags_only += flags && err != r[36];
                 if (!size_of(r[38]) || !value_agrees(where, r, got) || !flags)
                 {
-                    show(where, r, got, err);
+                    show(where, r, hex(got, std::min(size_of(r[38]), 8u)), err);
                     ++wrong;
                 }
             }

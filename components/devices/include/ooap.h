@@ -9,9 +9,9 @@
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The card is the ooap repository's (its docs/spec.md and contracts/host.md, release ooap-0.2, vendored in
- * ooap/0.2/); this is its model's first step, APE1: the card's identity, its own registers, and a high-level engine
- * (HLE) for the scalar commands ooap-0.2's reference model covers, in integers only (ooap_math.h). The base
+ * The card is the ooap repository's (its docs/spec.md and contracts/host.md, release ooap-0.3, vendored in
+ * ooap/0.3/); this is its model's first step, APE1: the card's identity, its own registers, and a high-level engine
+ * (HLE) for the scalar commands ooap-0.3's reference model covers, in integers only (ooap_math.h). The base
  * (dp_card.h) is the rest: the rings, the handles over 256 KB of vector memory, the transfers.
  *
  *   $01 VER      $51's revision, 1, and the microcode's: 0, there is none yet
@@ -28,9 +28,10 @@
  * (section 7's table); what it changes shows, with DONE and IRQ, at the tick it ends. CONTROL's RUN clear stops the
  * count, and STEP moves it one microcycle.
  *
- * UCODE follows READY: the HLE stands for the resident microcode. The commands it hasn't yet (the transcendentals,
- * FTOA and ATOF, APE2's) end as a card's do whose control store hasn't the routine, with ERRCODE's NOUCODE. JOB and
- * UCLOAD are APE3's and APE4's: their feature bits are clear, and the base answers E_UNKNOWN.
+ * UCODE follows READY: the HLE stands for the resident microcode, every scalar command included: the transcendentals
+ * by the card's own CORDIC (ooap's ref.card, bit for bit), FTOA and ATOF by GW-BASIC's STR$ and VAL in MBF mode with
+ * SINGLE and by the correctly rounded read and the fewest digits in the others (APE2). UCLOAD is APE4's: its feature
+ * bit is clear, and the base answers E_UNKNOWN.
  *
  * Where the spec says nothing, the model: ignores a CMD written while BUSY; takes REGSEL's nibbles by their low 3
  * bits; gives NOP and a refused command one microcycle (a command with the firmware not up, none); writes only the
@@ -87,6 +88,7 @@ namespace ooe::emu
         {
             std::array<ooap::Value, 8> r{};
             ooap::Bytes opbuf{};
+            std::array<uint8_t, TEXT_SIZE> text{};
         };
 
         void reset_scalar();
@@ -100,7 +102,6 @@ namespace ooe::emu
 
         timebase::ClockDomain clock_;
         State state_{}, next_{};
-        std::array<uint8_t, TEXT_SIZE> text_{};
         uint16_t ubrk_{0};
         uint8_t control_{CONTROL_INIT}, regsel_{0}, fmt_{0};
         uint8_t errcode_{0}, next_err_{0};
