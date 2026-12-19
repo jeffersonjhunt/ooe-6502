@@ -13,7 +13,7 @@
  *            [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...
  *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]
  *            [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS] [--end-on-eof]
- *            [--screen-text FILE] [rom]
+ *            [--screen-text FILE] [--ooap] [rom]
  *
  * The machine defaults to the built-in Apple-1 (machines/apple1.machine);
  * `rom` replaces its first ROM image (default ./ibasic.rom); without it, a machine file's images are found
@@ -67,6 +67,9 @@
  * - --lpt puts a printer on the serial card's parallel port (OODOS's LST:),
  *   each byte it takes appended to FILE as it comes; without it the port
  *   has none (SLCT low).
+ * - --ooap fits the OO-2's OO-AP, the optional math card: a machine file's
+ *   `ooap` line (kit oo2/0.13's at module 5). Without it the line is read
+ *   and its module left empty (the owner, 2026-12-06: off by default).
  */
 
 #include <algorithm>
@@ -157,7 +160,7 @@ namespace
                              "                [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...\n"
                              "                [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]\n"
                              "                [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS]\n"
-                             "                [--end-on-eof] [--screen-text FILE] [rom]\n");
+                             "                [--end-on-eof] [--screen-text FILE] [--ooap] [rom]\n");
         return 2;
     }
 
@@ -605,6 +608,8 @@ int main(int argc, char *argv[])
         }
         else if (opt == "--end-on-eof")
             settings.headless.end_on_eof = true;
+        else if (opt == "--ooap")
+            options.ooap = true; // the OO-AP fitted: off by default
         else if (opt == "--apple-rom" || opt == "--apple-chars")
         {
             std::string list = argv[++i];

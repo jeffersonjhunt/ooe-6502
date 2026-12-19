@@ -15,7 +15,8 @@
  * own `speeds` line. And 0.7.0's ooe_usb_mouse_mode(): the USB card's mode and limits as the program set them, on
  * the OO-1 ($C580) and the OO-2 ($F8B000) alike, with the machine's own monitor setting and reading the card. And
  * 0.8.0's ooe_video_width() and ooe_video_height(): the frame's size, 640 x 480 on both until a program chooses
- * another screen mode (test_dpvideo shows 800 x 600's frame), 0 with no machine.
+ * another screen mode (test_dpvideo shows 800 x 600's frame), 0 with no machine. And 0.9.0's ooe_set_ooap() and
+ * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.13's) `ooap` line at the next open.
  */
 
 #include "harness.h"
@@ -662,4 +663,27 @@ TEST(ooe_usb_mouse_mode_is_the_cards_on_the_oo1_and_the_oo2)
     const Mode got = mouse_mode(none.get());
     CHECK(!got.ok && !got.absolute);
     CHECK_EQ(got.max_x + got.max_y, 0);
+}
+
+TEST(ooe_set_ooap_fits_the_oo_ap_at_the_next_open)
+{
+    // The latest kit's file has the `ooap` line; the switch says whether it is fitted (0.9.0). The ID byte's place,
+    // $F8507F, as the CPU would read it: $51 with the card, nothing answering without it.
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    CHECK(!ooe_ooap(m.get())); // off by default
+    REQUIRE(ooe_open(m.get(), EMU_OO2_LATEST, nullptr, nullptr));
+    CHECK(ooe_peek_long(m.get(), 0xF8507F) != 0x51);
+
+    ooe_set_ooap(m.get(), true);
+    CHECK(ooe_ooap(m.get()));
+    CHECK(ooe_peek_long(m.get(), 0xF8507F) != 0x51); // the machine open keeps the switch it was opened with
+    REQUIRE(ooe_open(m.get(), EMU_OO2_LATEST, nullptr, nullptr));
+    CHECK_EQ(ooe_peek_long(m.get(), 0xF8507F), 0x51);
+    ooe_set_ooap(m.get(), false);
+    REQUIRE(ooe_power_cycle(m.get()));
+    CHECK_EQ(ooe_peek_long(m.get(), 0xF8507F), 0x51);
+
+    ooe_set_ooap(nullptr, true); // no machine: nothing
+    CHECK(!ooe_ooap(nullptr));
 }

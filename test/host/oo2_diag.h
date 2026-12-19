@@ -2,7 +2,7 @@
 
 /**
  * @file oo2_diag.h
- * @brief The OO-2's ROM diagnostics on a kit, as test_oo2_diag (oo2/0.12) runs them.
+ * @brief The OO-2's ROM diagnostics on a kit, as test_oo2_diag (oo2/0.13) runs them.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/diag.md: a quick run started by the spec's switch 19 at the reset (so a fault that would stop the BIOS's
@@ -80,8 +80,10 @@ namespace oo2diag
         bool ok{false};
         std::string out;
 
-        explicit Diag(const std::string &machine = "")
+        /// `ooap`: the OO-AP switch (Rig::set_ooap()), off by default as the emulator's is.
+        explicit Diag(const std::string &machine = "", bool ooap = false)
         {
+            rig.set_ooap(ooap);
             ok = (machine.empty() ? rig.load_kit(KIT) : rig.load(machine)) && rig.insert_sd(sd_card(), "diag");
             if (!ok)
                 std::printf("  %s\n", rig.error().c_str());

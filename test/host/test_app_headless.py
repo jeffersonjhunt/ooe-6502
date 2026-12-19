@@ -13,6 +13,7 @@ What only the app can show (headless.h, the README's "Running headless"):
   - --cycles and --timeout end a run: status 254 with an --until unmet, 0 without one.
   - --end-on-eof ends a run once stdin has ended; without it, the end of stdin doesn't end the run.
   - --screen writes the OO-2's frame as a 640 x 480 PPM; --screen-text its text layer, characters and cells.
+  - --ooap fits the kit's OO-AP (its `ooap` line); without it module 5 is empty.
   - The debugger's commands, from one script on stdin: until (its text's spaces kept) and wait stop again with
     the script's next lines kept for the prompt; type and key reach the program as USB keys; mouse sets the
     USB card's buttons; text shows the screen's text; screen writes the frame.
@@ -138,6 +139,16 @@ def main():
         check(failures, "script: screen", os.path.getsize(frame) == 15 + 640 * 480 * 3 if os.path.exists(frame)
               else False, text[-500:])
         check(failures, "script: q", rc == 0, f"rc={rc} err={err!r}")
+
+        # --ooap: the OO-AP switch. The kit's `ooap` line is fitted only with it (off by default): the ID byte's
+        # place, $F8507F, read by the debugger's f
+        ids = {}
+        for flag in ([], ["--ooap"]):
+            rc, out, err, _ = run(binary, m + flag + ["--halt"], cwd, stdin=("until " + MONITOR + "\nf F8507F 1\nq\n").encode())
+            ids[" ".join(flag)] = re.findall(r"F8:507F  ([0-9A-F]{2})", out.decode("latin-1"))
+            check(failures, f"--ooap {flag}: q", rc == 0, f"rc={rc} err={err!r}")
+        check(failures, "--ooap: the card at module 5 only when switched on",
+              ids["--ooap"] == ["51"] and len(ids[""]) == 1 and ids[""] != ["51"], f"{ids}")
 
         # usage errors: status 2, before anything runs
         for args in (["--cycles", "0"], ["--cycles", "x"], ["--timeout", "0"], ["--until", "\\q"],

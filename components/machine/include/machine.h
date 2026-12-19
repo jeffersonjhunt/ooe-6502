@@ -4,8 +4,8 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.17.0
- * @date 2026-12-07
+ * @version 0.18.0
+ * @date 2026-12-19
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -207,6 +207,10 @@ namespace ooe::emu
         /// line's image loads and before the IIe images above, so a slot given there still replaces its
         /// part. The Session keeps SystemFlash::kept bytes; empty: none.
         std::vector<uint8_t> kept_flash;
+        /// The OO-AP switch (ooap's plan, APE6; the owner's answer 9, 2026-12-06): the OO-AP is an optional card, so
+        /// a machine file's `ooap` line is fitted only when this is on. Off, the default, the line is read and checked
+        /// as any other, and nothing is built: its module is empty, as if the card weren't in its slot.
+        bool ooap{false};
         /// ROM A's blocks 0-5: the IIe images 0-3 and their character sets (hw/design.md, "ROM A's layout").
         static constexpr size_t FLASH_USER_BYTES = 6 * 0x4000;
     };

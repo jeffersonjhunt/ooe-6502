@@ -3,6 +3,15 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
+## Unreleased
+
+The OO-AP, the OO-2's optional math card, in the emulator, off by default (ooe-6502 issue 1, oo-2 issue 1). Kit
+`oo2/0.13` (BIOS 0.13, 0.12's code) has the card's line in its machine file, and the emulator fits it only when its
+OO-AP switch is on: `--ooap` on the command line, `ooe_set_ooap()` in the C API (0.9.0), `set_ooap()` in the test API
+(0.14.0). With the switch off, module 5 is empty and the machine is as before. With it on, the card answers at
+`$F85000`, and scalar add, multiply and divide can be typed at the ROM's monitor. The web page and the Mac app stay
+on kit `oo2/0.12`, without a setting for the switch, until their own re-vendor units.
+
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
 The OO-2's video card's screen modes, 640×480 and 800×600, and its text layer's cell size; the OO-2's four gamepads

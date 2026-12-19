@@ -4,8 +4,8 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.7.0
- * @date 2026-12-17
+ * @version 0.8.0
+ * @date 2026-12-19
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -109,6 +109,9 @@ namespace ooe::emu
             std::string disk2_boot{}, disk2_sequencer{};
             /// The random number chip's bytes (MachineOptions::rng_source); empty, the fixed stream.
             std::function<uint8_t()> rng_source{};
+            /// The OO-AP switch (MachineOptions::ooap): a machine file's `ooap` line fitted, at every build, power
+            /// cycles included. Off by default: the card's module is empty.
+            bool ooap{false};
             /// A caller's observer from the first machine's reset on (set_observer()), or nullptr. Not owned.
             CycleObserver *observer{nullptr};
         };

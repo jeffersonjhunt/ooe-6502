@@ -146,7 +146,7 @@ test/host/sid_known_failures.txt                test_sid_corpus
 test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
-test/host/fixture_find.h                        test_iie test_oo2_kit_12 test_disk2_prom
+test/host/fixture_find.h                        test_iie test_oo2_kit_13 test_disk2_prom
 test/host/oo2_diag.h                            test_oo2_diag test_ooap_diag
 test/host/ooap_vectors.h                        ooap
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session test_cycle_profiler
@@ -183,7 +183,7 @@ oo1/1.0/LICENSE*                                web
 oo1/1.0/                                        bios apple oodos backplane web
 
 # --- the OO-2 kits (frozen: tools/check_kit.py holds each to its MANIFEST) ----------------------------
-# oo2/0.1 to oo2/0.11 are frozen, held by tools/check_kit.py alone: their cases run on the latest kit, oo2/0.12 (the
+# oo2/0.1 to oo2/0.12 are frozen, held by tools/check_kit.py alone: their cases run on the latest kit, oo2/0.13 (the
 # owner, 2026-12-18). oo2/0.1's machine file is test_oo2_faults's and test_oo2_irq's as well, oo2/0.11's test_capi's.
 oo2/0.1/LICENSE*                                none
 oo2/0.1/                                        test_oo2_faults test_oo2_irq
@@ -196,12 +196,16 @@ oo2/0.7/                                        none
 oo2/0.8/                                        none
 oo2/0.9/                                        none
 oo2/0.11/                                       test_capi
-# oo2/0.12 (BIOS 0.12: the monitor's dump stops at FFFFFF) is its suites', the diagnostics' (their slow share in the
-# full check alone), and test_app_headless's: they run on the latest kit. The web build embeds it
-# (apps/web/CMakeLists.txt, oo2.wasm), so `web`;
-# and the OO-2's page carries the font's licence (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
+# oo2/0.12 (BIOS 0.12: the monitor's dump stops at FFFFFF) is the web build's until its own re-vendor unit
+# (apps/web/CMakeLists.txt, oo2.wasm), so `web`; and the OO-2's page carries the font's licence
+# (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
 oo2/0.12/LICENSE*                               web
-oo2/0.12/                                       test_oo2_kit_12 test_oo2_kit_12_carried test_oo2_diag test_ooap_diag test_app_headless web
+oo2/0.12/                                       web
+# oo2/0.13 (BIOS 0.13: the OO-AP's line, fitted only with the switch on) is its suites', the diagnostics' (their slow
+# share in the full check alone), the OO-AP's on the kit, test_capi's switch and test_app_headless's: they run on the
+# latest kit.
+oo2/0.13/LICENSE*                               none
+oo2/0.13/                                       test_oo2_kit_13 test_oo2_kit_13_carried test_oo2_diag test_ooap_diag test_ooap_monitor test_capi test_app_headless
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap

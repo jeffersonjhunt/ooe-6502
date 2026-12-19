@@ -371,6 +371,8 @@ namespace ooe::emu
             Built built = dt->make(ctx, args, why);
             if (!built.device && !built.peripheral)
                 return fail(why);
+            if (dt->fitted && !dt->fitted(options)) // an optional card switched off: its slot stays empty
+                continue;
             DeviceInstance inst{type, lineno, built.device.get(), built.peripheral.get(), {}};
             if (built.device && dt->line == DeviceType::Line::Mapped)
             {

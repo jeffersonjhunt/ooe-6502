@@ -255,27 +255,28 @@ target_link_libraries(test_oo2_proof PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_proof PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
 # Apple IIe mode on the OO-2 (stage A1): the bridge's IIe map and clock, the $C000 page, $C019, the Disk II, the
-# controller held idle, on the proof machine's bus by hand. The IIe booted by the ROM's launcher is test_oo2_kit_12's.
+# controller held idle, on the proof machine's bus by hand. The IIe booted by the ROM's launcher is test_oo2_kit_13's.
 emu_add_test(test_oo2_apple)
 target_compile_definitions(test_oo2_apple PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
-# The OO-2's kit (oo2/0.12, the latest): what each ROM BIOS added, every case still true of BIOS 0.12, run on it. The
-# earlier kits (oo2/0.1 to oo2/0.11) are frozen, held to their MANIFESTs by tools/check_kit.py alone: their own runs
-# only repeated these (the owner, 2026-12-18). test_oo2_kit_12 has BIOS 0.5's to 0.12's: Apple IIe mode's launcher
+# The OO-2's kit (oo2/0.13, the latest): what each ROM BIOS added, every case still true of BIOS 0.13, run on it. The
+# earlier kits (oo2/0.1 to oo2/0.12) are frozen, held to their MANIFESTs by tools/check_kit.py alone: their own runs
+# only repeated these (the owner, 2026-12-18). BIOS 0.13 is 0.12's code, its kit's machine file with the OO-AP's line
+# (fitted only with the switch on: test_ooap_monitor). test_oo2_kit_13 has BIOS 0.5's to 0.12's: Apple IIe mode's launcher
 # with the owner's IIe ROMs (fixtures/apple2e; those cases say SKIP without them), the flash kept through a power
 # cycle, EMUCTL gone, the OS boot (BOOT.BIN from a FAT card made in the test), BIOS_MONITOR and BIOS_APPLE after a
 # booted system took bank 0, the IRQ handlers keeping Y, the USB card's Caps Lock, and the monitor's dump stopping at
-# FFFFFF. test_oo2_kit_12_carried has BIOS 0.1's, 0.2's and 0.4's: the banner and card table, the monitor on the USB
+# FFFFFF. test_oo2_kit_13_carried has BIOS 0.1's, 0.2's and 0.4's: the banner and card table, the monitor on the USB
 # keyboard, the splash and the flash update, the splash's sound, the bell, BEEP and STOP. Its diagnostics are
 # test_oo2_diag's.
-emu_add_test(test_oo2_kit_12)
-target_link_libraries(test_oo2_kit_12 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_12 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12"
+emu_add_test(test_oo2_kit_13)
+target_link_libraries(test_oo2_kit_13 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_13 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.13"
         EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
-set_tests_properties(test_oo2_kit_12 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_12_carried)
-target_link_libraries(test_oo2_kit_12_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_12_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12")
+set_tests_properties(test_oo2_kit_13 PROPERTIES TIMEOUT 600)
+emu_add_test(test_oo2_kit_13_carried)
+target_link_libraries(test_oo2_kit_13_carried PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_13_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.13")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -335,7 +336,7 @@ emu_add_test(test_oo2_irq)
 target_link_libraries(test_oo2_irq PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_irq PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1"
         EMU_W65C816_PROOF="${PROJECT_SOURCE_DIR}/machines/w65c816-proof/w65c816-proof.machine")
-# The OO-2's ROM diagnostics (kit oo2/0.12, BIOS 0.12, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
+# The OO-2's ROM diagnostics (kit oo2/0.13, BIOS 0.13, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
 # the sound card's stage 10 from the retired test_oo2_diag_04 and _05), a clean machine and each fault the test API
 # applies, named by the stage that should. Each case is a whole quick run (about 45 s of the machine's, 12 s of the
 # host's) unless the fault stops it at the memory stages. Its slow share (test_bios_diag's form): the cases of a whole
@@ -378,9 +379,10 @@ set(EMU_SLOW_test_oo2_diag
         stage_13_an_id_byte_read_twice_disagreeing_is_no_card)
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12")
-# The OO-AP (ooap.h): ooap's vectors (ooap/0.2, vendored) through its registers, its registers, its time, and the
-# ROM's stage 11 on the kit's machine with the card put in.
+target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.13")
+# The OO-AP (ooap.h): ooap's vectors (ooap/0.2, vendored) through its registers, its registers, its time, and, on the
+# latest kit with the OO-AP switch on, the ROM's stage 11 and the card driven from the ROM's monitor (ooap's plan,
+# section 10).
 foreach(name test_ooap_scalar test_ooap_fixed test_ooap_gwbasic test_ooap_regs test_ooap_timing)
     emu_add_test(${name})
     target_compile_definitions(${name} PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.2")
@@ -388,7 +390,10 @@ endforeach()
 target_link_libraries(test_ooap_timing PRIVATE emu_test_api)
 emu_add_test(test_ooap_diag)
 target_link_libraries(test_ooap_diag PRIVATE emu_test_api)
-target_compile_definitions(test_ooap_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.12")
+target_compile_definitions(test_ooap_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.13")
+emu_add_test(test_ooap_monitor)
+target_link_libraries(test_ooap_monitor PRIVATE emu_test_api)
+target_compile_definitions(test_ooap_monitor PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.13")
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -528,7 +533,8 @@ target_link_libraries(test_capi PRIVATE ooe_capi_testhooks)
 target_compile_definitions(test_capi PRIVATE EMU_OO1_KIT="${EMU_OO1_KIT}"
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine"
         EMU_OO2_PROOF_LBL="${EMU_TEST_ROMS}/oo2proof.lbl"
-        EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11/oo-2.machine")
+        EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11/oo-2.machine"
+        EMU_OO2_LATEST="${PROJECT_SOURCE_DIR}/oo2/0.13/oo-2.machine")
 # tools/check_mac_sources.py: the Mac's Package.swift compiles exactly the sources CMake builds for ooe_capi
 # and the libraries it links, and its copies of the generated files are this build's.
 add_test(NAME test_mac_sources
@@ -558,7 +564,7 @@ if(Python3_FOUND)
     set_tests_properties(test_app_eater PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME test_app_headless # the OO-2 kit's machine run by a program: --until, the limits, the screen
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_app_headless.py"
-                     $<TARGET_FILE:emulator> "${PROJECT_SOURCE_DIR}/oo2/0.12/oo-2.machine" "${EMU_TEST_ROMS}/a1mon.rom")
+                     $<TARGET_FILE:emulator> "${PROJECT_SOURCE_DIR}/oo2/0.13/oo-2.machine" "${EMU_TEST_ROMS}/a1mon.rom")
     set_tests_properties(test_app_headless PROPERTIES TIMEOUT 120)
     add_test(NAME test_fetch_fixtures # a fake download into a scratch directory: never fixtures/
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_fetch_fixtures.py"
@@ -614,8 +620,8 @@ set(EMU_TEST_LABELS
     test_cpu65816               "emu cpu65816"
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
     test_oo2_apple              "oo2 cpu65816 machine iie disk2 dma dp video usb"
-    test_oo2_kit_12             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_12_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
+    test_oo2_kit_13             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
+    test_oo2_kit_13_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
@@ -655,6 +661,7 @@ set(EMU_TEST_LABELS
     test_ooap_regs              "emu dp ooap"
     test_ooap_timing            "emu dp ooap"
     test_ooap_diag              "dp oo2 ooap"
+    test_ooap_monitor           "dp oo2 ooap"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"
     test_sound                  "emu sound dma bridge"

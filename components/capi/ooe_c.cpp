@@ -44,6 +44,7 @@ struct ooe_machine
     std::vector<uint8_t> saved;    ///< ooe_sd_save()'s and ooe_save_disk()'s
     std::string voices;            ///< ooe_sound_device_state()'s
     std::string sid_name, sid_author, sid_released, sid_warnings; ///< ooe_sid_info_state()'s
+    bool ooap{false};              ///< ooe_set_ooap()'s, for the next ooe_open()
 };
 
 namespace
@@ -111,6 +112,7 @@ bool ooe_open(ooe_machine *m, const char *machine, const char *rom, const char *
         Session::Config config{text(machine), text(rom), text(symbols)};
         auto device = std::make_shared<std::random_device>();
         config.rng_source = [device] { return static_cast<uint8_t>((*device)()); };
+        config.ooap = m->ooap;
         m->session = Session::create(config, m->error);
         return m->session != nullptr;
     });
@@ -140,6 +142,14 @@ bool ooe_power_cycle(ooe_machine *m)
     m->error.clear();
     return guarded(m, false, [&] { return s->power_cycle(m->error); });
 }
+
+void ooe_set_ooap(ooe_machine *m, bool on)
+{
+    if (m)
+        m->ooap = on;
+}
+
+bool ooe_ooap(const ooe_machine *m) { return m && m->ooap; }
 
 /* --- the Console card ---------------------------------------------------------------------------------- */
 

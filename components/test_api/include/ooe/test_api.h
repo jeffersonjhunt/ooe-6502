@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.13.0
- * @date 2026-12-17
+ * @version 0.14.0
+ * @date 2026-12-19
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -46,7 +46,8 @@
  * sector the one within the unit, so a sector of a volume mounted from an image file can fail (OODOS S12e, the
  * owner, 2026-12-05); fault_sd_read(lba) stays unit 0's. 0.13.0 (additive) set_observer(): a caller's cycle observer
  * on the machine, kept through power_cycle() and every later load(), as the cycle profiler (cycle_profiler.h,
- * docs/PROFILE.md) wants.
+ * docs/PROFILE.md) wants. 0.14.0 (additive) set_ooap(): the OO-AP switch (Session::Config::ooap), off by default, for
+ * every later load() and power_cycle(), so a suite can run a kit with the optional card fitted.
  */
 
 #include "ooe/test_time.h"
@@ -128,6 +129,11 @@ namespace ooe::test_api
         /// one after it, power_cycle()'s and load()'s, from before their reset: a MachineObserver (the cycle profiler,
         /// cycle_profiler.h) is attached to each. Not owned: it must outlive the Rig, or be taken off first.
         void set_observer(ooe::emu::CycleObserver *observer);
+        /// (0.14.0) The OO-AP switch (Session::Config::ooap; the owner's answer 9, ooap's plan APE6): with it on, a
+        /// machine file's `ooap` line is fitted. Off by default, so its module is empty. It takes effect at the next
+        /// load() or load_kit(), and the loaded machine's power_cycle() keeps the switch it was loaded with.
+        void set_ooap(bool on) { ooap_ = on; }
+        bool ooap() const { return ooap_; }
 
         // ---- time --------------------------------------------------------------------------------------------
 
@@ -424,6 +430,7 @@ namespace ooe::test_api
 
         std::unique_ptr<Session> session_;
         ooe::emu::CycleObserver *observer_{nullptr}; ///< set_observer()'s, for each machine
+        bool ooap_{false}; ///< set_ooap()'s, for each load()
         std::string output_; ///< taken from the session, not yet by take_output()
         Labels labels_;
         std::string error_;
