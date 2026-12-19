@@ -61,6 +61,7 @@ namespace ooe::emu
             i.memsize = Ooap::MEMSIZE;
             i.unit = Ooap::SLOT;
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_SELFTEST;
+            i.features[2] = Ooap::F_JOBS;
             i.name = "OO-AP";
             i.fw_major = Ooap::HOST_MAJOR;
             i.fw_minor = Ooap::HOST_MINOR;

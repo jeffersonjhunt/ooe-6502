@@ -1,17 +1,18 @@
 # The OO-AP's test vectors: the small set
 
-Made by `tools/vecgen.py` from the reference model (`ref.exact`); don't edit them, change the model or the generator and run it again. Each file was made at the ooap commit its header names (the table below), and keeps it while its records don't change. The format is [contract (c)](../contracts/vectors.md), version 0.1.
+Made by `tools/vecgen.py` from the reference model (`ref.exact`); don't edit them, change the model or the generator and run it again. Each file was made at the ooap commit its header names (the table below), and keeps it while its records don't change. The format is [contract (c)](../contracts/vectors.md), version 0.2: the job files' headers name 0.2, and the others keep 0.1's, whose layout is unchanged.
 
 - **`edge/`:** chosen cases: ties in each mode, alignment past 24, 32 and 40 bits, total cancellation, the range's edges, zero, divide by zero, IEEE32's specials, every integer format's limits, and the fixed-point clamp on both sides; STR$'s formats and VAL's syntax.
 - **`basic/`:** seeded random cases; each file's header holds its seed.
 - **`bound/`:** the transcendentals against their true values (exactness 1, and 2 for FTAN near a pole): chosen and seeded cases in one file, |x| <= 2^20 for FSIN, FCOS and FTAN, every result clear of the range's edges.
 - **`card/`:** the same operands as `bound/`, answered bit for bit by `ref.card`, the card's own algorithms on the constant ROM (`tools/crom.py`): what every build gives.
+- **`job/`:** the job operations, one file an operation and mode, bit for bit against `ref.jobs` element by element: plain runs, PACKED with half offsets and negative strides, results overlapping their operands, ACC, COMPLEX, the edges and their exceptions, and in mode `mbf` the refusals (`E_RANGE`, `E_HANDLE`, `E_BADJOB`); `refused-mbf.vec` holds the refusals of no one operation.
 - **Exactness 0 everywhere else:** bit for bit against `ref.exact`, whose MBF mode takes FADD, FSUB, FMUL and FDIV from GW-BASIC's own steps (`ref.gw`), and FTOA and ATOF under SINGLE from GW-BASIC's STR$ and VAL (`ref.gwtext`); FTOA and ATOF in the other modes are the shortest digits and the correctly rounded read.
 - **Error distributions** of the card's transcendentals are recorded here at each microcode release: none yet.
 - **The check:** `tools/vecgen.py --check vectors` makes the set again and compares it byte for byte (`tools/check.sh` runs it).
 
-334 files, 24584 records, 2402816 bytes, made at `2ba1093a7e59`, `5a4c4586488c`, `635b5ceafc7b`, `8e7f71872b58`. `SHA256SUMS` holds each file's sum (`sha256sum -c SHA256SUMS`); its own sha256 is
-`c1479d77aaccafe12e96b27bdd16f472cc6438d1472f8d601dcb5481aab940cf`.
+455 files, 25254 records, 2677120 bytes, made at `2ba1093a7e59`, `5a4c4586488c`, `5bdcd4ef3e7c`, `635b5ceafc7b`, `8e7f71872b58`. `SHA256SUMS` holds each file's sum (`sha256sum -c SHA256SUMS`); its own sha256 is
+`0e18155f6034cbbb5f26ff0f6eb7eb6bbe88fc91d815bf0d98b4b9099c04193e`.
 
 | File | Records | Made at | sha256 |
 |---|---:|---|---|
@@ -349,3 +350,124 @@ Made by `tools/vecgen.py` from the reference model (`ref.exact`); don't edit the
 | `edge/fxdiv-mbf-fixed.vec` | 41 | `8e7f71872b58` | `6b11c0622e097e9498e5c5139c50002e0a19ca34fc1568111c08e079d3f2cbe2` |
 | `edge/fxmul-mbf-fixed.vec` | 41 | `8e7f71872b58` | `c83b8fbb03b80cf256a5e0be7c59d8a6b85dc217fc5be28337899dee65a2ab56` |
 | `edge/fxrecip-mbf-fixed.vec` | 11 | `8e7f71872b58` | `dee9c8f7fbbbedbc1cf892554eb7bf465958a7ed948cc7f4eeedc2e6d095ebeb` |
+| `job/atof-mbf-single.vec` | 8 | `5bdcd4ef3e7c` | `9386bdf4a1c7947154872472b9255271ce9f43fbd4bf524fb3e0c09393f6e891` |
+| `job/atof-mbf.vec` | 11 | `5bdcd4ef3e7c` | `7ba86e048399dba0ef158ed849860bf40949725d34e1e3e4fd940cd1f41492d1` |
+| `job/atof-ne-single.vec` | 8 | `5bdcd4ef3e7c` | `e2da7eaebc2ba6e5df44574aeca04b7e48b87147f944f649e98ea4243662fba5` |
+| `job/atof-ne.vec` | 8 | `5bdcd4ef3e7c` | `9e2d075d67a35a52665635bf99972109763ce93028cdc2daeb8bdbd96698dca1` |
+| `job/bitrev-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `2cadfa93cd3191ce8ddb48c19909cd4cd3dc2aa34f28c0380dcb7da03d9c2c64` |
+| `job/bitrev-mbf.vec` | 7 | `5bdcd4ef3e7c` | `37946613035d40896f872832390f620d41da3e81ff00810ea0457cb6a6f5e20a` |
+| `job/bitrev-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `61b6166f7e201c6b4375697f0dd3a697c8b916d8b4496a97fcbcfb48edb17a09` |
+| `job/bitrev-ne.vec` | 4 | `5bdcd4ef3e7c` | `5ca3b86c268796cbb082cbd6c838576fa872108a87ce721b6021a2f9db816028` |
+| `job/fftpass-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `08a6f7afcbe2e9233c848c8914aca34584cb6e539a98b41afc85f857eee911aa` |
+| `job/fftpass-mbf.vec` | 8 | `5bdcd4ef3e7c` | `f9736a21845cdca77d9aa0f0c12d50d05ace37e50c00474e9be15cc6dfee4bf1` |
+| `job/fftpass-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `fe47366758456304209e6a02cfc7db19d0f458fcaed801f2f9a00049e6d2a3e2` |
+| `job/fftpass-ne.vec` | 5 | `5bdcd4ef3e7c` | `d9db5dea2eded517473aa62a36c09dff79c916c7b473f7ba58338730502c4797` |
+| `job/ftoa-mbf-single.vec` | 6 | `5bdcd4ef3e7c` | `ac36e0c511ff698a428a704d367cf12e9102f9fce5a3c1889d16beacfb930539` |
+| `job/ftoa-mbf.vec` | 9 | `5bdcd4ef3e7c` | `1c010c0d8cf077e933b0adeb2ca38e5805bd688be2d02631297dd2aa2c3af3c4` |
+| `job/ftoa-ne-single.vec` | 6 | `5bdcd4ef3e7c` | `356c74f1a9bd3faa1c52c5ae00eb745d48c69cd59a0759b1e5314f550033aa63` |
+| `job/ftoa-ne.vec` | 6 | `5bdcd4ef3e7c` | `4423852a722ee4e4e8b6ab4300ff95917fe902913dab0e4a46d899a77bf71827` |
+| `job/mat4-mbf-single.vec` | 3 | `5bdcd4ef3e7c` | `5c91d1dfcccb5fba0c7f28d467f986c889f7cc3de8dbbe23cddf4cd7bbc8eeb4` |
+| `job/mat4-mbf.vec` | 6 | `5bdcd4ef3e7c` | `4f30feb66ff6fe8ddf488844c190a262486db720e8534c61b90f4c5c3b4e4f12` |
+| `job/mat4-ne-single.vec` | 3 | `5bdcd4ef3e7c` | `2a328bb1ab96e04f4a72a2a61f6034c104c5aa52f41422a60ecc81eaa520f359` |
+| `job/mat4-ne.vec` | 3 | `5bdcd4ef3e7c` | `940120cc75f3c83fdf31f669735a7cd03e840376aa5f2bc7d554970117d2a8d4` |
+| `job/matmul-mbf-single.vec` | 3 | `5bdcd4ef3e7c` | `9255cb4cd1881641c7f9ab7eca7f77e29dbcb63746575834323fad2eeff64886` |
+| `job/matmul-mbf.vec` | 6 | `5bdcd4ef3e7c` | `456b81fe976b0d95728e893ad615e1ec898772ddca82a304575e55838a87f88e` |
+| `job/matmul-ne-single.vec` | 3 | `5bdcd4ef3e7c` | `59aba14b9f37aa3ab9c05ec69f4f0522d51c810682a3428a449fc92b44be9273` |
+| `job/matmul-ne.vec` | 3 | `5bdcd4ef3e7c` | `6a6821960cece7b19c95c415eca87cfffd4a4f91c2b8065547ad9f40e369a040` |
+| `job/refused-mbf.vec` | 27 | `5bdcd4ef3e7c` | `24838383e92c40b1433d4df7c0567acc753c7672ed15ea3b080390100c896a55` |
+| `job/saxpy-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `299e33b6845926d50f0a1690de58c23a1225eeac335e79cd5ea7397f15326600` |
+| `job/saxpy-mbf.vec` | 8 | `5bdcd4ef3e7c` | `fb22fab52b8fbb99e5a28e22b0e94513447c28aa55c23f361b581961335905d5` |
+| `job/saxpy-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `b029e4ea97de304e84471f226a266c2f4185fc55d108a0a1a5bf518332cca541` |
+| `job/saxpy-ne.vec` | 5 | `5bdcd4ef3e7c` | `370d9a93b2a87c2b13bac5af0a2cc8e1f1401fe6f5fa26e181794a8f45ba569b` |
+| `job/sync-mbf.vec` | 2 | `5bdcd4ef3e7c` | `69dfd04c575e092294cc6954ede3dbc82a1ca92b48a73b3f49c7f98d813c534e` |
+| `job/vadd-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `40cc3d0055a146568dfb2166135c01cd59a74f7b1a079af6827e7fe2fc2dc55b` |
+| `job/vadd-mbf.vec` | 8 | `5bdcd4ef3e7c` | `d6bec4ab6a9ade232ae6cc79404ab84258bc064c8a6e0bc13a3097a332c0bf10` |
+| `job/vadd-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `2566f0a56b15d74fd7e9664e005b9fb856a6efdfb3a00acb63d303a4866d4bc1` |
+| `job/vadd-ne.vec` | 5 | `5bdcd4ef3e7c` | `6badc42c405e18c05d2ce6d40d76101d1ae3ff6bf7b1a86ce394d99286521431` |
+| `job/vatan2-mbf-single.vec` | 3 | `5bdcd4ef3e7c` | `976728626e95dc6211fbf77fcf630deb54cc5d61d7bc6899d5df07e5dc3af468` |
+| `job/vatan2-mbf.vec` | 6 | `5bdcd4ef3e7c` | `f576035b1427450ceb7ef3be42b4ae15715352776d5b879f97c5f1633ae3a8dd` |
+| `job/vatan2-ne-single.vec` | 3 | `5bdcd4ef3e7c` | `757e723ff77e0d3eae309fcbcf7f2255241b31c5fe638ada476662eb7e27eece` |
+| `job/vatan2-ne.vec` | 3 | `5bdcd4ef3e7c` | `0219a53555ac77147772d10f9fe09052a2d7e02ba8f9fff86f5937d4942dae9c` |
+| `job/vclamp-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `3027ad9ccfb92c3390fe162fc504f73ffda08ad93207e9efea54aba5cf54526a` |
+| `job/vclamp-mbf.vec` | 7 | `5bdcd4ef3e7c` | `dc32347a4a7267c419b1fa2b7353c30c0d8e3c49e244e7171d0fce7895e871b8` |
+| `job/vclamp-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `9d1d3e329d74165440b1953019af7e7c816ce08d88ab406823db455a89a5ddc2` |
+| `job/vclamp-ne.vec` | 4 | `5bdcd4ef3e7c` | `9543c4ff4af6e952b0714680b55656e9e5fc9bbfd88584f69d7151425d999cc2` |
+| `job/vconv-mbf-single.vec` | 6 | `5bdcd4ef3e7c` | `86580bb717b4dc66d7cbc648519891a057a00cfdb80f8c088f0d6c9d78ec3b4f` |
+| `job/vconv-mbf.vec` | 9 | `5bdcd4ef3e7c` | `047d4d3662562cd8f6e68bca2e1d9cff357c06e20ef6517659d2cccc6e5a65c4` |
+| `job/vconv-ne-single.vec` | 6 | `5bdcd4ef3e7c` | `7261af5bb897fc0c200b222c8a4d2fee76468268dc0a1c8f55eeb875f2f0ecf2` |
+| `job/vconv-ne.vec` | 6 | `5bdcd4ef3e7c` | `892b5591fe0ec80acc05cbaed11e04d16dbab2fad036a5b57011f18a5b470414` |
+| `job/vcopy-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `a6f19676d1aed36a54b5795d88d615b687774f429133b14256a3eedd7f42eac1` |
+| `job/vcopy-mbf.vec` | 8 | `5bdcd4ef3e7c` | `ededab9be22def73395d62c76b63adebec7ac22468f9a24a53d6731038b05c37` |
+| `job/vcopy-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `362bc3568685d790969db7c73b518a6a95a0e20748c2bb0e56dd3735e64e5777` |
+| `job/vcopy-ne.vec` | 5 | `5bdcd4ef3e7c` | `28c71d4a6903d5de3bcdca4c7813b4f9e435fe2831eb6f21e9b3fe8197b046aa` |
+| `job/vcos-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `d89c4174845d8962cc376039814a7e962e6c9bc8b02e4dba4d155507a4e3b14f` |
+| `job/vcos-mbf.vec` | 7 | `5bdcd4ef3e7c` | `693777bb8008383497d327db8ee3c94e456302b62053780706b63cb1c88bb6cf` |
+| `job/vcos-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `a017796fccf4783f73ab6a8182881f601ed9f0804ef7655c512d654107720f8f` |
+| `job/vcos-ne.vec` | 4 | `5bdcd4ef3e7c` | `8174efebd21daee6534b6394bf76140e1ce49168d5f7aa8334060defe52ba0e6` |
+| `job/vdiv-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `1993f0d6e2139d61b8380d2b33072f12537f368d4a2ae48ac7bdb3689a5fa4ef` |
+| `job/vdiv-mbf.vec` | 7 | `5bdcd4ef3e7c` | `df06b6603398d9d65057751e1afc1ea13597fac2d9b78c3f09097d8aa5480ff4` |
+| `job/vdiv-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `57446d9dfeebfaf8ace84bc3ebfd84b8dddeb9fdeb5862fa5272746d72dbe81a` |
+| `job/vdiv-ne.vec` | 4 | `5bdcd4ef3e7c` | `ced8b221c46af755b4ea18b97fd31018d6ffd6d05815490481f0b7796900c8f3` |
+| `job/vdot-mbf-single.vec` | 6 | `5bdcd4ef3e7c` | `0559ec8753911e9d9d29b8ead6be5afc9af1400c3f1c62ecab09be6856f10a65` |
+| `job/vdot-mbf.vec` | 9 | `5bdcd4ef3e7c` | `ee40afd92c5bf86226f607e51768d9a8bfd2d2c8706a0d8c63199ee93ae17325` |
+| `job/vdot-ne-single.vec` | 6 | `5bdcd4ef3e7c` | `9bb558062b486161a5ecf7362fd47363f7bb3feab2463e1530343c8dab215b42` |
+| `job/vdot-ne.vec` | 6 | `5bdcd4ef3e7c` | `99e7110abf32160434c750a36fcb44ecee56b6958f3608af791fe3d0ad6f94a8` |
+| `job/vexp-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `99f40dda6c24e7fa4433a5139a8d704cfdf83b288c15e63130d4f4a768c9970d` |
+| `job/vexp-mbf.vec` | 7 | `5bdcd4ef3e7c` | `72a6b2f4d545515ae816ffd97d931c4452a3acf87c82c0339ded7df44777a559` |
+| `job/vexp-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `66a98666d11d290b87d0f2054233cd835c751f7fcfbdfd7fa9e7e0535288c73d` |
+| `job/vexp-ne.vec` | 4 | `5bdcd4ef3e7c` | `106c19ca8791f9d1c74b1e5b2dff6f5991ac76511515ab2a61b03c8f83bd1823` |
+| `job/vfill-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `f1c83783c28eec36a5f0f3e49f14725e8c01b00f79968afb1f44b3f26777f7cb` |
+| `job/vfill-mbf.vec` | 8 | `5bdcd4ef3e7c` | `0db4070919625e2a15234067c081a97a51e9bce7d611ffdbc2c2186c6ca1479b` |
+| `job/vfill-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `e7b330042b8368a6fba395062e62640850654fdb17ff41bbd5735b4119f9663d` |
+| `job/vfill-ne.vec` | 5 | `5bdcd4ef3e7c` | `c5311ce17cb79c2dffc72287f725a878db5cbb941f03b284ba5af5f0513f8fc0` |
+| `job/vfxdiv-mbf.vec` | 6 | `5bdcd4ef3e7c` | `f518b1e7e3cb8089b752923eb02abf30f39c80102eb97b8f365cecc6cc107289` |
+| `job/vfxmul-mbf.vec` | 6 | `5bdcd4ef3e7c` | `ad952e8ac979be546ff39e0ff94b6a0cd4553381aebbd435ea0a1309004182b1` |
+| `job/vfxrecip-mbf.vec` | 6 | `5bdcd4ef3e7c` | `5389e01793e8bd5cba326fcb4d9a5307d3dcb0576aaab37cc794ff5874b35120` |
+| `job/vgather-mbf-single.vec` | 3 | `5bdcd4ef3e7c` | `54d63a63a2b56a30a52d6afd66d0fd7b60508159f6c972ec441224b8f16a02f1` |
+| `job/vgather-mbf.vec` | 6 | `5bdcd4ef3e7c` | `6463af2bf1551ee3c90cb7f3775a017b1c8fd8d355892b7b5498b3f280d8d22c` |
+| `job/vgather-ne-single.vec` | 3 | `5bdcd4ef3e7c` | `1034b4db8cb459653a9cbb1b114a586f9ddc827a72c3244d6cb0698991ab16be` |
+| `job/vgather-ne.vec` | 3 | `5bdcd4ef3e7c` | `144300a8f093e78842b2836c6c97fc39a0ed4eeb2e90874105fe177cde5151d5` |
+| `job/vlerp-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `bd44150c01f4e4aaae5fb8a1d15e049f7d68a6bae9032b3ac476275a57472cf6` |
+| `job/vlerp-mbf.vec` | 8 | `5bdcd4ef3e7c` | `66f4417f1f59f0db535ec7da2a21a9bdb3469992ce0c266510642a86b8a6ebae` |
+| `job/vlerp-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `a5ce58fc8a093571ea6529c1f371a07ab6ad64e56b04b6f972053fe6cb780d3d` |
+| `job/vlerp-ne.vec` | 5 | `5bdcd4ef3e7c` | `db54d7c6d0766f922e1d3a395e643f029cce91ed4950f2a8f60e6fc57de3fac6` |
+| `job/vln-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `061c51234c102096f6d59cd2fbde0ace5a8bfef79bf3acc493f891c9f626d3ae` |
+| `job/vln-mbf.vec` | 7 | `5bdcd4ef3e7c` | `3577798d90f10ea0b7f0a83b0af5608424dd007138c29f2bd34b0a091c84870e` |
+| `job/vln-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `36b4da92e0b9da126c479158738f3389ee1745d0ddd1314237a83bce15b57a43` |
+| `job/vln-ne.vec` | 4 | `5bdcd4ef3e7c` | `f0f429d730dffe70d2513bb832b42948f1e6db96d8af677b68ec0b4b918ed5e4` |
+| `job/vmax-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `365f360fd7ef64356f905367b83db7706f33ae5019f1ec4eafa9ef51333bf791` |
+| `job/vmax-mbf.vec` | 8 | `5bdcd4ef3e7c` | `379a340525681ccc31560ad0bf07f62976ad0195f7cf3bee87a268edff8c68ec` |
+| `job/vmax-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `f110f15801afa4b1107f17ab19dacd84f3bf55eb3ab2913d608f1405f8ca09b8` |
+| `job/vmax-ne.vec` | 5 | `5bdcd4ef3e7c` | `921ba97b0e02b9b10c33acf3aa53fac09b66a0bac091545fc9ad3d7672a6b5cb` |
+| `job/vmin-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `6f69988dcc4fe6d7413216866c52a2f4f82e6ea2c0d009c54d589de14254e2a5` |
+| `job/vmin-mbf.vec` | 8 | `5bdcd4ef3e7c` | `64723681226b514cb4cdd2811df213898c9f313a5ac6bfbdf70315a110d7c85c` |
+| `job/vmin-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `0ecb2d57c7395115f041a8d5f385d68fef62ecaf795635b4041ce26537f93999` |
+| `job/vmin-ne.vec` | 5 | `5bdcd4ef3e7c` | `5ff47e97f9ee4bc75051c06192ef2ea6cdf4341590b112a60b547cebeb3e8458` |
+| `job/vmul-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `87055dce1cb2e33a9d799bcbfec5277481272dae527edd05a2bb9f0299961712` |
+| `job/vmul-mbf.vec` | 8 | `5bdcd4ef3e7c` | `2d2e8d8fc33bdfa0ad2592960bb4567603193fc98a06a2eba3959d9bd8cbb435` |
+| `job/vmul-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `6f6c4e3b3bced245687ddabdfb82cf1f8bddf199da4ba5cb6662d4ef65be245d` |
+| `job/vmul-ne.vec` | 5 | `5bdcd4ef3e7c` | `c59a2eb40806ef50dbdb71afa9117dff2b7730592211893a413c5263270ba68a` |
+| `job/vpoly-mbf-single.vec` | 3 | `5bdcd4ef3e7c` | `397c7988690b284b6565f6104568d54b9896323475b6896bce3cd8656b746cac` |
+| `job/vpoly-mbf.vec` | 6 | `5bdcd4ef3e7c` | `89cfb4d6a103bad12809185cb7439633acf99f7bc44c9a66d73671969ccdfa32` |
+| `job/vpoly-ne-single.vec` | 3 | `5bdcd4ef3e7c` | `12cf51674dd287c2aa543d4c22135bb7bf3421fff2756fed2b073a5017444948` |
+| `job/vpoly-ne.vec` | 3 | `5bdcd4ef3e7c` | `b40b7eabd15a43137aaddccc9bec54fa55f3b28c8a7beba6949b248b526ea4ba` |
+| `job/vscale-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `81cb7b57668fd25e68167acbf182314899a3715932c4c4bfcbd9bd2b7f0ee9fa` |
+| `job/vscale-mbf.vec` | 8 | `5bdcd4ef3e7c` | `102c1ff0579ffffee7f489f8073c815ca798262521dde3a3cb434fc3150ff3e6` |
+| `job/vscale-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `e3ca522e46f94c37557ea437fed0caea65cf71ab986ebae5cdd3d2ae1debaf48` |
+| `job/vscale-ne.vec` | 5 | `5bdcd4ef3e7c` | `23c3b82132b9541e5d047634463ca1a5a39007c368f503ea4d4a55434335fae0` |
+| `job/vsin-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `f64315976c5bf0c71ad5fc0aec0ef964c9acd0eefa820ca3632557527cd10716` |
+| `job/vsin-mbf.vec` | 7 | `5bdcd4ef3e7c` | `9805fe39a5022e711014779c12f412f4e3535f136e436374e1dbc839525b869a` |
+| `job/vsin-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `e1876ab5fadd39a15c2505e06461fab740782696395054fb9f5348aa553cf4f7` |
+| `job/vsin-ne.vec` | 4 | `5bdcd4ef3e7c` | `e2c421238e4fdb84f92921f3171b8ed9eb60280f8744ac952943f3522141e342` |
+| `job/vsqrt-mbf-single.vec` | 4 | `5bdcd4ef3e7c` | `30479de19e0b966ff6da91cd61a4e432e13175ce60a990c9bc8bd43e1b75e6da` |
+| `job/vsqrt-mbf.vec` | 7 | `5bdcd4ef3e7c` | `acab28c0e2a0199b2b8b9da4d6683cf0a6016db05b72c5d551b0f502cea52d35` |
+| `job/vsqrt-ne-single.vec` | 4 | `5bdcd4ef3e7c` | `b6a17df44a6dd7676faba15b2edf94de10a303d7b24b5124c637aa99de26a461` |
+| `job/vsqrt-ne.vec` | 4 | `5bdcd4ef3e7c` | `4cb49044995019cbc953ec1d5ae2b1407c73533381d25d8cc033f37287795592` |
+| `job/vsub-mbf-single.vec` | 5 | `5bdcd4ef3e7c` | `9c19705c84dcb71f43753cead84ee1d18fb49370049ec506ec68b58d2a2b888a` |
+| `job/vsub-mbf.vec` | 8 | `5bdcd4ef3e7c` | `62dec67ce88a2ea8dcf499f4f0d58f9ce4d97757f29ab9c29db7a5f8390191c7` |
+| `job/vsub-ne-single.vec` | 5 | `5bdcd4ef3e7c` | `802238470507c0f0aaab1434b71d54fd9ac5594a27fb7ed62c1f8fbcdf332a31` |
+| `job/vsub-ne.vec` | 5 | `5bdcd4ef3e7c` | `239fc3d2751f0a4450a48b770e359f8ca96057050c1eb6036aadd9905341c17f` |
+| `job/vsum-mbf-single.vec` | 6 | `5bdcd4ef3e7c` | `cf63934ecff5819eeee78d4d87518514b89b4d5324258db9d63232752549ab31` |
+| `job/vsum-mbf.vec` | 9 | `5bdcd4ef3e7c` | `06b14eb476c30b15b8616475987fd4608c8440ca11359809e57bac3f0fbb99ed` |
+| `job/vsum-ne-single.vec` | 6 | `5bdcd4ef3e7c` | `dcf9b380452e21d372476d1a9173fbf286820b4ee381870bb2b913a7d4417009` |
+| `job/vsum-ne.vec` | 6 | `5bdcd4ef3e7c` | `6247bde1999f56ff6eee36acaa5d8eec580ca12427d8c760eb3e199da06bd1b2` |

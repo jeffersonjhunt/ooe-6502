@@ -736,7 +736,7 @@ namespace ooe::emu
                 p.tag = c.tag;
                 p.status = r.status;
                 p.stamp = ms();
-                if (!r.status)
+                if (!r.status || (c.op >= 0x20 && c.op < 0xF0 && class_results_with_error(c.op)))
                     p.data = std::move(r.data);
                 p.data.resize(std::min<size_t>(p.data.size(), dp::PAYLOAD_MAX));
                 evt_put(p); // its room was kept

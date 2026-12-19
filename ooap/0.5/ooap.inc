@@ -1,5 +1,5 @@
 ; ooap.inc: the OO-AP's host interface, contract (a)
-; host contract 0.1, ooap commit ac5ac01079c9fd22fb538fa8c79c52e396eaeda1
+; host contract 0.2, ooap commit 3abaa432c76d4a6d6c7299b2ca9a4d0d8cc2bb17
 ; Made by ooap's tools/gen_host.py from contracts/host.toml; don't edit it, change the table.
 ; The includer defines OOAP, the module's block ($F85000), before it uses a register's name.
 ; OOAP_ID, OOAP_ID_V1 and OOAP_DEVICE are the machine's (oo-2's backplane.inc).
@@ -8,7 +8,7 @@
 OOAP_INC_ = 1
 
 OOAP_HOST_MAJOR         = 0                     ; the host contract's version
-OOAP_HOST_MINOR         = 1
+OOAP_HOST_MINOR         = 2
 
 ; The card's identity and sizes
 ; OOAP_ID_V1 = $51: the machine's name, defined by oo-2's backplane.inc
@@ -124,7 +124,8 @@ OOAP_J_STRB             = 17                    ; B's stride
 OOAP_J_STRD             = 18                    ; the result's stride
 OOAP_J_SCALAR           = 19                    ; the scalar register used, R0-R7
 OOAP_J_PARAM            = 20                    ; the operation's own
-OOAP_J_LEN              = 24                    ; JOB's LEN; +21-23 reserved, 0
+OOAP_J_FMT              = 21                    ; the elements' format, OOAP_FMT_* (host 0.2)
+OOAP_J_LEN              = 24                    ; JOB's LEN; +22-23 reserved, 0
 OOAP_JF_ACC             = $02                   ; FLAGS: accumulate into the scalar register
 OOAP_JF_COMPLEX         = $04                   ; FLAGS: re, im pairs
 OOAP_JF_PACKED          = $10                   ; FLAGS: 4-byte elements, two a slot
