@@ -534,16 +534,17 @@ function start(root: HTMLElement, port: MachinePort): void {
     });
 }
 
-start(
-  document.getElementById("app")!,
-  new WasmPort({
-    bios: ROWS.bios ? keptBios()?.bytes : undefined,
-    powered: START_ON,
-    core: MACHINE.core,
-    machine: MACHINE.machineFile,
-    cpuBits: MACHINE.cpuBits,
-    ioSize: MACHINE.ioSize,
-    usbIo: MACHINE.usbIo,
-    caps: { cartridge: ROWS.appleRoms, disk: ROWS.disk },
-  }),
-);
+const port = new WasmPort({
+  bios: ROWS.bios ? keptBios()?.bytes : undefined,
+  powered: START_ON,
+  core: MACHINE.core,
+  machine: MACHINE.machineFile,
+  cpuBits: MACHINE.cpuBits,
+  ioSize: MACHINE.ioSize,
+  usbIo: MACHINE.usbIo,
+  caps: { cartridge: ROWS.appleRoms, disk: ROWS.disk },
+});
+// For the page's e2e tests (e2e/oo2/oodos.ts, screen()): the OO-2's screen as text, read from the video card. Read
+// only, and nothing a visitor sees: on OODOS 2.13 and later the screen's shell no longer echoes to COM1, the Terminal.
+Object.defineProperty(window, "ooeScreenText", { value: () => port.screenText() });
+start(document.getElementById("app")!, port);

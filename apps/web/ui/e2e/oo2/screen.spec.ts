@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { bootOodos, litRows, PROMPT, said, test, VER_LINE } from "./oodos";
+import { bootOodos, litRows, onScreen, PROMPT, said, test, VER_LINE } from "./oodos";
 
 // Display on the OO-2: the protocol video card's 640x480 frame, which W1's bindings give the page with its CTRL and
 // SPLASH (docs/plans/oo2-web.md, W3). The splash covers it at power-on; then the BIOS's text layer, where OODOS 2.13
@@ -8,7 +8,8 @@ import { bootOodos, litRows, PROMPT, said, test, VER_LINE } from "./oodos";
 test("power-on: the splash on Display, then OODOS's text on it, and what is typed and answered", async ({ page }) => {
   test.setTimeout(90_000);
   await bootOodos(page); // the splash seen on and off (data-splash), the prompt on COM1, Display showing
-  await expect(page.getByTestId("mon-label")).toHaveText("DISPLAY · VGA 640×480 · US KEYBOARD", { useInnerText: true });
+  // OODOS 2.13's card starts in 800 x 600 (its /System/Startup's MODE 1), and the label under the screen follows it.
+  await expect(page.getByTestId("mon-label")).toHaveText("DISPLAY · VGA 800×600 · US KEYBOARD", { useInnerText: true });
   await expect(page.getByTestId("mon-label")).toHaveAttribute("title", /Caps Lock on from power-up/);
   // The boot's lines lit, a text row each, from the second row: the screen isn't blank, and not the splash's.
   const lines = ((await said(page).textContent()) ?? "").split("\n").length;
@@ -21,7 +22,7 @@ test("power-on: the splash on Display, then OODOS's text on it, and what is type
   // VER and its answer's lines: rows lit that weren't.
   await page.keyboard.type("ver");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(new RegExp(`${PROMPT}VER\n${VER_LINE.source}`), { timeout: 20_000 });
+  await onScreen(page, new RegExp(`${PROMPT}VER\n${VER_LINE.source}`)); // typed on Display: the screen's terminal answers
   await expect.poll(async () => lit(await litRows(page)), { timeout: 10_000 }).toBeGreaterThanOrEqual(lit(before) + 2);
   await page.screenshot({ path: `test-results/oo2-oodos-${test.info().project.name}.png` });
 });

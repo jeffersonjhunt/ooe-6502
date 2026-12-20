@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { expect } from "@playwright/test";
 import { openSettings, powerOn } from "../ui";
-import { bootOodos, CARD, CARD_NAME, cardIn, oodosCard, PROMPT, said, test } from "./oodos";
+import { bootOodos, CARD, CARD_NAME, cardIn, onScreen, oodosCard, PROMPT, said, test } from "./oodos";
 
 // The OO-2 page's own card (docs/plans/oo2-web.md, W5): the page fetches OODOS's card from the site at each visit and
 // puts it in the slot only if its sha256s are the ones src/oo2-card.json pins. Here the page is given the published
@@ -22,12 +22,12 @@ test("the page puts OODOS's card in by itself; power-on boots it to SYSTEM:/>, a
   await page.getByTestId("crt").click();
   await page.keyboard.type("ver"); // Caps Lock is on from power-up: VER
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(`${PROMPT}VER\nOODOS 2.`, { timeout: 20_000 });
+  await onScreen(page, `${PROMPT}VER\nOODOS 2.`);
   await page.keyboard.type("dir");
   await page.keyboard.press("Enter");
   // The system volume's root: its System folder, then the count.
-  await expect(said(page)).toContainText(`${PROMPT}DIR\n`, { timeout: 20_000 });
-  await expect(said(page)).toHaveText(/DIR\n(.*\n)*SYSTEM\/.*\n(.*\n)*\d+ files?, \d+ bytes; \d+ folders?\n/i, { timeout: 20_000 });
+  await onScreen(page, `${PROMPT}DIR\n`);
+  await onScreen(page, /DIR\n(.*\n)*SYSTEM\/.*\n(.*\n)*\d+ files?, \d+ bytes; \d+ folders?\n/i);
 });
 
 test("Save gives the card back with the machine's writes", async ({ page }) => {
@@ -35,10 +35,10 @@ test("Save gives the card back with the machine's writes", async ({ page }) => {
   await bootOodos(page);
   await page.keyboard.type("mkdir w5");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(`${PROMPT}MKDIR W5\n${PROMPT}`, { timeout: 20_000 });
+  await onScreen(page, `${PROMPT}MKDIR W5\n${PROMPT}`);
   await page.keyboard.type("dir");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText("W5/", { timeout: 20_000 });
+  await onScreen(page, "W5/");
   await openSettings(page);
   await expect(page.getByTestId("sd-meta")).toContainText("changed since loaded", { timeout: 20_000 });
   const saving = page.waitForEvent("download");

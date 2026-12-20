@@ -112,6 +112,8 @@ export interface CoreMachine {
   vramSize(): number;
   vramPeek(addr: number): number;
   vramPoke(addr: number, value: number): void;
+  /** The OO-2's video card's text, read-only: its text layer's rows, '\n' after each; "" without it (bindings.cpp). */
+  screenText(): string;
   setAudioRate(rate: number): void;
   loadSid(bytes: string, song: number): boolean;
   sidSong(song: number): boolean;
@@ -643,6 +645,14 @@ export class WasmPort implements MachinePort {
     const out = new Uint8Array(length);
     for (let i = 0; i < length; ++i) out[i] = m.vramPeek((addr + i) & 0xffffff);
     return out;
+  }
+
+  /**
+   * The OO-2's video card's text as the core reads it (its screenText()), for the page's tests: what the screen
+   * shows, where COM1's text is the Terminal's. Reads only; "" before the machine opens or without that card.
+   */
+  screenText(): string {
+    return this.m?.screenText() ?? "";
   }
 
   writeCardMemory(addr: number, bytes: Uint8Array): void {
