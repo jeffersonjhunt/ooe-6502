@@ -15,7 +15,9 @@
  * is pressed.
  *
  * The USB card's gamepads (caps.pads, the OO-2): a pad is the lowest free
- * number, 0-3, and keeps it until it disconnects, as on the card; it is
+ * number, 0-3, and keeps it until it disconnects, as on the card, unless
+ * Settings' Controllers sets its number, its face buttons or a remap for
+ * it (ui/controllers.ts, remembered by the pad); it is
  * also a joystick, as above, so a program finds it whichever it reads. The
  * left stick past half way is the d-pad, as for a joystick. In the standard
  * mapping the buttons go by place, as a SNES-style pad's letters, the
@@ -24,7 +26,8 @@
  * the shoulders, Select and Start. A pad the browser numbers afresh at the
  * same index (another name) is unplugged and plugged in again. Any other
  * pad's first eight are taken in the card's order (A, B, X, Y, L, R,
- * Select, Start). The keys drive only the joysticks.
+ * Select, Start). A pad's joystick, too, may be set there. The keys drive
+ * only the joysticks.
  *
  * Keys, off by default: on Terminal and Display alike they would take the
  * arrows and Space from the serial and USB keyboards, so they do only
@@ -56,6 +59,17 @@
 
 import { PAD, STICK, type MachinePort } from "../port/machine-port";
 import { h, prefs } from "./dom";
+import {
+  ControllerSettings,
+  STANDARD_BUTTONS,
+  controllerIds,
+  controllersPanel,
+  defaultSetting,
+  mapPad,
+  padNumbers,
+  type ControllerInfo,
+  type ControllerSetting,
+} from "./controllers";
 
 /** How far the left stick goes before it is a direction. */
 export const DEAD_ZONE = 0.5;
@@ -87,31 +101,44 @@ export function padBits(pad: PadLike): number {
   return bits;
 }
 
-/** The buttons after the directions in the card's order, and where the standard mapping has each. */
-const PAD_BUTTONS: readonly (readonly [number, number, string])[] = [
-  [PAD.A, 1, "A"],
-  [PAD.B, 0, "B"],
-  [PAD.X, 3, "X"],
-  [PAD.Y, 2, "Y"],
-  [PAD.L, 4, "L"],
-  [PAD.R, 5, "R"],
-  [PAD.SELECT, 8, "Select"],
-  [PAD.START, 9, "Start"],
+/** The card's buttons after the directions, in its order, with their names. */
+const PAD_BUTTONS: readonly (readonly [number, string])[] = [
+  [PAD.A, "A"],
+  [PAD.B, "B"],
+  [PAD.X, "X"],
+  [PAD.Y, "Y"],
+  [PAD.L, "L"],
+  [PAD.R, "R"],
+  [PAD.SELECT, "Select"],
+  [PAD.START, "Start"],
 ];
 
-/** One pad's PAD bits, for the USB card. */
-export function usbPadBits(pad: PadLike): number {
-  const standard = pad.mapping === "standard";
-  let bits = padBits(pad) & ~STICK.FIRE; // the directions: the same four bits
-  PAD_BUTTONS.forEach(([bit, at], i) => {
-    if (pad.buttons[standard ? at : i]?.pressed) bits |= bit;
-  });
-  return bits;
+/** The left stick past the dead zone, as directions (STICK's and PAD's low four bits). */
+export function stickDirections(pad: PadLike): number {
+  const x = pad.axes[0] ?? 0;
+  const y = pad.axes[1] ?? 0;
+  return (y < -DEAD_ZONE ? STICK.UP : 0) | (y > DEAD_ZONE ? STICK.DOWN : 0) | (x < -DEAD_ZONE ? STICK.LEFT : 0) | (x > DEAD_ZONE ? STICK.RIGHT : 0);
+}
+
+/** A pad's buttons by name: the standard mapping's by place (ui/controllers.ts), any other's by number ("b4"). */
+export function padButtons(pad: PadLike): string[] {
+  return pad.mapping === "standard" ? [...STANDARD_BUTTONS] : pad.buttons.map((_, i) => `b${i}`);
+}
+
+/** Those pressed now. */
+export function pressedButtons(pad: PadLike): string[] {
+  const names = padButtons(pad);
+  return names.filter((_, i) => pad.buttons[i]?.pressed);
+}
+
+/** One pad's PAD bits, for the USB card, by its setting (the default: by place, no remap). */
+export function usbPadBits(pad: PadLike, setting: ControllerSetting = defaultSetting()): number {
+  return mapPad(setting, pressedButtons(pad), stickDirections(pad));
 }
 
 /** "up A Start", or "" for nothing pressed. */
 export function describePad(bits: number): string {
-  return [describe(bits & 0x0f), ...PAD_BUTTONS.filter(([b]) => bits & b).map(([, , n]) => n)].filter(Boolean).join(" ");
+  return [describe(bits & 0x0f), ...PAD_BUTTONS.filter(([b]) => bits & b).map(([, n]) => n)].filter(Boolean).join(" ");
 }
 
 /** Physical keys: [stick, STICK bit]. */
@@ -153,16 +180,27 @@ export function joysticks(
   port: MachinePort,
   pads: () => readonly (PadLike | null)[] = () => (typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : []),
   hooks: { open?: (from: HTMLElement) => void } = {},
+  settings = new ControllerSettings(),
 ) {
   let keysOn = prefs.get("joy-keys") === "on";
   const keyBits = [0, 0];
   const padState = [0, 0];
   const sent = [0, 0];
   let names: (string | null)[] = [null, null];
-  /** Each stick's pad, by Gamepad.index. */
-  const slots: (number | null)[] = [null, null];
-  /** Each of the USB card's gamepads': by Gamepad.index, its name, and what it has pressed as last sent. */
-  const usb: ({ index: number; name: string; bits: number } | null)[] = [null, null, null, null];
+  /** Each pad's identity (ui/controllers.ts), by its index and Gamepad.id: another pad at an index is another. */
+  const ids = controllerIds<string>();
+  /** The sticks' pads and the USB card's gamepads', by identity. */
+  const stickNumbers = padNumbers<string>(2);
+  const usbNumbers = padNumbers<string>(4);
+  /** Each of the USB card's gamepads': its pad's identity and name, and what it has pressed as last sent. */
+  const usb: ({ id: string; name: string; bits: number } | null)[] = [null, null, null, null];
+  /** The pads there are, for Settings' Controllers. */
+  let infos: ControllerInfo[] = [];
+  const panel = controllersPanel(settings, (key, id, slot) => {
+    const holder = infos.find((c) => c.id !== id && c[key] === slot)?.id ?? null;
+    settings.assign(key, id, slot, infos.find((c) => c.id === id)?.[key] ?? null, holder);
+    poll(); // at once, the power on or off
+  });
   /** Who has each held joystick key, from its first press to its key-up: true a stick, false the keyboards. */
   const owner = new Map<string, boolean>();
   let rightShift = false;
@@ -284,35 +322,30 @@ export function joysticks(
     return stick;
   };
 
-  /** The USB card's gamepads from the pads there are: plugged in, what changed, unplugged. */
-  const pollUsb = (live: ReadonlyMap<number, PadLike>) => {
+  /** The USB card's gamepads from the pads there are (by index, their identities): plugged in, what changed, unplugged. */
+  const pollUsb = (pads: readonly PadLike[], present: readonly string[]) => {
     let changed = false;
-    usb.forEach((p, n) => {
-      if (!p || live.has(p.index)) return;
-      usb[n] = null;
+    for (const n of usbNumbers.update(present, (id) => settings.get(id).gamepad)) {
+      if (!usb[n]) continue;
+      usb[n] = null; // gone, or another's now: unplugged first
       changed = true;
       if (port.caps.pads) port.unplugPad(n);
-    });
-    for (const index of [...live.keys()].sort((a, b) => a - b)) {
-      const pad = live.get(index)!;
-      const bits = usbPadBits(pad);
-      const name = padName(pad.id);
-      let n = usb.findIndex((p) => p?.index === index);
-      if (n >= 0 && usb[n]!.name !== name) {
-        if (port.caps.pads) port.unplugPad(n); // another pad at the index (it changed while the tab was hidden)
-        usb[n] = null;
-      } else if (n >= 0 && usb[n]!.bits === bits) continue;
-      if (n < 0) n = usb.indexOf(null); // a new pad: the lowest free number
-      if (n < 0) continue;
-      usb[n] = { index, name, bits };
+    }
+    pads.forEach((pad, i) => {
+      const id = present[i];
+      const n = usbNumbers.number(id);
+      if (n === null) return;
+      const bits = usbPadBits(pad, settings.get(id));
+      if (usb[n]?.id === id && usb[n]!.bits === bits) return;
+      usb[n] = { id, name: padName(pad.id), bits };
       changed = true;
       if (port.caps.pads) port.setPad(n, bits); // the first plugs it in
-    }
+    });
     if (changed) showUsb();
   };
 
   /** Once a frame: read the pads. */
-  const poll = () => {
+  function poll() {
     let list: readonly (PadLike | null)[] = [];
     try {
       list = pads() ?? [];
@@ -321,25 +354,40 @@ export function joysticks(
     }
     const live = new Map<number, PadLike>();
     for (const p of list) if (p && p.connected) live.set(p.index, p);
-    pollUsb(live);
-    for (const n of [0, 1]) if (slots[n] !== null && !live.has(slots[n]!)) slots[n] = null; // gone: the stick is free
-    for (const index of [...live.keys()].sort((a, b) => a - b)) {
-      const free = slots.indexOf(null);
-      if (free < 0) break;
-      if (!slots.includes(index)) slots[free] = index; // a new pad: the lowest free stick
-    }
-    const pad = (n: number) => (slots[n] === null ? undefined : live.get(slots[n]!));
-    const now = [0, 1].map((n) => (pad(n) ? padName(pad(n)!.id) : null));
-    for (const n of [0, 1]) padState[n] = pad(n) ? padBits(pad(n)!) : 0;
+    const here = [...live.keys()].sort((a, b) => a - b).map((i) => live.get(i)!);
+    const present = ids(here.map((p) => [`${p.index}\n${p.id}`, p.id] as const));
+    pollUsb(here, present);
+    stickNumbers.update(present, (id) => settings.get(id).joystick); // a new pad: the lowest free stick
+    const now: (string | null)[] = [null, null];
+    padState[0] = padState[1] = 0;
+    here.forEach((p, i) => {
+      const n = stickNumbers.number(present[i]);
+      if (n === null) return;
+      now[n] = padName(p.id);
+      padState[n] = padBits(p);
+    });
     send();
     if (now[0] !== names[0] || now[1] !== names[1]) {
       names = now;
       show();
     }
-  };
+    infos = here.map((p, i) => ({
+      id: present[i],
+      name: padName(p.id),
+      buttons: padButtons(p),
+      standard: p.mapping === "standard",
+      gamepad: usbNumbers.number(present[i]),
+      joystick: stickNumbers.number(present[i]),
+      pressed: new Set(pressedButtons(p)),
+      bits: usbPadBits(p, settings.get(present[i])),
+    }));
+    panel.show(infos);
+  }
+  panel.element.hidden = !port.caps.joysticks;
   /** The machine is open: caps.joysticks and caps.pads say whether it has the ports and the gamepads. */
   const connected = () => {
     element.hidden = !port.caps.joysticks;
+    panel.element.hidden = !port.caps.joysticks;
     if (!port.caps.joysticks) releaseKeys();
     else for (const n of [0, 1]) if (sent[n]) port.setJoystick(n, sent[n]); // pressed before it started
     usbRow.hidden = !port.caps.pads;
@@ -350,6 +398,8 @@ export function joysticks(
   showUsb();
   return {
     element,
+    /** Settings' Controllers: which pad is which, and its buttons (ui/controllers.ts). */
+    controllers: panel.element,
     pill,
     key,
     poll,

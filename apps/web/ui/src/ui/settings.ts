@@ -2,11 +2,12 @@
  * The Settings drawer's content, in sections: ROMs (the BIOS, and Apple II
  * mode's ROMs), Disk II (the two drives), SD card, Sound (a .sid tune),
  * Joysticks (the serial card's two: gamepads, and the Keys switch),
+ * Controllers (which gamepad is which, and its buttons: ui/controllers.ts),
  * Display (the phosphor) and About (the credits). The rows are the media's
  * own (ui/bios.ts, apple-bar.ts, disk-bar.ts, sd-bar.ts, sid-bar.ts, joysticks.ts); a
  * section with nothing to show on this machine (no SD card, say) hides.
- * Joysticks, heading and all, is hidden until the machine is open and has
- * the ports (show(), from main.ts with caps.joysticks).
+ * Joysticks and Controllers, headings and all, are hidden until the machine
+ * is open and has the ports (show(), from main.ts with caps.joysticks).
  */
 
 import { BEST_IN } from "./browser";
@@ -14,7 +15,7 @@ import { PHOSPHORS, type Phosphor } from "../crt/crt";
 import { MACHINE, type MachineProfile } from "../machine";
 import { h, prefs, segmented } from "./dom";
 
-export type SettingsSection = "roms" | "disk" | "sd" | "sound" | "joysticks" | "display" | "about";
+export type SettingsSection = "roms" | "disk" | "sd" | "sound" | "joysticks" | "controllers" | "display" | "about";
 
 /** Colour, P1, P3 or P4, remembered; `onPick` hears the kept one at once. */
 export function phosphorPicker(onPick: (p: Phosphor) => void): HTMLElement {
@@ -118,6 +119,7 @@ export interface SettingsParts {
   sd: HTMLElement;
   sound: HTMLElement;
   joysticks: HTMLElement;
+  controllers: HTMLElement;
   phosphor: HTMLElement;
 }
 
@@ -142,11 +144,13 @@ export function settingsPanel(parts: SettingsParts) {
       section("sd", "SD card", parts.sd),
       section("sound", "Sound", parts.sound),
       section("joysticks", "Joysticks", parts.joysticks),
+      section("controllers", "Controllers", parts.controllers),
       section("display", "Display", h("div", { class: "row plain" }, h("span", { class: "name" }, "Phosphor"), parts.phosphor)),
       section("about", "About", credits()),
     ),
   );
   sections.joysticks.hidden = true; // until the machine says it has them
+  sections.controllers.hidden = true;
   /** The heading to show and focus for a section. */
   const at = (s: SettingsSection) => heads[s];
   /** Show or hide a whole section, its heading included. */

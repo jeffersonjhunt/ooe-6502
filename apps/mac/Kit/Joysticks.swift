@@ -1,7 +1,8 @@
 // Joysticks.swift — OOEKit: the serial card's two digital joysticks from this Mac, as the web page has them
 // (apps/web/ui/src/ui/joysticks.ts): game controllers, and keys for those without one.
 //
-// A controller (the app's GameController side) takes the lowest free stick and keeps it until it goes; a
+// A controller (the app's GameController side) takes the lowest free stick and keeps it until it goes, unless
+// Settings ▸ Controllers sets its stick (Controllers.swift: PadNumbers); a
 // direction is the left stick past half way, or the d-pad, and any face button is fire. Keys are off by default,
 // since they take the arrows and Space from the USB keyboard: while on, joystick 1 is the arrows and Space,
 // joystick 2 W A S D and the left Shift, by physical key. A key pressed with Command, Control or Option is a

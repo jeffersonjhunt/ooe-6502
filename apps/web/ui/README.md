@@ -23,7 +23,7 @@ The same source builds the OO-2's page: `VITE_MACHINE=oo2 npm run build`
 writes it to `dist-oo2/` (the core, `oo2.mjs` and `oo2.wasm`, in `public-oo2/`).
 The machine is chosen at build time (`src/machine.ts`, its profile): that page
 loads the OO-2's core and shows only its panels (the toolbar, the monitor, the
-strip, the 24-bit front panel, Settings' SD card, Play .sid, Joysticks, Display
+strip, the 24-bit front panel, Settings' SD card, Play .sid, Joysticks, Controllers, Display
 and About, the debugger), and keeps its settings under `oo2.` in localStorage
 and IndexedDB `oo2`, apart from the OO-1's `oo1.` and `oo1`. Its back link goes to
 `/projects/oo-2/`. Its e2e specs are `e2e/oo2/`, in the projects `oo2-chromium`
@@ -256,6 +256,19 @@ Settings, in sections:
   layout: on another layout such a key comes as Shift made it. The switch
   is remembered. The strip's **JOY** pill
   shows which sticks have a pad or keys and opens this section.
+- **Controllers** (`src/ui/controllers.ts`, issue 65). The connected pads,
+  each with its gamepad and joystick; for the chosen one, its gamepad
+  (1-4, None, or automatic: the lowest free) and joystick (1-2, None,
+  automatic), its face buttons by place or by letter (an Xbox pad's: A
+  below, B right), a picture of the pad whose buttons light while pressed,
+  a remap of each of its buttons to one of the OO-2 pad's (or none), and
+  Reset to default. A number set for one pad that another has swaps the
+  two. Remembered in this browser by the pad's Gamepad.id (which carries
+  the vendor and product numbers where the browser gives them; no browser
+  gives a serial, so pads alike go by the order they came in). The
+  joysticks read a pad as before; the mapping is the gamepad's. A pad
+  outside the standard mapping has its buttons by number and no face
+  setting.
 - **Display.** The phosphor.
 - **About.** The credits: three MIT notices, OODOS, the BIOS and the
   emulator (Jefferson J. Hunt), GW-BASIC on the demo card (Microsoft
