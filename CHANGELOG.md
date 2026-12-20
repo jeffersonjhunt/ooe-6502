@@ -19,6 +19,15 @@ protocol's MEM_WRITE and MEM_READ to move the data. All are held to ooap's own t
 `ooap/0.2`. A JOB runs at once in the emulator; the card's time for one isn't modelled yet. Overlays (UCLOAD) are
 still to come.
 
+Game controllers can be set up, in the Mac app's Settings ▸ Controllers and the web page's Settings, Controllers
+(ooe-6502 issue 65): which controller is which of the OO-2's gamepads (1-4 or none) and of the joysticks (1-2 or
+none), its face buttons by place (as on a SNES-style pad, the default) or by letter, each of its buttons remapped to
+one of the OO-2 pad's, Reset to default, and a picture of the pad that lights as its buttons are pressed. The
+settings are remembered by the controller, through a reconnect and a relaunch: on the Mac by its name, its kind and
+the order it came in among those alike (GameController gives no vendor or product number and no serial); on the page
+by the browser's Gamepad.id (which has the vendor and product numbers where the browser gives them) and that order.
+A controller not set up takes the lowest free number, as before.
+
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
 The OO-2's video card's screen modes, 640×480 and 800×600, and its text layer's cell size; the OO-2's four gamepads

@@ -6,7 +6,7 @@ import { STATEMENT, credits, settingsPanel } from "./settings";
 
 function make() {
   const joysticks = h("div", { class: "row-wrap" }, "the sticks");
-  const s = settingsPanel({ roms: [], drives: [], sd: h("div", {}), sound: h("div", {}), joysticks, phosphor: h("div", {}) });
+  const s = settingsPanel({ roms: [], drives: [], sd: h("div", {}), sound: h("div", {}), joysticks, controllers: h("div", { class: "row-wrap" }), phosphor: h("div", {}) });
   document.body.replaceChildren(s.element);
   const section = s.element.querySelector<HTMLElement>('[data-testid="settings-joysticks"]')!;
   return { s, section };

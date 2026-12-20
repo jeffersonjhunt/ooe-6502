@@ -271,6 +271,8 @@ final class Emulator: ObservableObject {
         let dt = min(wall, Self.maxFrame)
         last = now
 
+        // The controllers, the power on or off: Settings ▸ Controllers shows them live.
+        pads.poll(joysticks, machine)
         var ran: UInt64 = 0
         if powered && !paused && !waitingForCard {
             let fixed = machine.fixedHz // Apple II mode: the clock follows the mode
@@ -288,7 +290,6 @@ final class Emulator: ObservableObject {
             // The DS3231 counts the CPU's time, so a slow frame leaves it behind: it catches up as the machine
             // runs. Max is meant to run ahead of it.
             if ran > 0 && clock != nil { machine.syncRtc() }
-            pads.poll(joysticks, machine)
             let serial = machine.takeOutput()
             if !serial.isEmpty {
                 terminal.write(serial)

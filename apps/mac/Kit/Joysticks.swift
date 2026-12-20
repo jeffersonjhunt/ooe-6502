@@ -1,7 +1,8 @@
 // Joysticks.swift — OOEKit: the serial card's two digital joysticks from this Mac, as the web page has them
 // (apps/web/ui/src/ui/joysticks.ts): game controllers, and keys for those without one.
 //
-// A controller (the app's GameController side) takes the lowest free stick and keeps it until it goes; a
+// A controller (the app's GameController side) takes the lowest free stick and keeps it until it goes, unless
+// Settings ▸ Controllers sets its stick (Controllers.swift: PadNumbers); a
 // direction is the left stick past half way, or the d-pad, and any face button is fire. Keys are off by default,
 // since they take the arrows and Space from the USB keyboard: while on, joystick 1 is the arrows and Space,
 // joystick 2 W A S D and the left Shift, by physical key. A key pressed with Command, Control or Option is a
@@ -100,25 +101,5 @@ public final class Joysticks {
     public static func describe(_ bits: StickBits) -> String {
         [(StickBits.up, "up"), (.down, "down"), (.left, "left"), (.right, "right"), (.fire, "fire")]
             .filter { bits.contains($0.0) }.map(\.1).joined(separator: " ")
-    }
-}
-
-/// The numbers of the USB card's gamepads: each controller takes the lowest free one, 0-3, and keeps it until it
-/// goes, as on the card. A fifth waits for one.
-public struct PadNumbers<ID: Hashable> {
-    private var numbers: [ID: Int] = [:]
-    public init() {}
-
-    public func number(of id: ID) -> Int? { numbers[id] }
-
-    /// The controllers there are now. @return the numbers of those that went
-    public mutating func update(_ present: [ID]) -> [Int] {
-        let gone = numbers.filter { !present.contains($0.key) }
-        for id in gone.keys { numbers[id] = nil }
-        for id in present where numbers[id] == nil {
-            guard let free = (0..<4).first(where: { !numbers.values.contains($0) }) else { break }
-            numbers[id] = free
-        }
-        return gone.values.sorted()
     }
 }

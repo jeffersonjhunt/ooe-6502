@@ -47,7 +47,15 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   USB keyboard). **The OO-2's gamepads**: a controller is also one of the USB card's four, the lowest free number
   until it disconnects: the d-pad or left stick; the face buttons by place as on a SNES-style pad, the card's set (A
   right, B below, X above, Y left: an Xbox pad's letters swapped); the shoulders, Start (its menu button) and Select
-  (its options button).
+  (its options button). **Settings ▸ Controllers** (`OneOffEmulator/SettingsView.swift`, `Kit/Controllers.swift`;
+  issue 65) changes that: the connected controllers on the left, each with its gamepad and joystick; for the chosen
+  one, its gamepad (1-4, None, or automatic: the lowest free) and joystick (1-2, None, automatic), its face buttons by
+  place or by letter (an Xbox pad's: A below, B right), a remap of each of its buttons to one of the OO-2 pad's (or
+  none), Reset to Default, and a picture of the pad whose buttons light as they are pressed. A number set for one
+  controller that another has swaps the two. The settings are kept by the controller, through a reconnect and a
+  relaunch: GameController gives its name and kind but no vendor or product number and no serial, so controllers
+  alike are told apart by the order they came in. The joysticks read a controller as before; the mapping is the
+  gamepad's.
 - **Apple II mode** (`OneOffEmulator/AppleII.swift`, `Kit/Cartridge.swift`): the app carries no Apple ROM. Apple II ▸ Load
   IIe ROMs… takes the owner's (the 16 KB ROM or its two halves, the character ROM, the Disk II's PROMs, told
   apart by size and contents as `cartridge.ts` does), or the catalog gives its stand-in; they are kept in the

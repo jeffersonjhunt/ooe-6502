@@ -46,6 +46,38 @@
 .credits a { color: var(--amber); text-underline-offset: 2px; }
 .credits a:hover, .credits a:focus-visible { color: #ffd06a; }
 
+/* Settings' Controllers (ui/controllers.ts): the pads, then the chosen one's numbers, picture and remap table. */
+.ctl { border-top: 1px solid var(--line2); padding-top: 8px; }
+.ctl-list { display: flex; flex-direction: column; gap: 6px; }
+.ctl-pad {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 7px 10px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--text); text-align: left; cursor: pointer;
+}
+.ctl-pad .name { font: 500 13px/1.3 Inter, sans-serif; overflow-wrap: anywhere; }
+.ctl-pad .meta { font: 400 12px/1.3 Inter, sans-serif; color: var(--muted); }
+.ctl-pad[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.ctl-pad:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.ctl-empty { color: var(--muted); }
+.ctl-detail { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+.ctl-detail:empty { display: none; }
+.ctl-picks { display: flex; flex-wrap: wrap; gap: 8px 14px; font: 400 12px/1.3 Inter, sans-serif; }
+.ctl select {
+  height: 26px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  font: 400 12px Inter, sans-serif;
+}
+.ctl select:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.ctl-picture { width: 100%; max-width: 400px; height: auto; }
+.ctl-body { fill: var(--bg3); stroke: var(--line); }
+.ctl-key rect { fill: var(--bg); stroke: var(--muted); }
+.ctl-key text { fill: var(--text); font: 600 10px Inter, sans-serif; }
+.ctl-key.on rect { fill: var(--accent); stroke: var(--accent); }
+.ctl-key.on text { fill: #fff; }
+.ctl-map { border-collapse: collapse; width: 100%; font: 400 12px/1.3 Inter, sans-serif; }
+.ctl-map th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px; border-bottom: 1px solid var(--line2); }
+.ctl-map td { padding: 3px 4px; }
+.ctl-note { margin: 4px 0 0; font: 400 11.5px/1.4 Inter, sans-serif; color: var(--dim); }
+.ctl .tbtn { align-self: flex-start; }
+
 /* The catalog's sheet (ui/catalog.ts): over Settings' own content, a row's Catalog… to its Insert, Load or Play. */
 .catalog { display: flex; flex-direction: column; min-height: 0; flex: 1; }
 .catalog .drawer-h h2:focus { outline: none; }
@@ -115,6 +147,8 @@
   .row .tbtn { height: 44px; min-width: 44px; padding: 0 12px; font-size: 13px; }
   .drawer .tabs button { min-height: 44px; }
   .catalog .tbtn { height: 44px; min-width: 44px; padding: 0 14px; font-size: 13px; }
+  .ctl select { height: 44px; font-size: 16px; }
+  .ctl-pad { min-height: 44px; }
   .cat-filter { height: 44px; font-size: 16px; } /* 16px: no zoom on focus in iOS */
   .cat-item { min-height: 44px; padding: 11px 16px; }
   .cat-search, .cat-details, .cat-foot { padding-left: 16px; padding-right: 16px; }

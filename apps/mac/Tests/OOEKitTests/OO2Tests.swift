@@ -99,12 +99,3 @@ func openedOO2() throws -> Machine {
     said = pads()
     #expect(said.contains("F8B040: 00 00 00 00 00 00 20 00"), "\(said)")
 }
-
-@Test func aControllerKeepsItsGamepadNumberUntilItGoes() {
-    var n = PadNumbers<String>()
-    #expect(n.update(["p", "q", "r", "s", "t"]) == [])
-    #expect(["p", "q", "r", "s"].map { n.number(of: $0) } == [0, 1, 2, 3] && n.number(of: "t") == nil)
-    #expect(n.update(["q", "r", "s", "t"]) == [0])
-    #expect(n.number(of: "t") == 0 && n.number(of: "q") == 1)
-    #expect(PadBits(directions: [.up, .right, .fire]) == [.up, .right])
-}

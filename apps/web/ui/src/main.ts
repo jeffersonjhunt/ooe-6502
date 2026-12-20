@@ -381,9 +381,11 @@ function start(root: HTMLElement, port: MachinePort): void {
     sd: card.element,
     sound: tune.element,
     joysticks: sticks.element,
+    controllers: sticks.controllers,
     phosphor,
   });
   settings.show("joysticks", ROWS.joysticks && port.caps.joysticks); // false until the machine is open
+  settings.show("controllers", ROWS.joysticks && port.caps.joysticks);
   settings.show("roms", !!(bios || appleRoms)); // the OO-2's page has neither
   settings.show("disk", drives.length > 0);
   settings.show("sd", ROWS.sd);
@@ -500,6 +502,7 @@ function start(root: HTMLElement, port: MachinePort): void {
       sticks.connected(); // the machine says whether it has the joystick ports
       keyRow.show(onMouse()); // and whether it has the USB card
       settings.show("joysticks", ROWS.joysticks && port.caps.joysticks);
+      settings.show("controllers", ROWS.joysticks && port.caps.joysticks);
       await appleRoms?.restore(); // a power cycle, if a cartridge was kept: before the panel's state goes out
       await card.connected(); // the SD row, shown with the machine still off
       // The demo card in the slot, fresh each visit, so power-on boots OODOS; ?sd=empty leaves the slot empty. Not

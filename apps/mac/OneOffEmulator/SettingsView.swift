@@ -11,6 +11,16 @@
 // (Emulator.commandKeys). The rows' identifiers are for the UI tests: `cmdkeys-on`, `cmdkey-<id>` (the shortcut's
 // switch: `cmdkey-z`, `cmdkey-shift-z`) and `cmdkey-<id>-sends` (its picker); `arrowkey-<id>` for an arrow's switch (`arrowkey-cmd-left`)
 // or its choice (`arrowkey-opt-shift-left`).
+//
+// The Controllers pane (ooe-6502 issue 65; OOEKit's Controllers.swift has the rules): the connected game controllers
+// on the left, each with its gamepad and joystick; the chosen one's on the right: its gamepad (1-4, None, or
+// automatic: the lowest free), its joystick (1-2, None or automatic), its face buttons by place or by letter, a
+// picture of the pad whose buttons light as they are pressed, each labelled with what it is on the OO-2's pad, the
+// remap table (each of its buttons to one of the card's, or none) and Reset to Default. Each change is kept at once,
+// by the controller. Identifiers: `controller-<n>` (the list's rows, from 1: the value says its gamepad and
+// joystick), `controller-gamepad`, `controller-joystick`, `controller-face`, `controller-picture`,
+// `controller-pressed` (the line under it: what the card has pressed), `remap-<button>` (`remap-east`) and
+// `controller-reset`.
 
 import OOEKit
 import SwiftUI
@@ -21,9 +31,12 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             KeyboardSettings(emulator: emulator)
+                .frame(width: 520, height: 720)
                 .tabItem { Label("Keyboard", systemImage: "keyboard") }
+            ControllersSettings(pads: emulator.pads)
+                .frame(width: 720, height: 640)
+                .tabItem { Label("Controllers", systemImage: "gamecontroller") }
         }
-        .frame(width: 520, height: 720)
     }
 }
 
@@ -149,5 +162,195 @@ struct KeyboardSettings: View {
             Spacer()
         }
         .disabled(!emulator.commandKeys.on)
+    }
+}
+
+struct ControllersSettings: View {
+    @ObservedObject var pads: GamePads
+    @State private var chosen: String?
+
+    /// The chosen controller: the one clicked, while it is connected, else the first.
+    private var current: ControllerInfo? { pads.connected.first { $0.id == chosen } ?? pads.connected.first }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            list.frame(width: 220)
+            Divider()
+            if let c = current {
+                ControllerDetail(pads: pads, controller: c)
+            } else {
+                Text("No game controller is connected. Connect one by Bluetooth or USB and it shows here; press a button on it if it doesn't.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    static func summary(_ c: ControllerInfo) -> String {
+        [c.gamepad.map { "Gamepad \($0 + 1)" } ?? "No gamepad", c.joystick.map { "Joystick \($0 + 1)" } ?? "no joystick"]
+            .joined(separator: " · ")
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(pads.connected.enumerated()), id: \.element.id) { i, c in
+                let on = c.id == current?.id
+                Button { chosen = c.id } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.name).lineLimit(2)
+                        Text(Self.summary(c)).font(.caption).foregroundStyle(on ? Color.white.opacity(0.85) : .secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(on ? Color.white : Color.primary)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(on ? Color.accentColor : Color.secondary.opacity(0.12)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(c.name)
+                .accessibilityValue(Self.summary(c))
+                .accessibilityIdentifier("controller-\(i + 1)")
+            }
+            Text("Each is remembered by the controller when it reconnects and next time: by its name and kind, and the order it came in among others alike (macOS gives no serial number). One not set here takes the lowest free number.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            Spacer()
+        }
+        .padding(10)
+    }
+}
+
+/// One controller's settings, and its picture.
+struct ControllerDetail: View {
+    @ObservedObject var pads: GamePads
+    let controller: ControllerInfo
+
+    private var setting: ControllerSetting { pads.settings[controller.id] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 16) {
+                slotPicker("Gamepad", 4, setting.gamepad, now: controller.gamepad, id: "controller-gamepad") {
+                    pads.setGamepad(controller.id, $0)
+                }
+                slotPicker("Joystick", 2, setting.joystick, now: controller.joystick, id: "controller-joystick") {
+                    pads.setJoystick(controller.id, $0)
+                }
+            }
+            Picker("Face buttons", selection: Binding(get: { setting.face }, set: { pads.settings[controller.id].face = $0 })) {
+                Text("By place (SNES: A right, B below)").tag(FaceButtons.byPlace)
+                Text("By letter (Xbox: A below, B right)").tag(FaceButtons.byLetter)
+            }
+            .frame(width: 380)
+            .accessibilityIdentifier("controller-face")
+            PadPicture(setting: setting, pressed: controller.pressed)
+                .frame(width: 400, height: 170)
+                .accessibilityElement()
+                .accessibilityLabel("The controller")
+                .accessibilityValue(controller.bits.isEmpty ? "nothing pressed" : "pressed: " + OO2Buttons.describe(controller.bits))
+                .accessibilityIdentifier("controller-picture")
+            Text("On the OO-2's gamepad: " + (controller.bits.isEmpty ? "nothing pressed" : OO2Buttons.describe(controller.bits)))
+                .font(.callout)
+                .accessibilityIdentifier("controller-pressed")
+            Text("Its buttons and what each is on the OO-2's gamepad").font(.headline)
+            // A plain stack, not a List: every row is there at once.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(ControllerButton.allCases, id: \.self) { b in row(b) }
+                }
+                .padding(.horizontal, 4)
+            }
+            HStack {
+                Text("The left stick is always the d-pad. The joysticks read the controller as before: the d-pad or the left stick, any face button fire.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Reset to Default") { pads.settings[controller.id].resetButtons() }
+                    .accessibilityIdentifier("controller-reset")
+            }
+        }
+        .padding(16)
+    }
+
+    private func slotPicker(_ title: String, _ count: Int, _ slot: Slot, now: Int?, id: String,
+                            set: @escaping (Slot) -> Void) -> some View {
+        Picker(title, selection: Binding(get: { slot }, set: set)) {
+            Text("Automatic (\(now.map { String($0 + 1) } ?? "none free"))").tag(Slot.auto)
+            ForEach(0..<count, id: \.self) { n in Text("\(n + 1)").tag(Slot.number(n)) }
+            Text("None").tag(Slot.none)
+        }
+        .frame(width: 230)
+        .accessibilityIdentifier(id)
+    }
+
+    private func row(_ b: ControllerButton) -> some View {
+        HStack {
+            Circle()
+                .fill(controller.pressed.contains(b) ? Color.accentColor : Color.secondary.opacity(0.25))
+                .frame(width: 8, height: 8)
+                .accessibilityHidden(true)
+            Text(b.title).frame(width: 190, alignment: .leading)
+            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+            Picker(b.title, selection: Binding(get: { setting.target(b).rawValue },
+                                               set: { pads.settings[controller.id].setTarget(b, PadBits(rawValue: $0)) })) {
+                ForEach(OO2Buttons.all, id: \.0.rawValue) { bits, name in Text(name).tag(bits.rawValue) }
+                Text("None").tag(UInt16(0))
+            }
+            .labelsHidden()
+            .frame(width: 110)
+            .accessibilityIdentifier("remap-\(b.rawValue)")
+            Spacer()
+        }
+    }
+}
+
+/// A picture of the pad: an Xbox-style layout (the places every pad has), each button lit while pressed and
+/// labelled with what it is on the OO-2's gamepad.
+struct PadPicture: View {
+    let setting: ControllerSetting
+    let pressed: Set<ControllerButton>
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 70).fill(Color.secondary.opacity(0.15))
+                .overlay(RoundedRectangle(cornerRadius: 70).stroke(Color.secondary.opacity(0.5)))
+                .frame(width: 380, height: 140)
+                .position(x: 200, y: 95)
+            key(.l1, x: 90, y: 14, w: 70, h: 18)
+            key(.l2, x: 165, y: 14, w: 40, h: 18)
+            key(.r2, x: 235, y: 14, w: 40, h: 18)
+            key(.r1, x: 310, y: 14, w: 70, h: 18)
+            key(.up, x: 85, y: 72, w: 26, h: 26)
+            key(.down, x: 85, y: 124, w: 26, h: 26)
+            key(.left, x: 59, y: 98, w: 26, h: 26)
+            key(.right, x: 111, y: 98, w: 26, h: 26)
+            key(.select, x: 170, y: 98, w: 44, h: 16)
+            key(.home, x: 200, y: 130, w: 22, h: 22, round: true)
+            key(.start, x: 230, y: 98, w: 44, h: 16)
+            key(.north, x: 315, y: 70, w: 30, h: 30, round: true)
+            key(.south, x: 315, y: 128, w: 30, h: 30, round: true)
+            key(.west, x: 286, y: 99, w: 30, h: 30, round: true)
+            key(.east, x: 344, y: 99, w: 30, h: 30, round: true)
+        }
+    }
+
+    private func key(_ b: ControllerButton, x: CGFloat, y: CGFloat, w: CGFloat, h: CGFloat, round: Bool = false) -> some View {
+        let lit = pressed.contains(b)
+        return ZStack {
+            RoundedRectangle(cornerRadius: round ? w / 2 : 5)
+                .fill(lit ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
+                .overlay(RoundedRectangle(cornerRadius: round ? w / 2 : 5).stroke(Color.secondary))
+            Text(OO2Buttons.short(setting.target(b)))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(lit ? Color.white : Color.primary)
+        }
+        .frame(width: w, height: h)
+        .position(x: x, y: y)
     }
 }
