@@ -316,6 +316,10 @@ final class OOEOO2CardUITests: XCTestCase {
         let commands = shell(app, "dir /system/commands").uppercased()
         let has = CardHas(version: version, edit: commands.contains("EDIT.APP"), basic: commands.contains("BASIC.APP"))
         note("VER: \(version.replacingOccurrences(of: "\n", with: " ")); EDIT.APP \(has.edit ? "on the card" : "not on it"); BASIC.APP \(has.basic ? "on the card" : "not on it")")
+        // MODE 0: the screen these tests read, 640 x 480 in 80 x 30 cells, whatever the card's /System/Startup set
+        // (OODOS 2.13's sets MODE 1, 800 x 600, and FONT VGA, whose cell is 8 x 16 as the tests' is). Done when the
+        // shell's prompt is back on the terminal.
+        _ = shell(app, "mode 0")
         // The terminal closed; the machine's window to the front by its title bar; a click on the picture at the
         // shell's prompt, so the picture has the keys; the pointer off it, above, before a program starts.
         let tw = app.windows["terminal"]
