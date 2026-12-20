@@ -743,6 +743,13 @@ namespace
             if (UsbCard *u = session_->usb())
                 u->queue_key(static_cast<uint8_t>(usage), down); // at the keyboard's pace
         }
+        /// The card's own Caps Lock (UsbCard::caps_lock()): off on firmware 1.2, which keeps none. The page types a
+        /// letter with Shift when the host's character's case differs from it, and never sends the Caps Lock key.
+        bool usb_caps_lock() const
+        {
+            const UsbCard *u = session_->usb();
+            return u != nullptr && u->caps_lock();
+        }
         unsigned usb_queued() const
         {
             const UsbCard *u = session_->usb();
@@ -992,6 +999,7 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("hasUsb", &WebMachine::has_usb)
         .function("usbKey", &WebMachine::usb_key)
         .function("usbQueued", &WebMachine::usb_queued)
+        .function("usbCapsLock", &WebMachine::usb_caps_lock)
         .function("usbDropKeys", &WebMachine::usb_drop_keys)
         .function("usbMouseTo", &WebMachine::usb_mouse_to)
         .function("usbMouseMove", &WebMachine::usb_mouse_move)

@@ -1,20 +1,17 @@
 import { expect, type Page } from "@playwright/test";
 import { bootOodos, litRows, onScreen, PROMPT, said, test, VER_ANSWER, VER_LINE } from "./oodos";
 
-// The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.1, in the page's kit), into its OODOS's
+// The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.2, in the page's kit), into its OODOS's
 // shell; and the key strip's Break, OODOS 2.x's, which a Mac's keyboard has no key for (docs/plans/oo2-web.md, W3).
 
-test("typed on Display, OODOS's shell answers: Caps Lock is on from power-up, so ver comes as VER", { tag: "@smoke" }, async ({ page }) => {
+test("typed on Display, OODOS's shell answers: letters come as typed", { tag: "@smoke" }, async ({ page }) => {
   test.setTimeout(90_000);
   await bootOodos(page);
-  await page.keyboard.type("ver"); // no Shift: capitals, as the card's Caps Lock has them
+  await page.keyboard.type("VER");
   await page.keyboard.press("Enter");
   await onScreen(page, VER_ANSWER);
-  // Shift held gives the small letters (names are taken in either case).
-  await page.keyboard.type("echo ");
-  await page.keyboard.down("Shift");
-  await page.keyboard.type("hi");
-  await page.keyboard.up("Shift");
+  // Capitals and small letters as typed: the page and the card keep no Caps Lock.
+  await page.keyboard.type("ECHO hi");
   await page.keyboard.press("Enter");
   await onScreen(page, `${PROMPT}ECHO hi\nhi`);
 });
@@ -27,13 +24,13 @@ test("Break under the screen ends the running shell, which starts again; twice w
   await expect(brk).toHaveText("Break");
   // A line half typed, then Break: the shell (SYSTEM:/System/SHELL.816, the program running) is ended, OODOS says
   // so and starts it again, the keys typed ahead thrown away (the User's Guide, chapter 1, "Break").
-  await page.keyboard.type("dir");
+  await page.keyboard.type("DIR");
   await onScreen(page, `${PROMPT}DIR`, { timeout: 10_000 });
   await brk.click();
   await onScreen(page, `${PROMPT}DIR\nOODOS: Break (another within a second: the ROM's monitor)\n${PROMPT}`);
   await expect(page.getByTestId("crt")).toBeFocused(); // the strip doesn't take the keyboard
   // The shell answers again, so the line was dropped.
-  await page.keyboard.type("ver");
+  await page.keyboard.type("VER");
   await page.keyboard.press("Enter");
   await onScreen(page, VER_LINE);
   // Twice within a second: the volumes synced, then the ROM's monitor.
@@ -111,7 +108,7 @@ const taken = (page: Page) => page.evaluate(() => (window as unknown as { taken:
 /** EDIT on a new file, a line typed, the cursor at its start. @returns the status line there (Col: 1, and modified) */
 async function editLine(page: Page): Promise<string[]> {
   await bootOodos(page);
-  await page.keyboard.type("edit arrows.txt");
+  await page.keyboard.type("EDIT ARROWS.TXT");
   await page.keyboard.press("Enter");
   await expect.poll(async () => (await litRows(page))[29], { timeout: 30_000 }).toBeGreaterThan(0); // the status line
   const empty = await status(page);

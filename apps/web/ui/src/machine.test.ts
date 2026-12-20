@@ -52,7 +52,7 @@ describe("the profiles", () => {
     expect([PROFILES.oo1.usbIo, PROFILES.oo2.usbIo]).toEqual([0x580, 0xb000]); // $C580; $F8B000
     expect([PROFILES.oo1.breakKey, PROFILES.oo2.breakKey]).toEqual([false, true]);
     expect(PROFILES.oo1.keyboardNote).toBe("The USB card's keyboard is a US layout; on another layout, Terminal types yours");
-    expect(PROFILES.oo2.keyboardNote).toMatch(/Caps Lock on from power-up/);
+    expect(PROFILES.oo2.keyboardNote).toBe("The USB card's keyboard is a US layout; on another layout, Terminal types yours");
   });
 
   test("the OO-2's credits: no GW-BASIC, demo card or Woz Monitor", () => {

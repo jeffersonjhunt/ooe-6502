@@ -30,7 +30,7 @@ test("a first visit: the drawer closed; Settings and the debugger share it, one 
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("drawer")).toBeHidden();
   await expect(page.getByTestId("tb-debugger")).toBeFocused(); // back to its button
-  // In the toolbar's one row: Sound, beside CAPS; the phosphor is in Settings now.
+  // In the toolbar's one row: Sound; the phosphor is in Settings now.
   const top = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
   expect(await top("tb-sound")).toBe(await top("tb-run"));
   expect(await top("tb-debugger")).toBe(await top("tb-run"));

@@ -1,9 +1,9 @@
-// Machines.swift — which machine the window runs: the OO-2 0.12 kit (the default at launch, the owner, 2026-12-09),
-// the OO-1 1.0 kit, or a machine file the owner opens (File ▸ OO-1 1.0 Kit, OO-2 0.12 Kit, Open Machine File…).
+// Machines.swift — which machine the window runs: the OO-2 0.14 kit (the default at launch, the owner, 2026-12-09),
+// the OO-1 1.0 kit, or a machine file the owner opens (File ▸ OO-1 1.0 Kit, OO-2 0.14 Kit, Open Machine File…).
 // The app starts on the OO-2 every time: which machine ran last isn't kept.
 //
 // The app carries two kits in its bundle, each a folder of its machine file, its BIOS and the BIOS's labels
-// (bios.rom.lbl): oo1/1.0 as 1.0, and oo2/0.12 as 0.12. The OO-2 opens with its OODOS card (Emulator's
+// (bios.rom.lbl): oo1/1.0 as 1.0, and oo2/0.14 as 0.14. The OO-2 opens with its OODOS card (Emulator's
 // OODOS card, OOEKit's OO2Card). A machine file of the owner's is opened as it is, its images beside it, and its
 // labels too if a .lbl of its name, or the kits' bios.rom.lbl, is there.
 //
@@ -24,7 +24,7 @@ struct MachineChoice: Equatable {
     var symbols: URL?
 
     /// The kits the app carries, as the File menu names them.
-    static let oo1Kit = "oo1/1.0", oo2Kit = "oo2/0.12"
+    static let oo1Kit = "oo1/1.0", oo2Kit = "oo2/0.14"
     static func menuTitle(_ kit: String) -> String {
         let parts = kit.split(separator: "/")
         return "\(parts.first?.uppercased().replacingOccurrences(of: "OO", with: "OO-") ?? kit) \(parts.last ?? "") Kit"
@@ -37,7 +37,7 @@ struct MachineChoice: Equatable {
         return MachineChoice(title: "OO-1", file: kit, symbols: FileManager.default.fileExists(atPath: labels.path) ? labels : nil)
     }
 
-    /// The OO-2 0.12 kit, in the bundle as the folder 0.12; its OODOS card goes in when it opens.
+    /// The OO-2 0.14 kit, in the bundle as the folder 0.14; its OODOS card goes in when it opens.
     static var oo2: MachineChoice? {
         let folder = String(oo2Kit.split(separator: "/").last ?? "")
         guard let kit = Bundle.main.url(forResource: "oo-2", withExtension: "machine", subdirectory: folder) else { return nil }

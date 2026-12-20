@@ -226,17 +226,14 @@ test("on VGA the keyboard is the USB card's; on Terminal it is the serial line's
   await page.locator('[data-tab="dev"]').click();
   const key = page.getByTestId("dev-usb").locator('[data-reg="KEY"]');
   await expect(page.getByTestId("crt")).toHaveAttribute("data-scene", "vga"); // it boots to Display...
-  await expect(page.getByRole("button", { name: "CAPS" })).toBeDisabled(); // ...the USB card's keyboard
   await onTerminal(page);
-  await expect(page.getByRole("button", { name: "CAPS" })).toBeEnabled();
   await page.keyboard.type("C680");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("crt-text")).toContainText("C680: 00");
   await expect(key).toHaveText("$00 ^@");                      // serial: the USB card saw nothing
   await page.getByRole("button", { name: "Display" }).click();
-  await expect(page.getByRole("button", { name: "CAPS" })).toBeDisabled();
   await page.getByTestId("crt").click();
-  await page.keyboard.type("c684");                            // lowercase: the card's Caps Lock makes capitals
+  await page.keyboard.type("C684");                            // as typed: the page keeps no Caps Lock
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("crt-text")).toContainText("C684: 7F");
   await expect(key).toHaveText("$0D CR");                      // the last key, taken by the BIOS

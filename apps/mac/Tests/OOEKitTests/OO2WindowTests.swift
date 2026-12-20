@@ -1,5 +1,6 @@
-// OO2WindowTests.swift — the OO-2's window's parts through OOEKit, on kit 0.12 at the ROM's monitor (no card): the
-// C API 0.5.0 wrappers the window reads (lights816()'s A20-A23 and TOPRAM, usbLeds' Caps Lock, traceLong()'s bank),
+// OO2WindowTests.swift — the OO-2's window's parts through OOEKit, on kit 0.14 at the ROM's monitor (no card): the
+// C API 0.5.0 wrappers the window reads (lights816()'s A20-A23 and TOPRAM, usbLeds, traceLong()'s bank), the
+// keyboard's letters by the card's own Caps Lock (0.10.0's usbCapsLock) on each kit family,
 // and the 24-bit breakpoints (docs/plans/oo2-mac.md, M8): a label in the ROM's bank stops the machine there, an
 // address above $FFFFF is taken, and each kind of machine keeps its own saved list.
 
@@ -8,7 +9,7 @@ import Testing
 
 @testable import OOEKit
 
-/// Kit 0.12 at its ROM's monitor, with no card.
+/// Kit 0.14 at its ROM's monitor, with no card.
 func oo2AtTheMonitor() throws -> Machine {
     let m = try openedOO2()
     let said = run(m, until: oo2Monitor, frames: 900)
@@ -55,50 +56,66 @@ let consoleCtrl: UInt8 = 0x06, ctrlTopram: UInt8 = 0x10
     #expect(top[36] == 1)
 }
 
-@Test func usbLedsShowTheMachinesCapsLockOnFromPowerUpAndTheMacsCapsLockKeyTurnsItOver() throws {
+@Test func theMacsCapsLockKeyIsNeverSentAndTheLightIsTheProgramsOnKit014() throws {
+    // Firmware 1.2 keeps no Caps Lock (ooe-6502 issue 73): none in the card, its light dark until a program writes
+    // LEDS, and the Mac's Caps Lock key (flagsChanged) goes nowhere.
     let m = try oo2AtTheMonitor()
-    #expect(m.usbLeds == .caps)
-    // The Mac's Caps Lock reports a state (flagsChanged), which the app's keyboard sends as a press and release.
-    let keyboard = UsbKeyboard { m.usbKey($0, down: $1) }
-    keyboard.modifier(keyCode: 0x39, isDown: true)
-    for _ in 0..<30 where m.usbQueued > 0 { m.run(cycles: UInt64(m.nativeHz / 60)) }
-    m.run(cycles: UInt64(m.nativeHz / 60))
+    #expect(!m.usbCapsLock)
     #expect(m.usbLeds == [])
+    var sent: [(UInt8, Bool)] = []
+    let keyboard = UsbKeyboard { sent.append(($0, $1)) }
+    keyboard.modifier(keyCode: 0x39, isDown: true)
     keyboard.modifier(keyCode: 0x39, isDown: false)
-    for _ in 0..<30 where m.usbQueued > 0 { m.run(cycles: UInt64(m.nativeHz / 60)) }
-    m.run(cycles: UInt64(m.nativeHz / 60))
-    #expect(m.usbLeds == .caps)
+    #expect(!keyboard.down(keyCode: 0x39, modifiers: [.capsLock]))
+    #expect(sent.isEmpty)
 }
 
-@Test func capsLockFollowsTheMacsWithOnePressOnlyWhenTheyDiffer() throws {
-    // The pure rule: a press and release when the Mac's and the card's differ, none when they agree, and none while
-    // keys are queued (a press still queued hasn't turned the light yet).
-    var sent: [(UInt8, Bool)] = []
-    let recorder = UsbKeyboard { sent.append(($0, $1)) }
-    #expect(recorder.syncCaps(mac: false, machine: false, queued: 0) == false)
-    #expect(recorder.syncCaps(mac: true, machine: true, queued: 0) == false)
-    #expect(recorder.syncCaps(mac: false, machine: true, queued: 2) == nil)
-    #expect(sent.isEmpty)
-    #expect(recorder.syncCaps(mac: false, machine: true, queued: 0) == true)
-    #expect(sent.map(\.0) == [0x39, 0x39] && sent.map(\.1) == [true, false])
-
-    // On the OO-2: the card's Caps Lock is on from power-up; the Mac's off turns it off, once, and it stays off.
-    let m = try oo2AtTheMonitor()
-    #expect(m.usbLeds == .caps)
-    let keyboard = UsbKeyboard { m.usbKey($0, down: $1) }
-    let settle = {
-        for _ in 0..<30 where m.usbQueued > 0 { m.run(cycles: UInt64(m.nativeHz / 60)) }
-        m.run(cycles: UInt64(m.nativeHz / 60))
+/// "MixedCase" typed on the Mac as the app's keyboard sends it, with the card's own Caps Lock from machine `m`, the
+/// Mac's Caps Lock off and then on (Shift held for the small letters then): each letter's Shift as sent.
+private func lettersTyped(on m: Machine) -> [[Bool]] {
+    let text = "MixedCase"
+    let keyCodes: [Character: UInt16] = ["m": 0x2E, "i": 0x22, "x": 0x07, "e": 0x0E, "d": 0x02, "c": 0x08, "a": 0x00, "s": 0x01]
+    return [false, true].map { macCaps in
+        var shifts: [Bool] = []
+        var shift = false
+        let keyboard = UsbKeyboard(cardCaps: { m.usbCapsLock }) { usage, down in
+            if usage == 0xE1 || usage == 0xE5 { shift = down } else if down { shifts.append(shift) }
+        }
+        for ch in text {
+            let capital = ch.isUppercase
+            var mods: KeyModifiers = macCaps ? [.capsLock] : []
+            if capital != macCaps { mods.insert(.shift) } // what the Mac needs held to make this character
+            let code = keyCodes[Character(ch.lowercased())]!
+            keyboard.down(keyCode: code, modifiers: mods)
+            keyboard.up(keyCode: code)
+        }
+        return shifts
     }
-    #expect(keyboard.syncCaps(mac: false, machine: m.usbLeds?.contains(.caps) == true, queued: m.usbQueued) == true)
-    settle()
-    #expect(m.usbLeds == [])
-    #expect(keyboard.syncCaps(mac: false, machine: m.usbLeds?.contains(.caps) == true, queued: m.usbQueued) == false)
-    settle()
-    #expect(m.usbLeds == [])
-    #expect(keyboard.syncCaps(mac: true, machine: m.usbLeds?.contains(.caps) == true, queued: m.usbQueued) == true)
-    settle()
-    #expect(m.usbLeds == .caps)
+}
+
+/// What the card makes of each letter with the Shift it was sent: a capital when Shift differs from its Caps Lock.
+private func cooked(_ shifts: [Bool], cardCaps: Bool) -> String {
+    zip("MixedCase", shifts).map { ch, shift in shift != cardCaps ? ch.uppercased() : ch.lowercased() }.joined()
+}
+
+@Test func mixedCaseComesOutAsTypedOnKit014() throws {
+    let m = try openedOO2() // firmware 1.2: no Caps Lock in the card
+    #expect(!m.usbCapsLock)
+    for shifts in lettersTyped(on: m) { #expect(cooked(shifts, cardCaps: m.usbCapsLock) == "MixedCase") }
+}
+
+@Test func mixedCaseComesOutAsTypedOnAnOlderOO2Kit() throws {
+    let m = Machine()
+    try m.open(machine: repository.appendingPathComponent("oo2/0.13/oo-2.machine")) // firmware 1.1: Caps Lock on
+    #expect(m.usbCapsLock)
+    for shifts in lettersTyped(on: m) { #expect(cooked(shifts, cardCaps: m.usbCapsLock) == "MixedCase") }
+}
+
+@Test func mixedCaseComesOutAsTypedOnTheOO1() throws {
+    let m = Machine()
+    try m.open(machine: kitMachine) // the OO-1's card: its Caps Lock on from power-up
+    #expect(m.usbCapsLock)
+    for shifts in lettersTyped(on: m) { #expect(cooked(shifts, cardCaps: m.usbCapsLock) == "MixedCase") }
 }
 
 @Test func traceLongsRowsCarryTheBankOfTheROMsFetches() throws {

@@ -20,10 +20,10 @@ test("the page puts OODOS's card in by itself; power-on boots it to SYSTEM:/>, a
   await powerOn(page);
   await expect(said(page)).toContainText(PROMPT, { timeout: 60_000 }); // the User's Guide, chapter 1
   await page.getByTestId("crt").click();
-  await page.keyboard.type("ver"); // Caps Lock is on from power-up: VER
+  await page.keyboard.type("VER");
   await page.keyboard.press("Enter");
   await onScreen(page, `${PROMPT}VER\nOODOS 2.`);
-  await page.keyboard.type("dir");
+  await page.keyboard.type("DIR");
   await page.keyboard.press("Enter");
   // The system volume's root: its System folder, then the count.
   await onScreen(page, `${PROMPT}DIR\n`);
@@ -33,10 +33,10 @@ test("the page puts OODOS's card in by itself; power-on boots it to SYSTEM:/>, a
 test("Save gives the card back with the machine's writes", async ({ page }) => {
   test.setTimeout(90_000);
   await bootOodos(page);
-  await page.keyboard.type("mkdir w5");
+  await page.keyboard.type("MKDIR W5");
   await page.keyboard.press("Enter");
   await onScreen(page, `${PROMPT}MKDIR W5\n${PROMPT}`);
-  await page.keyboard.type("dir");
+  await page.keyboard.type("DIR");
   await page.keyboard.press("Enter");
   await onScreen(page, "W5/");
   await openSettings(page);

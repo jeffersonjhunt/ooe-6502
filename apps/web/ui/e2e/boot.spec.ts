@@ -49,10 +49,10 @@ test("boots the BIOS to the Woz Monitor on the CRT", { tag: "@smoke" }, async ({
   await page.screenshot({ path: `test-results/boot-${test.info().project.name}.png` });
 });
 
-test("typing reaches the monitor: CAPS on, Enter is CR", { tag: "@smoke" }, async ({ page }) => {
+test("typing reaches the monitor as typed, Enter is CR", { tag: "@smoke" }, async ({ page }) => {
   await booted(page);
   await page.getByTestId("crt").click();
-  await page.keyboard.type("c680.c684");
+  await page.keyboard.type("C680.C684");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("crt-text")).toContainText("C680: 00 01 02 7F 7F");
   await page.screenshot({ path: `test-results/monitor-${test.info().project.name}.png` });
@@ -207,7 +207,7 @@ test("F6 takes the keyboard off the screen to what follows it, Shift+F6 to what 
   await expect(crt).not.toBeFocused();
   await page.keyboard.press("Tab");
   await expect(crt).toBeFocused();
-  await page.keyboard.type("c680");
+  await page.keyboard.type("C680");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("crt-text")).toContainText(/\\\nC680\n+C680: 00/); // nothing typed before it
   // On Display F6 is the USB keyboard's (GW-BASIC's soft key F6): Ctrl+F6 leaves there

@@ -1,5 +1,5 @@
-// OO2Tests.swift — the OO-2 0.12 kit through the C API's 65816 calls, as the app opens it (at launch, and File ▸
-// OO-2 0.12 Kit): its machine file and the BIOS's labels beside it. With no card, the BIOS's banner on COM1, a lit
+// OO2Tests.swift — the OO-2 0.14 kit through the C API's 65816 calls, as the app opens it (at launch, and File ▸
+// OO-2 0.14 Kit): its machine file and the BIOS's labels beside it. With no card, the BIOS's banner on COM1, a lit
 // frame and the ROM's monitor; a listing with the 24-bit labels; one instruction a step; the USB card's mouse, its
 // mode read from the card and a picture point put where the program reads it.
 
@@ -9,8 +9,8 @@ import Testing
 @testable import OOEKit
 
 let repository = kitMachine.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-let oo2Machine = repository.appendingPathComponent("oo2/0.12/oo-2.machine")
-let oo2Labels = repository.appendingPathComponent("oo2/0.12/bios.rom.lbl")
+let oo2Machine = repository.appendingPathComponent("oo2/0.14/oo-2.machine")
+let oo2Labels = repository.appendingPathComponent("oo2/0.14/bios.rom.lbl")
 
 /// The ROM's monitor's prompt, after its line (oo-2's BIOS 0.7 on).
 let oo2Monitor = "monitor: ? for its commands\r\n*"

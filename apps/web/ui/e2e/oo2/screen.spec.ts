@@ -10,7 +10,7 @@ test("power-on: the splash on Display, then OODOS's text on it, and what is type
   await bootOodos(page); // the splash seen on and off (data-splash), the prompt on COM1, Display showing
   // OODOS 2.13's card starts in 800 x 600 (its /System/Startup's MODE 1), and the label under the screen follows it.
   await expect(page.getByTestId("mon-label")).toHaveText("DISPLAY · VGA 800×600 · US KEYBOARD", { useInnerText: true });
-  await expect(page.getByTestId("mon-label")).toHaveAttribute("title", /Caps Lock on from power-up/);
+  await expect(page.getByTestId("mon-label")).toHaveAttribute("title", /US layout/);
   // The boot's lines lit, a text row each, from the second row: the screen isn't blank, and not the splash's.
   const lines = ((await said(page).textContent()) ?? "").split("\n").length;
   let before: number[] = [];
@@ -20,7 +20,7 @@ test("power-on: the splash on Display, then OODOS's text on it, and what is type
   const lit = (rows: number[]) => rows.filter((n) => n > 0).length;
   console.log(`OO-2 screen: ${lit(before)} text rows lit, COM1 ${lines} lines`);
   // VER and its answer's lines: rows lit that weren't.
-  await page.keyboard.type("ver");
+  await page.keyboard.type("VER");
   await page.keyboard.press("Enter");
   await onScreen(page, new RegExp(`${PROMPT}VER\n${VER_LINE.source}`)); // typed on Display: the screen's terminal answers
   await expect.poll(async () => lit(await litRows(page)), { timeout: 10_000 }).toBeGreaterThanOrEqual(lit(before) + 2);

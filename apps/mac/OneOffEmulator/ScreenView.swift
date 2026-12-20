@@ -258,6 +258,7 @@ final class ScreenNSView: NSView {
         if event.modifierFlags.contains(.control) { m.insert(.control) }
         if event.modifierFlags.contains(.option) { m.insert(.option) }
         if event.modifierFlags.contains(.command) { m.insert(.command) }
+        if event.modifierFlags.contains(.capsLock) { m.insert(.capsLock) }
         return m
     }
 
@@ -304,15 +305,11 @@ final class ScreenNSView: NSView {
         case 0x3B, 0x3E: .control
         case 0x3A, 0x3D: .option
         case 0x37, 0x36: .command
-        case 0x39: .capsLock
-        default: nil
+        default: nil // Caps Lock (0x39) among them: the Mac's own, never sent
         }
         guard let flag else { return }
         // The left Shift is joystick 2's fire while the keys are on (its own bit, NX_DEVICELSHIFTKEYMASK).
         if event.keyCode == 0x38, emulator.joysticks.shift(isDown: event.modifierFlags.rawValue & 0x2 != 0) { return }
-        // Caps Lock on the OO-2: its card's follows the Mac's at each frame (Emulator.syncCaps()), not a press per
-        // change.
-        if event.keyCode == 0x39, emulator.capsFollowsTheMac { return }
         emulator.keyboard.modifier(keyCode: event.keyCode, isDown: event.modifierFlags.contains(flag))
     }
 

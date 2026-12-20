@@ -22,6 +22,13 @@
  * Shift, Ctrl and Alt are kept in step with each event's own flags, so a
  * modifier event that never came (focus changes; some synthetic input)
  * cannot make the wrong character.
+ *
+ * Letters come out as the host makes them, its own Caps Lock included: the
+ * page keeps no Caps Lock and never sends the Caps Lock key (the owner,
+ * 2026-12-20, ooe-6502 issue 73). A letter goes with Shift when the host's
+ * character is a capital and the card's own Caps Lock is off, or a small
+ * letter and it is on (cardCaps: the OO-1's card and the OO-2's before
+ * firmware 1.2 keep one, on from power-up; firmware 1.2 keeps none).
  */
 
 import { IS_MAC } from "./keyboard";
@@ -84,16 +91,16 @@ export function arrowPress(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey
 const SHIFTED = '!@#$%^&*()_+{}|:"~<>?';
 const UNSHIFTED = "1234567890-=[]\\;'`,./";
 const SHIFT = 0xe1;
+const CAPS_LOCK = 0x39;
 
 /**
  * Text as a US keyboard types it (the card's own layout): each character's
- * key, with Shift where it needs it. Letters go without Shift, so they
- * come out as the card's Caps Lock has them: capitals from power-up, as
- * Applesoft and the Woz Monitor want (with Shift they would be the other
- * case). Line ends (CR, LF or both) are Return; a character with no key on
- * it is left out.
+ * key, with Shift where it needs it, so it comes out as written: a letter
+ * with Shift when its case differs from the card's own Caps Lock
+ * (`cardCaps`). Line ends (CR, LF or both) are Return; a character with no
+ * key on it is left out.
  */
-export function keysFor(text: string): { usage: number; shift: boolean }[] {
+export function keysFor(text: string, cardCaps = false): { usage: number; shift: boolean }[] {
   const keys: { usage: number; shift: boolean }[] = [];
   for (const ch of text.replace(/\r\n?/g, "\n")) {
     const code = (c: string) => usageFor(/[a-z]/i.test(c) ? `Key${c.toUpperCase()}` : /[0-9]/.test(c) ? `Digit${c}` : PUNCTUATION[c] ?? "");
@@ -103,7 +110,8 @@ export function keysFor(text: string): { usage: number; shift: boolean }[] {
     else if (SHIFTED.includes(ch)) keys.push({ usage: code(UNSHIFTED[SHIFTED.indexOf(ch)])!, shift: true });
     else {
       const usage = code(ch);
-      if (usage !== null) keys.push({ usage, shift: false });
+      const letter = /[a-z]/i.test(ch);
+      if (usage !== null) keys.push({ usage, shift: letter && (ch !== ch.toLowerCase()) !== cardCaps });
     }
   }
   return keys;
@@ -114,9 +122,9 @@ const PUNCTUATION: Record<string, string> = {
   "'": "Quote", "`": "Backquote", ",": "Comma", ".": "Period", "/": "Slash",
 };
 
-/** Type text on the USB keyboard: each key pressed and let go, Shift around those that need it. */
-export function typeText(text: string, send: (usage: number, down: boolean) => void): void {
-  for (const { usage, shift } of keysFor(text)) {
+/** Type text on the USB keyboard, as written: each key pressed and let go, Shift around those that need it. */
+export function typeText(text: string, send: (usage: number, down: boolean) => void, cardCaps = false): void {
+  for (const { usage, shift } of keysFor(text, cardCaps)) {
     if (shift) send(SHIFT, true);
     send(usage, true);
     send(usage, false);
@@ -130,10 +138,12 @@ export class UsbKeyboard {
   /**
    * @param send a key down or up, to the card
    * @param mac whether the Command- and Option-arrows are the machine's (arrowPress): on a Mac only
+   * @param cardCaps the card's own Caps Lock now (the port's usbCapsLock()): off on firmware 1.2, which keeps none
    */
   constructor(
     private readonly send: (usage: number, down: boolean) => void,
     private readonly mac = IS_MAC,
+    private readonly cardCaps: () => boolean = () => false,
   ) {}
 
   /** Press or release a modifier to match a flag: left if neither side is held. */
@@ -149,14 +159,22 @@ export class UsbKeyboard {
   }
 
   /** @returns true if the event went to the machine (the page should not act on it too) */
-  down(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey">): boolean {
+  down(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey"> & { key?: string; getModifierState?(key: string): boolean }): boolean {
     const arrow = this.mac ? arrowPress(e) : null;
     if (arrow) return this.arrow(arrow);
     if (e.metaKey && e.code !== "MetaLeft" && e.code !== "MetaRight") return false; // the browser's shortcut
     const usage = usageFor(e.code);
-    if (usage === null) return false;
+    if (usage === null || usage === CAPS_LOCK) return false; // the host's Caps Lock is the host's: never sent
     if (usage < 0xe0) {
-      this.sync(!!e.shiftKey, 0xe1, 0xe5);
+      // A letter: Shift if the host's character differs in case from the card's Caps Lock. The character is the
+      // event's key where that is a letter (what the host made, its Shift and its own Caps Lock both in it), else
+      // its Shift against its Caps Lock.
+      const letter = usage >= 0x04 && usage <= 0x1d;
+      const k = e.key ?? "";
+      const capital = k.length === 1 && k.toLowerCase() !== k.toUpperCase()
+        ? k !== k.toLowerCase()
+        : !!e.shiftKey !== !!e.getModifierState?.("CapsLock");
+      this.sync(letter ? capital !== this.cardCaps() : !!e.shiftKey, 0xe1, 0xe5);
       this.sync(!!e.ctrlKey, 0xe0, 0xe4);
       this.sync(!!e.altKey, 0xe2, 0xe6);
     }

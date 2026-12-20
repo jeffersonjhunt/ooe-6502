@@ -445,6 +445,12 @@ export interface MachinePort {
   /** Stop typing what sendKey queued (a paste): it is dropped, and every key let go. */
   stopTyping(): void;
   /**
+   * The USB card's own Caps Lock: on from power-up on the OO-1's card and the OO-2's before firmware 1.2, off on
+   * firmware 1.2 (kit oo2/0.14), which keeps none; false without a card. The keyboard sends a letter with Shift when
+   * the host's character's case differs from it, so the host's character comes out.
+   */
+  usbCapsLock(): boolean;
+  /**
    * The USB mouse: a position on the 640x480 picture, buttons (bit 0 left, 1 right, 2 middle), wheel steps. In
    * absolute mode the position is scaled to the card's limits (MAXX, MAXY), so the program's pointer is under the
    * host's whatever space it set: OOUI's 320x240 is half the picture's.

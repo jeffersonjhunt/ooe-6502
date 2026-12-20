@@ -34,7 +34,6 @@ export function screenKeys(o: {
   usb: Pick<UsbKeyboard, "down" | "up">;
   /** The keyboard is the USB card's now (Display), not the terminal's. */
   onUsb: () => boolean;
-  caps: () => boolean;
   serial: (bytes: Uint8Array) => void;
 }) {
   return {
@@ -47,7 +46,7 @@ export function screenKeys(o: {
       const k = e.shiftKey && o.sticks.shiftTaken() ? unshifted(e) : e;
       if (isPaste(k)) return false; // the browser's: its paste event types the text
       if (o.onUsb()) return o.usb.down(k);
-      const bytes = keyBytes(k, o.caps());
+      const bytes = keyBytes(k);
       if (!bytes) return false;
       o.serial(bytes);
       return true;

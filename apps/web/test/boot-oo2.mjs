@@ -142,7 +142,7 @@ const hex6 = (n) => n.toString(16).toUpperCase().padStart(6, "0");
 check("physicalLong: RAM", m.physicalLong(0x123456) === 0x123456, hex6(m.physicalLong(0x123456)));
 check("physicalLong: the ROM", m.physicalLong(0xff04b5) === 0xff04b5, hex6(m.physicalLong(0xff04b5)));
 check("physicalLong: I/O", m.physicalLong(0xf8b07f) === 0xf8b07f, hex6(m.physicalLong(0xf8b07f)));
-// resolveLong: a label of the ROM's (kit oo2/0.12's monitor_entry, $FF04B8), 24-bit hex in each form, and neither.
+// resolveLong: a label of the ROM's (kit oo2/0.14's monitor_entry, $FF04B8), 24-bit hex in each form, and neither.
 check("resolveLong: a label", m.resolveLong("monitor_entry") === 0xff04b8, String(m.resolveLong("monitor_entry")));
 check("resolveLong: hex", m.resolveLong("$F8B07F") === 0xf8b07f && m.resolveLong("FF:4B5") === 0xff04b5);
 check("resolveLong: neither", m.resolveLong("NO_SUCH_LABEL") === -1 && m.resolveLong("1234567") === -1);

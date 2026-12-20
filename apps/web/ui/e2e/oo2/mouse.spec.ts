@@ -23,7 +23,7 @@ test("in EDIT the host's pointer is the program's: its pointer follows, and a cl
     await page.mouse.move(at.x - 4, at.y - 4);
     await page.mouse.move(at.x, at.y);
   };
-  await page.keyboard.type("edit");
+  await page.keyboard.type("EDIT");
   await page.keyboard.press("Enter");
   // EDIT takes the mouse in absolute mode: the page hides the host's pointer over the screen, as EDIT draws its own.
   await expect

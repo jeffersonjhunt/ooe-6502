@@ -520,6 +520,12 @@ int ooe_usb_leds(const ooe_machine *m)
     return u ? u->leds() : -1;
 }
 
+bool ooe_usb_caps_lock(const ooe_machine *m)
+{
+    const UsbCard *u = usb(m);
+    return u != nullptr && u->caps_lock();
+}
+
 bool ooe_usb_mouse_mode(const ooe_machine *m, bool *absolute, uint16_t *max_x, uint16_t *max_y)
 {
     // The card's own registers, by its offsets: where the machine maps the card doesn't matter.

@@ -18,7 +18,6 @@ function make(usb: boolean) {
     sticks,
     usb: usbKeys,
     onUsb: () => usb,
-    caps: () => false,
     serial: (b) => serial.push(...b),
   });
   const ev = (code: string, key: string, mods: Partial<ScreenKey> = {}): ScreenKey => ({
