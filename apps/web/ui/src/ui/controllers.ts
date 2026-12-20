@@ -272,8 +272,8 @@ const KEYS: Record<string, readonly [number, number, number, number, boolean]> =
  * The Controllers section: the connected pads (a button each, its gamepad and joystick beneath its name), then the
  * chosen one's gamepad, joystick and face buttons, its picture (the buttons light while pressed, each named for
  * what it is on the card), the remap table and Reset to default. `assign` and `settings` are the pads' (joysticks.ts).
- * `hasPads`: whether the machine has the USB card's gamepads; without them (the OO-1) there is no Gamepad picker,
- * and a pad's row names its joystick alone.
+ * `hasPads`: whether the machine has the USB card's gamepads; without them (the OO-1) a pad's row names its joystick
+ * alone and its detail is the Joystick picker only: no Gamepad picker, face buttons, picture, remap table or Reset.
  */
 export function controllersPanel(
   settings: ControllerSettings,
@@ -342,11 +342,19 @@ export function controllersPanel(
       render();
     };
     const picks = h("div", { class: "ctl-picks" });
-    if (hasPads())
+    const withPads = hasPads();
+    if (withPads)
       picks.append(h("label", {}, "Gamepad ", select("Gamepad", "ctl-gamepad", slotOptions(4, c.gamepad), String(s.gamepad), (v) => assign("gamepad", c.id, slotOf(v)))));
     picks.append(
       h("label", {}, "Joystick ", select("Joystick", "ctl-joystick", slotOptions(2, c.joystick), String(s.joystick), (v) => assign("joystick", c.id, slotOf(v)))),
     );
+    const stickNote = h("p", { class: "ctl-note" }, "The left stick is always the d-pad. The joysticks read the pad as before: the d-pad or the left stick, any face button fire.");
+    // Without the USB card's gamepads (the OO-1) the button mapping does nothing: its joystick assignment alone.
+    if (!withPads) {
+      detail.replaceChildren(picks, stickNote);
+      light(c);
+      return;
+    }
     if (c.standard)
       picks.append(
         h(
@@ -393,7 +401,7 @@ export function controllersPanel(
     );
     const reset = h("button", { type: "button", class: "tbtn", "data-testid": "ctl-reset" }, "Reset to default");
     reset.addEventListener("click", () => change((x) => ((x.face = "place"), (x.remap = {}))));
-    parts.push(table, h("p", { class: "ctl-note" }, "The left stick is always the d-pad. The joysticks read the pad as before: the d-pad or the left stick, any face button fire."), reset);
+    parts.push(table, stickNote, reset);
     detail.replaceChildren(...parts);
     light(c);
   };
