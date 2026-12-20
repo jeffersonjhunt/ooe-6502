@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { bootOodos, litRows, PROMPT, said, test, VER_ANSWER, VER_LINE } from "./oodos";
+import { bootOodos, litRows, onScreen, PROMPT, said, test, VER_ANSWER, VER_LINE } from "./oodos";
 
 // The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.1, in the page's kit), into its OODOS's
 // shell; and the key strip's Break, OODOS 2.x's, which a Mac's keyboard has no key for (docs/plans/oo2-web.md, W3).
@@ -9,14 +9,14 @@ test("typed on Display, OODOS's shell answers: Caps Lock is on from power-up, so
   await bootOodos(page);
   await page.keyboard.type("ver"); // no Shift: capitals, as the card's Caps Lock has them
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(VER_ANSWER, { timeout: 20_000 });
+  await onScreen(page, VER_ANSWER);
   // Shift held gives the small letters (names are taken in either case).
   await page.keyboard.type("echo ");
   await page.keyboard.down("Shift");
   await page.keyboard.type("hi");
   await page.keyboard.up("Shift");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(`${PROMPT}ECHO hi\nhi`, { timeout: 20_000 });
+  await onScreen(page, `${PROMPT}ECHO hi\nhi`);
 });
 
 test("Break under the screen ends the running shell, which starts again; twice within a second is the ROM's monitor", async ({ page }) => {
@@ -28,14 +28,14 @@ test("Break under the screen ends the running shell, which starts again; twice w
   // A line half typed, then Break: the shell (SYSTEM:/System/SHELL.816, the program running) is ended, OODOS says
   // so and starts it again, the keys typed ahead thrown away (the User's Guide, chapter 1, "Break").
   await page.keyboard.type("dir");
-  await expect(said(page)).toContainText(`${PROMPT}DIR`, { timeout: 10_000 });
+  await onScreen(page, `${PROMPT}DIR`, { timeout: 10_000 });
   await brk.click();
-  await expect(said(page)).toContainText(`${PROMPT}DIR\nOODOS: Break (another within a second: the ROM's monitor)\n${PROMPT}`, { timeout: 20_000 });
+  await onScreen(page, `${PROMPT}DIR\nOODOS: Break (another within a second: the ROM's monitor)\n${PROMPT}`);
   await expect(page.getByTestId("crt")).toBeFocused(); // the strip doesn't take the keyboard
   // The shell answers again, so the line was dropped.
   await page.keyboard.type("ver");
   await page.keyboard.press("Enter");
-  await expect(said(page)).toContainText(VER_LINE, { timeout: 20_000 });
+  await onScreen(page, VER_LINE);
   // Twice within a second: the volumes synced, then the ROM's monitor.
   await brk.click();
   await brk.click();
@@ -182,7 +182,7 @@ async function chordOf(page: Page, modifiers: string[], key: string): Promise<vo
 }
 
 // ⌥⇧→ arrives as Alt+Shift+→ on a Mac, as on Linux: what a PC keyboard sends, and what EDIT's Compare copies a
-// difference across with (OODOS 2.8 on; the page's is 2.12), as the Mac app sends it by default. Outside Compare, as here,
+// difference across with (OODOS 2.8 on; the page's is 2.13), as the Mac app sends it by default. Outside Compare, as here,
 // EDIT has no use for it: it leaves the line as it was. (2.7's D-Flat also took the Alt let go as a tap and lit the
 // menu bar, which the Escape below shuts; 2.8's and later don't, so the Escape changes nothing there.) Were it Ctrl+Shift+→, a
 // word would be selected and the cursor past it. A real Ctrl+Shift+→ then does select the word, so the check could

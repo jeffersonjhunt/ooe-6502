@@ -65,6 +65,25 @@ export const VER_LINE = new RegExp(`OODOS ${escaped(OODOS_VERSION)} build \\d+`)
 /** The screen as text: COM1's, on Terminal (OODOS says everything on COM1 and the screen alike). */
 export const said = (page: Page) => page.getByTestId("crt-text");
 
+/** The screen's text, read from the video card (the page's read-only hook, main.ts): its rows, '\n' after each. */
+export const screenText = (page: Page): Promise<string> =>
+  page.evaluate(() => (window as unknown as { ooeScreenText: () => string }).ooeScreenText());
+
+/**
+ * What the screen shows, as toContainText() checks an element's text: a string with its runs of white space taken
+ * as one (as Playwright does), or a pattern as it is. Since OODOS 2.13 COM1 is a terminal of its own and no longer
+ * shows the screen's text, so what is typed on Display is answered here, not on COM1 (said()).
+ */
+export async function onScreen(page: Page, expected: string | RegExp, { timeout = 20_000 } = {}): Promise<void> {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim();
+  await expect
+    .poll(async () => {
+      const text = await screenText(page);
+      return typeof expected === "string" ? flat(text).includes(flat(expected)) : expected.test(text);
+    }, { message: `the screen shows ${expected}`, timeout })
+    .toBe(true);
+}
+
 /** The page's own card in the slot, the machine still off: fetched and checked by the page. */
 export async function cardIn(page: Page): Promise<void> {
   await expect(page.getByTestId("status")).toHaveText("POWER OFF", { timeout: 15_000 });

@@ -60,6 +60,13 @@
  * with no bus cycle and the port untouched ($FF past what is fitted, where
  * writes are ignored).
  *
+ * screenText() is the OO-2's video card's text, read-only, for the page's
+ * tests: its first text layer that is on, a line a row with its trailing
+ * spaces cut, each ending in '\n', characters outside $20-$7E as '.', as
+ * the test API's Rig::screen_text() gives it (100 x 37 at 800 x 600). Empty
+ * without the OO-2's card, with the display off, in Apple II mode, or with
+ * no text layer showing.
+ *
  * setClock(hz) is the clock the caller runs the CPU at (0 for flat out),
  * so the video card keeps 60 frames a second at any speed.
  *
@@ -370,6 +377,47 @@ namespace
                 return v->card_peek(addr);
             const DpVideo *d = session_->dp_video();
             return d && addr < d->memory_size() ? d->memory()[addr] : 0xFF;
+        }
+        /// The OO-2's video card's text, as the test API's Rig::screen_text() reads it (test_api.cpp's
+        /// dp_screen_text()): the first text layer that is on, its MAP handle read from the card's memory, the
+        /// scrolls applied. Reads only: nothing on the card or the bus moves.
+        std::string screen_text() const
+        {
+            const DpVideo *v = session_->dp_video();
+            if (!v || v->apple_mode() || !(v->peek(DpVideo::CTRL) & DpVideo::DISPLAY))
+                return {};
+            for (unsigned n = 0; n < 2; ++n)
+            {
+                const uint32_t layer = n ? DpVideo::LAYER1 : DpVideo::LAYER0;
+                const uint8_t type = v->peek(layer + DpVideo::CONFIG) & 0x07;
+                if (!(v->peek(DpVideo::CTRL) & (n ? DpVideo::LAYER1_ON : DpVideo::LAYER0_ON)) ||
+                    (type != DpVideo::TEXT80 && type != DpVideo::TEXT40))
+                    continue;
+                auto reg16 = [&](uint32_t at) { return static_cast<unsigned>(v->peek(layer + at) | v->peek(layer + at + 1) << 8); };
+                // 8 x 16 cells, as many as fit the screen mode's (80 or 40 by 30 at 640 x 480, 100 or 50 by 37 at
+                // 800 x 600).
+                const unsigned cols = v->mode().width / (type == DpVideo::TEXT80 ? 8 : 16), rows = v->mode().height / 16;
+                const std::vector<uint8_t> map =
+                    v->handle_read(static_cast<uint16_t>(reg16(DpVideo::MAP)), 0, size_t{cols} * 2 * rows);
+                if (map.empty())
+                    return {}; // no such handle, or too small: nothing shows
+                const unsigned first = (reg16(DpVideo::VSCROLL) % (rows * 16) & 0x3FF) / 16,
+                               left = (reg16(DpVideo::HSCROLL) % (cols * 8) & 0x3FF) / 8;
+                std::string out;
+                for (unsigned r = 0; r < rows; ++r)
+                {
+                    std::string line;
+                    for (unsigned c = 0; c < cols; ++c)
+                    {
+                        const uint8_t ch = map[((first + r) % rows) * cols * 2 + ((left + c) % cols) * 2];
+                        line += ch >= 0x20 && ch < 0x7F ? static_cast<char>(ch) : '.';
+                    }
+                    line.erase(line.find_last_not_of(' ') + 1);
+                    out += line + '\n';
+                }
+                return out;
+            }
+            return {};
         }
         void vram_poke(unsigned addr, unsigned data)
         {
@@ -901,6 +949,7 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("vramSize", &WebMachine::vram_size)
         .function("vramPeek", &WebMachine::vram_peek)
         .function("vramPoke", &WebMachine::vram_poke)
+        .function("screenText", &WebMachine::screen_text)
         .function("setClock", &WebMachine::set_clock)
         .function("nativeHz", &WebMachine::native_hz)
         .function("fixedHz", &WebMachine::fixed_hz)
