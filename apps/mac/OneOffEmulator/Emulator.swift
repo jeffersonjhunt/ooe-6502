@@ -7,7 +7,8 @@
 // until the budget is done or the machine has had four times what the rest of the frame took (at least
 // 12 ms), so a Mac too slow for the clock runs the machine slower, not the window. The DS3231 is kept with
 // this Mac's clock at every speed but Max. Then the new video frame goes to the screen, the samples to the
-// speaker, the serial line's output (COM1) to the terminal (OOEKit's Terminal, shown in its own window), and a
+// speaker, the serial line's output (COM1) to the terminal (OOEKit's Terminal, shown in the COM1 Terminal window:
+// TerminalView.swift; an xterm on a 65816 machine, its answers to OODOS's questions sent back on COM1), and a
 // changed SD card is written back to its file once the card has been quiet (OOEKit's SdFile, which says when). On a
 // 65816 machine OODOS's debug lines (2.14's debug channel) are taken out of COM1's bytes first, to the Debug window
 // (DebugView.swift), each stamped with the machine's frame, its cycles in 60ths of a second (never the clock's).
@@ -67,6 +68,8 @@ final class Emulator: ObservableObject {
     let terminal = Terminal()
     /// Told when the terminal's text changes.
     var onSerial: (() -> Void)?
+    /// What the COM1 window's title and status bar say, as the terminal last had it.
+    @Published private(set) var com1 = Com1Status()
     /// OODOS's debug lines (from 2.14), taken out of COM1's bytes on a 65816 machine (OOEKit's DebugSplitter): the
     /// Debug window's (DebugView.swift), kept while it is closed too.
     let debugLog = DebugLog()
@@ -235,6 +238,7 @@ final class Emulator: ObservableObject {
         speeds = machine.speeds
         speed = Speed.pick(speed, from: speeds) // a speed this machine doesn't offer: Native
         is65816 = machine.is65816
+        terminal.xterm = is65816 // OODOS 2.14's full-screen programs on COM1 want an xterm; the OO-1's, its own
         hasPanel = machine.hasCard
         paused = false
         halted = false
@@ -250,7 +254,7 @@ final class Emulator: ObservableObject {
         onFrame?(nil)
         terminal.clear()
         debugSplitter.reset()
-        onSerial?()
+        terminalChanged()
         measuredHz = 0
         powered = true
         if choice.isOO2 && oodosCard { putOodosCard() }
@@ -377,7 +381,7 @@ final class Emulator: ObservableObject {
                 videoSeen = .max
                 terminal.clear() // a fresh screen, as the page's
                 debugSplitter.reset()
-                onSerial?()
+                terminalChanged()
                 powered = true
             } catch {
                 failure = "Power on failed: \(error)"
@@ -410,15 +414,46 @@ final class Emulator: ObservableObject {
         if is65816 {
             let (rest, lines) = debugSplitter.split(bytes, frame: DebugText.frame(cycles: machine.cycles, hz: machine.nativeHz))
             shown = rest
-            if !lines.isEmpty {
+            if !lines.isEmpty || debugSplitter.setting != debugLog.setting {
                 debugLog.append(lines)
+                debugLog.setting = debugSplitter.setting
                 debugChanged()
             }
         }
         if !shown.isEmpty {
             terminal.write(shown)
-            onSerial?()
+            terminalChanged()
         }
+    }
+
+    /// The terminal took bytes or a new size: its answers (the size, the cursor's place, what it is) to COM1, as a
+    /// terminal at the far end types them; the window told.
+    private func terminalChanged() {
+        let replies = terminal.takeReplies()
+        if !replies.isEmpty { sendSerial(replies) }
+        let now = Com1Status(terminal)
+        if now != com1 { com1 = now }
+        onSerial?()
+    }
+
+    /// The COM1 window's size in cells: the terminal's (an xterm's only: the OO-1's stays 80 x 30). OODOS learns it
+    /// when it asks (ESC [ 18 t): a serial line has no way to say it unasked.
+    func resizeTerminal(columns: Int, rows: Int) {
+        guard terminal.xterm, columns != terminal.width || rows != terminal.height else { return }
+        terminal.resize(columns: columns, rows: rows)
+        terminalChanged()
+    }
+
+    /// The COM1 window's Clear: the terminal and its scrollback blank, as at power on.
+    func clearTerminal() {
+        terminal.clear()
+        terminalChanged()
+    }
+
+    /// The COM1 window's Send Break (⌘.): a break on COM1's line, after what was typed before it. OODOS 2.14 ends
+    /// COM1's program on it, or gives its shell a new prompt (oodos issue 174).
+    func sendSerialBreak() {
+        if powered { machine.sendBreak() }
     }
 
     /// The debug log changed (lines came, or the Debug window cleared it).
@@ -682,4 +717,25 @@ final class Emulator: ObservableObject {
     }
 
     func dismissFailure() { failure = nil }
+}
+
+/// The COM1 window's title and status bar: the terminal's size and modes, and what OODOS said of COM1.
+struct Com1Status: Equatable {
+    var xterm = false
+    var columns = Terminal.columns, rows = Terminal.rows
+    var mouse = false
+    var fullScreen = false
+    /// The window's title as a program set it (OSC 0 or 2), "" for none.
+    var title = ""
+
+    init() {}
+
+    init(_ t: Terminal) {
+        xterm = t.xterm
+        columns = t.width
+        rows = t.height
+        mouse = t.mouse != .off
+        fullScreen = t.alternate
+        title = t.title
+    }
 }

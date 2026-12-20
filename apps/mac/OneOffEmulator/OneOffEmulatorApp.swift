@@ -2,7 +2,8 @@
 // card (or the OO-1 1.0 kit, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
 // to it), power, reset and the machine's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
 // too), the disk catalog and the CRT look, and Settings' Keyboard pane (Command shortcuts as the machine's Control
-// keys: SettingsView.swift); and more windows, the serial terminal on COM1, the Debug window (OODOS's debug lines,
+// keys: SettingsView.swift); and more windows, the COM1 Terminal (Machine ▸ COM1 Terminal, ⇧⌘T: TerminalView.swift;
+// ⌘. there is Send Break, a break on COM1's line), the Debug window (OODOS's debug lines,
 // Machine ▸ Debug Lines, ⇧⌘L, or Window ▸ Debug: DebugView.swift) and the debugger, which close with the machine's.
 // Closing the machine's window is quitting: the window stays until the quit is confirmed. The emulator is ooe-6502's core, reached through its C API only (OOEKit over components/capi).
 
@@ -45,7 +46,7 @@ struct OneOffEmulatorApp: App {
         }
         .defaultSize(width: 960, height: 720)
         .commands { MachineCommands(emulator: delegate.emulator) }
-        Window("Serial Terminal", id: "terminal") {
+        Window("COM1 Terminal", id: "terminal") {
             TerminalWindow(emulator: delegate.emulator)
         }
         .defaultSize(width: 700, height: 520)
@@ -118,6 +119,8 @@ enum AboutPanel {
 struct MachineCommands: Commands {
     @ObservedObject var emulator: Emulator
     @Environment(\.openWindow) private var openWindow
+    /// The COM1 Terminal is in front: ⌘. is its Send Break, a break on COM1's line, not the USB keyboard's.
+    @FocusedValue(\.com1Terminal) private var com1Terminal
 
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
@@ -135,10 +138,17 @@ struct MachineCommands: Commands {
             Button("Reset (START)") { emulator.reset() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!emulator.powered)
-            // The OO-2's Break: the USB keyboard's Pause, which a Mac's keyboard hasn't got (F15 is Pause too).
-            Button("Break") { emulator.sendBreak() }
-                .keyboardShortcut(".", modifiers: [.command])
-                .disabled(!emulator.powered || !emulator.is65816)
+            if com1Terminal == true {
+                // In the COM1 Terminal: a break on COM1's line, OODOS 2.14's Break for COM1's program (oodos issue 174).
+                Button("Send Break") { emulator.sendSerialBreak() }
+                    .keyboardShortcut(".", modifiers: [.command])
+                    .disabled(!emulator.powered)
+            } else {
+                // The OO-2's Break: the USB keyboard's Pause, which a Mac's keyboard hasn't got (F15 is Pause too).
+                Button("Break") { emulator.sendBreak() }
+                    .keyboardShortcut(".", modifiers: [.command])
+                    .disabled(!emulator.powered || !emulator.is65816)
+            }
             Divider()
             Picker("Clock", selection: $emulator.speed) {
                 ForEach(emulator.speeds) { Text($0.title).tag($0) }
@@ -167,7 +177,7 @@ struct MachineCommands: Commands {
             Toggle("Joystick Keys", isOn: Binding(get: { emulator.joysticks.keysOn }, set: { emulator.setJoystickKeys($0) }))
                 .keyboardShortcut("j", modifiers: [.command, .shift])
             Divider()
-            Button("Serial Terminal") { openWindow(id: "terminal") }
+            Button("COM1 Terminal") { openWindow(id: "terminal") }
                 .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Debug Lines") { openWindow(id: "debug") }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
@@ -265,7 +275,7 @@ struct ContentView: View {
                             .help("Take the card out, its changes written to its file")
                     }
                     Button { openWindow(id: "terminal") } label: { Label("Terminal", systemImage: "terminal") }
-                        .help("The serial terminal: COM1")
+                        .help("The COM1 Terminal")
                     Button { openWindow(id: "debugger") } label: { Label("Debugger", systemImage: "ladybug") }
                         .help("The debugger: registers, the disassembly, memory, breakpoints and the bus trace")
                 }

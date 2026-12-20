@@ -99,6 +99,10 @@ public final class Machine {
 
     public func send(_ text: String) { send(Array(text.utf8)) }
 
+    /// A break on the line, after what was sent before it (C API 0.11.0): the COM1 window's Send Break, which OODOS
+    /// 2.14 takes as Break for COM1's program (oodos issue 174).
+    public func sendBreak() { ooe_send_break(m) }
+
     // MARK: the video card
 
     public var hasVideo: Bool { ooe_has_video(m) }

@@ -43,9 +43,29 @@ private func at(_ frame: UInt64, _ level: DebugLevel, _ pid: Int, _ t: String) -
 }
 
 @Test func aFullScreenProgramsLineIsInsideTheApcStringAndNothingReachesItsScreen() {
-    let got = DebugSplitter().split(bytes("\(esc)[5;1Hx\(esc)_d;W;7;tab\there; and more\(st)\(esc)[0m"), frame: 3)
+    // oodos issue 182's form: the program's name, then the text, all after the fourth ";" (a ";" in it kept).
+    let got = DebugSplitter().split(bytes("\(esc)[5;1Hx\(esc)_d;W;7;GAME;tab\there; and more\(st)\(esc)[0m"), frame: 3)
     #expect(text(got.terminal) == "\(esc)[5;1Hx\(esc)[0m")
-    #expect(got.lines == [at(3, .warning, 7, "tab\there; and more")])
+    #expect(got.lines == [DebugLine(frame: 3, level: .warning, pid: 7, text: "tab\there; and more", name: "GAME")])
+}
+
+// Guards the Debug window's program column and footer (oodos issue 182): the line's marker names its program, and the
+// setting's marker is taken out of COM1 and kept, the last one the setting now.
+@Test func theMarkerNamesTheProgramAndTheSettingMarkerIsKept() {
+    let s = DebugSplitter()
+    let got = s.split(bytes("A:\\> \(esc)_s;COM1;T\(st)\(esc)_d;W;12;EDIT\(st)W \(esc)[33mlow on memory\(esc)[0m\r\nok\r\n"), frame: 4)
+    #expect(text(got.terminal) == "A:\\> ok\r\n")
+    #expect(got.lines == [DebugLine(frame: 4, level: .warning, pid: 12, text: "low on memory", name: "EDIT")])
+    #expect(s.setting == DebugSetting(destination: "COM1", level: .trace))
+    #expect(s.setting?.command == "DEBUG COM1 TRACE")
+    _ = s.split(bytes("\(esc)_s;OFF;I\(st)"), frame: 5)
+    #expect(s.setting?.command == "DEBUG OFF")
+    let log = DebugLog()
+    log.append(got.lines)
+    #expect(log.names == [12: "EDIT"])
+    #expect(DebugText.row(got.lines[0]) == "frame 4  12 EDIT      W  low on memory")
+    // Not a setting's: as it came.
+    #expect(text(s.split(bytes("\(esc)_s;com1;T\(st)"), frame: 6).terminal) == "\(esc)_s;com1;T\(st)")
 }
 
 @Test func aProgramsOwnColourInItsTextIsTakenOut() {

@@ -3,11 +3,15 @@
 // From OODOS 2.14 a program's debug lines (group $06, DBG_WRITE; oodos's programmer's guide, "Debugging a program")
 // come on COM1 between its own lines, each marked, so a program reading COM1 can take them out:
 //
-// - On a line of its own: the marker `ESC _ d ; L ; pid ESC \` (an APC string, which a terminal drops: L the level's
-//   letter, pid the writer's process ID in decimal), then what a terminal shows: the letter and a space, the level's
+// - On a line of its own: the marker `ESC _ d ; L ; pid ; name ESC \` (an APC string, which a terminal drops: L the
+//   level's letter, pid the writer's process ID in decimal, name the program's, at most 8 characters, never a `;`;
+//   169's first form, without `; name`, is read too), then what a terminal shows: the letter and a space, the level's
 //   colour, the text, `ESC [ 0 m` (none for I), and CR LF.
-// - While a full-screen program has COM1's terminal: the whole line inside the APC string, `ESC _ d ; L ; pid ; text
-//   ESC \`, so the program's screen is untouched.
+// - While a full-screen program has COM1's terminal: the whole line inside the APC string, `ESC _ d ; L ; pid ; name ;
+//   text ESC \` (the text all after the fourth `;`), so the program's screen is untouched.
+// - The machine's DEBUG setting (oodos issue 182), at the start and each time it is set: `ESC _ s ; dest ; L ESC \`,
+//   dest OFF, COM1, COM2 or FILE and L the level's letter; nothing visible after it. The splitter keeps the last
+//   (`setting`) for the Debug window's footer.
 //
 // DebugSplitter takes COM1's bytes as they come (a line may be cut between two calls anywhere) and gives back what
 // COM1's terminal is to show, the debug lines taken out whole, and the lines themselves: level, process and text,
@@ -45,12 +49,16 @@ public struct DebugLine: Equatable, Sendable {
     /// The writer's process ID; 1 is OODOS's own.
     public var pid: Int
     public var text: String
+    /// The writer's program, as its marker names it (OODOS 2.14, oodos issue 182: "EDIT", OODOS's own "OODOS"); "" if
+    /// the marker has none.
+    public var name: String
 
-    public init(frame: UInt64, level: DebugLevel, pid: Int, text: String) {
+    public init(frame: UInt64, level: DebugLevel, pid: Int, text: String, name: String = "") {
         self.frame = frame
         self.level = level
         self.pid = pid
         self.text = text
+        self.name = name
     }
 
     /// OODOS's process ID: its own lines (the dropped lines' warning).
@@ -62,6 +70,22 @@ public struct DebugLine: Equatable, Sendable {
         let words = text.dropFirst(3).split(separator: " ")
         guard words.count >= 3, words[1] == "debug", words[2].hasPrefix("line") else { return nil }
         return Int(words[0])
+    }
+}
+
+/// The machine's DEBUG setting, from its marker: where the lines go (OFF, COM1, COM2, FILE) and the level let through.
+public struct DebugSetting: Equatable, Sendable {
+    public var destination: String
+    public var level: DebugLevel
+
+    public init(destination: String, level: DebugLevel) {
+        self.destination = destination
+        self.level = level
+    }
+
+    /// As DEBUG would be typed for it: "DEBUG COM1 INFO", or "DEBUG OFF".
+    public var command: String {
+        destination == "OFF" ? "DEBUG OFF" : "DEBUG \(destination) \(level.name.uppercased())"
     }
 }
 
@@ -84,7 +108,9 @@ public final class DebugSplitter {
     private var state = State.ground
     private var apc: [UInt8] = []
     private var line: [UInt8] = []
-    private var marker: (level: DebugLevel, pid: Int)?
+    private var marker: (level: DebugLevel, pid: Int, name: String)?
+    /// The last DEBUG setting the machine said (nil until it says one).
+    public private(set) var setting: DebugSetting?
 
     /// The longest marker or line held back: past it, what is held goes on as it came.
     static let maxHeld = 4_096
@@ -97,6 +123,7 @@ public final class DebugSplitter {
         apc = []
         line = []
         marker = nil
+        setting = nil
     }
 
     /// COM1's bytes: what its terminal shows, and the debug lines that came whole in them, at `frame`.
@@ -127,7 +154,7 @@ public final class DebugSplitter {
                 return
             }
             apc.append(b)
-            if apc.count == 2 && apc != [0x64, 0x3B] { // not "d;": another APC string, as it came
+            if apc.count == 2 && apc != [0x64, 0x3B] && apc != [0x73, 0x3B] { // not "d;" or "s;": another APC string, as it came
                 out += [0x1B, 0x5F] + apc
                 apc = []
                 state = .pass
@@ -160,7 +187,7 @@ public final class DebugSplitter {
             if b == 0x0A || line.count > Self.maxHeld {
                 if let m = marker {
                     lines.append(DebugLine(frame: frame, level: m.level, pid: m.pid,
-                                           text: Self.shown(line, letter: m.level.letter)))
+                                           text: Self.shown(line, letter: m.level.letter), name: m.name))
                 }
                 marker = nil
                 line = []
@@ -174,15 +201,21 @@ public final class DebugSplitter {
         let terminator: [UInt8] = [0x1B, 0x5C]
         let s = apc
         apc = []
-        // d ; L ; pid [; text]
-        let fields = s.split(separator: 0x3B, maxSplits: 3, omittingEmptySubsequences: false)
+        // d ; L ; pid [; name [; text]], or s ; dest ; L
+        let fields = s.split(separator: 0x3B, maxSplits: 4, omittingEmptySubsequences: false)
+        if fields.count >= 3, fields[0].elementsEqual([0x73]), fields[2].count == 1, let level = DebugLevel(letter: fields[2].first!),
+           !fields[1].isEmpty, fields[1].allSatisfy({ (0x41...0x5A).contains($0) || (0x30...0x39).contains($0) }) {
+            setting = DebugSetting(destination: String(decoding: fields[1], as: Unicode.ASCII.self), level: level)
+            return
+        }
         if fields.count >= 3, fields[0].elementsEqual([0x64]), fields[1].count == 1,
            let level = DebugLevel(letter: fields[1].first!), !fields[2].isEmpty, fields[2].allSatisfy({ (0x30...0x39).contains($0) }),
            let pid = Int(String(decoding: fields[2], as: Unicode.ASCII.self)) {
-            if fields.count == 4 {
-                lines.append(DebugLine(frame: frame, level: level, pid: pid, text: Self.clean(Array(fields[3]))))
+            let name = fields.count >= 4 ? String(decoding: fields[3], as: UTF8.self) : ""
+            if fields.count == 5 {
+                lines.append(DebugLine(frame: frame, level: level, pid: pid, text: Self.clean(Array(fields[4])), name: name))
             } else {
-                marker = (level, pid)
+                marker = (level, pid, name)
                 line = []
                 state = .line
             }
@@ -235,6 +268,10 @@ public final class DebugLog {
     public private(set) var dropped = 0
     /// The processes that wrote a line, in the order each first did.
     public private(set) var processes: [Int] = []
+    /// Each process's program, as its latest line named it.
+    public private(set) var names: [Int: String] = [:]
+    /// The machine's DEBUG setting, as it last said it (kept through Clear: it is the machine's).
+    public var setting: DebugSetting?
 
     public init(cap: Int = 20_000) {
         self.cap = cap
@@ -245,6 +282,7 @@ public final class DebugLog {
         for l in new {
             if let n = l.droppedCount { dropped += n }
             if !processes.contains(l.pid) { processes.append(l.pid) }
+            if !l.name.isEmpty { names[l.pid] = l.name }
         }
         lines += new
         if lines.count > cap {
@@ -259,6 +297,7 @@ public final class DebugLog {
         removed = 0
         dropped = 0
         processes = []
+        names = [:]
     }
 }
 
@@ -303,10 +342,17 @@ public enum DebugText {
     /// The process as the window shows it: its ID, or "-" for OODOS's own.
     public static func process(_ pid: Int) -> String { pid == DebugLine.oodos ? "-" : String(pid) }
 
-    /// A line as the window shows it and Save… writes it: "frame 4,812  5  I  text".
-    public static func row(_ l: DebugLine) -> String {
-        let p = process(l.pid)
-        return "frame \(grouped(l.frame))  \(p)\(String(repeating: " ", count: max(1, 4 - p.count)))\(l.level.letter)  \(l.text)"
+    /// The process and its program as the window shows them: "5 EDIT", or "5" for a line whose marker named none.
+    public static func program(_ l: DebugLine) -> String { l.name.isEmpty ? process(l.pid) : "\(process(l.pid)) \(l.name)" }
+
+    /// A line as the window shows it and Save… writes it: "frame 4,812  5 EDIT       I  text" (the program's column
+    /// 12 wide), or, a line with no program named, "frame 4,812  5   I  text".
+    public static func row(_ l: DebugLine) -> String { "\(prefix(l))\(l.level.letter)  \(l.text)" }
+
+    /// A row's start, to its letter: the frame and the program's column.
+    public static func prefix(_ l: DebugLine) -> String {
+        let p = program(l)
+        return "frame \(grouped(l.frame))  \(p)\(String(repeating: " ", count: max(1, (l.name.isEmpty ? 4 : 13) - p.count)))"
     }
 
     /// The lines as a file: one a line, LF-ended.

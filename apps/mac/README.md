@@ -3,8 +3,8 @@
 A SwiftUI app that runs the OO-2 0.14 kit (`oo2/0.14`, with the latest OODOS 2.x: at launch) and the OO-1 1.0 kit
 (`oo1/1.0`) on ooe-6502's core: one window with the video card's
 screen, the USB keyboard, the sound card, an SD card image from a file, power, reset (START) and the web page's
-speeds, the machine's own list (its file's `speeds` line, else 1.02 MHz, the machine's own clock and Max: 1.1); the serial terminal, a second window on COM1
-(Machine ▸ Serial Terminal, ⇧⌘T, or the toolbar's Terminal); the debugger, a third (Machine ▸ Debugger, ⇧⌘D);
+speeds, the machine's own list (its file's `speeds` line, else 1.02 MHz, the machine's own clock and Max: 1.1); the COM1 Terminal, a second window on COM1
+(Machine ▸ COM1 Terminal, ⇧⌘T, or the toolbar's Terminal); the debugger, a third (Machine ▸ Debugger, ⇧⌘D);
 the USB mouse and the joysticks; Apple II mode's ROMs and the Disk II; the disk catalog; the CRT look; the front
 panel (Machine ▸ Front Panel, ⇧⌘F); and the OO-2 (at launch, and File ▸ OO-2 0.14 Kit: kit `oo2/0.14` with the latest OODOS card). The terminal, the
 debugger and the panel close with the machine's window, and the app quits with it: the machine never runs on
@@ -30,19 +30,32 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   with a letter its code); letters go as the Mac types them, its own Caps Lock and Shift as in any Mac app,
   and the terminal has no Caps button: the OO-1's monitors know only capitals, so type them so. The frame loop
   drains the line whether the window is open or not.
+- **The COM1 Terminal on the OO-2** (ooe-6502 issue 64) is an xterm, for OODOS 2.14's full-screen programs on COM1
+  (EDIT, the shell's full-screen mode): the window is resizable and answers OODOS's questions with its size
+  (`ESC [ 18 t`, the cursor's place, `ESC [ c` without sixel's 4: sixel is not drawn, so OODOS sends its stand-in);
+  UTF-8 and DEC's line drawing, SGR's 16 colours, bold, dim, underline and reverse, the cursor's moves, erases,
+  insert and delete, the scroll region and the second screen (`?1049`), on which a program's screen is shown alone
+  and the shell's lines come back after it. Keys go as an xterm's (the arrows, Home, End, Ins, Del, Page Up and Down,
+  F1-F12, xterm's modifiers, Option as Escape first), and the mouse reports as a program asks (`?1000`, `?1002`, SGR
+  `?1006`; Shift held keeps the Mac's own selection). ⌘. (Machine ▸ Send Break, or the window's Send Break) puts a
+  break on COM1's line, which OODOS takes as Break for COM1's program. The status bar says the line's speed, UTF-8,
+  16 colours, the mouse, sixel, and which program has COM1 (a title it set, else "A full-screen program" while the
+  second screen is on). The OO-1's terminal is as above, 80 × 30.
 - **The Debug window** (Machine ▸ Debug Lines, ⇧⌘L, or Window ▸ Debug; `OneOffEmulator/DebugView.swift`,
   `Kit/DebugChannel.swift`; ooe-6502 issue 63) shows OODOS's debug lines (2.14's debug channel, `DBG_WRITE` and `dbg_printf`), which the app takes out of
   COM1's bytes on a 65816 machine, so the serial terminal shows the shell without them: the marked line (`ESC _ d ;
-  L ; pid ESC \`, then the line) and the form a full-screen program's lines take (the line inside the marker). Each
-  line is its frame (the machine's cycles in 60ths of a second since power-on, never the clock's), its process (`-`
-  for OODOS's own) and its level's letter, then its text, coloured by its level: errors red, warnings yellow, info as
+  L ; pid ; name ESC \`, then the line; 169's first form, without the name, is read too) and the form a full-screen
+  program's lines take (the line inside the marker, after its name). Each line is its frame (the machine's cycles in
+  60ths of a second since power-on, never the clock's), its process (`-` for OODOS's own) and program (oodos issue
+  182) and its level's letter, then its text, coloured by its level: errors red, warnings yellow, info as
   it is, debug cyan, trace dim. Above the lines: the levels shown (E W I D T, each a toggle), the program (all, or one
   process), Find, Pause (the lines keep coming; the view stops following them), Clear and Save… (the lines shown, as
-  text); below them, the levels shown, the lines kept and the lines OODOS said it dropped (its `W -- N debug lines
+  text); below them, the levels shown, the machine's DEBUG setting (from OODOS's `ESC _ s ; dest ; L ESC \` marker, the last
+  one it sent), the lines kept and the lines OODOS said it dropped (its `W -- N debug lines
   dropped`). Every level shows at first: OODOS already sends only the levels its DEBUG setting lets through, so the
   window hides none until asked. The newest 20,000 lines are kept while the window is closed. The page's twin is the
-  debugger's Debug tab (`src/debug/`). OODOS's marker names a process by its number only, so the window shows the
-  number; the program's name and the machine's DEBUG setting wait on OODOS saying them.
+  debugger's Debug tab (`src/debug/`). Before OODOS's markers name the program (oodos issue 182), a line shows its
+  process's number only, and the footer no setting.
 
 - **The debugger** (`OneOffEmulator/DebuggerView.swift`, `Kit/Debugger.swift`) is the page's pane (`debugger/`) for the
   OO-1's 6502: Run, Halt and Step on the panel (the HALT switch and CONT); CPU (the registers, flags and cycle
