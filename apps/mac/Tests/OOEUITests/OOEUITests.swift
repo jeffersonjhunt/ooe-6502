@@ -1,7 +1,8 @@
 // OOEUITests.swift — the app driven as a person drives it (XCUITest, macOS): it starts to a lit screen, the power
 // goes off and on, the serial terminal shows the BIOS's greeting and takes typing and closes with the machine's
 // window, an SD card's file gets the machine's writes when the card is ejected, the menu bar names the app, and the
-// About box shows its title, its version (with "beta" in a pre-release) and the products' statement whole. (Stage
+// About box shows its title, its version (with "beta" in a pre-release) and the products' statement whole; Settings ▸
+// Controllers sets which controller is which gamepad, and its picture shows a held button as the mapping has it. (Stage
 // 2b's pieces are in
 // OOEStage2bUITests.swift.)
 //
@@ -174,6 +175,43 @@ final class OOEUITests: XCTestCase {
             .first { $0.staticTexts.matching(versioned).count > 0 }
         let shot = XCTAttachment(screenshot: panel?.screenshot() ?? app.screenshot())
         shot.name = "about"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// Settings ▸ Controllers (issue 65). There is no game controller on the test Mac, so two fakes are put in through
+    /// the same seam the real ones are read by (OOE_FAKE_CONTROLLERS, Input.swift): the second holds its right face
+    /// button. Each takes the lowest free gamepad and joystick; the second set to gamepad 1 swaps the two; its
+    /// picture says the held button is A (by place), and B once its face buttons go by letter.
+    func testSettingsControllersSetsWhichControllerIsWhichGamepad() {
+        let app = launch(environment: ["OOE_FAKE_CONTROLLERS": "Fake Pad One;Fake Pad Two=east"])
+        XCTAssertTrue(eventually { self.screenValue(app) == "lit" })
+        app.typeKey(",", modifierFlags: .command)
+        let tab = app.toolbars.buttons["Controllers"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "no Controllers pane")
+        tab.click()
+        let one = app.buttons["controller-1"], two = app.buttons["controller-2"]
+        XCTAssertTrue(one.waitForExistence(timeout: 10) && two.exists, "the controllers aren't listed")
+        XCTAssertEqual(one.label, "Fake Pad One")
+        XCTAssertTrue(eventually(5) { one.value as? String == "Gamepad 1 · Joystick 1" }, "\(one.value ?? "")")
+        XCTAssertEqual(two.value as? String, "Gamepad 2 · Joystick 2")
+
+        two.click()
+        let picture = app.descendants(matching: .any)["controller-picture"]
+        XCTAssertTrue(eventually(5) { picture.value as? String == "pressed: A" }, "\(picture.value ?? "")")
+        let gamepad = app.popUpButtons["controller-gamepad"]
+        XCTAssertTrue(gamepad.exists)
+        gamepad.click()
+        gamepad.menuItems["1"].click()
+        XCTAssertTrue(eventually(5) { two.value as? String == "Gamepad 1 · Joystick 2" }, "\(two.value ?? "")")
+        XCTAssertEqual(one.value as? String, "Gamepad 2 · Joystick 1")
+
+        let face = app.popUpButtons["controller-face"]
+        face.click()
+        face.menuItems["By letter (Xbox: A below, B right)"].click()
+        XCTAssertTrue(eventually(5) { picture.value as? String == "pressed: B" }, "\(picture.value ?? "")")
+        let shot = XCTAttachment(screenshot: app.windows.containing(.popUpButton, identifier: "controller-gamepad").firstMatch.screenshot())
+        shot.name = "settings-controllers"
         shot.lifetime = .keepAlways
         add(shot)
     }

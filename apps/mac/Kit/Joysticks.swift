@@ -102,23 +102,3 @@ public final class Joysticks {
             .filter { bits.contains($0.0) }.map(\.1).joined(separator: " ")
     }
 }
-
-/// The numbers of the USB card's gamepads: each controller takes the lowest free one, 0-3, and keeps it until it
-/// goes, as on the card. A fifth waits for one.
-public struct PadNumbers<ID: Hashable> {
-    private var numbers: [ID: Int] = [:]
-    public init() {}
-
-    public func number(of id: ID) -> Int? { numbers[id] }
-
-    /// The controllers there are now. @return the numbers of those that went
-    public mutating func update(_ present: [ID]) -> [Int] {
-        let gone = numbers.filter { !present.contains($0.key) }
-        for id in gone.keys { numbers[id] = nil }
-        for id in present where numbers[id] == nil {
-            guard let free = (0..<4).first(where: { !numbers.values.contains($0) }) else { break }
-            numbers[id] = free
-        }
-        return gone.values.sorted()
-    }
-}
