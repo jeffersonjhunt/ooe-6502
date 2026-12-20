@@ -2,8 +2,8 @@
 // goes off and on, the serial terminal shows the BIOS's greeting and takes typing and closes with the machine's
 // window, an SD card's file gets the machine's writes when the card is ejected, the menu bar names the app, and the
 // About box shows its title, its version (with "beta" in a pre-release) and the products' statement whole; Settings ▸
-// Controllers sets which controller is which gamepad, and its picture shows a held button as the mapping has it. (Stage
-// 2b's pieces are in
+// Controllers sets which controller is which gamepad, and its picture shows a held button as the mapping has it; Window
+// ▸ Debug opens the Debug window with its controls. (Stage 2b's pieces are in
 // OOEStage2bUITests.swift.)
 //
 // The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
@@ -57,6 +57,30 @@ final class OOEUITests: XCTestCase {
         let terminal = app.textViews["terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         return terminal
+    }
+
+    /// Window ▸ Debug (⌥⌘D, ooe-6502 issue 63): the Debug window, with its levels, program, Find, Pause, Clear and
+    /// Save…, and its footer. The OO-1's OODOS sends no debug lines, so it has none: its lines are the unit tests'
+    /// (DebugChannelTests.swift). A level's button changes what the footer says shows; Pause says it is paused.
+    func testTheDebugWindowOpensFromTheWindowMenuWithItsControls() {
+        let app = launch()
+        let window = app.menuBars.menuBarItems["Window"]
+        window.click()
+        window.menuItems["Debug"].click()
+        XCTAssertTrue(app.textViews["debug-lines"].waitForExistence(timeout: 10), "no Debug window")
+        for id in ["debug-program", "debug-find", "debug-pause", "debug-clear", "debug-save"] {
+            XCTAssertTrue(app.descendants(matching: .any)[id].exists, "no \(id)")
+        }
+        for letter in ["E", "W", "I", "D", "T"] {
+            XCTAssertTrue(app.buttons["debug-level-\(letter)"].exists, "no level button \(letter)")
+        }
+        let footer = app.staticTexts["debug-footer"]
+        let said = { footer.value as? String ?? "" }
+        XCTAssertTrue(eventually(5) { said() == "Shown: every level · 0 lines, 0 dropped" }, said())
+        app.buttons["debug-level-T"].click()
+        XCTAssertTrue(eventually(5) { said() == "Shown: debug and above · 0 lines, 0 dropped" }, said())
+        app.buttons["debug-pause"].click()
+        XCTAssertTrue(eventually(5) { said().hasSuffix(" · paused") }, said())
     }
 
     func testTheAppStartsToALitScreen() {

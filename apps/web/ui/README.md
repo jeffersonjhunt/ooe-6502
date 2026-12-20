@@ -81,6 +81,19 @@ and halt or /NMI; a hit shows the cycle the card latched. Breakpoints are
 the card's BPADDR/BPCTRL, written over its SPI registers, so they work the
 same way on the real board.
 
+On the OO-2's page the debugger has a Debug tab (`src/debug/`; ooe-6502
+issue 63, the Mac app's Debug window): OODOS's debug lines (2.14's debug
+channel), which the page takes out of COM1's bytes, so the Terminal shows
+the shell without them. Each line is its frame (the machine's cycles in
+60ths of a second since power-on, never the clock's), its process (`-` for
+OODOS's own) and its level's letter, then its text, coloured by its level:
+errors red, warnings yellow, info as it is, debug cyan, trace dim. The
+levels shown (E W I D T), the program (all, or one process), Find, Pause
+(the lines keep coming; the view stops following them), Clear and Save…
+(the lines shown, as a text file) are above the lines, and the levels
+shown, the lines kept and the lines OODOS said it dropped below. The newest
+20,000 lines are kept while the tab isn't showing.
+
 ## Publish it
 
 The page is published at
@@ -324,6 +337,7 @@ src/port/             MachinePort, WasmPort (the WebAssembly core), FakePort (fo
 src/crt/              Terminal (80x30 text model), Crt (canvas renderer), keyboards
 src/panel/            the front panel: lamps, switches, keyswitch, readouts
 src/debugger/         the pane: registers, bus trace, breakpoints (the card's comparator)
+src/debug/            OODOS's debug lines out of COM1's bytes, and the debugger's Debug tab (the OO-2's)
 src/ui/               toolbar, drawer, Settings and its rows (BIOS, cartridge, drives, SD, tune, joysticks), the catalog, the strip,
                       the screen's follow logic, panel state (every physical control, one path to the port), DOM helpers
 src/styles/           mockup C's tokens, toolbar and monitor

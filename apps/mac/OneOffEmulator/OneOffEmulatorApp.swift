@@ -2,8 +2,8 @@
 // card (or the OO-1 1.0 kit, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
 // to it), power, reset and the machine's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
 // too), the disk catalog and the CRT look, and Settings' Keyboard pane (Command shortcuts as the machine's Control
-// keys: SettingsView.swift); and two more windows, the serial terminal on COM1 and the debugger,
-// which close with the machine's. Closing the machine's window is quitting: the window stays until the quit is
+// keys: SettingsView.swift); and more windows, the serial terminal on COM1, the Debug window (OODOS's debug lines,
+// Window ▸ Debug, ⌥⌘D: DebugView.swift) and the debugger, which close with the machine's. Closing the machine's window is quitting: the window stays until the quit is
 // confirmed. The emulator is ooe-6502's core, reached through its C API only (OOEKit over components/capi).
 
 import AppKit
@@ -49,6 +49,12 @@ struct OneOffEmulatorApp: App {
             TerminalWindow(emulator: delegate.emulator)
         }
         .defaultSize(width: 700, height: 520)
+        // Window ▸ Debug (⌥⌘D): OODOS's debug lines, out of COM1's (DebugView.swift).
+        Window("Debug", id: "debug") {
+            DebugWindow(emulator: delegate.emulator)
+        }
+        .defaultSize(width: 760, height: 420)
+        .keyboardShortcut("d", modifiers: [.command, .option])
         Window("Debugger", id: "debugger") {
             DebuggerWindow(emulator: delegate.emulator)
         }
