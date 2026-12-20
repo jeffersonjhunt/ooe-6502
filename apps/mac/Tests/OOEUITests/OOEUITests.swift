@@ -2,8 +2,8 @@
 // goes off and on, the serial terminal shows the BIOS's greeting and takes typing and closes with the machine's
 // window, an SD card's file gets the machine's writes when the card is ejected, the menu bar names the app, and the
 // About box shows its title, its version (with "beta" in a pre-release) and the products' statement whole; Settings ▸
-// Controllers sets which controller is which gamepad, and its picture shows a held button as the mapping has it. (Stage
-// 2b's pieces are in
+// Controllers sets which controller is which gamepad, and its picture shows a held button as the mapping has it; Machine
+// ▸ Debug Lines opens the Debug window with its controls. (Stage 2b's pieces are in
 // OOEStage2bUITests.swift.)
 //
 // The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
@@ -59,6 +59,28 @@ final class OOEUITests: XCTestCase {
         return terminal
     }
 
+    /// Machine ▸ Debug Lines (⇧⌘L, ooe-6502 issue 63): the Debug window, with its levels, program, Find, Pause, Clear and
+    /// Save…, and its footer. The OO-1's OODOS sends no debug lines, so it has none: its lines are the unit tests'
+    /// (DebugChannelTests.swift). A level's button changes what the footer says shows; Pause says it is paused.
+    func testTheDebugWindowOpensFromTheMachineMenuWithItsControls() {
+        let app = launch()
+        menu(app, "Debug Lines") // the Machine menu's, as the other windows are opened here
+        XCTAssertTrue(app.textViews["debug-lines"].waitForExistence(timeout: 10), "no Debug window")
+        for id in ["debug-program", "debug-find", "debug-pause", "debug-clear", "debug-save"] {
+            XCTAssertTrue(app.descendants(matching: .any)[id].exists, "no \(id)")
+        }
+        for letter in ["E", "W", "I", "D", "T"] {
+            XCTAssertTrue(app.buttons["debug-level-\(letter)"].exists, "no level button \(letter)")
+        }
+        let footer = app.staticTexts["debug-footer"]
+        let said = { footer.value as? String ?? "" }
+        XCTAssertTrue(eventually(5) { said() == "Shown: every level · 0 lines, 0 dropped" }, said())
+        app.buttons["debug-level-T"].click()
+        XCTAssertTrue(eventually(5) { said() == "Shown: debug and above · 0 lines, 0 dropped" }, said())
+        app.buttons["debug-pause"].click()
+        XCTAssertTrue(eventually(5) { said().hasSuffix(" · paused") }, said())
+    }
+
     func testTheAppStartsToALitScreen() {
         let app = launch()
         XCTAssertTrue(app.images["screen"].waitForExistence(timeout: 10))
@@ -79,7 +101,7 @@ final class OOEUITests: XCTestCase {
         let terminal = openTerminal(app)
         XCTAssertTrue(eventually { self.terminalText(app).contains("BACKPLANE BIOS") }, terminalText(app))
         terminal.click()
-        terminal.typeText("c680.c684") // Caps is on: the monitor gets capitals
+        terminal.typeText("C680.C684") // the monitor knows only capitals: typed as such
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually { self.terminalText(app).contains("C680: 00 01 02") }, terminalText(app))
     }

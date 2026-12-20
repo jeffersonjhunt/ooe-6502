@@ -19,7 +19,8 @@
  *
  * The page is one machine's, chosen at build time (VITE_MACHINE, src/machine.ts): the OO-1's, or the OO-2's. It
  * builds only what that machine's profile names: on the OO-2 there is no BIOS row, Apple II mode, Disk II or
- * catalog, and the front panel is 24 bits wide.
+ * catalog, and the front panel is 24 bits wide. On the OO-2 OODOS's debug lines (2.14's debug channel) are taken out
+ * of COM1's bytes before the Terminal has them, to the debugger's Debug tab (src/debug/).
  */
 
 import "@fontsource/inter/400.css";
@@ -46,6 +47,8 @@ import { coreUrl, WasmPort } from "./port/wasm-port";
 import { BEST_IN, chromium } from "./ui/browser";
 import { focusStop, h, prefs, segmented } from "./ui/dom";
 import { debuggerPane } from "./debugger/pane";
+import { DebugLog, DebugSplitter, frameAt } from "./debug/channel";
+import { debugView } from "./debug/view";
 import { frontPanel } from "./panel/panel";
 import { PanelState } from "./ui/panel-state";
 import { toolbar } from "./ui/toolbar";
@@ -126,17 +129,24 @@ function start(root: HTMLElement, port: MachinePort): void {
   const panel = new PanelState(port, MACHINE.panelBits);
   // The switches stay where they were left; the key starts at OFF (ui/panel-state.ts), as the port does (START_ON).
   panel.restore({ swr: Number(prefs.get("swr") ?? 0) || 0, key: START_ON ? "run" : "off" });
+  // The OO-2's: OODOS's debug lines (2.14's debug channel) taken out of COM1's bytes, to the debugger's Debug tab.
+  const debugLog = MACHINE.cpuBits === 24 ? new DebugLog() : null;
+  const splitter = debugLog ? new DebugSplitter() : null;
   let key = panel.switches.key;
   panel.onChange((sw) => {
     prefs.set("swr", String(sw.swr));
-    if (key === "off" && sw.key !== "off") terminal.clear(); // power on: a fresh screen
+    if (key === "off" && sw.key !== "off") {
+      terminal.clear(); // power on: a fresh screen
+      splitter?.reset();
+    }
     key = sw.key;
   });
 
   const canvas = h("canvas", { "aria-hidden": "true" });
   const crt = new Crt(canvas, terminal, { reducedMotion });
 
-  const dbg = debuggerPane(port, { wide: MACHINE.cpuBits === 24 });
+  const debugTab = debugLog ? debugView(debugLog, { save: (name, text) => download(name, new TextEncoder().encode(text)) }) : undefined;
+  const dbg = debuggerPane(port, { wide: MACHINE.cpuBits === 24, debug: debugTab });
   const speaker = new Speaker(port);
   const sound = soundButton(speaker, port.caps.audio && typeof AudioWorkletNode !== "undefined");
   // The site's catalog, if the build has one: nothing is fetched until Settings opens.
@@ -417,6 +427,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   drawer_.restore(); // the debugger, if it was left open
 
   let clockLabel = ""; // the machine's own clock, once connect() says it; then what it runs at
+  let nativeHz = 0; // the machine's own clock, for the debug lines' frames (its cycles in 60ths of a second)
   let mirrored = "";
   let lastMirror = 0;
   let wasPowered = false; // the page starts the machine off
@@ -447,7 +458,16 @@ function start(root: HTMLElement, port: MachinePort): void {
     sticks.poll();
     strip.update(f.powered);
     if (f.serialOut.length) {
-      terminal.write(f.serialOut);
+      let out = f.serialOut;
+      if (splitter && debugLog) {
+        const got = splitter.split(out, frameAt(f.cycles, nativeHz));
+        out = got.terminal;
+        if (got.lines.length) {
+          debugLog.append(got.lines);
+          debugTab?.refresh();
+        }
+      }
+      if (out.length) terminal.write(out);
       bios?.spoke();
     }
     if (f.video) crt.setVideo(f.video);
@@ -494,6 +514,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     .then(async (opened) => {
       bios?.connected(opened.bios);
       bar.nativeClock(opened.hz); // the machine file's clock
+      nativeHz = opened.hz;
       bar.setSpeeds(opened.speeds); // and its speeds (its `speeds` line, else 1.02 MHz, Native and Max)
       clockLabel ||= mhz(opened.hz);
       sticks.connected(); // the machine says whether it has the joystick ports

@@ -172,36 +172,35 @@ public final class Terminal {
 }
 
 /// Keys and pastes to the bytes a serial terminal sends (the page's crt/keyboard.ts): Return is CR, Delete
-/// (backspace) BS, Escape ESC, Tab HT, Control with a letter its control code. With caps on (the page's
-/// default: the Woz Monitor knows only capitals) letters go up in case. Command is the app's (its menus);
-/// Option's characters are typed if they are ASCII.
+/// (backspace) BS, Escape ESC, Tab HT, Control with a letter its control code. Letters go as the Mac made them
+/// (its own Caps Lock and Shift): no case is changed. Command is the app's (its menus); Option's characters are
+/// typed if they are ASCII.
 public enum SerialKeys {
     /// Mac key codes with a byte of their own: Return, Enter, Tab, Delete, Escape.
     private static let named: [UInt16: UInt8] = [0x24: 0x0D, 0x4C: 0x0D, 0x30: 0x09, 0x33: 0x08, 0x35: 0x1B]
 
     /// The bytes for a key: its Mac key code, the characters it made ignoring Control (NSEvent's
     /// charactersIgnoringModifiers keeps Shift), and its modifiers. nil for a key the terminal doesn't take.
-    public static func bytes(keyCode: UInt16, characters: String, modifiers: KeyModifiers, caps: Bool) -> [UInt8]? {
+    public static func bytes(keyCode: UInt16, characters: String, modifiers: KeyModifiers) -> [UInt8]? {
         if modifiers.contains(.command) { return nil }
         if let b = named[keyCode] { return [b] }
         guard characters.unicodeScalars.count == 1, let s = characters.unicodeScalars.first, s.value < 0x80 else {
             return nil
         }
-        var c = UInt8(s.value)
+        let c = UInt8(s.value)
         if modifiers.contains(.control) {
             let upper = c >= 0x61 && c <= 0x7A ? c - 0x20 : c
             return (0x40...0x5F).contains(upper) ? [upper & 0x1F] : nil
         }
         guard c >= 0x20 && c != 0x7F else { return nil }
-        if caps && c >= 0x61 && c <= 0x7A { c -= 0x20 }
         return [c]
     }
 
     /// Pasted text: line ends become CR, anything else that isn't printable ASCII or a tab is dropped.
-    public static func paste(_ text: String, caps: Bool) -> [UInt8] {
+    public static func paste(_ text: String) -> [UInt8] {
         var out: [UInt8] = []
         var lastCr = false
-        for s in (caps ? text.uppercased() : text).unicodeScalars {
+        for s in text.unicodeScalars {
             let v = s.value
             if v == 0x0A && lastCr {
                 lastCr = false

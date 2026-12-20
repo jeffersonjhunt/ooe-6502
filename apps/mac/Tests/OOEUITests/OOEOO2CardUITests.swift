@@ -32,6 +32,10 @@
 //  12. Shift with the arrows marks text in EDIT (issue 19): Shift held over three presses of → and of ←, and Shift with a
 //      single →, each mark typed over (replaced, the rest of the line where it was); Shift+Home selects the line as ⇧⌘←
 //      does.
+//  13. from OODOS 2.14, a program's debug lines in the Debug window, not in COM1's (ooe-6502 issue 63): on a card with
+//      DBGT, oodos's test program (its dbgcard.img, whose Startup is DEBUG COM1 TRACE), `dbgt levels` at COM1's shell
+//      sends a line at each level; each is in the Debug window with its letter, and none of them, nor a marker, in
+//      COM1's terminal. A card without DBGT (a release's) skips it.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -271,7 +275,8 @@ final class OOEOO2CardUITests: XCTestCase {
 
     private func terminalText(_ app: XCUIApplication) -> String { app.textViews["terminal"].value as? String ?? "" }
 
-    /// `command` typed at the shell's prompt on the terminal (COM1); what it printed before the next prompt.
+    /// `command` typed at the shell's prompt on the terminal (COM1, which echoes it as typed); what
+    /// it printed before the next prompt.
     private func shell(_ app: XCUIApplication, _ command: String) -> String {
         let terminal = app.textViews["terminal"]
         terminal.click()
@@ -280,7 +285,7 @@ final class OOEOO2CardUITests: XCTestCase {
         var out = ""
         _ = eventually(20) {
             let t = self.terminalText(app)
-            guard let r = t.range(of: self.prompt + " " + command.uppercased(), options: .backwards),
+            guard let r = t.range(of: self.prompt + " " + command, options: .backwards),
                   let end = t[r.upperBound...].range(of: self.prompt) else { return false }
             out = String(t[r.upperBound..<end.lowerBound])
             return true
@@ -657,6 +662,47 @@ final class OOEOO2CardUITests: XCTestCase {
     }
 
     // MARK: the tests
+
+    /// Check 13: `dbgt levels` on COM1; its five debug lines in the Debug window, none in COM1's terminal.
+    func testDebugLinesGoToTheDebugWindowAndNotToCom1() throws {
+        let app = try launch()
+        defer { keepNotes("debug-lines") }
+        XCTAssertTrue(app.images["screen"].waitForExistence(timeout: 20), "no screen")
+        app.activate()
+        menu(app, "Machine", "Serial Terminal")
+        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "[13] no terminal")
+        guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
+            throw CardTestError("[13] no OODOS prompt: \(terminalText(app).suffix(400))")
+        }
+        pause(2) // the shell settled before the commands
+        guard shell(app, "dir /system/commands").uppercased().contains("DBGT") else {
+            throw XCTSkip("the card has no DBGT (oodos's dbgcard.img has it, from OODOS 2.14)")
+        }
+        let said = shell(app, "dbgt levels")
+        note("dbgt levels: \(said.replacingOccurrences(of: "\n", with: " "))")
+        if !said.contains("dbgt: done") {
+            // What COM1's terminal showed, whole, to see why.
+            let text = XCTAttachment(string: terminalText(app))
+            text.name = "debug-13-com1-terminal"
+            text.lifetime = .keepAlways
+            add(text)
+            XCTFail("[13] DBGT didn't finish: \(said)")
+        }
+        menu(app, "Machine", "Debug Lines")
+        let lines = app.textViews["debug-lines"]
+        XCTAssertTrue(lines.waitForExistence(timeout: 10), "[13] no Debug window")
+        let shown = { lines.value as? String ?? "" }
+        for (i, letter) in "EWIDT".enumerated() {
+            XCTAssertTrue(eventually(10) { shown().contains("\(letter)  lvl \(i + 1)") }, "[13] no \(letter) line: \(shown())")
+        }
+        let shot = XCTAttachment(screenshot: app.windows.containing(.textView, identifier: "debug-lines").firstMatch.screenshot())
+        shot.name = "debug-13-window"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let com1 = terminalText(app)
+        XCTAssertFalse(com1.contains("lvl "), "[13] a debug line in COM1's terminal: \(com1.suffix(600))")
+        XCTAssertFalse(com1.contains("_d;"), "[13] a debug line's marker in COM1's terminal: \(com1.suffix(600))")
+    }
 
     /// Checks 1 to 4 in EDIT, on a file of the test's naming (new: it is never saved).
     func testEditFollowsTheMouseAndKeepsItsKeysAfterIt() throws {

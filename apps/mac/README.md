@@ -27,8 +27,22 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
 - **The serial terminal** (`Kit/Terminal.swift`, `OneOffEmulator/TerminalView.swift`) is the page's (`crt/terminal.ts`):
   80 columns, CR/LF/BS, bit 7 dropped, ANSI's cursor moves and erases as OODOS sends them, with a scrollback of
   5,000 lines. Typed keys and Paste go to COM1 as the page's terminal sends them (Return CR, Delete BS, Control
-  with a letter its code; Caps, on by default, types capitals). The frame loop drains the line whether the
-  window is open or not.
+  with a letter its code); letters go as the Mac types them, its own Caps Lock and Shift as in any Mac app,
+  and the terminal has no Caps button: the OO-1's monitors know only capitals, so type them so. The frame loop
+  drains the line whether the window is open or not.
+- **The Debug window** (Machine ▸ Debug Lines, ⇧⌘L, or Window ▸ Debug; `OneOffEmulator/DebugView.swift`,
+  `Kit/DebugChannel.swift`; ooe-6502 issue 63) shows OODOS's debug lines (2.14's debug channel, `DBG_WRITE` and `dbg_printf`), which the app takes out of
+  COM1's bytes on a 65816 machine, so the serial terminal shows the shell without them: the marked line (`ESC _ d ;
+  L ; pid ESC \`, then the line) and the form a full-screen program's lines take (the line inside the marker). Each
+  line is its frame (the machine's cycles in 60ths of a second since power-on, never the clock's), its process (`-`
+  for OODOS's own) and its level's letter, then its text, coloured by its level: errors red, warnings yellow, info as
+  it is, debug cyan, trace dim. Above the lines: the levels shown (E W I D T, each a toggle), the program (all, or one
+  process), Find, Pause (the lines keep coming; the view stops following them), Clear and Save… (the lines shown, as
+  text); below them, the levels shown, the lines kept and the lines OODOS said it dropped (its `W -- N debug lines
+  dropped`). Every level shows at first: OODOS already sends only the levels its DEBUG setting lets through, so the
+  window hides none until asked. The newest 20,000 lines are kept while the window is closed. The page's twin is the
+  debugger's Debug tab (`src/debug/`). OODOS's marker names a process by its number only, so the window shows the
+  number; the program's name and the machine's DEBUG setting wait on OODOS saying them.
 
 - **The debugger** (`OneOffEmulator/DebuggerView.swift`, `Kit/Debugger.swift`) is the page's pane (`debugger/`) for the
   OO-1's 6502: Run, Halt and Step on the panel (the HALT switch and CONT); CPU (the registers, flags and cycle
@@ -127,7 +141,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   latest OODOS"): the OO-2 opens with the latest OODOS 2.x's card in the slot. The machine waits at its first cycle
   while the app finds it, so the power-on boots it:
   - **The pointer,** `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json`, names the latest card in the
-    shape of `oo2-card.json`: `version`, `kit` (the kit it needs, `oo2/0.12`), `url` and two sha256s, the gzip's and
+    shape of `oo2-card.json`: `version`, `kit` (the kit it needs, `oo2/0.14`), `url` and two sha256s, the gzip's and
     the image's. The app reads it at each open of the OO-2 (a plain HTTPS GET, the catalog's generic User-Agent, 10
     seconds' wait at most). `oodos-v2-latest.img.gz` beside it is for people; the app doesn't use it.
   - **The card it names,** for the app's kit, goes in from the support folder, `~/Library/Application Support/One
@@ -194,7 +208,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   Core Animation layer of Core Graphics images (`ScreenView.swift`), and AVAudioEngine (`Speaker.swift`).
 - **Tests** ([`Tests/OOEKitTests`](Tests/OOEKitTests)): Swift Testing, through the C API: the kit boots to the
   BIOS's greeting, a key on the USB keyboard reaches the monitor, the sound card's samples come, the terminal's
-  text, and a card's file getting the machine's writes (a small program typed at the monitor writes sector 0);
+  text, OODOS's debug lines taken out of COM1's bytes and the Debug window's log, filter and rows
+  (`DebugChannelTests`: a marked line and a full-screen program's, a line cut anywhere between two reads, other
+  escape codes passed through, the dropped count, the cap, the levels, process and Find), and a card's file getting the machine's writes (a small program typed at the monitor writes sector 0);
   a disk's file getting them in its own format (`DiskFileTests`: the Disk II's native-mode switches read at the
   monitor write a half track, which a sector image survives, or wipe track 0, which it doesn't; no Apple PROM
   needed); the OO-2 0.14 kit's banner, frame and monitor with no card, its 24-bit labels and one-instruction steps
@@ -218,7 +234,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
 - **UI tests** ([`Tests/OOEUITests`](Tests/OOEUITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
-  machine's window (the app quitting), and an SD card's file changes when the card is ejected; the debugger
+  machine's window (the app quitting), and an SD card's file changes when the card is ejected; Machine ▸ Debug Lines
+  opens the Debug window with its levels, program, Find, Pause, Clear, Save… and footer; the debugger
   halts, steps and runs, a breakpoint at ECHO stops the machine when a key is echoed, the CRT look turns on and
   off with the screen lit, ROMs and a disk show in the Apple II menu, and the catalog lists the site's cards
   (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
@@ -250,7 +267,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   ⌥→, ⌥←, ⇧⌘→, ⌘↑ and ⌘↓ move EDIT's cursor as End, Home, Ctrl+→, Ctrl+←, Shift+End, Page Up and Page Down do, and
   in EDIT's Compare (a card whose EDIT has it) ⌥⇧→ copies a difference to the right with the defaults, and selects a
   word once the pane sets it to Ctrl+Shift+→; Shift with → and ← marks EDIT's text, and Shift+Home selects as ⇧⌘←
-  does. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
+  does; and on a card with DBGT (oodos's test card `dbgcard.img`, from OODOS 2.14; a release's card skips it),
+  `dbgt levels` on COM1 puts a line at each level in the Debug window and none, nor a marker, in COM1's terminal. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
   `.img.gz`) with `TEST_RUNNER_OOE_UI_CARD_SHA256`, else the one the app opens with (the published pointer's: the
   network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
   [docs/mac-releasing.md](../../docs/mac-releasing.md), "An OODOS card in the real app".

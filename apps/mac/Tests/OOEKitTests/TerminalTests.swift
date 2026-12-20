@@ -38,11 +38,11 @@ private func written(_ text: String, _ t: Terminal = Terminal()) -> Terminal {
 }
 
 @Test func keysBecomeWhatASerialTerminalSends() {
-    #expect(SerialKeys.bytes(keyCode: 0x24, characters: "\r", modifiers: [], caps: true) == [0x0D])
-    #expect(SerialKeys.bytes(keyCode: 0x33, characters: "\u{7F}", modifiers: [], caps: true) == [0x08])
-    #expect(SerialKeys.bytes(keyCode: 0x00, characters: "a", modifiers: [], caps: true) == [0x41])
-    #expect(SerialKeys.bytes(keyCode: 0x00, characters: "a", modifiers: [], caps: false) == [0x61])
-    #expect(SerialKeys.bytes(keyCode: 0x08, characters: "c", modifiers: .control, caps: true) == [0x03])
-    #expect(SerialKeys.bytes(keyCode: 0x0C, characters: "q", modifiers: .command, caps: true) == nil)
-    #expect(SerialKeys.paste("ab\r\ncd\né", caps: true) == Array("AB\rCD\r".utf8))
+    #expect(SerialKeys.bytes(keyCode: 0x24, characters: "\r", modifiers: []) == [0x0D])
+    #expect(SerialKeys.bytes(keyCode: 0x33, characters: "\u{7F}", modifiers: []) == [0x08])
+    #expect(SerialKeys.bytes(keyCode: 0x00, characters: "A", modifiers: []) == [0x41])
+    #expect(SerialKeys.bytes(keyCode: 0x00, characters: "a", modifiers: []) == [0x61])
+    #expect(SerialKeys.bytes(keyCode: 0x08, characters: "c", modifiers: .control) == [0x03])
+    #expect(SerialKeys.bytes(keyCode: 0x0C, characters: "q", modifiers: .command) == nil)
+    #expect(SerialKeys.paste("ab\r\nCd\né") == Array("ab\rCd\r".utf8))
 }

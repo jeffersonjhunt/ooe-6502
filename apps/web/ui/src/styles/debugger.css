@@ -77,3 +77,44 @@
 .devs dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .vram-box { display: flex; flex-direction: column; gap: 6px; }
 .vram { margin: 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; max-height: min(40vh, 320px); overflow: auto; font: 400 11.5px/1.5 "JetBrains Mono", monospace; color: var(--text); white-space: pre; }
+
+/* The Debug tab (src/debug/view.ts): OODOS's debug lines, coloured by level. */
+.dlog { min-height: 0; }
+.dlog-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dlv-group { display: flex; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+.dlv { font: 600 11px/1 Inter, sans-serif; border: 0; padding: 6px 9px; cursor: pointer; background: var(--bg3); color: var(--muted); }
+.dlv[aria-pressed="true"].l1 { background: #b91c1c; color: #fff; }
+.dlv[aria-pressed="true"].l2 { background: #b45309; color: #fff; }
+.dlv[aria-pressed="true"].l3 { background: #1d4ed8; color: #fff; }
+.dlv[aria-pressed="true"].l4 { background: #0e7490; color: #fff; }
+.dlv[aria-pressed="true"].l5 { background: #52525b; color: #fff; }
+.dlv:focus-visible, .dlog-bar input:focus-visible, .dlog-bar select:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.dlog-prog { font: 500 11px/1 Inter, sans-serif; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+.dlog-bar select, .dlog-bar input {
+  font: 400 11.5px/1 Inter, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 5px 6px;
+}
+.dlog-bar input { flex: 1; min-width: 80px; }
+.dlog-rows {
+  background: #18181b;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  height: min(60vh, 520px);
+  overflow: auto;
+  padding: 6px 8px;
+  font: 400 11.5px/1.6 "JetBrains Mono", monospace;
+  color: #e4e4e7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dlog-pre { color: #a1a1aa; }
+.dlog-row.l1 .dlog-l, .dlog-row.l1 .dlog-t { color: #fca5a5; }
+.dlog-row.l2 .dlog-l, .dlog-row.l2 .dlog-t { color: #fcd34d; }
+.dlog-row.l3 .dlog-l { color: #93c5fd; }
+.dlog-row.l4 .dlog-l, .dlog-row.l4 .dlog-t { color: #67e8f9; }
+.dlog-row.l5 .dlog-l, .dlog-row.l5 .dlog-t { color: #71717a; }
+.dlog-foot { margin: 0; font: 400 11px/1.4 Inter, sans-serif; color: var(--muted); }
