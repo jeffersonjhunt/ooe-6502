@@ -182,7 +182,7 @@ async function chordOf(page: Page, modifiers: string[], key: string): Promise<vo
 }
 
 // ⌥⇧→ arrives as Alt+Shift+→ on a Mac, as on Linux: what a PC keyboard sends, and what EDIT's Compare copies a
-// difference across with (OODOS 2.8 on; the page's is 2.12), as the Mac app sends it by default. Outside Compare, as here,
+// difference across with (OODOS 2.8 on; the page's is 2.13), as the Mac app sends it by default. Outside Compare, as here,
 // EDIT has no use for it: it leaves the line as it was. (2.7's D-Flat also took the Alt let go as a tap and lit the
 // menu bar, which the Escape below shuts; 2.8's and later don't, so the Escape changes nothing there.) Were it Ctrl+Shift+→, a
 // word would be selected and the cursor past it. A real Ctrl+Shift+→ then does select the word, so the check could
