@@ -127,14 +127,19 @@
  * and features" and "The USB card's firmware", the owner's of 2026-12-05). Without `fw=`
  * the card is the unversioned one of the kits oo2/0.1-oo2/0.9: $7C-$7E and $08 read $FF. With it, the ID stays $B2:
  *
- *   $7C FWMAJ  $7D FWMIN  the firmware's version: 1.0 or 1.1
- *   $7E FWFEAT           its features: bit 0 FW_CAPS on 1.1, 0 on 1.0
+ *   $7C FWMAJ  $7D FWMIN  the firmware's version: 1.0, 1.1 or 1.2
+ *   $7E FWFEAT           its features: bit 0 FW_CAPS on 1.1, 0 on 1.0 and 1.2
  *   $08 LOCKS            (FW_CAPS) bit 0 Caps Lock: read, its state; written, sets it, and its light. Bits 1-7 read 0
  *
  * With FW_CAPS the card drives Caps Lock's light itself, from its own state, as a PC keyboard's controller does: lit
  * at power-up, toggled with the key, set by LOCKS. LEDS's bit 1 is ignored for it; KBCFG is revision 2's (masked
  * $8F), its bit 6 not Caps Lock, so a whole-byte write of KBCFG (BIOS 0.9, OODOS 2.0's input group) leaves Caps Lock
  * alone. /RESET leaves Caps Lock, and so LOCKS. Writes to $7C-$7E are dropped.
+ *
+ * Firmware 1.2 (`fw=1.2`, kit oo2/0.14; oo-2 issue 34, the owner's of 2026-12-20) keeps no Caps Lock: Caps Lock is
+ * the keyboard's and the computer's, not the card's. Letters are cooked by Shift and Ctrl alone; the Caps Lock key
+ * is a key like any other (its events, no character); LEDS's bit 1 is only a light, as written; FWFEAT's bit 0 is
+ * clear and LOCKS reads $FF.
  */
 
 #include <array>
@@ -154,8 +159,9 @@ namespace ooe::emu
         static constexpr uint8_t MODULE = 0xB;
         static constexpr uint8_t ID = MODULE << 4 | 1; ///< +$7F: type (module ID) and revision; the OO-1's
         static constexpr uint8_t ID_V2 = MODULE << 4 | 2; ///< the OO-2's: four gamepads
-        /// The firmware (`fw=`), major << 8 | minor: none (the unversioned card), 1.0, 1.1 (Caps Lock, FW_CAPS).
-        static constexpr unsigned FW_NONE = 0, FW_1_0 = 0x0100, FW_1_1 = 0x0101;
+        /// The firmware (`fw=`), major << 8 | minor: none (the unversioned card), 1.0, 1.1 (Caps Lock, FW_CAPS), 1.2
+        /// (no Caps Lock in the card).
+        static constexpr unsigned FW_NONE = 0, FW_1_0 = 0x0100, FW_1_1 = 0x0101, FW_1_2 = 0x0102;
 
         enum Reg : uint8_t
         {
@@ -208,11 +214,11 @@ namespace ooe::emu
         /// HID usages the card treats specially.
         static constexpr uint8_t CAPS_LOCK = 0x39, PAUSE = 0x48, DELETE = 0x4C, LEFT_CTRL = 0xE0, LEFT_SHIFT = 0xE1;
 
-        /// `revision` 1 (the OO-1's) or 2 (the OO-2's, with the gamepads); `firmware` FW_NONE, FW_1_0 or FW_1_1,
-        /// revision 2's alone (any other is FW_NONE).
+        /// `revision` 1 (the OO-1's) or 2 (the OO-2's, with the gamepads); `firmware` FW_NONE, FW_1_0, FW_1_1 or
+        /// FW_1_2, revision 2's alone (any other is FW_NONE).
         explicit UsbCard(unsigned revision = 1, unsigned firmware = FW_NONE)
             : rev_(revision == 2 ? 2 : 1),
-              fw_(rev_ == 2 && (firmware == FW_1_0 || firmware == FW_1_1) ? firmware : FW_NONE)
+              fw_(rev_ == 2 && (firmware == FW_1_0 || firmware == FW_1_1 || firmware == FW_1_2) ? firmware : FW_NONE)
         {
             reset();
         }
@@ -297,6 +303,8 @@ namespace ooe::emu
         /// Up to `max` mono samples made since the last call, up to now. @return samples
         size_t take_audio(float *out, size_t max);
         static constexpr float SPEAKER_LEVEL = 0.2f;
+        /// The card's own Caps Lock: on from power-up and turned over by its key, up to firmware 1.1; always off on
+        /// firmware 1.2, which keeps none (its key is a key like any other).
         bool caps_lock() const { return caps_; }
         /// The keyboard's lights as they show (LED_*): LEDS as written; with FW_CAPS, Caps Lock's from its state.
         uint8_t leds() const
@@ -401,7 +409,8 @@ namespace ooe::emu
         unsigned rev_{1};
         unsigned fw_{FW_NONE};
         bool gamepads() const { return rev_ >= 2; } ///< revision 2's gamepads
-        bool fw_caps() const { return fw_ >= FW_1_1; } ///< firmware 1.1's Caps Lock in LOCKS
+        bool fw_caps() const { return fw_ == FW_1_1; } ///< firmware 1.1's Caps Lock in LOCKS
+        bool keeps_caps() const { return fw_ < FW_1_2; } ///< a Caps Lock of the card's own: all but firmware 1.2
         bool own_caps() const { return fw_caps(); } ///< the light the card's, from Caps Lock
 
         // revision 2's gamepads: the host's, kept through /RESET

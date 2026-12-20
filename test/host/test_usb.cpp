@@ -1170,6 +1170,78 @@ TEST(firmware_1_0_and_none_have_no_caps_lock_register)
     CHECK_EQ(old.peek(UsbCard::FWMAJ), 0xFF);
 }
 
+TEST(firmware_1_2_keeps_no_caps_lock_letters_go_by_shift)
+{
+    // oo-2 issue 34 (the owner, 2026-12-20): firmware 1.2 reads $01 $02 $00; no Caps Lock in the card, so a letter is
+    // small unless Shift is held, from power-up and after the Caps Lock key; LOCKS reads $FF and drops writes.
+    UsbCard c(2, UsbCard::FW_1_2);
+    auto type = [&c](uint8_t usage) {
+        c.key(usage, true);
+        c.key(usage, false);
+        return c.peek(UsbCard::KEY);
+    };
+    CHECK_EQ(c.peek(UsbCard::ID_REG), 0xB2);
+    CHECK_EQ(c.peek(UsbCard::FWMAJ), 0x01);
+    CHECK_EQ(c.peek(UsbCard::FWMIN), 0x02);
+    CHECK_EQ(c.peek(UsbCard::FWFEAT), 0x00);
+    CHECK_EQ(c.peek(UsbCard::LOCKS), 0xFF);
+    CHECK(!c.caps_lock());
+    CHECK_EQ(type(A), 0x80 | 'a');
+    c.key(LSHIFT, true);
+    CHECK_EQ(type(A), 0x80 | 'A');
+    c.key(LSHIFT, false);
+    c.key(CAPS, true);
+    c.key(CAPS, false);
+    CHECK(!c.caps_lock());
+    CHECK_EQ(type(A), 0x80 | 'a');
+    c.write(UsbCard::LOCKS, UsbCard::LK_CAPS); // no register: dropped
+    CHECK_EQ(c.peek(UsbCard::LOCKS), 0xFF);
+    CHECK_EQ(type(A), 0x80 | 'a');
+}
+
+TEST(firmware_1_2_passes_the_caps_lock_key_through_as_a_key)
+{
+    // The Caps Lock key reaches the program as a key: its press and release in the raw events, no character in KEY.
+    UsbCard c(2, UsbCard::FW_1_2);
+    c.read(UsbCard::KEYCLR);
+    c.key(CAPS, true);
+    c.key(CAPS, false);
+    CHECK_EQ(c.peek(UsbCard::KEY) & 0x80, 0); // no character
+    REQUIRE(c.peek(UsbCard::EVCOUNT) == 4);
+    CHECK_EQ(c.read(UsbCard::EVENT), CAPS);
+    CHECK_EQ(c.read(UsbCard::EVENT), 0x00);
+    CHECK_EQ(c.read(UsbCard::EVENT), CAPS);
+    CHECK_EQ(c.read(UsbCard::EVENT), UsbCard::RELEASE);
+}
+
+TEST(firmware_1_2_caps_lock_s_light_is_leds_bit_1)
+{
+    // LEDS's bit 1 is only a light: dark at power-up, lit as written, whatever the Caps Lock key does; /RESET puts it out.
+    UsbCard c(2, UsbCard::FW_1_2);
+    CHECK_EQ(c.leds(), 0x00);
+    c.key(CAPS, true);
+    c.key(CAPS, false);
+    CHECK_EQ(c.leds(), 0x00);
+    c.write(UsbCard::LEDS, UsbCard::LED_CAPS);
+    CHECK_EQ(c.leds(), UsbCard::LED_CAPS);
+    c.write(UsbCard::LEDS, UsbCard::LED_NUM | UsbCard::LED_CAPS | UsbCard::LED_SCROLL);
+    CHECK_EQ(c.leds(), UsbCard::LED_NUM | UsbCard::LED_CAPS | UsbCard::LED_SCROLL);
+    c.bus_reset();
+    CHECK_EQ(c.leds(), 0x00);
+}
+
+TEST(typed_text_comes_out_as_given_on_firmware_1_2)
+{
+    // ooe-6502 issue 73: with no Caps Lock in the card, a typed "MixedCase" comes out as written, also after the key.
+    UsbCard c(2, UsbCard::FW_1_2);
+    queue_text(c, "ECHO MixedCase");
+    CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
+    c.queue_key(CAPS, true);
+    c.queue_key(CAPS, false);
+    queue_text(c, "ECHO MixedCase");
+    CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
+}
+
 TEST(the_machine_line_and_the_sessions_pads)
 {
     // `usb ... rev=2`, and the Session's host side: a pad plugged in by its number, kept through a power cycle.
@@ -1200,8 +1272,12 @@ TEST(the_machine_line_and_the_sessions_pads)
     REQUIRE(fw != nullptr);
     CHECK_EQ(fw->find<UsbCard>()->peek(UsbCard::ID_REG), 0xB2);
     CHECK_EQ(fw->find<UsbCard>()->peek(UsbCard::FWFEAT), UsbCard::FW_CAPS);
-    CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=2 fw=1.2\n", "u.machine", {}, error) == nullptr);
-    CHECK(error.find("fw= wants 1.0 or 1.1") != std::string::npos);
+    auto fw12 = Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=2 fw=1.2\n", "u.machine", {}, error); // oo2/0.14's
+    REQUIRE(fw12 != nullptr);
+    CHECK_EQ(fw12->find<UsbCard>()->peek(UsbCard::ID_REG), 0xB2);
+    CHECK_EQ(fw12->find<UsbCard>()->peek(UsbCard::FWFEAT), 0x00);
+    CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io rev=2 fw=1.3\n", "u.machine", {}, error) == nullptr);
+    CHECK(error.find("fw= wants 1.0, 1.1 or 1.2") != std::string::npos);
     CHECK(Machine::build("cpu w65c02s\nusb 580-5FF space=io fw=1.1\n", "u.machine", {}, error) == nullptr);
     CHECK(error.find("fw= is revision 2's") != std::string::npos);
     CHECK(Machine::build("cpu w65c02s\nsd 580-5FF space=io fw=1.1\n", "u.machine", {}, error) == nullptr);

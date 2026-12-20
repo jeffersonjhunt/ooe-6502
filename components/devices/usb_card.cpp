@@ -25,7 +25,7 @@ namespace ooe::emu
     {
         key_ = mods_ = leds_ = kbcfg_ = 0;
         repeat_ = 0x10;
-        caps_ = true;
+        caps_ = keeps_caps(); // on at power-up up to firmware 1.1; firmware 1.2 keeps none
         nmi_ = reset_ = false;
         fifo_head_ = fifo_count_ = 0;
         held_ = 0;
@@ -172,7 +172,8 @@ namespace ooe::emu
         }
         if (usage == CAPS_LOCK)
         {
-            caps_ = !caps_;
+            if (keeps_caps()) // firmware 1.2: a key like any other, its events alone
+                caps_ = !caps_;
             return;
         }
         if (usage == PAUSE && (kbcfg_ & NMI_ON_PAUSE))

@@ -340,7 +340,7 @@ namespace ooe::emu
         }
 
         /// What a line that takes no `fw=` is told.
-        const char *const FW_WHY = "unknown option 'fw' (only a usb line, rev=2, takes a firmware: 1.0 or 1.1)";
+        const char *const FW_WHY = "unknown option 'fw' (only a usb line, rev=2, takes a firmware: 1.0, 1.1 or 1.2)";
 
         /// The peripheral's options all taken: refuse what is left, else note it on its VIA.
         Built peripheral(BuildContext &ctx, DeviceLine &line, const std::string &via_name, std::unique_ptr<Peripheral> p,
@@ -689,7 +689,8 @@ namespace ooe::emu
         }
 
         // The USB card (usb_card.h): in Apple II mode, the IIe's keyboard, speaker and game port. `rev=2` the OO-2's
-        // (four gamepads), with `fw=1.1` (its firmware's Caps Lock, LOCKS; from kit oo2/0.11) or `fw=1.0`, none the
+        // (four gamepads), with `fw=1.2` (no Caps Lock in the card; from kit oo2/0.14), `fw=1.1` (its firmware's Caps
+        // Lock, LOCKS; kits oo2/0.11-0.13) or `fw=1.0`, none the
         // unversioned card of the kits before; else revision 1, the OO-1's. (`rev=3`, kit oo2/0.10's Caps Lock in
         // KBCFG, was retired with that kit.)
         {
@@ -710,9 +711,11 @@ namespace ooe::emu
                         fw = UsbCard::FW_1_0;
                     else if (value == "1.1")
                         fw = UsbCard::FW_1_1;
+                    else if (value == "1.2")
+                        fw = UsbCard::FW_1_2;
                     else
                     {
-                        error = "usb: fw= wants 1.0 or 1.1";
+                        error = "usb: fw= wants 1.0, 1.1 or 1.2";
                         return {};
                     }
                     if (rev != 2)
