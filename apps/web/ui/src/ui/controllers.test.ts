@@ -143,18 +143,19 @@ describe("which pad is which", () => {
     expect(j.element.querySelector('[data-testid="joy1-meta"]')!.textContent).toBe("Gamepad: Xbox Wireless Controller");
   });
 
-  test("without the USB card's gamepads (the OO-1), no Gamepad picker, and a pad's row names its joystick alone", () => {
+  test("without the USB card's gamepads (the OO-1), its joystick alone: no Gamepad picker or button mapping, and a pad's row names its joystick", () => {
     const port = new FakePort({ pads: false });
     const pads: (PadLike | null)[] = [pad(0, SN30)];
     const j = joysticks(port, () => pads);
     j.poll();
-    expect(j.controllers.querySelector('[data-testid="ctl-gamepad"]')).toBe(null);
+    const mapping = ["ctl-gamepad", "ctl-face", "ctl-picture", "ctl-map", "ctl-reset"];
+    for (const id of mapping) expect(j.controllers.querySelector(`[data-testid="${id}"]`), id).toBe(null);
     expect($(j.controllers, "ctl-joystick")).not.toBe(null);
     expect($(j.controllers, "ctl-pad-1-meta").textContent).toBe("Joystick 1");
     port.caps.pads = true; // another machine opened: one with them
     j.connected();
     j.poll();
-    expect($(j.controllers, "ctl-gamepad")).not.toBe(null);
+    for (const id of mapping) expect(j.controllers.querySelector(`[data-testid="${id}"]`), id).not.toBe(null);
     expect($(j.controllers, "ctl-pad-1-meta").textContent).toBe("Gamepad 1 · Joystick 1");
   });
 

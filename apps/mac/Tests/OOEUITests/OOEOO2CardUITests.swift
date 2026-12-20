@@ -927,6 +927,10 @@ final class OOEOO2CardUITests: XCTestCase {
 
         let pick = app.popUpButtons["arrowkey-opt-shift-right"]
         app.typeKey(",", modifierFlags: .command)
+        // Its tab: Settings opens on the one last shown, which may be Controllers.
+        let keyboardTab = app.toolbars.buttons["Keyboard"]
+        XCTAssertTrue(keyboardTab.waitForExistence(timeout: 10), "[11] no Settings window")
+        keyboardTab.click()
         XCTAssertTrue(pick.waitForExistence(timeout: 10), "[11] no ⌥⇧→ choice in Settings ▸ Keyboard")
         XCTAssertEqual(pick.value as? String, "Alt+Shift+→ (as on a PC keyboard)", "[11] ⌥⇧→ isn't Alt+Shift+→ by default")
         let settings = app.windows.containing(.popUpButton, identifier: "arrowkey-opt-shift-right").firstMatch
