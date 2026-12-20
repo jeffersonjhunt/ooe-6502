@@ -31,6 +31,7 @@ namespace ooe::emu
         held_ = 0;
         down_ = {};
         pending_.clear();
+        typed_shift_ = false;
         next_report_ = 0;
         mctrl_ = mbtn_ = 0;
         buttons_.clear();
@@ -143,8 +144,8 @@ namespace ooe::emu
 
     bool UsbCard::waiting_to_be_taken() const
     {
-        const auto [usage, down] = pending_.front();
-        if (!down || !(key_ & STROBE) || now_ >= strobed_at_ + ms(TAKE_MS))
+        const uint8_t usage = pending_.front().usage;
+        if (!pending_.front().down || !(key_ & STROBE) || now_ >= strobed_at_ + ms(TAKE_MS))
             return false;
         if (usage == DELETE && (mods_ & (L_CTRL | R_CTRL)))
             return false; // Ctrl-Reset makes no character: never held back
@@ -189,20 +190,60 @@ namespace ooe::emu
         }
     }
 
-    void UsbCard::queue_key(uint8_t usage, bool down)
+    bool UsbCard::report(const Change &c)
+    {
+        switch (c.typed)
+        {
+        case Change::PLAIN: break;
+        case Change::CAPITAL:
+        case Change::SMALL:
+            // Caps Lock gives capitals; Shift turns a letter over: Shift when the light would give the other case.
+            typed_shift_ = (c.typed == Change::CAPITAL) != ((leds() & LED_CAPS) != 0);
+            if (!typed_shift_)
+                return false;
+            break;
+        case Change::SHIFT_UP:
+            if (!typed_shift_)
+                return false;
+            typed_shift_ = false;
+            break;
+        }
+        key(c.usage, c.down);
+        return true;
+    }
+
+    void UsbCard::enqueue(const Change &c)
     {
         if (pending_.empty() && now_ >= next_report_)
         {
-            key(usage, down);
-            next_report_ = now_ + ms(POLL_MS);
+            if (report(c))
+                next_report_ = now_ + ms(POLL_MS);
             return;
         }
-        pending_.emplace_back(usage, down);
+        pending_.push_back(c);
+    }
+
+    void UsbCard::queue_key(uint8_t usage, bool down) { enqueue({usage, down, Change::PLAIN}); }
+
+    void UsbCard::queue_typed(uint8_t usage, bool shift)
+    {
+        const bool letter = usage >= 0x04 && usage <= 0x1D;
+        if (letter)
+            enqueue({LEFT_SHIFT, true, shift ? Change::CAPITAL : Change::SMALL});
+        else if (shift)
+            enqueue({LEFT_SHIFT, true, Change::PLAIN});
+        enqueue({usage, true, Change::PLAIN});
+        enqueue({usage, false, Change::PLAIN});
+        if (letter)
+            enqueue({LEFT_SHIFT, false, Change::SHIFT_UP});
+        else if (shift)
+            enqueue({LEFT_SHIFT, false, Change::PLAIN});
     }
 
     void UsbCard::drop_queue()
     {
         pending_.clear();
+        typed_shift_ = false;
         for (unsigned u = 0; u < down_.size(); ++u)
             if (down_[u])
                 key(static_cast<uint8_t>(u), false); // a release queued behind the rest would be lost with it
@@ -386,12 +427,16 @@ namespace ooe::emu
     {
         if (t > now_)
             now_ = t;
-        if (!pending_.empty() && now_ >= next_report_ && !waiting_to_be_taken())
+        // A typed letter's Shift that isn't needed takes no report: the next change goes in its place.
+        while (!pending_.empty() && now_ >= next_report_ && !waiting_to_be_taken())
         {
-            const auto [usage, down] = pending_.front();
+            const Change c = pending_.front();
             pending_.pop_front();
-            key(usage, down);
-            next_report_ = now_ + ms(POLL_MS);
+            if (report(c))
+            {
+                next_report_ = now_ + ms(POLL_MS);
+                break;
+            }
         }
         if (!buttons_.empty() && buttons_free())
         {

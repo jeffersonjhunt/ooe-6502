@@ -5,6 +5,15 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+Typed text comes out as given, whatever the USB card's Caps Lock is (ooe-6502 issue 66). The OO-2's card (firmware
+1.1) starts with Caps Lock on, so text the headless emulator typed with Shift for capitals came out with each
+letter's case turned over: `type ECHO MixedCase\r` gave `echo mIXEDcASE`. Now the headless emulator's `type` (the
+SDK's `oo2-test` `usb` step) and the test API's `type_usb()` decide each letter's Shift as its turn comes, by the
+keyboard's Caps Lock light, so the letter is the one asked for; a `key capslock` still turns Caps Lock over, and
+text typed after it is still exact. The card's power-up state is unchanged. The web page's paste and the Mac app
+don't type this way (the page sends letters without Shift, as Caps Lock gives them; the Mac app's machine Caps Lock
+follows the Mac's), and are as before.
+
 The OO-AP, the OO-2's optional math card, in the emulator, off by default (ooe-6502 issue 1, oo-2 issue 1). Kit
 `oo2/0.13` (BIOS 0.13, 0.12's code) has the card's line in its machine file, and the emulator fits it only when its
 OO-AP switch is on: `--ooap` on the command line, `ooe_set_ooap()` in the C API (0.9.0), `set_ooap()` in the test API

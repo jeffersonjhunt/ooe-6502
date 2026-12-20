@@ -268,13 +268,18 @@ namespace ooe::emu
         }
         if (inputs_.empty() || now < next_input_)
             return;
-        if (inputs_.front().kind == Input::KEY)
+        if (inputs_.front().kind == Input::KEY || inputs_.front().kind == Input::TYPED)
         {
             // A run of keys goes to the card at once: it paces them itself, and holds a character back until the
-            // last is taken (UsbCard::queue_key()).
-            while (!inputs_.empty() && inputs_.front().kind == Input::KEY)
+            // last is taken (UsbCard::queue_key()); a typed character's Shift is decided at its turn there
+            // (UsbCard::queue_typed()), so a Caps Lock key before it counts.
+            while (!inputs_.empty() && (inputs_.front().kind == Input::KEY || inputs_.front().kind == Input::TYPED))
             {
-                usb_->queue_key(static_cast<uint8_t>(inputs_.front().a), inputs_.front().b != 0);
+                const auto usage = static_cast<uint8_t>(inputs_.front().a);
+                if (inputs_.front().kind == Input::TYPED)
+                    usb_->queue_typed(usage, inputs_.front().b != 0);
+                else
+                    usb_->queue_key(usage, inputs_.front().b != 0);
                 inputs_.pop_front();
             }
             keys_out_ = true;
@@ -288,7 +293,8 @@ namespace ooe::emu
         case Input::MOVE: usb_->mouse_move(in.a, in.b); break;
         case Input::TO: usb_->mouse_to(in.a, in.b); break;
         case Input::WHEEL: usb_->mouse_wheel(in.a); break;
-        case Input::KEY: break;
+        case Input::KEY:
+        case Input::TYPED: break;
         }
         next_input_ = now + UsbCard::ms(INPUT_MS);
     }
@@ -448,12 +454,7 @@ namespace ooe::emu
         for (const char c : s)
         {
             const Key k = key_of(c);
-            if (k.shift)
-                inputs_.push_back({Input::KEY, LEFT_SHIFT, 1});
-            inputs_.push_back({Input::KEY, k.usage, 1});
-            inputs_.push_back({Input::KEY, k.usage, 0});
-            if (k.shift)
-                inputs_.push_back({Input::KEY, LEFT_SHIFT, 0});
+            inputs_.push_back({Input::TYPED, k.usage, k.shift}); // its case exact: UsbCard::queue_typed()
         }
         return std::to_string(s.size()) + " character(s) queued: typed as the machine runs\n";
     }

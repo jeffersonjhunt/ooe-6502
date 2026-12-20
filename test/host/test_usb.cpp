@@ -20,6 +20,7 @@
 #include "usb_card.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <fstream>
 #include <string>
@@ -288,6 +289,64 @@ TEST(a_paste_stopped_drops_what_is_queued_and_lets_go_of_the_keys)
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 4);
     c.queue_key(C, true);                         // the keyboard as before
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'C');
+}
+
+namespace
+{
+    /// Text typed as the headless emulator and the test API type it (UsbCard::queue_typed()): all queued at once.
+    void queue_text(UsbCard &c, const std::string &text)
+    {
+        for (const char ch : text)
+        {
+            if (ch == ' ')
+                c.queue_typed(SPACE, false);
+            else
+                c.queue_typed(static_cast<uint8_t>(A + (std::tolower(ch) - 'a')), std::isupper(ch) != 0);
+        }
+    }
+    /// A program reading KEY as the characters come, until the queue has gone: what it got.
+    std::string take_typed(UsbCard &c)
+    {
+        std::string got;
+        for (int t = 0; t < 4000 && (c.queued() || t < 50); ++t)
+        {
+            c.advance_to(c.now() + UsbCard::ms(1));
+            if (c.peek(UsbCard::KEY) & 0x80)
+            {
+                got += static_cast<char>(c.peek(UsbCard::KEY) & 0x7F);
+                c.read(UsbCard::KEYCLR);
+            }
+        }
+        return got;
+    }
+} // namespace
+
+TEST(typed_text_comes_out_as_given_with_caps_lock_on_from_power_up)
+{
+    // ooe-6502 issue 66: the OO-2's card starts with Caps Lock on; typed text is exact whatever it is.
+    UsbCard c(2, UsbCard::FW_1_1);
+    REQUIRE(c.caps_lock());
+    queue_text(c, "ECHO MixedCase");
+    CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
+    CHECK(c.caps_lock()); // the card's state is left as it was
+}
+
+TEST(typed_text_comes_out_as_given_after_a_caps_lock_key)
+{
+    // The Caps Lock key still turns Caps Lock over, and text typed after it is still exact: also when the key is
+    // queued among the text, so each letter's Shift is decided at its turn.
+    UsbCard c(2, UsbCard::FW_1_1);
+    c.queue_key(CAPS, true);
+    c.queue_key(CAPS, false);
+    queue_text(c, "ECHO MixedCase");
+    CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
+    CHECK(!c.caps_lock());
+    queue_text(c, "ECHO Mixed");
+    c.queue_key(CAPS, true);
+    c.queue_key(CAPS, false);
+    queue_text(c, "Case");
+    CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
+    CHECK(c.caps_lock());
 }
 
 TEST(raw_events_every_press_and_release_in_a_fifo_with_drq)

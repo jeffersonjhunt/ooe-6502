@@ -25,6 +25,9 @@
  * the last one (KEYCLR): KEY holds one character, as the Apple's latch
  * does, and a burst (a paste, a page typing for a test) must not overwrite
  * it while the software is busy. A lone key is never held back.
+ * queue_typed() queues one character of text the same way, its case exact:
+ * a letter's Shift is decided as its turn comes, from Caps Lock's light
+ * (leds()), so the letter comes out as asked whatever Caps Lock is then.
  *
  * Keyboard. Every press and release goes into the raw event FIFO (128 bytes:
  * usage, then flags, bit 7 = release; a full FIFO drops the event whole),
@@ -201,7 +204,7 @@ namespace ooe::emu
         static constexpr size_t FIFO_BYTES = 128;
 
         /// HID usages the card treats specially.
-        static constexpr uint8_t CAPS_LOCK = 0x39, PAUSE = 0x48, DELETE = 0x4C, LEFT_CTRL = 0xE0;
+        static constexpr uint8_t CAPS_LOCK = 0x39, PAUSE = 0x48, DELETE = 0x4C, LEFT_CTRL = 0xE0, LEFT_SHIFT = 0xE1;
 
         /// `revision` 1 (the OO-1's) or 2 (the OO-2's, with the gamepads); `firmware` FW_NONE, FW_1_0 or FW_1_1,
         /// revision 2's alone (any other is FW_NONE).
@@ -234,6 +237,11 @@ namespace ooe::emu
         /// one every POLL_MS (the HID polling interval), queued until then, so
         /// a burst of keys does not overwrite KEY faster than USB could.
         void queue_key(uint8_t usage, bool down);
+        /// One character of text typed at the keyboard's pace, as queue_key() would type it: `usage` pressed and let
+        /// go, with Shift around it when `shift`. On a letter (a-z) `shift` means a capital, and Shift goes or not as
+        /// the letter's turn comes, by Caps Lock's light (leds()) then: the letter comes out in the case asked for,
+        /// whatever Caps Lock is, and a Caps Lock key queued before it counts. Other keys take `shift` as given.
+        void queue_typed(uint8_t usage, bool shift);
         static constexpr unsigned POLL_MS = 8;
         /// How long a queued character waits for the last one to be taken, at most.
         static constexpr unsigned TAKE_MS = 250;
@@ -326,7 +334,27 @@ namespace ooe::emu
         uint8_t held_{0};         ///< the usage that repeats, 0 for none
         timebase::Tick next_repeat_{0}; ///< tick of its next repeat
         std::array<bool, 256> down_{};
-        std::deque<std::pair<uint8_t, bool>> pending_; ///< queue_key()'s, not yet reported
+        /// A queued key change. A typed letter's Shift (queue_typed()) is decided at its turn: CAPITAL or SMALL
+        /// presses Shift if Caps Lock's light would give the other case, SHIFT_UP lets go of it if it was pressed.
+        struct Change
+        {
+            enum Typed : uint8_t
+            {
+                PLAIN,
+                CAPITAL,
+                SMALL,
+                SHIFT_UP,
+            };
+            uint8_t usage{0};
+            bool down{false};
+            Typed typed{PLAIN};
+        };
+        /// Report `c` now, if it is reported at all. @return false: a typed letter's Shift that isn't needed
+        bool report(const Change &c);
+        /// queue_key()'s rule for one change: at once if nothing waits and the last report's interval is over.
+        void enqueue(const Change &c);
+        std::deque<Change> pending_; ///< queue_key()'s and queue_typed()'s, not yet reported
+        bool typed_shift_{false};    ///< a typed letter's Shift is down, to let go after it
         timebase::Tick next_report_{0};
         timebase::Tick strobed_at_{0}; ///< tick KEY last got a character
         /// The queue's next change is a character while KEY still holds one, not long held.
