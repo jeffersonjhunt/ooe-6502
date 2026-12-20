@@ -197,8 +197,9 @@ namespace ooe::emu
         case Change::PLAIN: break;
         case Change::CAPITAL:
         case Change::SMALL:
-            // Caps Lock gives capitals; Shift turns a letter over: Shift when the light would give the other case.
-            typed_shift_ = (c.typed == Change::CAPITAL) != ((leds() & LED_CAPS) != 0);
+            // Caps Lock gives capitals; Shift turns a letter over: Shift when the card's own Caps Lock would give the
+            // other case. Its state, not its light: on the unversioned card and firmware 1.0 the light is software's.
+            typed_shift_ = (c.typed == Change::CAPITAL) != caps_;
             if (!typed_shift_)
                 return false;
             break;
