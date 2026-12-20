@@ -276,7 +276,8 @@ final class OOEOO2CardUITests: XCTestCase {
 
     private func terminalText(_ app: XCUIApplication) -> String { app.textViews["terminal"].value as? String ?? "" }
 
-    /// `command` typed at the shell's prompt on the terminal (COM1); what it printed before the next prompt.
+    /// `command` typed at the shell's prompt on the terminal (COM1; Caps off on the OO-2, so it echoes as typed); what
+    /// it printed before the next prompt.
     private func shell(_ app: XCUIApplication, _ command: String) -> String {
         let terminal = app.textViews["terminal"]
         terminal.click()
@@ -285,7 +286,7 @@ final class OOEOO2CardUITests: XCTestCase {
         var out = ""
         _ = eventually(20) {
             let t = self.terminalText(app)
-            guard let r = t.range(of: self.prompt + " " + command.uppercased(), options: .backwards),
+            guard let r = t.range(of: self.prompt + " " + command, options: .backwards),
                   let end = t[r.upperBound...].range(of: self.prompt) else { return false }
             out = String(t[r.upperBound..<end.lowerBound])
             return true
