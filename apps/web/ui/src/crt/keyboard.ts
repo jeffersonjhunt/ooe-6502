@@ -123,3 +123,89 @@ export function pasteBytes(text: string): Uint8Array {
   }
   return Uint8Array.from(out);
 }
+
+/** The keys with an xterm sequence (ooe-6502 issue 64): ESC [ (or ESC O) and a letter, or ESC [ n ~. */
+const XTERM: Record<string, { f: string; ss3?: boolean; cursor?: boolean } | { n: number }> = {
+  ArrowUp: { f: "A", cursor: true },
+  ArrowDown: { f: "B", cursor: true },
+  ArrowRight: { f: "C", cursor: true },
+  ArrowLeft: { f: "D", cursor: true },
+  Home: { f: "H", cursor: true },
+  End: { f: "F", cursor: true },
+  Insert: { n: 2 },
+  Delete: { n: 3 },
+  PageUp: { n: 5 },
+  PageDown: { n: 6 },
+  F1: { f: "P", ss3: true },
+  F2: { f: "Q", ss3: true },
+  F3: { f: "R", ss3: true },
+  F4: { f: "S", ss3: true },
+  F5: { n: 15 },
+  F6: { n: 17 },
+  F7: { n: 18 },
+  F8: { n: 19 },
+  F9: { n: 20 },
+  F10: { n: 21 },
+  F11: { n: 23 },
+  F12: { n: 24 },
+};
+
+const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+
+/**
+ * The xterm's bytes for a key (the OO-2's COM1 terminal, as the Mac app's SerialKeys.xterm): the arrows (ESC [ A, or
+ * ESC O A in the cursor keys' application form, `appCursor`), Home and End, Insert, Delete, Page Up and Down (ESC [ 2
+ * ~, 3 ~, 5 ~, 6 ~), F1-F4 (ESC O P-S) and F5-F12 (ESC [ 15 ~ to 24 ~), with xterm's modifier when one is held (m is
+ * 1, and Shift 1, Alt 2, Ctrl 4: ESC [ 1 ; m A); Shift+Tab ESC [ Z; Alt (Option on a Mac) as Escape before the key,
+ * the key's own letter (by its code where Option made another character). Otherwise keyBytes()'s.
+ */
+export function xtermKeyBytes(e: KeyLike, appCursor = false, mac = IS_MAC): Uint8Array | null {
+  if (e.metaKey) return null;
+  const altGraph = e.getModifierState?.("AltGraph") ?? false;
+  const alt = e.altKey && !altGraph;
+  const seq = XTERM[e.key];
+  if (seq) {
+    const m = 1 + (e.shiftKey ? 1 : 0) + (alt ? 2 : 0) + (e.ctrlKey ? 4 : 0);
+    if ("n" in seq) return ascii(`\x1b[${seq.n}${m > 1 ? `;${m}` : ""}~`);
+    if (m > 1) return ascii(`\x1b[1;${m}${seq.f}`);
+    return ascii(`\x1b${seq.ss3 || (seq.cursor && appCursor) ? "O" : "["}${seq.f}`);
+  }
+  if (e.key === "Tab" && e.shiftKey) return ascii("\x1b[Z");
+  if (!alt) return keyBytes(e, mac);
+  // Alt: the key as it is without it, after Escape.
+  let key = e.key;
+  const letter = /^Key([A-Z])$/.exec(e.code ?? "");
+  const digit = /^Digit([0-9])$/.exec(e.code ?? "");
+  if (letter) key = e.shiftKey ? letter[1] : letter[1].toLowerCase();
+  else if (digit) key = digit[1];
+  // Fields by name: a KeyboardEvent's are getters on its prototype, which a spread would miss.
+  const plain = keyBytes({ key, code: e.code, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: false, metaKey: false, getModifierState: () => false }, mac);
+  return plain ? Uint8Array.of(0x1b, ...plain) : null;
+}
+
+/** A mouse event for xterm's reports: the button (0 left, 1 middle, 2 right; 64, 65 the wheel), at a cell from 0. */
+export interface MouseReport {
+  button: number;
+  kind: "press" | "release" | "drag";
+  col: number;
+  row: number;
+  shift?: boolean;
+  alt?: boolean;
+  ctrl?: boolean;
+}
+
+/**
+ * The report for `e` under the terminal's modes (crt/terminal.ts `mouse`, `mouseSgr`), or null where they ask for
+ * none: SGR's ESC [ < b ; x ; y M (m for a release), else ESC [ M and the bytes 32 + b, x, y (a release button 3).
+ */
+export function mouseBytes(e: MouseReport, tracking: 0 | 1000 | 1002, sgr: boolean): Uint8Array | null {
+  if (tracking === 0 || (e.kind === "drag" && tracking !== 1002)) return null;
+  if (e.kind === "release" && e.button >= 64) return null;
+  let b = e.button + (e.shift ? 4 : 0) + (e.alt ? 8 : 0) + (e.ctrl ? 16 : 0) + (e.kind === "drag" ? 32 : 0);
+  const x = e.col + 1;
+  const y = e.row + 1;
+  if (sgr) return ascii(`\x1b[<${b};${x};${y}${e.kind === "release" ? "m" : "M"}`);
+  if (e.kind === "release") b = (b & ~3) | 3;
+  if (x > 223 || y > 223) return null;
+  return Uint8Array.of(0x1b, 0x5b, 0x4d, 32 + b, 32 + x, 32 + y);
+}

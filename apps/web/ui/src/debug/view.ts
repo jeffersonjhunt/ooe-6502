@@ -4,18 +4,18 @@
  * tab of the debugger's drawer on the OO-2's page.
  *
  * Each line is its frame (the machine's own time, its 60ths of a second since power-on: never the clock's), its
- * process ("-" for OODOS's own) and its level's letter, then its text, coloured by its level: errors red, warnings
+ * process ("-" for OODOS's own) and program (from OODOS 2.14's marker, oodos issue 182) and its level's letter, then its text, coloured by its level: errors red, warnings
  * yellow, info as it is, debug cyan, trace dim. Above the lines: the levels shown (E W I D T, each a toggle), the
  * program (all, or one process), Find (the lines holding the text, case not minded), Pause (the lines keep coming,
  * but the view stops following them), Clear (the log) and Save… (the lines shown, as text). Below: the levels shown,
- * the lines kept and the lines OODOS said it dropped.
+ * the machine's DEBUG setting (as its marker last said it), the lines kept and the lines OODOS said it dropped.
  *
  * The log is kept while the tab isn't showing; the tab takes the new lines as they come (refresh()), and is rebuilt
  * only when the choice of lines changes.
  */
 
 import { h } from "../ui/dom";
-import { allLevels, fileText, grouped, LEVEL_NAMES, LEVELS, letter, levelsShown, matches, OODOS_PID, processText, type DebugFilter, type DebugLine, type DebugLog } from "./channel";
+import { allLevels, fileText, grouped, LEVEL_NAMES, LEVELS, letter, levelsShown, matches, OODOS_PID, rowPrefix, settingCommand, type DebugFilter, type DebugLine, type DebugLog } from "./channel";
 
 export interface DebugViewOptions {
   /** Save…: the file's name and its text. */
@@ -92,11 +92,10 @@ export function debugView(log: DebugLog, options: DebugViewOptions) {
   let builtRemoved = -1;
 
   const rowFor = (l: DebugLine): HTMLElement => {
-    const p = processText(l.pid);
     return h(
       "div",
       { class: `dlog-row l${l.level}`, "data-index": "" },
-      h("span", { class: "dlog-pre" }, `frame ${grouped(l.frame)}  ${p}${" ".repeat(Math.max(1, 4 - p.length))}`),
+      h("span", { class: "dlog-pre" }, rowPrefix(l)),
       h("span", { class: "dlog-l" }, `${letter(l.level)}  `),
       h("span", { class: "dlog-t" }, l.text),
     );
@@ -105,12 +104,16 @@ export function debugView(log: DebugLog, options: DebugViewOptions) {
   const programs = () => {
     const pids = [...log.processes];
     if (filter.pid !== null && !pids.includes(filter.pid)) pids.push(filter.pid);
-    const want = ["", ...pids.map(String)];
-    const have = [...program.options].map((o) => o.value);
+    const title = (pid: number) => {
+      const name = log.names.get(pid);
+      return name ? `${name} (${pid})` : pid === OODOS_PID ? "OODOS (1)" : `Process ${pid}`;
+    };
+    const want = ["", ...pids.map((pid) => `${pid}:${title(pid)}`)];
+    const have = [...program.options].map((o) => (o.value ? `${o.value}:${o.textContent}` : ""));
     if (want.join() === have.join()) return;
     program.replaceChildren(
       h("option", { value: "" }, "All"),
-      ...pids.map((pid) => h("option", { value: String(pid) }, pid === OODOS_PID ? "OODOS (1)" : `Process ${pid}`)),
+      ...pids.map((pid) => h("option", { value: String(pid) }, title(pid))),
     );
     program.value = filter.pid === null ? "" : String(filter.pid);
   };
@@ -118,7 +121,8 @@ export function debugView(log: DebugLog, options: DebugViewOptions) {
   function footer(): void {
     const n = log.lines.filter((l) => matches(filter, l)).length;
     const lines = n === log.lines.length ? `${grouped(n)} lines` : `${grouped(n)} of ${grouped(log.lines.length)} lines`;
-    foot.textContent = `Shown: ${levelsShown(filter.levels)} · ${lines}, ${grouped(log.dropped)} dropped${paused ? " · paused" : ""}`;
+    const setting = log.setting ? ` · ${settingCommand(log.setting)} on the machine` : "";
+    foot.textContent = `Shown: ${levelsShown(filter.levels)}${setting} · ${lines}, ${grouped(log.dropped)} dropped${paused ? " · paused" : ""}`;
   }
 
   /** The lines the choice picks, from the start. */

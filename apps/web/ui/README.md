@@ -139,7 +139,18 @@ characters there, and Terminal takes their own). On Terminal, a character AltGr 
 (or Option, on the Mac) is typed as it is. Ctrl+V and Shift+Insert paste
 (Cmd+V on the Mac, where Ctrl+V is the machine's ^V). Tab and Escape are
 the machine's, so F6 takes the keyboard off the screen to what follows it,
-Shift+F6 to what comes before, on Terminal and in Apple II mode. On
+Shift+F6 to what comes before, on Terminal and in Apple II mode. On the
+OO-2 Terminal is an xterm on COM1 (`src/crt/terminal.ts`, ooe-6502 issue
+64), as the Mac app's COM1 Terminal, at the CRT's 80 × 30: it answers
+OODOS's questions (its size, the cursor's place, what it is, without
+sixel), shows UTF-8, line drawing, 16 colours and a program's second
+screen, sends the keys an xterm sends (the arrows, Home, End, Insert,
+Delete, the page keys, F1-F12, Alt as Escape first; F6 is the machine's
+there, so Ctrl+F6 leaves), reports the mouse while a program asks (Shift
+held keeps the page's), and sends a break on COM1 for Pause, Ctrl+Break or
+Cmd+. on a Mac, which OODOS takes as Break for COM1's program. The label
+under the screen says its character set, colours, mouse, and which program
+has COM1. On
 Display's VGA picture F6 is the machine's (GW-BASIC's soft key), and
 Ctrl+F6 (Ctrl+Shift+F6 back) leaves instead. There a strip under the
 screen (`src/crt/key-strip.ts`) has F1-F10 and Ins, for keys a browser

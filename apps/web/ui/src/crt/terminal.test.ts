@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { COLS, ROWS, Terminal } from "./terminal";
+import { bgOf, COLS, fgOf, NORMAL, ROWS, Terminal } from "./terminal";
 
 const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 const term = (s: string) => {
@@ -87,5 +87,72 @@ describe("Terminal", () => {
     expect(t.takeDirty()).toEqual([]);
     t.write(bytes("C"));
     expect(t.takeDirty()).toEqual([1]);
+  });
+});
+
+// The OO-2's: an xterm on COM1 (ooe-6502 issue 64), as the Mac app's (Kit/Terminal.swift, TerminalTests.swift).
+describe("Terminal, the xterm", () => {
+  const utf8 = (s: string) => new TextEncoder().encode(s);
+  const xterm = (s = "") => {
+    const t = new Terminal();
+    t.xterm = true;
+    t.write(utf8(s));
+    return t;
+  };
+  const replies = (t: Terminal) => String.fromCharCode(...t.takeReplies());
+
+  // Guards OODOS's ask (oodos issue 159) getting the screen's size wrong, or a sixel 4 it can't draw.
+  test("answers its size, the cursor's place and what it is", () => {
+    const t = xterm("\x1b[18t\x1b7\x1b[999;999H\x1b[6n\x1b8\x1b[c");
+    expect(replies(t)).toBe(`\x1b[8;${ROWS};${COLS}t\x1b[${ROWS};${COLS}R\x1b[?62;22c`);
+    t.write(utf8("\x1b[H┌\x1b[6n")); // UTF-8, as OODOS finds it: one column for a box character
+    expect(replies(t)).toBe("\x1b[1;2R");
+    expect(replies(t)).toBe("");
+  });
+
+  // Guards EDIT's colours on COM1 being lost or swapped.
+  test("SGR sets 16 colours, and an erase is in the background's", () => {
+    const t = xterm("\x1b[37;44mA\x1b[97;101mB\x1b[0mC");
+    expect([fgOf(t.attrs[0]), bgOf(t.attrs[0])]).toEqual([7, 4]);
+    expect([fgOf(t.attrs[1]), bgOf(t.attrs[1])]).toEqual([15, 9]);
+    expect([fgOf(t.attrs[2]), bgOf(t.attrs[2])]).toEqual([NORMAL, NORMAL]);
+    t.write(utf8("\x1b[46m\x1b[2J"));
+    expect(bgOf(t.attrs[5 * COLS + 10])).toBe(6);
+  });
+
+  test("UTF-8 and DEC's line drawing show as their characters", () => {
+    const t = xterm("┌──┐\r\n│é │\r\n\x1b(0lqqk\x1b(Bq");
+    expect([t.line(0), t.line(1), t.line(2)]).toEqual(["┌──┐", "│é │", "┌──┐q"]);
+  });
+
+  // Guards a full-screen program's bottom right cell scrolling its screen.
+  test("the bottom right cell is written without a scroll", () => {
+    const t = xterm(`\x1b[1;1Htop\x1b[${ROWS};${COLS}HZ`);
+    expect(t.line(0)).toBe("top");
+    expect(t.scrolls).toBe(0);
+  });
+
+  // Guards the prompt's lines lost to a full-screen program, or its screen left behind it (1049).
+  test("the second screen is the program's, and the first comes back as it was", () => {
+    const t = xterm("A:\\> EDIT\r\n\x1b[?1049h\x1b[44m\x1b[2J\x1b[HFile  Edit");
+    expect(t.alternate).toBe(true);
+    expect(t.text()).toBe("File  Edit");
+    t.write(utf8("\x1b[?1049l\x1b[0m"));
+    expect(t.alternate).toBe(false);
+    expect(t.text()).toBe("A:\\> EDIT");
+    expect([t.row, t.col]).toEqual([1, 0]);
+  });
+
+  test("the mouse's modes and the cursor keys' form are the program's to set", () => {
+    const t = xterm("\x1b[?1002h\x1b[?1006h\x1b[?1h\x1b[?25l\x1b]2;EDIT\x07");
+    expect([t.mouse, t.mouseSgr, t.appCursor, t.cursorShown, t.title]).toEqual([1002, true, true, false, "EDIT"]);
+    t.write(utf8("\x1b[?1006l\x1b[?1002l"));
+    expect(t.mouse).toBe(0);
+  });
+
+  test("the OO-1's terminal stays as it was: no answers", () => {
+    const t = term("A\x1b[18t");
+    expect(t.takeReplies().length).toBe(0);
+    expect(t.text()).toBe("A");
   });
 });

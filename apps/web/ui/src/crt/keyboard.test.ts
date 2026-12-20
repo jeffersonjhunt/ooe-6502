@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { isPaste, keyBytes, leavesScreen, pasteBytes, unshifted } from "./keyboard";
+import { isPaste, keyBytes, leavesScreen, mouseBytes, pasteBytes, unshifted, xtermKeyBytes } from "./keyboard";
 
 type Mods = Partial<{ code: string; ctrlKey: boolean; altKey: boolean; metaKey: boolean; shiftKey: boolean; altGraph: boolean }>;
 const key = (k: string, { altGraph = false, ...mods }: Mods = {}) => ({
@@ -121,4 +121,42 @@ test("unshifted: a letter whose other case is two characters is kept as it came"
   expect(u("İ").key).toBe("İ"); // lower case is "i" and a combining dot
   expect(u("ß", true).key).toBe("ß"); // upper case is "SS"
   expect(u("Ω").key).toBe("ω");
+});
+
+// Guards the keys a terminal sends on the OO-2's COM1 (oodos issue 159's decoder reads them; ooe-6502 issue 64).
+test("the xterm's keys: cursor and editing keys, F1-F12, xterm's modifiers, Alt as Escape first", () => {
+  const x = (k: string, mods: Mods = {}, app = false, mac = false) => {
+    const b = xtermKeyBytes(key(k, mods), app, mac);
+    return b ? String.fromCharCode(...b) : null;
+  };
+  expect(x("ArrowUp")).toBe("\x1b[A");
+  expect(x("ArrowUp", {}, true)).toBe("\x1bOA");
+  expect(x("ArrowLeft", { shiftKey: true })).toBe("\x1b[1;2D");
+  expect(x("ArrowRight", { ctrlKey: true, altKey: true })).toBe("\x1b[1;7C");
+  expect([x("Home"), x("End"), x("Insert"), x("Delete"), x("PageUp"), x("PageDown")]).toEqual(
+    ["\x1b[H", "\x1b[F", "\x1b[2~", "\x1b[3~", "\x1b[5~", "\x1b[6~"]);
+  expect(x("PageUp", { ctrlKey: true })).toBe("\x1b[5;5~");
+  expect([x("F1"), x("F4", { shiftKey: true }), x("F5"), x("F12")]).toEqual(["\x1bOP", "\x1b[1;2S", "\x1b[15~", "\x1b[24~"]);
+  expect(x("x", { altKey: true, code: "KeyX" })).toBe("\x1bx");
+  expect(x("≈", { altKey: true, code: "KeyX" }, false, true)).toBe("\x1bx"); // Option on a Mac: the key's letter
+  expect(x("X", { altKey: true, shiftKey: true, code: "KeyX" })).toBe("\x1bX");
+  expect(x("Tab", { shiftKey: true })).toBe("\x1b[Z");
+  expect(x("A")).toBe("A"); // as typed: no case changed
+  expect(x("q", { metaKey: true })).toBe(null);
+});
+
+// Guards the mouse in EDIT on COM1 (xterm's 1002 and 1006): a click, a drag, the wheel, and nothing unasked.
+test("the mouse's reports, as the modes ask", () => {
+  const m = (r: Parameters<typeof mouseBytes>[0], t: 0 | 1000 | 1002 = 1002, sgr = true) => {
+    const b = mouseBytes(r, t, sgr);
+    return b ? String.fromCharCode(...b) : null;
+  };
+  expect(m({ button: 0, kind: "press", col: 4, row: 0 })).toBe("\x1b[<0;5;1M");
+  expect(m({ button: 0, kind: "drag", col: 6, row: 2 })).toBe("\x1b[<32;7;3M");
+  expect(m({ button: 0, kind: "release", col: 6, row: 2 })).toBe("\x1b[<0;7;3m");
+  expect(m({ button: 2, kind: "press", col: 0, row: 0, ctrl: true })).toBe("\x1b[<18;1;1M");
+  expect(m({ button: 65, kind: "press", col: 1, row: 1 })).toBe("\x1b[<65;2;2M");
+  expect(m({ button: 0, kind: "drag", col: 1, row: 1 }, 1000)).toBe(null);
+  expect(m({ button: 0, kind: "press", col: 1, row: 1 }, 1002, false)).toBe('\x1b[M ""');
+  expect(m({ button: 0, kind: "press", col: 1, row: 1 }, 0)).toBe(null);
 });
