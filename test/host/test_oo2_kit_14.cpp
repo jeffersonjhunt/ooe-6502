@@ -52,7 +52,7 @@
 #define EMU_OO2_BANNER "OO-2 BIOS 0.14"
 #endif
 #ifndef EMU_OO2_MINOR
-#define EMU_OO2_MINOR 13 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
+#define EMU_OO2_MINOR 14 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
 #endif
 
 #include "harness.h"
