@@ -137,7 +137,7 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     /// VER at the prompt answers `version`: COM1 is a console of OODOS's as the keyboard is (the
-    /// OO-2's terminal starts with Caps off, so the command echoes as it was typed).
+    /// command echoed as typed).
     private func verAnswers(_ app: XCUIApplication, _ terminal: XCUIElement, _ version: String) {
         terminal.click()
         terminal.typeText("ver")
@@ -455,7 +455,7 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertEqual(keyCode(app), code, "Q with the Mac's Caps Lock \(code == "51" ? "on" : "off")")
     }
 
-    /// The prompt again after `command`, typed at it (and echoed as typed: Caps is off on the OO-2).
+    /// The prompt again after `command`, typed at it (and echoed as typed).
     private func typeCommand(_ app: XCUIApplication, _ terminal: XCUIElement, _ command: String) {
         terminal.click()
         terminal.typeText(command)

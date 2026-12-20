@@ -172,9 +172,6 @@ final class Emulator: ObservableObject {
     @Published private(set) var sdReadOnly = false
     /// Insert… asked for (the menu's or the toolbar's): the window shows the file chooser.
     @Published var choosingCard = false
-    /// The serial terminal types capitals (the page's CAPS): on at first on the OO-1, whose monitors know only
-    /// capitals; off on the OO-2, which has no Caps Lock, so COM1 gets text as it is typed (ooe-6502 issue 73).
-    @Published var serialCaps = true
     private var sd: SdFile?
     /// The last automatic save failed: no more until one that is asked for (eject, power off, quit) works.
     private var autosaveFailed = false
@@ -242,7 +239,6 @@ final class Emulator: ObservableObject {
         speeds = machine.speeds
         speed = Speed.pick(speed, from: speeds) // a speed this machine doesn't offer: Native
         is65816 = machine.is65816
-        serialCaps = !is65816
         hasPanel = machine.hasCard
         paused = false
         halted = false

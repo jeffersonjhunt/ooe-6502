@@ -101,7 +101,7 @@ final class OOEUITests: XCTestCase {
         let terminal = openTerminal(app)
         XCTAssertTrue(eventually { self.terminalText(app).contains("BACKPLANE BIOS") }, terminalText(app))
         terminal.click()
-        terminal.typeText("c680.c684") // Caps is on: the monitor gets capitals
+        terminal.typeText("C680.C684") // the monitor knows only capitals: typed as such
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually { self.terminalText(app).contains("C680: 00 01 02") }, terminalText(app))
     }

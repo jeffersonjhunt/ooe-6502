@@ -27,9 +27,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
 - **The serial terminal** (`Kit/Terminal.swift`, `OneOffEmulator/TerminalView.swift`) is the page's (`crt/terminal.ts`):
   80 columns, CR/LF/BS, bit 7 dropped, ANSI's cursor moves and erases as OODOS sends them, with a scrollback of
   5,000 lines. Typed keys and Paste go to COM1 as the page's terminal sends them (Return CR, Delete BS, Control
-  with a letter its code; Caps types capitals: on at first on the OO-1, whose monitors know only
-  capitals, and off on the OO-2, which gets text as it is typed). The frame loop drains the line whether the
-  window is open or not.
+  with a letter its code); letters go as the Mac types them, its own Caps Lock and Shift as in any Mac app,
+  and the terminal has no Caps button: the OO-1's monitors know only capitals, so type them so. The frame loop
+  drains the line whether the window is open or not.
 - **The Debug window** (Machine ▸ Debug Lines, ⇧⌘L, or Window ▸ Debug; `OneOffEmulator/DebugView.swift`,
   `Kit/DebugChannel.swift`; ooe-6502 issue 63) shows OODOS's debug lines (2.14's debug channel, `DBG_WRITE` and `dbg_printf`), which the app takes out of
   COM1's bytes on a 65816 machine, so the serial terminal shows the shell without them: the marked line (`ESC _ d ;

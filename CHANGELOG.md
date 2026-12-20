@@ -36,8 +36,8 @@ level (errors red, warnings yellow, info as it is, debug cyan, trace dim). Level
 program filter, Find, Pause (the lines keep coming; the view stops following them), Clear and Save…; a footer with
 the levels shown, the lines kept and the lines OODOS said it dropped.
 
-The Mac app's serial terminal starts with Caps off on the OO-2, so COM1 gets text exactly as it is typed (the OO-2
-has no Caps Lock: ooe-6502 issue 73); on the OO-1, whose monitors know only capitals, it starts on, as before.
+The Mac app's serial terminal has no Caps button now (ooe-6502 issue 73): COM1 gets exactly the characters the Mac
+types, its own Caps Lock and Shift as in any Mac app. The OO-1's monitors know only capitals: type them so.
 
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
