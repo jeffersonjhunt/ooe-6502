@@ -316,10 +316,6 @@ final class OOEOO2CardUITests: XCTestCase {
         let commands = shell(app, "dir /system/commands").uppercased()
         let has = CardHas(version: version, edit: commands.contains("EDIT.APP"), basic: commands.contains("BASIC.APP"))
         note("VER: \(version.replacingOccurrences(of: "\n", with: " ")); EDIT.APP \(has.edit ? "on the card" : "not on it"); BASIC.APP \(has.basic ? "on the card" : "not on it")")
-        // MODE 0: the screen these tests read, 640 x 480 in 80 x 30 cells, whatever the card's /System/Startup set
-        // (OODOS 2.13's sets MODE 1, 800 x 600, and FONT VGA, whose cell is 8 x 16 as the tests' is). Done when the
-        // shell's prompt is back on the terminal.
-        _ = shell(app, "mode 0")
         // The terminal closed; the machine's window to the front by its title bar; a click on the picture at the
         // shell's prompt, so the picture has the keys; the pointer off it, above, before a program starts.
         let tw = app.windows["terminal"]
@@ -330,6 +326,25 @@ final class OOEOO2CardUITests: XCTestCase {
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         pause(0.5)
         offThePicture(app)
+        // MODE 0: the screen these tests read, 640 x 480 in 80 x 30 cells, whatever the card's /System/Startup set
+        // (OODOS 2.13's sets MODE 1, 800 x 600, and FONT VGA, whose cell is 8 x 16 as the tests' is). Typed on the
+        // OO-2's own keyboard: on COM1's terminal MODE changes nothing (the modes are the main screen's). Done when
+        // the picture has changed, the shell's prompt line lit on it, and two screenshots agree.
+        let quiet = noise(screen)
+        app.typeText("mode 0")
+        let typed = settled(screen, noise: quiet)
+        app.typeKey(.return, modifierFlags: [])
+        var promptRow: Int?
+        let back = eventually(20) {
+            let p = self.picture(screen)
+            promptRow = (0..<Picture.rows).last { p.lit(row: $0) > 0.01 }
+            return !p.changed(from: typed, ignoring: quiet).isEmpty && promptRow != nil
+        }
+        let moded = settled(screen, noise: quiet.union(self.noise(screen)))
+        promptRow = (0..<Picture.rows).last { moded.lit(row: $0) > 0.01 }
+        keep(moded, "boot-mode-0")
+        note("MODE 0 typed on the picture: the prompt's line \(promptRow.map(String.init) ?? "none") lit")
+        guard back else { throw CardTestError("MODE 0 typed on the picture: the screen didn't change, or no prompt line lit") }
         return (app, screen, has)
     }
 
