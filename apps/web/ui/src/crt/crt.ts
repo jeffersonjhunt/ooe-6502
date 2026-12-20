@@ -13,7 +13,11 @@
  * (resize()): the browser only ever scales the picture down, never blurs
  * it up, which on a 2x display it otherwise does by half again.
  *
- * Scenes are the monitor's input select. "text" is the serial terminal.
+ * Scenes are the monitor's input select. "text" is the serial terminal: on
+ * the OO-2 an xterm (crt/terminal.ts), its cells in their 16 colours (on a
+ * mono phosphor, as that phosphor's brightness), the box drawing and blocks
+ * of code page 437 drawn as lines and fills so frames join, and any other
+ * character past ASCII in the browser's font, squeezed to the cell.
  * "vga" is the video card: its frames (setVideo()), drawn pixel for pixel
  * at the canvas's scale (a frame of another size, the OO-2's 800x600,
  * scaled to fill the same glass, softened), in colour, or on a monochrome
@@ -26,7 +30,7 @@
  */
 
 import type { VideoFrame } from "../port/machine-port";
-import { COLS, ROWS, type Terminal } from "./terminal";
+import { BOLD, COLS, DIM, HIDDEN, NORMAL, PALETTE, REVERSE, ROWS, UNDERLINE, bgOf, fgOf, flagsOf, type Terminal } from "./terminal";
 
 export type Scene = "text" | "vga" | "apple";
 export type Phosphor = "colour" | "p1" | "p3" | "p4";
@@ -221,17 +225,66 @@ export class Crt {
     const atlas = this.atlas!;
     ctx.fillStyle = "#000";
     ctx.fillRect(0, r * CH, W, CH);
-    const cells = this.terminal.cells;
+    const { cells, attrs } = this.terminal;
     for (let c = 0; c < COLS; ++c) {
-      const ch = cells[r * COLS + c];
-      if (ch > FIRST && ch < 0x7f)
-        ctx.drawImage(atlas, (ch - FIRST) * CW * this.k, 0, CW * this.k, CH * this.k, c * CW, r * CH, CW, CH);
+      const i = r * COLS + c;
+      const ch = cells[i];
+      const a = attrs[i];
+      if (a === (NORMAL | (NORMAL << 8)) && ch < 0x7f) {
+        if (ch > FIRST)
+          ctx.drawImage(atlas, (ch - FIRST) * CW * this.k, 0, CW * this.k, CH * this.k, c * CW, r * CH, CW, CH);
+        continue;
+      }
+      this.drawCell(ch, a, c * CW, r * CH);
     }
+  }
+
+  /** A colour index (0-15) as this phosphor shows it: itself in colour, else its brightness in the phosphor's. */
+  private colour(i: number, alpha = 1): string {
+    const [r, g, b] = PALETTE[i & 15];
+    const rgb = PHOSPHORS[this.phosphor].rgb;
+    if (!rgb) return `rgba(${r},${g},${b},${alpha})`;
+    const l = (77 * r + 150 * g + 29 * b) / 256 / 255;
+    return `rgba(${Math.round(rgb[0] * l)},${Math.round(rgb[1] * l)},${Math.round(rgb[2] * l)},${alpha})`;
+  }
+
+  /** A cell with colours or past ASCII (the xterm's). */
+  private drawCell(ch: number, a: number, x: number, y: number): void {
+    const ctx = this.ctx;
+    const flags = flagsOf(a);
+    let fg = fgOf(a);
+    if (flags & BOLD && fg < 8) fg += 8;
+    const alpha = flags & DIM ? 0.6 : 1;
+    let fore = fg === NORMAL ? PHOSPHORS[this.phosphor].fg : this.colour(fg, alpha);
+    let back = bgOf(a) === NORMAL ? null : this.colour(bgOf(a));
+    if (flags & REVERSE) [fore, back] = [back ?? "#000", fore];
+    if (back) {
+      ctx.fillStyle = back;
+      ctx.fillRect(x, y, CW, CH);
+    }
+    if (flags & HIDDEN) return;
+    ctx.fillStyle = fore;
+    if (flags & UNDERLINE) ctx.fillRect(x, y + 14, CW, 1);
+    if (ch <= FIRST) return;
+    if (ch < 0x7f && fore === PHOSPHORS[this.phosphor].fg) {
+      ctx.drawImage(this.atlas!, (ch - FIRST) * CW * this.k, 0, CW * this.k, CH * this.k, x, y, CW, CH);
+      return;
+    }
+    if (drawBox(ctx, ch, x, y)) return;
+    ctx.save();
+    ctx.font = "20px VT323, 'Courier New', monospace";
+    ctx.textBaseline = "top";
+    const glyph = String.fromCodePoint(ch);
+    const wide = ctx.measureText(glyph).width;
+    ctx.translate(x, y - 1);
+    if (wide > CW) ctx.scale(CW / wide, 1);
+    ctx.fillText(glyph, 0, 0);
+    ctx.restore();
   }
 
   private drawCursor(): void {
     const { col, row } = this.cursorAt;
-    if (col >= COLS) return;
+    if (col >= COLS || !this.terminal.cursorShown) return;
     const ctx = this.ctx;
     ctx.fillStyle = this.cursorOn || !this.blinks ? PHOSPHORS[this.phosphor].fg : "#000";
     ctx.fillRect(col * CW, row * CH + 13, CW, 2);
@@ -310,4 +363,57 @@ export class Crt {
     ctx.fillText(why, W / 2, H / 2 + 28);
     ctx.textAlign = "start";
   }
+}
+
+/**
+ * Code page 437's box drawing, as each arm from the cell's centre: up, right, down, left, 0 none, 1 single, 2 double.
+ */
+const BOX: Record<number, string> = {
+  0x2500: "0101", 0x2502: "1010", 0x250c: "0110", 0x2510: "0011", 0x2514: "1100", 0x2518: "1001", 0x251c: "1110",
+  0x2524: "1011", 0x252c: "0111", 0x2534: "1101", 0x253c: "1111", 0x2550: "0202", 0x2551: "2020", 0x2552: "0210",
+  0x2553: "0120", 0x2554: "0220", 0x2555: "0012", 0x2556: "0021", 0x2557: "0022", 0x2558: "1200", 0x2559: "2100",
+  0x255a: "2200", 0x255b: "1002", 0x255c: "2001", 0x255d: "2002", 0x255e: "1210", 0x255f: "2120", 0x2560: "2220",
+  0x2561: "1012", 0x2562: "2021", 0x2563: "2022", 0x2564: "0212", 0x2565: "0121", 0x2566: "0222", 0x2567: "1202",
+  0x2568: "2101", 0x2569: "2202", 0x256a: "1212", 0x256b: "2121", 0x256c: "2222",
+};
+
+/** A block or shade: its rectangle in the 8x16 cell and its opacity. */
+const BLOCKS: Record<number, [number, number, number, number, number]> = {
+  0x2588: [0, 0, 8, 16, 1], 0x2580: [0, 0, 8, 8, 1], 0x2584: [0, 8, 8, 8, 1], 0x258c: [0, 0, 4, 16, 1],
+  0x2590: [4, 0, 4, 16, 1], 0x2591: [0, 0, 8, 16, 0.25], 0x2592: [0, 0, 8, 16, 0.5], 0x2593: [0, 0, 8, 16, 0.75],
+  0x25a0: [1, 4, 6, 7, 1],
+};
+
+/** Draws a box-drawing character or a block in the fill style, so neighbours join; false for any other. */
+function drawBox(ctx: CanvasRenderingContext2D, ch: number, x: number, y: number): boolean {
+  const block = BLOCKS[ch];
+  if (block) {
+    const [bx, by, bw, bh, alpha] = block;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillRect(x + bx, y + by, bw, bh);
+    ctx.restore();
+    return true;
+  }
+  const arms = BOX[ch];
+  if (!arms) return false;
+  const cx = x + CW / 2;
+  const cy = y + CH / 2;
+  const [up, right, down, left] = [...arms].map(Number);
+  // Single: one line through the centre; double: two, 2 pixels either side.
+  const vertical = (w: number, from: number, to: number) => {
+    if (w === 1) ctx.fillRect(cx - 0.5, from, 1, to - from);
+    if (w === 2) for (const dx of [-2, 2]) ctx.fillRect(cx + dx - 0.5, from, 1, to - from);
+  };
+  const horizontal = (w: number, from: number, to: number) => {
+    if (w === 1) ctx.fillRect(from, cy - 0.5, to - from, 1);
+    if (w === 2) for (const dy of [-2, 2]) ctx.fillRect(from, cy + dy - 0.5, to - from, 1);
+  };
+  const reachH = Math.max(left, right) === 2 ? 2.5 : 0.5; // a vertical arm meets a double horizontal's far line
+  const reachV = Math.max(up, down) === 2 ? 2.5 : 0.5;
+  vertical(up, y, cy + reachH);
+  vertical(down, cy - reachH, y + CH);
+  horizontal(left, x, cx + reachV);
+  horizontal(right, cx - reachV, x + CW);
+  return true;
 }

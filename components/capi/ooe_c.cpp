@@ -253,6 +253,12 @@ void ooe_send(ooe_machine *m, const char *bytes, size_t length)
         s->send(std::string(bytes, length));
 }
 
+void ooe_send_break(ooe_machine *m)
+{
+    if (Session *s = open(m))
+        s->send_break();
+}
+
 const char *ooe_take_output(ooe_machine *m, size_t *length)
 {
     Session *s = open(m);

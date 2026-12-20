@@ -21,6 +21,14 @@
  * builds only what that machine's profile names: on the OO-2 there is no BIOS row, Apple II mode, Disk II or
  * catalog, and the front panel is 24 bits wide. On the OO-2 OODOS's debug lines (2.14's debug channel) are taken out
  * of COM1's bytes before the Terminal has them, to the debugger's Debug tab (src/debug/).
+ *
+ * On the OO-2 the Terminal is an xterm (crt/terminal.ts, ooe-6502 issue 64), for OODOS 2.14's full-screen programs on
+ * COM1: its answers to OODOS's questions (its size, 80x30; the cursor's place) go back on COM1; the keys a terminal
+ * sends (xtermKeyBytes: the arrows, Home, End, Insert, Delete, the page keys, F1-F12, Alt as Escape first), so F6 is
+ * the machine's there and Ctrl+F6 leaves the screen; the mouse's reports while a program asks for them (a click, a
+ * drag, the wheel on the cells); and Send Break, a break on COM1's line (Pause, Ctrl+Break, or Cmd+. on a Mac), which
+ * OODOS takes as Break for COM1's program. The label under the screen says the terminal's character set, colours and
+ * mouse.
  */
 
 import "@fontsource/inter/400.css";
@@ -37,7 +45,7 @@ import "./styles/debugger.css";
 import "./styles/drawer.css";
 
 import { Crt, PHOSPHORS, type Scene } from "./crt/crt";
-import { leavesScreen, pasteBytes } from "./crt/keyboard";
+import { IS_MAC, keyBytes, leavesScreen, mouseBytes, pasteBytes, xtermKeyBytes, type MouseReport } from "./crt/keyboard";
 import { keyStrip } from "./crt/key-strip";
 import { screenKeys } from "./crt/screen-keys";
 import { typeText, UsbKeyboard } from "./crt/usb-keyboard";
@@ -70,6 +78,8 @@ import { sidBar } from "./ui/sid-bar";
 import { joysticks } from "./ui/joysticks";
 
 const TERMINAL_LABEL = "Terminal: click and type. F6 leaves the screen";
+/** The OO-2's: an xterm on COM1, whose F6 is the machine's. */
+const XTERM_LABEL = `Terminal on COM1: click and type. ${IS_MAC ? "Cmd+." : "Pause"} sends a break. Ctrl+F6 leaves the screen`;
 
 function statusText(f: FrameState, clockLabel: string): string {
   if (!f.powered) return "POWER OFF";
@@ -126,6 +136,7 @@ function start(root: HTMLElement, port: MachinePort): void {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const overlay = matchMedia(OVERLAY);
   const terminal = new Terminal();
+  terminal.xterm = MACHINE.cpuBits === 24; // OODOS 2.14's full-screen programs on COM1 want an xterm
   const panel = new PanelState(port, MACHINE.panelBits);
   // The switches stay where they were left; the key starts at OFF (ui/panel-state.ts), as the port does (START_ON).
   panel.restore({ swr: Number(prefs.get("swr") ?? 0) || 0, key: START_ON ? "run" : "off" });
@@ -181,7 +192,7 @@ function start(root: HTMLElement, port: MachinePort): void {
       class: "mon-glass",
       tabindex: "0",
       role: "application",
-      "aria-label": TERMINAL_LABEL,
+      "aria-label": terminal.xterm ? XTERM_LABEL : TERMINAL_LABEL,
       "data-testid": "crt",
       "data-scene": "text",
     },
@@ -202,7 +213,16 @@ function start(root: HTMLElement, port: MachinePort): void {
   const onUsb = () => scene !== "text" && port.caps.usb;
   const onMouse = () => scene === "vga" && port.caps.usb;
   // The joysticks' keys, the USB keyboard's or the terminal's (crt/screen-keys.ts).
-  const keys = screenKeys({ sticks, usb: usbKeys, onUsb, serial: (bytes) => port.sendSerial(bytes) });
+  const keys = screenKeys({
+    sticks,
+    usb: usbKeys,
+    onUsb,
+    serial: (bytes) => port.sendSerial(bytes),
+    serialBytes: (k) => (terminal.xterm ? xtermKeyBytes(k, terminal.appCursor) : keyBytes(k)),
+  });
+  // The xterm's Send Break: Pause (Ctrl+Break is Cancel), or Cmd+. on a Mac, which has no Pause key.
+  const sendsBreak = (e: KeyboardEvent) =>
+    scene === "text" && terminal.xterm && (e.key === "Pause" || e.key === "Cancel" || (IS_MAC && e.metaKey && e.key === "."));
   // Tab and Escape are the machine's, so F6 is the way off the screen by keyboard; on Display's VGA picture, where F6
   // is the USB keyboard's (GW-BASIC's soft key), Ctrl+F6 or the key strip's Leave (crt/keyboard.ts, key-strip.ts).
   // Apple II mode keeps F6: the IIe's keyboard has none.
@@ -210,7 +230,12 @@ function start(root: HTMLElement, port: MachinePort): void {
     if (!focusStop(glass, way)) glass.blur();
   };
   glass.addEventListener("keydown", (e) => {
-    const way = leavesScreen(e, onMouse());
+    if (sendsBreak(e)) {
+      e.preventDefault();
+      if (!e.repeat) port.sendSerialBreak();
+      return;
+    }
+    const way = leavesScreen(e, onMouse() || (scene === "text" && terminal.xterm));
     if (way) {
       e.preventDefault();
       return leave(way);
@@ -241,7 +266,40 @@ function start(root: HTMLElement, port: MachinePort): void {
   const BUTTONS = (b: number) => b & 7; // the DOM's left, right, middle bits are HID's
   // With the mouse in absolute mode a program draws its own pointer from it (OOUI does), under the host's: the
   // host's is hidden over the screen then (crt.css, data-pointer), so one pointer shows.
+  // The xterm's mouse, on Terminal while a program asks for its reports: the cell under it, the button held.
+  let held: number | null = null;
+  let heldAt = { col: -1, row: -1 };
+  const termMouse = (e: MouseEvent): boolean => {
+    if (scene !== "text" || !terminal.xterm || terminal.mouse === 0 || e.shiftKey) {
+      held = null;
+      return false;
+    }
+    const { x, y } = vgaPoint(e);
+    const at = { col: Math.min(79, Math.max(0, Math.floor(x / 8))), row: Math.min(29, Math.max(0, Math.floor(y / 16))) };
+    const mods = { alt: e.altKey, ctrl: e.ctrlKey };
+    const send = (r: MouseReport) => {
+      const bytes = mouseBytes(r, terminal.mouse, terminal.mouseSgr);
+      if (bytes) port.sendSerial(bytes);
+    };
+    const button = e.button === 1 ? 1 : e.button === 2 ? 2 : 0;
+    if (e.type === "mousedown") {
+      held = button;
+      send({ button, kind: "press", ...at, ...mods });
+    } else if (e.type === "mouseup" && held !== null) {
+      send({ button: held, kind: "release", ...at, ...mods });
+      held = null;
+    } else if (e.type === "mousemove" && held !== null && (at.col !== heldAt.col || at.row !== heldAt.row)) {
+      send({ button: held, kind: "drag", ...at, ...mods });
+    }
+    heldAt = at;
+    return true;
+  };
   const mouse = (e: MouseEvent) => {
+    if (termMouse(e)) {
+      if (e.type === "mousedown") e.preventDefault(); // no text selection; the keys stay on the screen
+      if (e.type === "mousedown") glass.focus();
+      return;
+    }
     const machine = onMouse();
     if (machine) port.sendMouse({ ...vgaPoint(e), buttons: BUTTONS(e.buttons) });
     if (machine && port.mouseAbsolute()) glass.dataset.pointer = "machine";
@@ -251,6 +309,13 @@ function start(root: HTMLElement, port: MachinePort): void {
   glass.addEventListener(
     "wheel",
     (e) => {
+      if (scene === "text" && terminal.xterm && terminal.mouse !== 0 && e.deltaY !== 0) {
+        e.preventDefault();
+        const { x, y } = vgaPoint(e);
+        const bytes = mouseBytes({ button: e.deltaY < 0 ? 64 : 65, kind: "press", col: Math.min(79, Math.floor(x / 8)), row: Math.min(29, Math.floor(y / 16)) }, terminal.mouse, terminal.mouseSgr);
+        if (bytes) port.sendSerial(bytes);
+        return;
+      }
       if (!onMouse()) return;
       e.preventDefault();
       port.sendMouse({ wheel: Math.sign(e.deltaY) });
@@ -258,7 +323,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     { passive: false },
   );
   glass.addEventListener("contextmenu", (e) => {
-    if (onMouse()) e.preventDefault(); // the right button is the machine's
+    if (onMouse() || (scene === "text" && terminal.mouse !== 0)) e.preventDefault(); // the right button is the machine's
   });
   // A paste is typed on whichever keyboard the screen has: on the USB one,
   // its card holds each character until the machine has taken the last, so
@@ -293,9 +358,12 @@ function start(root: HTMLElement, port: MachinePort): void {
   const follow = new ScreenFollow(saved, "terminal", { keep: (s) => prefs.set("screen", s), forget: () => prefs.remove("screen") });
   const sceneFor = (s: Screen): Scene => (s === "terminal" ? "text" : apple ? "apple" : "vga");
   const monLabel = h("span", { class: "lbl mon-label", "data-testid": "mon-label" });
+  // The xterm's state under the screen, as the Mac app's COM1 window's status bar says it.
+  const termText = () =>
+    `TERMINAL · COM1 · UTF-8 · 16 COLOURS · MOUSE ${terminal.mouse ? "ON" : "OFF"}${terminal.title ? ` · ${terminal.title.toUpperCase()} HAS COM1` : terminal.alternate ? " · A FULL-SCREEN PROGRAM HAS COM1" : ""}`;
   let vgaSize = "640×480"; // the video card's frame: 640x480, or its screen mode's (the OO-2's 800x600)
   const monText = (s: Scene) =>
-    s === "text" ? "TERMINAL · THE SERIAL LINE" : `${s === "apple" ? "DISPLAY · APPLE IIe 560×384" : `DISPLAY · VGA ${vgaSize}`} · US KEYBOARD`;
+    s === "text" ? (terminal.xterm ? termText() : "TERMINAL · THE SERIAL LINE") : `${s === "apple" ? "DISPLAY · APPLE IIe 560×384" : `DISPLAY · VGA ${vgaSize}`} · US KEYBOARD`;
   // The video card's frames are copied out only while its scene is showing.
   const showScene = (s: Scene) => {
     if (s !== scene) usbKeys.releaseAll();
@@ -303,7 +371,9 @@ function start(root: HTMLElement, port: MachinePort): void {
     glass.setAttribute(
       "aria-label",
       !onUsb()
-        ? TERMINAL_LABEL
+        ? terminal.xterm
+        ? XTERM_LABEL
+        : TERMINAL_LABEL
         : s === "apple"
           ? "Apple IIe screen: click and type on the USB keyboard, a US layout. F6 leaves the screen"
           : "VGA screen: click and type on the USB keyboard, a US layout. Ctrl+F6, or Leave under the screen, leaves the screen",
@@ -462,12 +532,18 @@ function start(root: HTMLElement, port: MachinePort): void {
       if (splitter && debugLog) {
         const got = splitter.split(out, frameAt(f.cycles, nativeHz));
         out = got.terminal;
-        if (got.lines.length) {
+        if (got.lines.length || splitter.setting !== debugLog.setting) {
           debugLog.append(got.lines);
+          debugLog.setting = splitter.setting;
           debugTab?.refresh();
         }
       }
-      if (out.length) terminal.write(out);
+      if (out.length) {
+        terminal.write(out);
+        const replies = terminal.takeReplies(); // its answers to what OODOS asked, as a terminal types them
+        if (replies.length) port.sendSerial(replies);
+        if (scene === "text" && terminal.xterm && monLabel.textContent !== termText()) monLabel.textContent = termText();
+      }
       bios?.spoke();
     }
     if (f.video) crt.setVideo(f.video);

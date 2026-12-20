@@ -91,7 +91,7 @@ final class OOEOO2UITests: XCTestCase {
     private func terminalText(_ app: XCUIApplication) -> String { app.textViews["terminal"].value as? String ?? "" }
 
     private func openTerminal(_ app: XCUIApplication) -> XCUIElement {
-        menu(app, "Machine", "Serial Terminal")
+        menu(app, "Machine", "COM1 Terminal")
         let terminal = app.textViews["terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         return terminal

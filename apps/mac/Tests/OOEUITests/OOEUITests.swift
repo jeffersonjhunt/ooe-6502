@@ -53,7 +53,7 @@ final class OOEUITests: XCTestCase {
     }
 
     private func openTerminal(_ app: XCUIApplication) -> XCUIElement {
-        menu(app, "Serial Terminal")
+        menu(app, "COM1 Terminal")
         let terminal = app.textViews["terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         return terminal

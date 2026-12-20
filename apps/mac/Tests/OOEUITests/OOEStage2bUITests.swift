@@ -100,7 +100,7 @@ final class OOEStage2bUITests: XCTestCase {
         app.buttons["dbg-bp-add"].click() // the newest is armed
         XCTAssertFalse(app.staticTexts["dbg-bp-error"].exists)
         // A key typed at the monitor is echoed: through ECHO, where the card halts the CPU.
-        menu(app, "Machine", "Serial Terminal")
+        menu(app, "Machine", "COM1 Terminal")
         let terminal = app.textViews["terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10))
         terminal.click()

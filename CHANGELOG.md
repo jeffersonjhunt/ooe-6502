@@ -5,6 +5,18 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+The COM1 Terminal (ooe-6502 issue 64, the owner's option A). The Mac app's Serial Terminal is now the COM1 Terminal
+(still ⇧⌘T), and on the OO-2 it is an xterm, for OODOS 2.14's full-screen programs on COM1: resizable, its size given
+to OODOS when asked (`ESC [ 18 t`, the cursor's place, `ESC [ c`); UTF-8, line drawing and SGR's 16 colours; the
+keys an xterm sends (the arrows, Home, End, Ins, Del, Page Up and Down, F1-F12, the modifiers, Option as Escape);
+the mouse's reports (xterm's 1000, 1002 and 1006); the second screen (1049). ⌘. (Machine ▸ Send Break) puts a break
+on COM1's line, which OODOS 2.14 takes as Break for COM1's program. A status bar says the speed, UTF-8, the colours,
+the mouse, sixel and which program has COM1. Sixel is not drawn: the terminal answers without it. The web page's
+Terminal on the OO-2 does the same at the CRT's 80 × 30, its break on Pause or Cmd+. on a Mac. The Debug window and
+the Debug tab read OODOS's new markers (oodos issue 182): each line's program, shown beside its process and in the
+Program menu, and the machine's DEBUG setting, in the footer; the older marker is still read. C API 0.11.0 adds
+`ooe_send_break()`, with its web binding `sendBreak`. The OO-1's terminal is as before.
+
 No Caps Lock in the apps or the OO-2's card (ooe-6502 issue 73, oo-2 issue 34). Kit `oo2/0.14` (BIOS 0.14, oo-2's
 firmware 1.2 for the USB card) is the latest: its card keeps no Caps Lock, so a letter's case is its Shift's, and the
 Caps Lock key is passed to the program as any key, its light the program's (LEDS). The emulator's USB card takes

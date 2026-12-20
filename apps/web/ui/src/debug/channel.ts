@@ -5,11 +5,15 @@
  * From OODOS 2.14 a program's debug lines (group $06, DBG_WRITE; oodos's programmer's guide, "Debugging a program")
  * come on COM1 between its own lines, each marked, so a program reading COM1 can take them out:
  *
- * - On a line of its own: the marker `ESC _ d ; L ; pid ESC \` (an APC string, which a terminal drops: L the level's
- *   letter, pid the writer's process ID in decimal), then what a terminal shows: the letter and a space, the level's
+ * - On a line of its own: the marker `ESC _ d ; L ; pid ; name ESC \` (an APC string, which a terminal drops: L the
+ *   level's letter, pid the writer's process ID in decimal, name its program's, at most 8 characters, never a `;`;
+ *   169's first form, without `; name`, is read too), then what a terminal shows: the letter and a space, the level's
  *   colour, the text, `ESC [ 0 m` (none for I), and CR LF.
  * - While a full-screen program has COM1's terminal: the whole line inside the APC string,
- *   `ESC _ d ; L ; pid ; text ESC \`, so the program's screen is untouched.
+ *   `ESC _ d ; L ; pid ; name ; text ESC \` (the text all after the fourth `;`), so the program's screen is untouched.
+ * - The machine's DEBUG setting (oodos issue 182), at the start and each time it is set: `ESC _ s ; dest ; L ESC \`,
+ *   dest OFF, COM1, COM2 or FILE and L the level's letter; nothing visible after it. The splitter keeps the last
+ *   (`setting`) for the Debug tab's footer.
  *
  * DebugSplitter takes COM1's bytes as they come (a line may be cut between two calls anywhere) and gives back what
  * COM1's terminal is to show, the debug lines taken out whole, and the lines themselves: level, process and text,
@@ -37,7 +41,19 @@ export interface DebugLine {
   /** The writer's process ID; 1 is OODOS's own. */
   pid: number;
   text: string;
+  /** The writer's program, as its marker names it (OODOS 2.14, oodos issue 182: "EDIT"); "" if it names none. */
+  name?: string;
 }
+
+/** The machine's DEBUG setting, from its marker: where the lines go (OFF, COM1, COM2, FILE) and the level let through. */
+export interface DebugSetting {
+  destination: string;
+  level: DebugLevel;
+}
+
+/** As DEBUG would be typed for it: "DEBUG COM1 INFO", or "DEBUG OFF". */
+export const settingCommand = (s: DebugSetting): string =>
+  s.destination === "OFF" ? "DEBUG OFF" : `DEBUG ${s.destination} ${LEVEL_NAMES[s.level - 1].toUpperCase()}`;
 
 /** OODOS's process ID: its own lines (the dropped lines' warning). */
 export const OODOS_PID = 1;
@@ -62,7 +78,9 @@ export class DebugSplitter {
   private state: State = "ground";
   private apc: number[] = [];
   private line: number[] = [];
-  private marker: { level: DebugLevel; pid: number } | null = null;
+  private marker: { level: DebugLevel; pid: number; name: string } | null = null;
+  /** The last DEBUG setting the machine said (null until it says one). */
+  setting: DebugSetting | null = null;
 
   /** The start again, nothing held (the power cycled). */
   reset(): void {
@@ -70,6 +88,7 @@ export class DebugSplitter {
     this.apc = [];
     this.line = [];
     this.marker = null;
+    this.setting = null;
   }
 
   /** COM1's bytes: what its terminal shows, and the debug lines that came whole in them, at `frame`. */
@@ -102,8 +121,8 @@ export class DebugSplitter {
           return;
         }
         this.apc.push(b);
-        if ((this.apc.length === 2 && !(this.apc[0] === 0x64 && this.apc[1] === 0x3b)) || this.apc.length > DebugSplitter.MAX_HELD)
-          this.passOn(out); // not "d;": another APC string, as it came
+        if ((this.apc.length === 2 && !((this.apc[0] === 0x64 || this.apc[0] === 0x73) && this.apc[1] === 0x3b)) || this.apc.length > DebugSplitter.MAX_HELD)
+          this.passOn(out); // not "d;" or "s;": another APC string, as it came
         return;
       case "apcEsc":
         if (b === ST_END) {
@@ -128,7 +147,7 @@ export class DebugSplitter {
         this.line.push(b);
         if (b === LF || this.line.length > DebugSplitter.MAX_HELD) {
           if (this.marker)
-            lines.push({ frame, level: this.marker.level, pid: this.marker.pid, text: shown(this.line, letter(this.marker.level)) });
+            lines.push({ frame, level: this.marker.level, pid: this.marker.pid, text: shown(this.line, letter(this.marker.level)), ...named(this.marker.name) });
           this.marker = null;
           this.line = [];
           this.state = "ground";
@@ -147,19 +166,27 @@ export class DebugSplitter {
   private ended(out: number[], lines: DebugLine[], frame: number): void {
     const s = this.apc;
     this.apc = [];
-    // d ; L ; pid [; text]
+    // d ; L ; pid [; name [; text]], or s ; dest ; L
     const fields: number[][] = [[]];
     for (const b of s) {
-      if (b === 0x3b && fields.length < 4) fields.push([]);
+      if (b === 0x3b && fields.length < 5) fields.push([]);
       else fields[fields.length - 1].push(b);
+    }
+    if (fields.length >= 3 && fields[0].length === 1 && fields[0][0] === 0x73 && fields[2].length === 1) {
+      const lv = LETTERS.indexOf(String.fromCharCode(fields[2][0])) + 1;
+      if (lv > 0 && fields[1].length > 0 && fields[1].every((c) => (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39))) {
+        this.setting = { destination: String.fromCharCode(...fields[1]), level: lv as DebugLevel };
+        return;
+      }
     }
     const level = fields.length >= 3 && fields[1].length === 1 ? LETTERS.indexOf(String.fromCharCode(fields[1][0])) + 1 : 0;
     const digits = fields.length >= 3 && fields[2].length > 0 && fields[2].every((c) => c >= 0x30 && c <= 0x39);
     if (fields[0].length === 1 && fields[0][0] === 0x64 && level > 0 && digits) {
       const pid = Number(String.fromCharCode(...fields[2]));
-      if (fields.length === 4) lines.push({ frame, level: level as DebugLevel, pid, text: clean(fields[3]) });
+      const name = fields.length >= 4 ? new TextDecoder().decode(Uint8Array.from(fields[3])) : "";
+      if (fields.length === 5) lines.push({ frame, level: level as DebugLevel, pid, text: clean(fields[4]), ...named(name) });
       else {
-        this.marker = { level: level as DebugLevel, pid };
+        this.marker = { level: level as DebugLevel, pid, name };
         this.line = [];
         this.state = "line";
       }
@@ -168,6 +195,9 @@ export class DebugSplitter {
     out.push(ESC, APC, ...s, ESC, ST_END);
   }
 }
+
+/** A line's `name`, only where its marker named one. */
+const named = (name: string): { name?: string } => (name ? { name } : {});
 
 /** The visible line's text: escape codes and controls out, and its "L " (the letter and a space) off the front. */
 export function shown(bytes: number[], l: string): string {
@@ -206,6 +236,10 @@ export class DebugLog {
   dropped = 0;
   /** The processes that wrote a line, in the order each first did. */
   processes: number[] = [];
+  /** Each process's program, as its latest line named it. */
+  names = new Map<number, string>();
+  /** The machine's DEBUG setting, as it last said it (kept through Clear: it is the machine's). */
+  setting: DebugSetting | null = null;
 
   constructor(readonly cap = 20_000) {}
 
@@ -215,6 +249,7 @@ export class DebugLog {
       const n = droppedCount(l);
       if (n !== null) this.dropped += n;
       if (!this.processes.includes(l.pid)) this.processes.push(l.pid);
+      if (l.name) this.names.set(l.pid, l.name);
     }
     this.lines.push(...add);
     if (this.lines.length > this.cap) {
@@ -229,6 +264,7 @@ export class DebugLog {
     this.removed = 0;
     this.dropped = 0;
     this.processes = [];
+    this.names.clear();
   }
 }
 
@@ -259,10 +295,18 @@ export const grouped = (n: number): string => String(n).replace(/\B(?=(\d{3})+(?
 /** The process as the tab shows it: its ID, or "-" for OODOS's own. */
 export const processText = (pid: number): string => (pid === OODOS_PID ? "-" : String(pid));
 
-/** A line as the tab shows it and Save… writes it: "frame 4,812  5  I  text". */
+/** The process and its program as the tab shows them: "5 EDIT", or "5" for a line whose marker named none. */
+export const programText = (l: DebugLine): string => (l.name ? `${processText(l.pid)} ${l.name}` : processText(l.pid));
+
+/** A row's start, to its letter: the frame and the program's column (12 wide with a name, 3 without). */
+export function rowPrefix(l: DebugLine): string {
+  const p = programText(l);
+  return `frame ${grouped(l.frame)}  ${p}${" ".repeat(Math.max(1, (l.name ? 13 : 4) - p.length))}`;
+}
+
+/** A line as the tab shows it and Save… writes it: "frame 4,812  5 EDIT       I  text", or "frame 4,812  5   I  text". */
 export function row(l: DebugLine): string {
-  const p = processText(l.pid);
-  return `frame ${grouped(l.frame)}  ${p}${" ".repeat(Math.max(1, 4 - p.length))}${letter(l.level)}  ${l.text}`;
+  return `${rowPrefix(l)}${letter(l.level)}  ${l.text}`;
 }
 
 /** The lines as a file: one a line, LF-ended. */

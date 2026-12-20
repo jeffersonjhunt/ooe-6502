@@ -30,6 +30,7 @@ namespace ooe::emu
             }
             bool listening() const { return line_.listening(); }
             bool key(uint8_t ascii) { return line_.receive(ascii == '\n' ? '\r' : ascii); } // Enter is CR
+            bool line_break() { return line_.receive_break(); }
             bool output(uint8_t &ch)
             {
                 if (out_.empty())
@@ -70,6 +71,8 @@ namespace ooe::emu
                     keyboard->key(ascii);
                 return true;
             }
+
+            bool line_break() override { return !serial || !serial->listening() || serial->line_break(); }
 
             bool output(uint8_t &ch) override
             {

@@ -440,6 +440,8 @@ export interface MachinePort {
 
   /** Bytes to the machine's serial line, each offered until taken. */
   sendSerial(bytes: Uint8Array): void;
+  /** A break on the serial line, after the bytes sent before it (a terminal's Send Break: OODOS 2.14's Break on COM1). */
+  sendSerialBreak(): void;
   /** The USB keyboard: a HID usage code (hw/design.md, "USB card registers") pressed or released. */
   sendKey(usage: number, down: boolean): void;
   /** Stop typing what sendKey queued (a paste): it is dropped, and every key let go. */

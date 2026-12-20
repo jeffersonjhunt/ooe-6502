@@ -81,6 +81,7 @@ export interface CoreMachine {
   cardRead(offset: number): number;
   cardWrite(offset: number, value: number): void;
   send(bytes: string): void;
+  sendBreak(): void;
   takeOutput(): string;
   regs(): Registers;
   /** A 65C816's registers (W1's); a set at its defaults on a 6502 machine. */
@@ -585,6 +586,10 @@ export class WasmPort implements MachinePort {
 
   sendSerial(bytes: Uint8Array): void {
     this.m?.send(bytesToString(bytes));
+  }
+
+  sendSerialBreak(): void {
+    this.m?.sendBreak();
   }
 
   sendKey(usage: number, down: boolean): void {

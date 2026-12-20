@@ -35,6 +35,8 @@ export function screenKeys(o: {
   /** The keyboard is the USB card's now (Display), not the terminal's. */
   onUsb: () => boolean;
   serial: (bytes: Uint8Array) => void;
+  /** The terminal's bytes for a key: keyBytes(), or the xterm's (the OO-2's COM1: xtermKeyBytes()). */
+  serialBytes?: (k: ScreenKey) => Uint8Array | null;
 }) {
   return {
     /** @returns true if the page should not act on it too (preventDefault) */
@@ -46,7 +48,7 @@ export function screenKeys(o: {
       const k = e.shiftKey && o.sticks.shiftTaken() ? unshifted(e) : e;
       if (isPaste(k)) return false; // the browser's: its paste event types the text
       if (o.onUsb()) return o.usb.down(k);
-      const bytes = keyBytes(k);
+      const bytes = (o.serialBytes ?? keyBytes)(k);
       if (!bytes) return false;
       o.serial(bytes);
       return true;

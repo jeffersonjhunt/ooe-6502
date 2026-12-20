@@ -14,6 +14,11 @@
  * bytes out as the CPU writes them, and whether anyone is listening (DTR).
  * Eater's 6551 (acia6551.h) and the serial card's COM1 (tl16c552a.h) are
  * both one, so console.cpp's terminal serves either.
+ *
+ * A break (a terminal's Send Break: the line held at space longer than a
+ * character) is the port's own to show: the serial card's UART receives it
+ * as a 0 byte with LSR's break bit (OODOS 2.14's Break on COM1, oodos issue
+ * 174); a port with nothing to show it by drops it.
  */
 
 #include <cstdint>
@@ -31,5 +36,8 @@ namespace ooe::emu
         virtual void on_transmit(std::function<void(uint8_t)> f) = 0;
         /// DTR: the port is listening, so a key goes to it.
         virtual bool listening() const = 0;
+        /// A break from the host. @return false if the port can't take it now (a port that can't show one: true,
+        /// dropped)
+        virtual bool receive_break() { return true; }
     };
 } // namespace ooe::emu

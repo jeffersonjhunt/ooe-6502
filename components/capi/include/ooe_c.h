@@ -4,7 +4,7 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.10.0
+ * @version 0.11.0
  * @date 2026-12-20
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -66,6 +66,10 @@
  * types the characters its keyboard makes (its own Caps Lock included) and never sends the Caps Lock key: a letter
  * goes with Shift when the host made a capital and the card's Caps Lock is off, or a small letter and it is on
  * (ooe-6502 issue 73). Additions only: every 0.9 call is as it was.
+ *
+ * 0.11.0 added ooe_send_break(), at the end of the serial line's group: a break on the terminal's line, after the bytes
+ * sent before it (a terminal's Send Break; the serial card's COM1 receives it with its break bit, OODOS 2.14's Break
+ * on COM1, oodos issue 174; ooe-6502 issue 64). Additions only: every 0.10 call is as it was.
  */
 
 #include <stdbool.h>
@@ -77,7 +81,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 10
+#define OOE_C_VERSION_MINOR 11
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
@@ -294,6 +298,9 @@ void ooe_send(ooe_machine *m, const char *bytes, size_t length);
 /** What the machine wrote since the last call (*length its bytes; not NUL-terminated past them, but a NUL
  *  follows). Good until the next ooe_take_output(). */
 const char *ooe_take_output(ooe_machine *m, size_t *length);
+/** A break on the line (a terminal's Send Break), after what ooe_send() queued before it: the serial card's UART
+ *  receives a 0 byte with LSR's break bit; a line that can't show one drops it. Since 0.11.0. */
+void ooe_send_break(ooe_machine *m);
 
 /* --- the CPU and the bus ----------------------------------------------------------------------------- */
 

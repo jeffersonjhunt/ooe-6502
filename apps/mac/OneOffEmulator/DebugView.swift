@@ -3,12 +3,13 @@
 // window shows the shell without them.
 //
 // Each line is its frame (the machine's own time, its 60ths of a second since power-on: never the clock's), its
-// process ("-" for OODOS's own) and its level's letter, then its text, the marker and the escape codes taken out,
+// process ("-" for OODOS's own) and program (from OODOS 2.14's marker, oodos issue 182) and its level's letter, then its text, the marker and the escape codes taken out,
 // coloured by its level: errors red, warnings yellow, info as it is, debug cyan, trace dim. Above the lines: the
 // levels shown (E W I D T, each a toggle), the program (all, or one process), Find (the lines holding the text, case
 // not minded), Pause (the lines keep coming, but the view stops following them, so one can be read), Clear (the log)
 // and Save… (the lines shown, as text). Every level shows at first: OODOS sends only those its DEBUG lets through.
-// Below: the levels shown, the lines kept and the lines OODOS said it dropped.
+// Below: the levels shown, the machine's DEBUG setting (as its marker last said it, oodos issue 182), the lines kept
+// and the lines OODOS said it dropped.
 //
 // The log is kept while the window is closed (the Emulator's DebugLog, the newest 20,000 lines). The text view is
 // read-only and selectable, so lines can be copied; it takes the new lines as they come and is rebuilt only when
@@ -68,7 +69,7 @@ struct DebugWindow: View {
             Picker("Program", selection: $filter.pid) {
                 Text("All").tag(Int?.none)
                 ForEach(processes, id: \.self) { pid in
-                    Text(pid == DebugLine.oodos ? "OODOS (1)" : "Process \(pid)").tag(Int?.some(pid))
+                    Text(programTitle(pid)).tag(Int?.some(pid))
                 }
             }
             .fixedSize()
@@ -102,13 +103,20 @@ struct DebugWindow: View {
         return p
     }
 
+    /// A process in the Program menu: its program's name and number ("EDIT (5)"), or as before without a name.
+    private func programTitle(_ pid: Int) -> String {
+        if let name = emulator.debugLog.names[pid], !name.isEmpty { return "\(name) (\(pid))" }
+        return pid == DebugLine.oodos ? "OODOS (1)" : "Process \(pid)"
+    }
+
     private var footer: String {
         _ = emulator.debugCount
         let log = emulator.debugLog
         let shown = log.lines.lazy.filter(filter.matches).count
         let lines = shown == log.lines.count ? "\(DebugText.grouped(UInt64(shown))) lines"
             : "\(DebugText.grouped(UInt64(shown))) of \(DebugText.grouped(UInt64(log.lines.count))) lines"
-        return "Shown: \(filter.shown) · \(lines), \(DebugText.grouped(UInt64(log.dropped))) dropped"
+        let setting = log.setting.map { " · \($0.command) on the machine" } ?? ""
+        return "Shown: \(filter.shown)\(setting) · \(lines), \(DebugText.grouped(UInt64(log.dropped))) dropped"
             + (paused ? " · paused" : "")
     }
 
@@ -250,9 +258,7 @@ final class DebugTextView: NSTextView {
     }
 
     private static func row(_ l: DebugLine) -> NSAttributedString {
-        let p = DebugText.process(l.pid)
-        let prefix = "frame \(DebugText.grouped(l.frame))  \(p)\(String(repeating: " ", count: max(1, 4 - p.count)))"
-        let s = NSMutableAttributedString(string: prefix, attributes: [.font: font, .foregroundColor: DebugColours.prefix])
+        let s = NSMutableAttributedString(string: DebugText.prefix(l), attributes: [.font: font, .foregroundColor: DebugColours.prefix])
         s.append(NSAttributedString(string: "\(l.level.letter)  ",
                                     attributes: [.font: font, .foregroundColor: DebugColours.letter(l.level)]))
         s.append(NSAttributedString(string: l.text + "\n", attributes: [.font: font, .foregroundColor: DebugColours.text(l.level)]))

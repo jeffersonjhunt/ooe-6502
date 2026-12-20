@@ -140,6 +140,13 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
 12. Shift with the arrows marks text in EDIT (ooe-6502 issue 19): Shift held over three presses of → and of ←, and
     Shift with a single →, each mark typed over (it is replaced, and the rest of the line stays where it was);
     Shift+Home from a line's end selects it as ⇧⌘← does.
+13. From OODOS 2.14, a program's debug lines in the Debug window, not in COM1's (ooe-6502 issue 63): on a card with
+    DBGT (oodos's test card `dbgcard.img`), `dbgt levels` at COM1's shell puts a line at each level in the Debug
+    window, and none, nor a marker, in COM1's terminal. A card without DBGT skips it.
+14. From OODOS 2.14, the COM1 Terminal (ooe-6502 issue 64): MODE on COM1 gives the window's size (its title's) and
+    UTF-8; the status bar says UTF-8, 16 colours and the mouse off; EDIT on COM1 takes the second screen (the status
+    bar: a full-screen program has COM1, the mouse on); Send Break (⌘.) ends it, the shell saying so and the first
+    screen back; ⌘. at the prompt gives a new prompt. A card whose MODE gives no size skips it.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test

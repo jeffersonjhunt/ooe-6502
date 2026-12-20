@@ -7,6 +7,7 @@
  * at 7.16 MHz, talked to only through Session: serial in and out, the
  * panel's switches and keys, the card's SPI registers, the lamps and the
  * trace ring. Without cc65 the BIOS is not built and the suite skips.
+ * And a break on the serial line (send_break(), the apps' Send Break: ooe-6502 issue 64), in order with the keys.
  */
 
 #include "harness.h"
@@ -15,6 +16,7 @@
 #include "test_support.h"
 
 #include "flash.h"
+#include "serial_card.h"
 #include "session.h"
 #include "sound_card.h"
 #include "usb_card.h"
@@ -113,6 +115,32 @@ TEST(serial_round_trip_through_the_monitor)
     s->send("C680.C684\r");
     std::string out;
     CHECK(run_until(*s, out, "C680: 00 01 02 7F 7F"));
+}
+
+// Guards the apps' Send Break (⌘. in the COM1 window, ooe-6502 issue 64) not reaching COM1 as a break, or reaching it
+// out of turn with the keys typed around it: OODOS 2.14 ends COM1's program on LSR's break bit (oodos issue 174).
+// Halted, so the monitor reads none of it: the UART's FIFO holds what came, in order.
+TEST(a_break_reaches_com1_as_a_0_byte_with_lsrs_break_bit_in_order_with_the_keys)
+{
+    auto s = booted();
+    REQUIRE(s != nullptr);
+    auto *card = dynamic_cast<SerialCard *>(s->device("serial"));
+    REQUIRE(card != nullptr);
+    UartChannel &com1 = card->com(0);
+    s->set_panel(true, false);
+    run_for(*s, frames(1));
+    REQUIRE(s->halted());
+    s->send("A");
+    s->send_break();
+    s->send("B");
+    for (int i = 0; i < 8; ++i)
+        run_for(*s, frames(1)); // halted: no cycles, but each run offers the next of them
+    REQUIRE(com1.rx_count() == 3);
+    CHECK_EQ(com1.read(UartChannel::RBR), 'A');
+    CHECK(com1.read(UartChannel::LSR) & UartChannel::LSR_BI);
+    CHECK_EQ(com1.read(UartChannel::RBR), 0);
+    CHECK(!(com1.read(UartChannel::LSR) & UartChannel::LSR_BI));
+    CHECK_EQ(com1.read(UartChannel::RBR), 'B');
 }
 
 TEST(halt_switch_cont_and_run_through_the_panel)

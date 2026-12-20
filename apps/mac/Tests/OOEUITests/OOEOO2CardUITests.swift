@@ -36,6 +36,12 @@
 //      DBGT, oodos's test program (its dbgcard.img, whose Startup is DEBUG COM1 TRACE), `dbgt levels` at COM1's shell
 //      sends a line at each level; each is in the Debug window with its letter, and none of them, nor a marker, in
 //      COM1's terminal. A card without DBGT (a release's) skips it.
+//  14. from OODOS 2.14, the COM1 Terminal (ooe-6502 issue 64): at COM1's shell, MODE asks the window's size, which
+//      is the size in its title (the window answers ESC [ 18 t) and UTF-8 (its cursor report after a box character);
+//      the status bar says UTF-8, 16 colours, the mouse off; EDIT on COM1 takes the second screen (the status bar:
+//      a full-screen program has COM1, the mouse on) and draws its menu bar there; Send Break (⌘.) ends it, the
+//      shell saying so, the first screen back with the mouse off; and ⌘. at the prompt gives a new prompt. A card
+//      before 2.14 (MODE says no size) skips it.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -303,11 +309,11 @@ final class OOEOO2CardUITests: XCTestCase {
         let screen = app.images["screen"]
         XCTAssertTrue(screen.waitForExistence(timeout: 20), "no screen")
         app.activate()
-        menu(app, "Machine", "Serial Terminal")
+        menu(app, "Machine", "COM1 Terminal")
         if !app.textViews["terminal"].waitForExistence(timeout: 10) {
             // Once more: XCUITest's first launch of a run can leave the app behind another, its menu not taken.
             app.activate()
-            menu(app, "Machine", "Serial Terminal")
+            menu(app, "Machine", "COM1 Terminal")
         }
         XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "no terminal")
         guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
@@ -669,7 +675,7 @@ final class OOEOO2CardUITests: XCTestCase {
         defer { keepNotes("debug-lines") }
         XCTAssertTrue(app.images["screen"].waitForExistence(timeout: 20), "no screen")
         app.activate()
-        menu(app, "Machine", "Serial Terminal")
+        menu(app, "Machine", "COM1 Terminal")
         XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "[13] no terminal")
         guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
             throw CardTestError("[13] no OODOS prompt: \(terminalText(app).suffix(400))")
@@ -702,6 +708,65 @@ final class OOEOO2CardUITests: XCTestCase {
         let com1 = terminalText(app)
         XCTAssertFalse(com1.contains("lvl "), "[13] a debug line in COM1's terminal: \(com1.suffix(600))")
         XCTAssertFalse(com1.contains("_d;"), "[13] a debug line's marker in COM1's terminal: \(com1.suffix(600))")
+    }
+
+    /// Check 14: the COM1 Terminal: the size OODOS asks, the second screen and the mouse's mode for EDIT on COM1, and
+    /// Send Break (⌘.) ending it and giving the shell a new prompt.
+    func testCom1TerminalAnswersOodosAndSendsBreak() throws {
+        let app = try launch()
+        defer { keepNotes("com1-terminal") }
+        XCTAssertTrue(app.images["screen"].waitForExistence(timeout: 20), "no screen")
+        app.activate()
+        menu(app, "Machine", "COM1 Terminal")
+        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "[14] no terminal")
+        guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
+            throw CardTestError("[14] no OODOS prompt: \(terminalText(app).suffix(400))")
+        }
+        pause(2) // the shell settled before the commands
+        let window = app.windows["terminal"]
+        let status = app.descendants(matching: .any)["com1-status"]
+        let said = { (status.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? status.label }
+        let keep = { (name: String) in
+            let shot = XCTAttachment(screenshot: window.screenshot())
+            shot.name = "com1-14-\(name)"
+            shot.lifetime = .keepAlways
+            self.add(shot)
+        }
+        // The size: MODE on COM1 asks the far end, and says what it answered.
+        let mode = shell(app, "mode")
+        note("[14] MODE: \(mode.replacingOccurrences(of: "\n", with: " ")); the window: \(window.title); its status: \(said())")
+        guard let r = mode.range(of: #"COM1's terminal: (\d+) x (\d+)"#, options: .regularExpression) else {
+            throw XCTSkip("[14] MODE on COM1 says no size (OODOS 2.14 on asks it): \(mode)")
+        }
+        let size = mode[r].dropFirst("COM1's terminal: ".count).replacingOccurrences(of: " x ", with: " × ")
+        XCTAssertTrue(window.title.hasSuffix(size), "[14] OODOS has \(size), the window \(window.title)")
+        XCTAssertTrue(mode.contains("UTF-8"), "[14] OODOS didn't find UTF-8: \(mode)")
+        XCTAssertTrue(said().contains("16 colours") && said().contains("Mouse: off"), "[14] the status bar: \(said())")
+        keep("prompt")
+
+        // EDIT on COM1: the second screen and the mouse's reports; Send Break ends it.
+        let terminal = app.textViews["terminal"]
+        terminal.click()
+        terminal.typeText("edit c1break.txt")
+        terminal.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(eventually(30) { said().contains("A full-screen program has COM1") }, "[14] no second screen: \(said())")
+        XCTAssertTrue(eventually(10) { self.terminalText(app).contains("File") }, "[14] no menu bar: \(terminalText(app).prefix(400))")
+        XCTAssertTrue(said().contains("Mouse: on"), "[14] EDIT didn't take the mouse: \(said())")
+        pause(5) // EDIT's whole screen drawn at the line's speed, for the picture
+        keep("edit")
+        terminal.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(eventually(20) { self.terminalText(app).contains("ended by Break") }, "[14] Send Break didn't end EDIT: \(terminalText(app).suffix(400))")
+        XCTAssertTrue(eventually(10) { !said().contains("full-screen") && said().contains("Mouse: off") }, "[14] the status bar after: \(said())")
+        keep("ended")
+
+        // ⌘. at the prompt: a new one.
+        // The view's text runs on past the prompt (the screen's blank rows below it): its end, the blanks left out.
+        let atPrompt = { self.terminalText(app).trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(self.prompt) }
+        XCTAssertTrue(eventually(10, atPrompt), "[14] no prompt after EDIT: \(terminalText(app).suffix(300))")
+        let prompts = terminalText(app).components(separatedBy: prompt).count
+        terminal.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(eventually(10) { self.terminalText(app).components(separatedBy: self.prompt).count > prompts },
+                      "[14] Send Break at the prompt gave no new prompt: \(terminalText(app).suffix(300))")
     }
 
     /// Checks 1 to 4 in EDIT, on a file of the test's naming (new: it is never saved).
@@ -981,7 +1046,7 @@ final class OOEOO2CardUITests: XCTestCase {
         defer { keepNotes("EDIT-\(name)") }
         guard has.edit else { throw XCTSkip("the card has no EDIT.APP (OODOS 2.5 or later has)") }
         // Two files a word apart, made at the shell (COM1's terminal): the left (cmpb, compared from) has "fox".
-        menu(app, "Machine", "Serial Terminal")
+        menu(app, "Machine", "COM1 Terminal")
         XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "[11] no terminal")
         _ = shell(app, "echo the quick brown cat jumps over the lazy dog > cmpa.txt")
         _ = shell(app, "echo the quick brown fox jumps over the lazy dog > cmpb.txt")

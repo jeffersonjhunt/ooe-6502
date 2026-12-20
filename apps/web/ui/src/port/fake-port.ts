@@ -142,6 +142,10 @@ export class FakePort implements MachinePort {
   sendSerial(bytes: Uint8Array): void {
     this.calls.push(["sendSerial", Array.from(bytes)]);
   }
+
+  sendSerialBreak(): void {
+    this.calls.push(["sendSerialBreak"]);
+  }
   async insertCartridge(cartridge: Cartridge | null): Promise<void> {
     this.calls.push(["insertCartridge", cartridge]);
     if (this.cartridgeError) throw new Error(this.cartridgeError);

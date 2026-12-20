@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DebugLog, DebugSplitter, allLevels, droppedCount, fileText, frameAt, levelsShown, matches, row, type DebugLevel, type DebugLine } from "./channel";
+import { DebugLog, DebugSplitter, allLevels, settingCommand, droppedCount, fileText, frameAt, levelsShown, matches, row, type DebugLevel, type DebugLine } from "./channel";
 
 const ESC = "\x1b";
 const ST = "\x1b\\";
@@ -42,9 +42,28 @@ describe("DebugSplitter", () => {
 
   test("while a full-screen program has COM1, the line inside the APC string: nothing reaches its screen", () => {
     const s = new DebugSplitter();
-    const got = s.split(bytes(`${ESC}[5;1Hx${ESC}_d;W;7;tab\there; and more${ST}${ESC}[0m`), 3);
+    // oodos issue 182's form: the program's name, then the text, all after the fourth ";" (a ";" in it kept).
+    const got = s.split(bytes(`${ESC}[5;1Hx${ESC}_d;W;7;GAME;tab\there; and more${ST}${ESC}[0m`), 3);
     expect(text(got.terminal)).toBe(`${ESC}[5;1Hx${ESC}[0m`);
-    expect(got.lines).toEqual([at(3, 2, 7, "tab\there; and more")]);
+    expect(got.lines).toEqual([{ ...at(3, 2, 7, "tab\there; and more"), name: "GAME" }]);
+  });
+
+  // Guards the Debug tab's program column and footer (oodos issue 182): the line's marker names its program, and the
+  // setting's marker is taken out of COM1 and kept, the last one the setting now.
+  test("the marker names the program, and the setting's marker is taken out and kept", () => {
+    const s = new DebugSplitter();
+    const got = s.split(bytes(`A:\\> ${ESC}_s;COM1;T${ST}${ESC}_d;W;12;EDIT${ST}W ${ESC}[33mlow on memory${ESC}[0m\r\nok\r\n`), 4);
+    expect(text(got.terminal)).toBe("A:\\> ok\r\n");
+    expect(got.lines).toEqual([{ ...at(4, 2, 12, "low on memory"), name: "EDIT" }]);
+    expect(s.setting).toEqual({ destination: "COM1", level: 5 });
+    expect(settingCommand(s.setting!)).toBe("DEBUG COM1 TRACE");
+    s.split(bytes(`${ESC}_s;OFF;I${ST}`), 5);
+    expect(settingCommand(s.setting!)).toBe("DEBUG OFF");
+    const log = new DebugLog();
+    log.append(got.lines);
+    expect(log.names.get(12)).toBe("EDIT");
+    expect(row(got.lines[0])).toBe("frame 4  12 EDIT      W  low on memory");
+    expect(text(s.split(bytes(`${ESC}_s;com1;T${ST}`), 6).terminal)).toBe(`${ESC}_s;com1;T${ST}`); // not a setting's
   });
 
   test("a program's own colour in its text is taken out", () => {
