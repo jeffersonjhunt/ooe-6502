@@ -70,6 +70,17 @@ describe("USB keyboard", () => {
     }
   });
 
+  test("a letter's case is the event's key where that is a letter, whatever its flags say", () => {
+    // A host may give a capital with no Shift flag (an input method, a test driver): the character decides.
+    const sent: [number, boolean][] = [];
+    const k = new UsbKeyboard((u, d) => sent.push([u, d]), false, () => false);
+    k.down(ev("KeyV", { key: "V" }));
+    k.up(ev("KeyV"));
+    k.down(ev("KeyE", { key: "e", shiftKey: true, getModifierState: (m: string) => m === "CapsLock" }));
+    k.up(ev("KeyE"));
+    expect(sent).toEqual([[0xe1, true], [0x19, true], [0x19, false], [0xe1, false], [0x08, true], [0x08, false]]);
+  });
+
   test("modifiers follow the event's flags when their own events never came", () => {
     const sent: [number, boolean][] = [];
     const k = new UsbKeyboard((u, d) => sent.push([u, d]));

@@ -10,7 +10,7 @@ test("power-on: the splash on Display, then OODOS's text on it, and what is type
   await bootOodos(page); // the splash seen on and off (data-splash), the prompt on COM1, Display showing
   // OODOS 2.13's card starts in 800 x 600 (its /System/Startup's MODE 1), and the label under the screen follows it.
   await expect(page.getByTestId("mon-label")).toHaveText("DISPLAY · VGA 800×600 · US KEYBOARD", { useInnerText: true });
-  await expect(page.getByTestId("mon-label")).toHaveAttribute("title", /Caps Lock on from power-up/);
+  await expect(page.getByTestId("mon-label")).toHaveAttribute("title", /US layout/);
   // The boot's lines lit, a text row each, from the second row: the screen isn't blank, and not the splash's.
   const lines = ((await said(page).textContent()) ?? "").split("\n").length;
   let before: number[] = [];

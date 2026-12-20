@@ -159,16 +159,21 @@ export class UsbKeyboard {
   }
 
   /** @returns true if the event went to the machine (the page should not act on it too) */
-  down(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey"> & { getModifierState?(key: string): boolean }): boolean {
+  down(e: Pick<KeyboardEvent, "code" | "shiftKey" | "ctrlKey" | "altKey" | "metaKey"> & { key?: string; getModifierState?(key: string): boolean }): boolean {
     const arrow = this.mac ? arrowPress(e) : null;
     if (arrow) return this.arrow(arrow);
     if (e.metaKey && e.code !== "MetaLeft" && e.code !== "MetaRight") return false; // the browser's shortcut
     const usage = usageFor(e.code);
     if (usage === null || usage === CAPS_LOCK) return false; // the host's Caps Lock is the host's: never sent
     if (usage < 0xe0) {
-      // A letter: Shift if the host's character (its Shift and its own Caps Lock) differs from the card's Caps Lock.
+      // A letter: Shift if the host's character differs in case from the card's Caps Lock. The character is the
+      // event's key where that is a letter (what the host made, its Shift and its own Caps Lock both in it), else
+      // its Shift against its Caps Lock.
       const letter = usage >= 0x04 && usage <= 0x1d;
-      const capital = !!e.shiftKey !== !!e.getModifierState?.("CapsLock");
+      const k = e.key ?? "";
+      const capital = k.length === 1 && k.toLowerCase() !== k.toUpperCase()
+        ? k !== k.toLowerCase()
+        : !!e.shiftKey !== !!e.getModifierState?.("CapsLock");
       this.sync(letter ? capital !== this.cardCaps() : !!e.shiftKey, 0xe1, 0xe5);
       this.sync(!!e.ctrlKey, 0xe0, 0xe4);
       this.sync(!!e.altKey, 0xe2, 0xe6);

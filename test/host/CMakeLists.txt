@@ -131,6 +131,9 @@ if(EMSCRIPTEN)
     target_compile_definitions(test_ooap_fixed PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.5")
     target_compile_definitions(test_ooap_jobs PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.5")
     target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
+    target_compile_definitions(test_usb PRIVATE EMU_OO2_LATEST_MACHINE="${PROJECT_SOURCE_DIR}/oo2/0.14/oo-2.machine"
+            EMU_OO2_KIT_13_MACHINE="${PROJECT_SOURCE_DIR}/oo2/0.13/oo-2.machine"
+            EMU_OO1_MACHINE="${PROJECT_SOURCE_DIR}/oo1/1.0/backplane.machine")
     target_compile_definitions(test_debugger PRIVATE
             EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
     target_compile_definitions(test_machine PRIVATE
