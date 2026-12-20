@@ -16,7 +16,9 @@
  * the OO-1 ($C580) and the OO-2 ($F8B000) alike, with the machine's own monitor setting and reading the card. And
  * 0.8.0's ooe_video_width() and ooe_video_height(): the frame's size, 640 x 480 on both until a program chooses
  * another screen mode (test_dpvideo shows 800 x 600's frame), 0 with no machine. And 0.9.0's ooe_set_ooap() and
- * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.13's) `ooap` line at the next open.
+ * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.14's) `ooap` line at the next open.
+ * And 0.10.0's ooe_usb_caps_lock(): the card's own Caps Lock, on from power-up on the OO-1 and firmware 1.1, none on
+ * firmware 1.2.
  */
 
 #include "harness.h"
@@ -450,7 +452,7 @@ TEST(the_oo2s_panel_lamps_carry_a20_a23_and_topram)
 
 TEST(the_oo2s_caps_lock_light_is_lit_from_power_up_and_a_key_puts_it_out)
 {
-    // USB firmware 1.1 starts with Caps Lock on and drives its light (the Mac's CAPS lamp, M8).
+    // USB firmware 1.1 (this kit's) starts with Caps Lock on and drives its light.
     Machine m = oo2_at_the_monitor();
     REQUIRE(m != nullptr);
     CHECK_EQ(ooe_usb_leds(m.get()), static_cast<int>(OOE_USB_LED_CAPS));
@@ -686,4 +688,22 @@ TEST(ooe_set_ooap_fits_the_oo_ap_at_the_next_open)
 
     ooe_set_ooap(nullptr, true); // no machine: nothing
     CHECK(!ooe_ooap(nullptr));
+}
+
+TEST(ooe_usb_caps_lock_is_the_cards_own_on_each_kit)
+{
+    // 0.10.0: the card's own Caps Lock, which the apps type letters by (ooe-6502 issue 73). On from power-up on the
+    // OO-1's card and on firmware 1.1 (oo2/0.11); none on firmware 1.2 (the latest kit, oo2/0.14).
+    Machine oo1 = opened(), old(ooe_new()), latest(ooe_new()), none(ooe_new());
+    REQUIRE(oo1 && old && latest && none);
+    REQUIRE(ooe_open(old.get(), EMU_OO2_KIT, nullptr, nullptr));
+    REQUIRE(ooe_open(latest.get(), EMU_OO2_LATEST, nullptr, nullptr));
+    CHECK(ooe_usb_caps_lock(oo1.get()));
+    CHECK(ooe_usb_caps_lock(old.get()));
+    CHECK(!ooe_usb_caps_lock(latest.get()));
+    ooe_usb_key(latest.get(), HID_CAPS_LOCK, true); // the key is a key there: still none
+    ooe_usb_key(latest.get(), HID_CAPS_LOCK, false);
+    typed(latest.get());
+    CHECK(!ooe_usb_caps_lock(latest.get()));
+    CHECK(!ooe_usb_caps_lock(none.get())); // no machine open
 }

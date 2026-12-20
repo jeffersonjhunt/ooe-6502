@@ -1,6 +1,6 @@
 /**
  * @file test_oo2_diag.cpp
- * @brief The OO-2's ROM diagnostics (kit oo2/0.13, BIOS 0.13): a clean machine passes, and each fault is named.
+ * @brief The OO-2's ROM diagnostics (kit oo2/0.14, BIOS 0.13): a clean machine passes, and each fault is named.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/diag.md, its stages 0-15, run from flash pages 6 and 7. A clean machine (with a card in the SD slot)
@@ -33,8 +33,9 @@
  * the sums, and whose IRQ handlers keep Y; oo2/0.10 since BIOS 0.10 (the kit since retired), whose U1 looked for
  * the USB card's revision 3, $B3, the kit's card; oo2/0.11 since BIOS 0.11, whose U1 takes $B2 or a later revision
  * (the kit's card is $B2 with firmware 1.1); oo2/0.12 since BIOS 0.12, whose pages 6-7 are 0.11's but for the sums
- * (its fix is the monitor's dump); oo2/0.13 since BIOS 0.13, 0.12's code, whose machine file has the OO-AP's line,
- * fitted only with the OO-AP switch on (off here, so stage 11 finds no card, as before; test_ooap_diag's is on).
+ * (its fix is the monitor's dump); oo2/0.14 since BIOS 0.14, 0.12's code but for the USB card's firmware 1.2 (no Caps Lock),
+ * whose machine file has the OO-AP's line, fitted only with the OO-AP switch on (off here, so stage 11 finds no card,
+ * as before; test_ooap_diag's is on).
  *
  * A whole quick run is about 45 s of the machine's time, about 12 s of the host's, so most fault cases are the slow
  * share (CMakeLists.txt, label oo2diagslow); the clean run, the monitor's T and the faults of stages 1-4

@@ -1242,6 +1242,62 @@ TEST(typed_text_comes_out_as_given_on_firmware_1_2)
     CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
 }
 
+namespace
+{
+    /// Text typed as the Mac app and the web page type it (ooe-6502 issue 73): the host's characters, its own Caps Lock
+    /// included, and never the Caps Lock key. A letter goes with Shift when its case differs from the card's own Caps
+    /// Lock (ooe_usb_caps_lock()); each key straight to the card, KEY read after it. @return what KEY took
+    std::string typed_as_the_apps_do(UsbCard &c, const std::string &text)
+    {
+        std::string got;
+        for (const char ch : text)
+        {
+            uint8_t usage = SPACE;
+            bool shift = false;
+            if (std::isalpha(static_cast<unsigned char>(ch)))
+            {
+                usage = static_cast<uint8_t>(A + (std::tolower(ch) - 'a'));
+                shift = (std::isupper(static_cast<unsigned char>(ch)) != 0) != c.caps_lock();
+            }
+            c.key(LSHIFT, shift);
+            c.key(usage, true);
+            c.key(usage, false);
+            got += static_cast<char>(c.peek(UsbCard::KEY) & 0x7F);
+            c.read(UsbCard::KEYCLR);
+        }
+        c.key(LSHIFT, false);
+        return got;
+    }
+
+    /// The kit's machine file loaded, its USB card typed on as the apps do.
+    void apps_type_exactly_on(const std::string &machine_file)
+    {
+        std::string error;
+        auto m = Machine::load(machine_file, {}, error);
+        if (!m)
+            std::printf("  %s\n", error.c_str());
+        REQUIRE(m != nullptr);
+        UsbCard *usb = m->find<UsbCard>();
+        REQUIRE(usb != nullptr);
+        CHECK_EQ(typed_as_the_apps_do(*usb, "ECHO MixedCase"), std::string("ECHO MixedCase"));
+    }
+} // namespace
+
+TEST(the_apps_type_mixed_case_as_typed_on_kit_oo2_0_14)
+{
+    apps_type_exactly_on(EMU_OO2_LATEST_MACHINE); // firmware 1.2: no Caps Lock in the card
+}
+
+TEST(the_apps_type_mixed_case_as_typed_on_an_older_oo2_kit)
+{
+    apps_type_exactly_on(EMU_OO2_KIT_13_MACHINE); // firmware 1.1: the card's Caps Lock on from power-up
+}
+
+TEST(the_apps_type_mixed_case_as_typed_on_the_oo1)
+{
+    apps_type_exactly_on(EMU_OO1_MACHINE); // the OO-1's card: its Caps Lock on from power-up, no firmware
+}
+
 TEST(the_machine_line_and_the_sessions_pads)
 {
     // `usb ... rev=2`, and the Session's host side: a pad plugged in by its number, kept through a power cycle.

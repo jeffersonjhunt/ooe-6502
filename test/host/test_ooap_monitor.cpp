@@ -4,7 +4,7 @@
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * The OO-AP is an optional card (the owner's answer 9, 2026-12-06): the kit's machine file has its `ooap` line
- * (oo2/0.13, oo-2's APO2), and the emulator fits it only when its switch is on, off by default (ooap's plan, APE6).
+ * (oo2/0.14, oo-2's APO2), and the emulator fits it only when its switch is on, off by default (ooap's plan, APE6).
  * Off, module 5 is empty, as on every kit before. On, what the owner sees first: break into the ROM's monitor and
  * drive the card at $F85000 by hand, typing only addresses and bytes on COM1. FMT 6 is MBF32, GW-BASIC's single;
  * REGSEL's high nibble the destination, its low the source; CMD 01 FLD, 02 FST, 08 FADD, 0A FMUL, 0B FDIV; ERRCODE's

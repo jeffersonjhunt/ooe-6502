@@ -1,11 +1,12 @@
 /**
- * @file test_oo2_kit_13.cpp
- * @brief The OO-2's kit oo2/0.13, the latest: what each ROM BIOS from 0.5 to 0.12 added, on BIOS 0.13.
+ * @file test_oo2_kit_14.cpp
+ * @brief The OO-2's kit oo2/0.14, the latest: what each ROM BIOS from 0.5 to 0.14 added, on BIOS 0.14.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * oo2/0.13 is oo-2's machine file (oo2/0.12's: the sound card, the Disk II and the USB card at $B2 with firmware 1.1;
- * and the OO-AP's line, fitted only with the emulator's OO-AP switch on, off here as by default) and ROM BIOS 0.13, as oo-2's tools/make_kit.py wrote them (its MANIFEST, held by tools/check_kit.py). The earlier
- * kits are frozen and held to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.13,
+ * oo2/0.14 is oo-2's machine file (oo2/0.13's: the sound card, the Disk II, the OO-AP's line, fitted only with the
+ * emulator's OO-AP switch on, off here as by default; with the USB card at $B2 with firmware 1.2) and ROM BIOS 0.14, as
+ * oo-2's tools/make_kit.py wrote them (its MANIFEST, held by tools/check_kit.py). The earlier kits are frozen and held
+ * to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.14,
  * run here on the latest one (the owner, 2026-12-18: the superseded kits' runs repeated these). In the order the BIOS
  * gained them:
  *
@@ -35,19 +36,20 @@
  *   (with no image, and with a stand-in image of the test's own, never Apple's bytes).
  * - BIOS 0.9, the IRQ handlers keep Y at 16 bits (oo-2's hw/bios.md, decision 32): an MVN interrupted by a COM1 byte
  *   or a USB key under the ROM copies whole, and A, X and Y come back from each handler.
- * - BIOS 0.11, the USB card at $B2 with firmware 1.1 (decisions 37-40): Caps Lock on and lit from power-up, and left
- *   off through START when a program set it off through LOCKS.
+ * - BIOS 0.11, the USB card at $B2 (decisions 37-40), with firmware 1.2 since BIOS 0.14 (decision 44): no Caps Lock
+ *   in the card, LOCKS $FF, and KBCFG's Pause NMI set by the boot. (Firmware 1.1's LOCKS is test_usb's.)
  * - BIOS 0.12, the monitor's dump stops at FFFFFF (decisions 41-42, the owner's report of 2026-12-07): FFFFF0.FFFFFF
  *   prints one row and the prompt; FFFFFF.FFFFFF one row of one byte, and '.' after it goes on from 000000; 1000.101F,
  *   the control, two rows.
  * - BIOS 0.13 is 0.12's code, for the kit whose machine file has the OO-AP's line (oo-2's hw/bios.md, decision 43):
  *   with the switch on, the card at the ROM's monitor is test_ooap_monitor's.
+ * - BIOS 0.14 is 0.13's code, for the kit whose USB card has firmware 1.2 (oo-2's hw/bios.md, decision 44).
  *
- * test_oo2_kit_13_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
+ * test_oo2_kit_14_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
  */
 
 #ifndef EMU_OO2_BANNER
-#define EMU_OO2_BANNER "OO-2 BIOS 0.13"
+#define EMU_OO2_BANNER "OO-2 BIOS 0.14"
 #endif
 #ifndef EMU_OO2_MINOR
 #define EMU_OO2_MINOR 13 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
@@ -1198,74 +1200,26 @@ TEST(the_roms_com1_and_usb_handlers_give_back_a_x_and_y_at_16_bits)
     }
 }
 
-// ==== BIOS 0.11: the USB card at $B2, firmware 1.1 ===================================================================
+// ==== BIOS 0.11 and 0.14: the USB card at $B2; firmware 1.2, no Caps Lock in the card ===============================
 
-namespace
+TEST(the_boot_finds_usb_b2_firmware_1_2_with_no_caps_lock)
 {
-    namespace locks
-    {
-        constexpr uint8_t PAUSE = 0x48;
-
-        /// The card's Caps Lock, its light, LOCKS and KBCFG, as they are now.
-        struct Keyboard
-        {
-            bool on;
-            bool lit;
-            uint8_t locks;
-            uint8_t kbcfg;
-        };
-        Keyboard keyboard(Rig &rig)
-        {
-            const UsbCard *usb = rig.session().machine().find<UsbCard>();
-            return {usb->caps_lock(), (usb->leds() & UsbCard::LED_CAPS) != 0, usb->peek(UsbCard::LOCKS),
-                    usb->peek(UsbCard::KBCFG)};
-        }
-    } // namespace locks
-} // namespace
-
-// ---- BIOS 0.11: the USB card at $B2, firmware 1.1 ------------------------------------------------------------
-
-TEST(the_boot_finds_usb_b2_firmware_1_1_and_leaves_caps_lock_on_and_lit)
-{
-    using namespace locks;
+    // oo-2's hw/bios.md, decisions 37-40 and 44: the ROM takes the card at $B2 and ORs Pause's NMI into KBCFG; firmware
+    // 1.2 (kit oo2/0.14) keeps no Caps Lock: LOCKS reads $FF, Caps Lock is off and its light dark (the ROM never writes
+    // LEDS).
     boot::BootKit m{{}};
     REQUIRE(m.ok);
     UsbCard *usb = m.rig.session().machine().find<UsbCard>();
     REQUIRE(usb != nullptr);
     CHECK_EQ(usb->peek(UsbCard::ID_REG), 0xB2);
     CHECK_EQ(usb->peek(UsbCard::FWMAJ), 1);
-    CHECK_EQ(usb->peek(UsbCard::FWMIN), 1);
-    CHECK_EQ(usb->peek(UsbCard::FWFEAT), UsbCard::FW_CAPS);
+    CHECK_EQ(usb->peek(UsbCard::FWMIN), 2);
+    CHECK_EQ(usb->peek(UsbCard::FWFEAT), 0x00);
     REQUIRE(m.until(boot::MONITOR));
-    const Keyboard k = keyboard(m.rig);
-    CHECK(k.on);
-    CHECK(k.lit);
-    CHECK_EQ(k.locks, UsbCard::LK_CAPS);
-    CHECK_EQ(k.kbcfg, 0x80); // Pause's NMI, which the boot ORed in: the card was driven ($B2 found)
-}
-
-TEST(caps_lock_set_off_through_locks_stays_off_and_dark_through_start_and_the_boot)
-{
-    using namespace locks;
-    boot::BootKit m{{}};
-    REQUIRE(m.ok);
-    REQUIRE(m.until(boot::MONITOR));
-    UsbCard *usb = m.rig.session().machine().find<UsbCard>();
-    usb->write(UsbCard::LOCKS, 0); // as a program would set it
-    Keyboard k = keyboard(m.rig);
-    CHECK(!k.on);
-    CHECK(!k.lit);
-    CHECK_EQ(k.locks, 0x00);
-    m.rig.session().start(); // START: the hard reset
-    REQUIRE(m.until(boot::MONITOR));
-    k = keyboard(m.rig);
-    CHECK(!k.on);
-    CHECK(!k.lit);
-    CHECK_EQ(k.locks, 0x00); // the ROM never writes LOCKS
-    CHECK_EQ(k.kbcfg, 0x80); // Pause's NMI back on
-    REQUIRE(m.rig.usb_key(PAUSE, true)); // and Pause still breaks into the monitor
-    REQUIRE(m.rig.usb_key(PAUSE, false));
-    CHECK(m.until("Break at"));
+    CHECK(!usb->caps_lock());
+    CHECK_EQ(usb->leds() & UsbCard::LED_CAPS, 0);
+    CHECK_EQ(usb->peek(UsbCard::LOCKS), 0xFF);
+    CHECK_EQ(usb->peek(UsbCard::KBCFG), 0x80); // Pause's NMI, which the boot ORed in: the card was driven ($B2 found)
 }
 
 // ==== BIOS 0.12: the monitor's dump stops at FFFFFF ==================================================================

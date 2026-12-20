@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.9.0
- * @date 2026-12-19
+ * @version 0.10.0
+ * @date 2026-12-20
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -61,6 +61,11 @@
  * 0.9.0 added ooe_set_ooap() and ooe_ooap(), at the end of the machine's group: the OO-AP switch (ooap's plan, APE6;
  * the owner, 2026-12-06: the card is optional, fitted only when switched on, off by default). Set before ooe_open(),
  * the only calls that do something on a machine that isn't open. Additions only: every 0.8 call is as it was.
+ *
+ * 0.10.0 added ooe_usb_caps_lock(), at the end of the USB card's group: the card's own Caps Lock, for a host that
+ * types the characters its keyboard makes (its own Caps Lock included) and never sends the Caps Lock key: a letter
+ * goes with Shift when the host made a capital and the card's Caps Lock is off, or a small letter and it is on
+ * (ooe-6502 issue 73). Additions only: every 0.9 call is as it was.
  */
 
 #include <stdbool.h>
@@ -72,7 +77,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 9
+#define OOE_C_VERSION_MINOR 10
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
@@ -407,7 +412,8 @@ void ooe_usb_mouse_wheel(ooe_machine *m, int32_t steps);
  * The keyboard's lights as they show (0.5.0), OOE_USB_LED_* bits, or -1 without the USB card. Its LEDS register as
  * the program wrote it; with the firmware's own Caps Lock (the OO-2's USB card, firmware 1.1), Caps Lock's light is
  * the card's Caps Lock (on from power-up; a Caps Lock key turns it over). On the OO-1's card the lights are the
- * program's alone: 0 until it writes LEDS, whatever Caps Lock does.
+ * program's alone: 0 until it writes LEDS, whatever Caps Lock does. With firmware 1.2 (kit oo2/0.14) the card
+ * keeps no Caps Lock: Caps Lock's light is LEDS's bit 1 as the program wrote it.
  */
 int ooe_usb_leds(const ooe_machine *m);
 /**
@@ -417,6 +423,12 @@ int ooe_usb_leds(const ooe_machine *m);
  * (ooe_usb_mouse_to()). Any pointer may be NULL. @return false without the USB card (absolute false, the limits 0)
  */
 bool ooe_usb_mouse_mode(const ooe_machine *m, bool *absolute, uint16_t *max_x, uint16_t *max_y);
+/**
+ * The USB card's own Caps Lock (0.10.0): true while it is on. The OO-1's card and the OO-2's before firmware 1.2 keep
+ * one, on from power-up and turned over only by the Caps Lock key (or, with firmware 1.1, LOCKS); firmware 1.2 keeps
+ * none, so false. A letter the card cooks comes out a capital when Shift differs from it. False without the USB card.
+ */
+bool ooe_usb_caps_lock(const ooe_machine *m);
 
 /* --- the serial card's joysticks --------------------------------------------------------------------- */
 

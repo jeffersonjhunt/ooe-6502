@@ -5,6 +5,17 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+No Caps Lock in the apps or the OO-2's card (ooe-6502 issue 73, oo-2 issue 34). Kit `oo2/0.14` (BIOS 0.14, oo-2's
+firmware 1.2 for the USB card) is the latest: its card keeps no Caps Lock, so a letter's case is its Shift's, and the
+Caps Lock key is passed to the program as any key, its light the program's (LEDS). The emulator's USB card takes
+`fw=1.2` (ID `$B2`, no FWFEAT bits); `fw=1.0` and `fw=1.1` are as before. The Mac app and the web page move to kit
+`oo2/0.14` and type exactly the characters the host makes, its own Caps Lock included: they keep no Caps Lock, never
+send the Caps Lock key, and send a letter with Shift when its case differs from the card's own Caps Lock (so typing
+is exact on the OO-1 and the older OO-2 kits, whose cards keep one, too). C API 0.10.0 adds `ooe_usb_caps_lock()`,
+the card's own Caps Lock, with its web binding. Removed: the Mac app's toolbar CAPS lamp and its following of the
+Mac's Caps Lock, and the web page's CAPS toggle and its setting. The Mac app's card for kit 0.14 comes with OODOS
+2.14 (oodos issue 183); until then its pin is still OODOS 2.12's.
+
 Typed text comes out as given, whatever the USB card's Caps Lock is (ooe-6502 issue 66). The OO-2's card (firmware
 1.1) starts with Caps Lock on, so text the headless emulator typed with Shift for capitals came out with each
 letter's case turned over: `type ECHO MixedCase\r` gave `echo mIXEDcASE`. Now the headless emulator's `type` (the
