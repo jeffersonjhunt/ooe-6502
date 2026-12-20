@@ -28,8 +28,6 @@ namespace ooe::test_api
     {
         constexpr Version VERSION{OOE_TEST_API_MAJOR, OOE_TEST_API_MINOR, OOE_TEST_API_PATCH}; // CMakeLists.txt's
 
-        constexpr uint8_t LEFT_SHIFT = 0xE1;
-
         /// The HID usage of a key on a US keyboard, and whether it wants Shift; usage 0: no key.
         struct Key
         {
@@ -330,12 +328,7 @@ namespace ooe::test_api
         for (char c : text)
         {
             const Key k = key_of(c);
-            if (k.shift)
-                usb_key(LEFT_SHIFT, true);
-            usb_key(k.usage, true);
-            usb_key(k.usage, false);
-            if (k.shift)
-                usb_key(LEFT_SHIFT, false);
+            session_->usb()->queue_typed(k.usage, k.shift); // a letter in its own case, whatever Caps Lock is
         }
         return true;
     }

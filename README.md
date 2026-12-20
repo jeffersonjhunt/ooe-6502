@@ -247,7 +247,7 @@ TEXT takes escapes: `\r` Return, `\n`, `\t`, `\e` Esc, `\\` a backslash, `\xHH` 
 | `until TEXT` | run until COM1 prints TEXT (escapes as above; its spaces kept), then stop at the prompt again |
 | `wait MS` | run MS milliseconds of machine time, then stop again |
 | `key [down\|up] SPEC...` | the USB keyboard: press and release each key (or only press, or only release) |
-| `type TEXT` | type TEXT on the USB keyboard, US layout (`\r` is Return) |
+| `type TEXT` | type TEXT on the USB keyboard, US layout (`\r` is Return), exactly as given whatever Caps Lock is |
 | `mouse move DX DY`, `mouse to X Y` | the USB mouse: move it, or put the host's pointer at X, Y (in absolute mode the position, clamped to the card's limits; in relative mode the move from the last `to`) |
 | `mouse down [B]`, `mouse up [B]`, `mouse click [B]`, `mouse wheel N` | its buttons, 1-5 (1, the left, by default), and its wheel |
 | `screen FILE` | write the video card's last frame as a PPM |
@@ -262,6 +262,11 @@ A key SPEC is `MOD+...+KEY`: a MOD is `ctrl`, `shift`, `alt`, `gui` (the left on
 `printscreen`, `scrolllock`, `pause`, `insert`, `home`, `pgup`, `delete`, `end`, `pgdn`, `right`, `left`, `down`,
 `up`, `numlock`, or a modifier's name), one printable character (shifted where the US layout needs it: `key A` is
 Shift and A), or a HID usage in hex, `$HH`. So `key ctrl+c`, `key shift+tab`, `key down shift`, `key $29`.
+
+`type` gives each letter in the case it is written in, whatever the USB card's Caps Lock is (the OO-2's card starts
+with it on): as each letter's turn comes, it goes with Shift or without by the keyboard's Caps Lock light, so
+`type ECHO MixedCase\r` prints `MixedCase`. `key capslock` still turns Caps Lock over, for a program that reads it,
+and text typed after it is still exact. `key` presses the keys it names, as they are.
 
 The USB input goes as the keyboard and mouse would send it, in machine time: one key change each 8 ms poll, a
 character held back until the program has taken the last one, and each mouse change 8 ms after the one before, so
