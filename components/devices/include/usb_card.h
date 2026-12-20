@@ -26,8 +26,10 @@
  * does, and a burst (a paste, a page typing for a test) must not overwrite
  * it while the software is busy. A lone key is never held back.
  * queue_typed() queues one character of text the same way, its case exact:
- * a letter's Shift is decided as its turn comes, from Caps Lock's light
- * (leds()), so the letter comes out as asked whatever Caps Lock is then.
+ * a letter's Shift is decided as its turn comes, from the card's own Caps
+ * Lock (caps_lock(), not its light, which on the unversioned card and
+ * firmware 1.0 is software's), so the letter comes out as asked whatever
+ * Caps Lock is then.
  *
  * Keyboard. Every press and release goes into the raw event FIFO (128 bytes:
  * usage, then flags, bit 7 = release; a full FIFO drops the event whole),
@@ -239,7 +241,7 @@ namespace ooe::emu
         void queue_key(uint8_t usage, bool down);
         /// One character of text typed at the keyboard's pace, as queue_key() would type it: `usage` pressed and let
         /// go, with Shift around it when `shift`. On a letter (a-z) `shift` means a capital, and Shift goes or not as
-        /// the letter's turn comes, by Caps Lock's light (leds()) then: the letter comes out in the case asked for,
+        /// the letter's turn comes, by the card's own Caps Lock (caps_lock()) then: the letter comes out as asked for,
         /// whatever Caps Lock is, and a Caps Lock key queued before it counts. Other keys take `shift` as given.
         void queue_typed(uint8_t usage, bool shift);
         static constexpr unsigned POLL_MS = 8;

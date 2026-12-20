@@ -331,6 +331,27 @@ TEST(typed_text_comes_out_as_given_with_caps_lock_on_from_power_up)
     CHECK(c.caps_lock()); // the card's state is left as it was
 }
 
+TEST(typed_text_comes_out_as_given_on_the_unversioned_card)
+{
+    // ooe-6502 issue 73: the unversioned card starts with Caps Lock on and its light dark (LEDS is software's), so a
+    // letter's Shift goes by the card's Caps Lock, not the light, or every letter comes out the other case.
+    UsbCard c(2);
+    REQUIRE(c.caps_lock());
+    REQUIRE((c.leds() & UsbCard::LED_CAPS) == 0);
+    queue_text(c, "ECHO MixedCase");
+    CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
+}
+
+TEST(typed_text_comes_out_as_given_on_firmware_1_0)
+{
+    // ooe-6502 issue 73: as on the unversioned card, firmware 1.0's light is software's; typing goes by Caps Lock.
+    UsbCard c(2, UsbCard::FW_1_0);
+    REQUIRE(c.caps_lock());
+    REQUIRE((c.leds() & UsbCard::LED_CAPS) == 0);
+    queue_text(c, "ECHO MixedCase");
+    CHECK_EQ(take_typed(c), std::string("ECHO MixedCase"));
+}
+
 TEST(typed_text_comes_out_as_given_after_a_caps_lock_key)
 {
     // The Caps Lock key still turns Caps Lock over, and text typed after it is still exact: also when the key is

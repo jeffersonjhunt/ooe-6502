@@ -51,7 +51,7 @@
  * TEXT (type, until, and the command line's --until and --exit-on) takes escapes: \r Return, \n, \t, \e Esc,
  * \\ a backslash, \xHH any byte (unescape()).
  *
- * `type` gives each letter in its own case: its Shift is decided as its turn comes, by the card's Caps Lock light
+ * `type` gives each letter in its own case: its Shift is decided as its turn comes, by the card's own Caps Lock
  * (UsbCard::queue_typed()), so a `key capslock` turns Caps Lock over and the text typed after it is still exact.
  *
  * The USB input is paced as a keyboard and mouse send it, in machine time: keys go to the card's own queue
