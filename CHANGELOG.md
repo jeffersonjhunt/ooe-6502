@@ -37,6 +37,17 @@ the order it came in among those alike (GameController gives no vendor or produc
 by the browser's Gamepad.id (which has the vendor and product numbers where the browser gives them) and that order.
 A controller not set up takes the lowest free number, as before.
 
+A Debug window for OODOS's debug lines (ooe-6502 issue 63, for OODOS 2.14's debug channel, oodos issue 169): in the
+Mac app, Machine ▸ Debug Lines (⇧⌘L, also in the Window menu); on the OO-2's web page, the debugger's Debug tab. On
+the OO-2 the lines are taken out of COM1's bytes by their marker, so COM1's terminal shows the shell without them, and
+the Debug window shows each with its frame (the machine's own time), its process and its level's letter, coloured by
+level (errors red, warnings yellow, info as it is, debug cyan, trace dim). Levels E W I D T, all shown at first, a
+program filter, Find, Pause (the lines keep coming; the view stops following them), Clear and Save…; a footer with
+the levels shown, the lines kept and the lines OODOS said it dropped.
+
+The Mac app's serial terminal has no Caps button now (ooe-6502 issue 73): COM1 gets exactly the characters the Mac
+types, its own Caps Lock and Shift as in any Mac app. The OO-1's monitors know only capitals: type them so.
+
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
 The OO-2's video card's screen modes, 640×480 and 800×600, and its text layer's cell size; the OO-2's four gamepads

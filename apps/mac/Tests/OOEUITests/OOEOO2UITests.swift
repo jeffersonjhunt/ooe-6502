@@ -136,14 +136,15 @@ final class OOEOO2UITests: XCTestCase {
         return t[r.upperBound...].contains(monitor) && t.hasSuffix("*")
     }
 
-    /// VER at the prompt answers `version`: COM1 is a console of OODOS's as the keyboard is (Caps types capitals).
+    /// VER at the prompt answers `version`: COM1 is a console of OODOS's as the keyboard is (the
+    /// command echoed as typed).
     private func verAnswers(_ app: XCUIApplication, _ terminal: XCUIElement, _ version: String) {
         terminal.click()
         terminal.typeText("ver")
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually(20) {
             let t = self.terminalText(app)
-            return t.range(of: self.prompt + " VER", options: .backwards).map { t[$0.upperBound...].contains(version) } ?? false
+            return t.range(of: self.prompt + " ver", options: .backwards).map { t[$0.upperBound...].contains(version) } ?? false
         }, terminalText(app))
     }
 
@@ -454,14 +455,14 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertEqual(keyCode(app), code, "Q with the Mac's Caps Lock \(code == "51" ? "on" : "off")")
     }
 
-    /// The prompt again after `command`, typed at it.
+    /// The prompt again after `command`, typed at it (and echoed as typed).
     private func typeCommand(_ app: XCUIApplication, _ terminal: XCUIElement, _ command: String) {
         terminal.click()
         terminal.typeText(command)
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually(20) {
             let t = self.terminalText(app)
-            return t.range(of: self.prompt + " " + command.uppercased(), options: .backwards).map { t[$0.upperBound...].contains(self.prompt) } ?? false
+            return t.range(of: self.prompt + " " + command, options: .backwards).map { t[$0.upperBound...].contains(self.prompt) } ?? false
         }, terminalText(app))
     }
 

@@ -8,7 +8,9 @@
 // 12 ms), so a Mac too slow for the clock runs the machine slower, not the window. The DS3231 is kept with
 // this Mac's clock at every speed but Max. Then the new video frame goes to the screen, the samples to the
 // speaker, the serial line's output (COM1) to the terminal (OOEKit's Terminal, shown in its own window), and a
-// changed SD card is written back to its file once the card has been quiet (OOEKit's SdFile, which says when).
+// changed SD card is written back to its file once the card has been quiet (OOEKit's SdFile, which says when). On a
+// 65816 machine OODOS's debug lines (2.14's debug channel) are taken out of COM1's bytes first, to the Debug window
+// (DebugView.swift), each stamped with the machine's frame, its cycles in 60ths of a second (never the clock's).
 //
 // The SD card's file is also written when the card comes out, when the power goes off and when the app quits
 // (AppDelegate). A write that fails says so in an alert; the card stays changed, so the next save tries again.
@@ -69,6 +71,12 @@ final class Emulator: ObservableObject {
     let terminal = Terminal()
     /// Told when the terminal's text changes.
     var onSerial: (() -> Void)?
+    /// OODOS's debug lines (from 2.14), taken out of COM1's bytes on a 65816 machine (OOEKit's DebugSplitter): the
+    /// Debug window's (DebugView.swift), kept while it is closed too.
+    let debugLog = DebugLog()
+    private let debugSplitter = DebugSplitter()
+    /// Moves when the debug log changes, for the Debug window.
+    @Published private(set) var debugCount = 0
     lazy var keyboard = UsbKeyboard { [machine] usage, down in machine.usbKey(usage, down: down) }
     /// The serial card's joysticks, from keys (off by default) and game controllers (Input.swift).
     lazy var joysticks = Joysticks { [machine] n, bits in machine.setJoystick(n, bits) }
@@ -164,8 +172,6 @@ final class Emulator: ObservableObject {
     @Published private(set) var sdReadOnly = false
     /// Insert… asked for (the menu's or the toolbar's): the window shows the file chooser.
     @Published var choosingCard = false
-    /// The serial terminal types capitals (the page's CAPS, on by default: the monitors know only capitals).
-    @Published var serialCaps = true
     private var sd: SdFile?
     /// The last automatic save failed: no more until one that is asked for (eject, power off, quit) works.
     private var autosaveFailed = false
@@ -247,6 +253,7 @@ final class Emulator: ObservableObject {
         frameImage = nil
         onFrame?(nil)
         terminal.clear()
+        debugSplitter.reset()
         onSerial?()
         measuredHz = 0
         powered = true
@@ -290,11 +297,7 @@ final class Emulator: ObservableObject {
             // The DS3231 counts the CPU's time, so a slow frame leaves it behind: it catches up as the machine
             // runs. Max is meant to run ahead of it.
             if ran > 0 && clock != nil { machine.syncRtc() }
-            let serial = machine.takeOutput()
-            if !serial.isEmpty {
-                terminal.write(serial)
-                onSerial?()
-            }
+            fromCom1(machine.takeOutput())
             speaker.feed(machine.takeAudio())
             showVideo()
             tickDisks(now: now)
@@ -380,6 +383,7 @@ final class Emulator: ObservableObject {
                 machine.setRtc()
                 videoSeen = .max
                 terminal.clear() // a fresh screen, as the page's
+                debugSplitter.reset()
                 onSerial?()
                 powered = true
             } catch {
@@ -400,14 +404,32 @@ final class Emulator: ObservableObject {
 
     /// What a step made while the frame loop is paused: the serial line's text and the picture.
     private func drain() {
-        let serial = machine.takeOutput()
-        if !serial.isEmpty {
-            terminal.write(serial)
-            onSerial?()
-        }
+        fromCom1(machine.takeOutput())
         _ = machine.takeAudio()
         showVideo()
     }
+
+    /// COM1's bytes: OODOS's debug lines (a 65816 machine's) to the debug log, stamped with the machine's frame, and
+    /// the rest to the terminal.
+    private func fromCom1(_ bytes: [UInt8]) {
+        guard !bytes.isEmpty else { return }
+        var shown = bytes
+        if is65816 {
+            let (rest, lines) = debugSplitter.split(bytes, frame: DebugText.frame(cycles: machine.cycles, hz: machine.nativeHz))
+            shown = rest
+            if !lines.isEmpty {
+                debugLog.append(lines)
+                debugChanged()
+            }
+        }
+        if !shown.isEmpty {
+            terminal.write(shown)
+            onSerial?()
+        }
+    }
+
+    /// The debug log changed (lines came, or the Debug window cleared it).
+    func debugChanged() { debugCount &+= 1 }
 
     /// The debugger's Halt and Run on a machine without a panel: the frame loop stops running it, or goes on.
     func setPaused(_ on: Bool) {

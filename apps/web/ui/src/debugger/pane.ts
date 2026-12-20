@@ -1,7 +1,8 @@
 /**
  * The debugger (mockup C), in the right-hand drawer it shares with
  * Settings (ui/drawer.ts, which opens and closes it), with tabs. CPU (registers and flags), Bus trace, Breakpoints and Devices
- * (the cards' registers) work; Memory comes later and shows as such.
+ * (the cards' registers) work; Memory comes later and shows as such. Given a `debug` view (the OO-2's page), a Debug
+ * tab shows OODOS's debug lines (src/debug/view.ts), the Mac app's Debug window.
  *
  * It costs nothing while closed: registers are watched only while the CPU
  * tab is showing and the trace recorded only while its tab is, so the port
@@ -20,32 +21,42 @@ import { oo2DevicesView } from "./devices-oo2";
 import { registersView } from "./registers";
 import { TRACE_ROWS, traceView } from "./trace";
 
-type Tab = "cpu" | "trace" | "bps" | "dev";
+type Tab = "cpu" | "trace" | "bps" | "dev" | "log";
 const TABS: { id: Tab | "mem"; text: string; later?: boolean }[] = [
   { id: "cpu", text: "CPU" },
   { id: "trace", text: "Bus trace" },
   { id: "bps", text: "Breakpoints" },
   { id: "mem", text: "Memory", later: true },
   { id: "dev", text: "Devices" },
+  { id: "log", text: "Debug" },
 ];
+
+/** The Debug tab's view (src/debug/view.ts): OODOS's debug lines, drawn only while shown. */
+export interface DebugTab {
+  element: HTMLElement;
+  setShown(on: boolean): void;
+}
 
 const TRACE_DEPTH = 1024;
 const POLL_MS = 250;
 
-export function debuggerPane(port: MachinePort, options: { wide?: boolean } = {}) {
+export function debuggerPane(port: MachinePort, options: { wide?: boolean; debug?: DebugTab } = {}) {
   const wide = options.wide ?? false;
   const bps = new Breakpoints(port, wide);
   const regs = registersView(wide ? "65816" : "6502");
   const trace = traceView(wide);
   const bpv = breakpointsView(bps);
   const devs = wide ? oo2DevicesView(port) : devicesView(port);
-  const sections: Record<Tab, HTMLElement> = { cpu: regs.element, trace: trace.element, bps: bpv.element, dev: devs.element };
+  const debug = options.debug;
+  const sections: Partial<Record<Tab, HTMLElement>> = { cpu: regs.element, trace: trace.element, bps: bpv.element, dev: devs.element, log: debug?.element };
+  const tabs: Tab[] = ["cpu", "trace", "bps", "dev", ...(debug ? (["log"] as Tab[]) : [])];
 
   let open = false; // the drawer says
-  let tab: Tab = (["cpu", "trace", "bps", "dev"] as Tab[]).find((t) => t === prefs.get("dbg.tab")) ?? "cpu";
+  let tab: Tab = tabs.find((t) => t === prefs.get("dbg.tab")) ?? "cpu";
   let connected = false;
 
-  const tabButtons = TABS.map((t) => {
+  // The Debug tab only where there is a debug view (the OO-2's page: OODOS 2.14's debug channel).
+  const tabButtons = TABS.filter((t) => t.id !== "log" || debug).map((t) => {
     const b = h(
       "button",
       {
@@ -67,6 +78,7 @@ export function debuggerPane(port: MachinePort, options: { wide?: boolean } = {}
 
   /** Watch what the open tab shows, and nothing else. */
   const watch = () => {
+    debug?.setShown(open && tab === "log");
     if (!connected) return;
     port.watchRegisters(open && tab === "cpu");
     port.setTrace(open && tab === "trace", TRACE_DEPTH);
@@ -76,7 +88,7 @@ export function debuggerPane(port: MachinePort, options: { wide?: boolean } = {}
     tab = t;
     prefs.set("dbg.tab", t);
     tabButtons.forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
-    body.replaceChildren(sections[t]);
+    body.replaceChildren(sections[t]!);
     watch();
     polledAt = -1; // fresh now, not at the next poll
   }

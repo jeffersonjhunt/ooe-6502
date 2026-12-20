@@ -20,8 +20,6 @@ struct TerminalWindow: View {
             .frame(minWidth: 480, idealWidth: 700, minHeight: 240, idealHeight: 520)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Toggle(isOn: $emulator.serialCaps) { Label("Caps", systemImage: "capslock") }
-                        .help("Type capitals, as the monitors expect")
                     Button { emulator.terminal.clear(); emulator.onSerial?() } label: {
                         Label("Clear", systemImage: "clear")
                     }
@@ -166,7 +164,7 @@ final class TerminalTextView: NSTextView {
         if event.modifierFlags.contains(.command) { m.insert(.command) }
         // Control's letters by the key, not what Control made of it; otherwise the character as typed.
         let chars = (m.contains(.control) ? event.charactersIgnoringModifiers : event.characters) ?? ""
-        if let bytes = SerialKeys.bytes(keyCode: event.keyCode, characters: chars, modifiers: m, caps: emulator.serialCaps) {
+        if let bytes = SerialKeys.bytes(keyCode: event.keyCode, characters: chars, modifiers: m) {
             emulator.sendSerial(bytes)
         } else {
             super.keyDown(with: event)
@@ -175,7 +173,7 @@ final class TerminalTextView: NSTextView {
 
     override func paste(_ sender: Any?) {
         guard let emulator, let text = NSPasteboard.general.string(forType: .string) else { return }
-        emulator.sendSerial(SerialKeys.paste(text, caps: emulator.serialCaps))
+        emulator.sendSerial(SerialKeys.paste(text))
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
