@@ -3,7 +3,7 @@
 //
 // The card is published on the assets site as a gzipped image, and a JSON file pins it: its URL and two sha256s, the
 // gzip's and the image's, in the shape of the website's own (apps/web/ui/src/oo2-card.json; the two may name
-// different cards, each for its own kit), with the card's OODOS version and the kit it needs ("oo2/0.12"). It is
+// different cards, each for its own kit), with the card's OODOS version and the kit it needs ("oo2/0.14"). It is
 // fetched with Catalog's plain HTTPS GET (a generic User-Agent, nothing of the person's) and checked as the web page's
 // fetchPublishedCard (ui/sd-bar.ts) checks it: the gzip's sum before anything is unzipped, then the image's. Anything
 // else is refused, saying why: bytes that aren't gzip (the published file is), a sum that doesn't match, a gzip that
@@ -27,7 +27,7 @@ public struct OO2Card: Equatable, Sendable {
     public var url: URL
     public var gzipSha256: String
     public var imageSha256: String
-    /// The OODOS version on the card ("2.4"), and the kit it needs ("oo2/0.12"): nil where the JSON doesn't say.
+    /// The OODOS version on the card ("2.4"), and the kit it needs ("oo2/0.14"): nil where the JSON doesn't say.
     public var version: String?
     public var kit: String?
 

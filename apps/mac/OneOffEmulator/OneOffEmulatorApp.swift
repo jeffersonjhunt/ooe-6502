@@ -1,4 +1,4 @@
-// OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-2 0.12 kit with the latest OODOS's
+// OneOffEmulatorApp.swift — the One Off Emulator on a Mac: a window running the OO-2 0.14 kit with the latest OODOS's
 // card (or the OO-1 1.0 kit, or a machine file: File ▸), its screen, keyboard, mouse, joysticks and sound, an SD card from a file (its changes written back
 // to it), power, reset and the machine's speeds, Apple II mode's ROMs and the Disk II (a disk's changes written back
 // too), the disk catalog and the CRT look, and Settings' Keyboard pane (Command shortcuts as the machine's Control
@@ -221,27 +221,6 @@ struct MachineCommands: Commands {
     }
 }
 
-/// The OO-2's keyboard's Caps Lock light, beside the power: the machine's, not the Mac's.
-struct CapsLamp: View {
-    var on: Bool
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(on ? Color.green : Color.secondary.opacity(0.25))
-                .frame(width: 8, height: 8)
-            Text("CAPS").font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .foregroundStyle(on ? Color.primary : Color.secondary)
-        }
-        .padding(.horizontal, 4)
-        .help("The machine's Caps Lock light (its keyboard's, not this Mac's)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityIdentifier("caps-lamp")
-        .accessibilityLabel(on ? "CAPS on" : "CAPS off")
-        .accessibilityValue(on ? "on" : "off")
-    }
-}
-
 struct ContentView: View {
     @ObservedObject var emulator: Emulator
     @Environment(\.openWindow) private var openWindow
@@ -260,9 +239,6 @@ struct ContentView: View {
                     Button { emulator.reset() } label: { Label("Reset", systemImage: "arrow.counterclockwise") }
                         .help("START: a hard reset through the north bridge")
                         .disabled(!emulator.powered)
-                    if emulator.hasCapsLamp {
-                        CapsLamp(on: emulator.capsLight)
-                    }
                 }
                 ToolbarItem(placement: .principal) {
                     Picker("Clock", selection: $emulator.speed) {

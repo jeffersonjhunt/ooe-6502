@@ -1,12 +1,12 @@
 // OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7, M8 and "The latest OODOS"):
-// the app opens the 0.12 kit at launch, its OODOS card is fetched from the site into the run's own support folder and
+// the app opens the 0.14 kit at launch, its OODOS card is fetched from the site into the run's own support folder and
 // checked, and the machine boots the app's own OODOS card to SYSTEM:/>, where VER answers, and File ▸ OO-1 1.0 Kit
-// and OO-2 0.12 Kit switch machines; a pointer naming OODOS 2.3.1 has that card fetched and booted at launch instead; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
+// and OO-2 0.14 Kit switch machines; a pointer naming OODOS 2.3.1 has that card fetched and booted at launch instead; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
 // halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
 // changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
 // card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
-// $123456 (A20 lit, TOPRAM dark) seen by the monitor, the CAPS lamp, the machine's own Caps Lock light, following
-// the Mac's from power-up and dark with the power off, and a letter typed on the screen coming in the Mac's case.
+// $123456 (A20 lit, TOPRAM dark) seen by the monitor, and a letter typed on the screen coming in the Mac's case (the
+// app keeps no Caps Lock and shows no CAPS lamp: ooe-6502 issue 73).
 //
 // The OODOS card is the real one, fetched by the app as a person's first run fetches it: those tests need the
 // network, as the catalog's does, and fail (never skip) without it. Each run has its own support folder
@@ -15,6 +15,7 @@
 // -ApplePersistenceIgnoreState).
 
 import AppKit
+import CryptoKit
 import XCTest
 
 @MainActor
@@ -164,24 +165,67 @@ final class OOEOO2UITests: XCTestCase {
         // File has the way to the OO-1, and back.
         menu(app, "File", "OO-1 1.0 Kit")
         XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-1 ") }, main.title)
-        menu(app, "File", "OO-2 0.12 Kit")
+        menu(app, "File", "OO-2 0.14 Kit")
         XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-2 ") }, main.title)
     }
 
-    func testAPointerNamingAnotherOODOSHasItsCardFetchedAndBootedAtLaunch() throws {
-        // OODOS 2.3.1's card, as published (its own sha256 file, checked 2026-12-09), named by a pointer of the test's.
+    /// OOE_UI_CARD's card for kit oo2/0.14 (OOEOO2CardUITests' variable: a path or URL of an `oodos2-<version>.img`
+    /// or `.img.gz`, with OOE_UI_CARD_SHA256 its sha256), its image and version; nil with none named.
+    private func cardFor014() throws -> (image: Data, version: String)? {
+        let env = ProcessInfo.processInfo.environment
+        guard let named = env["OOE_UI_CARD"], !named.isEmpty else { return nil }
+        guard let url = named.contains("://") ? URL(string: named) : URL(fileURLWithPath: named) else {
+            XCTFail("OOE_UI_CARD isn't a path or a URL: \(named)")
+            return nil
+        }
+        let bytes = try Data(contentsOf: url)
+        let sum = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(sum, env["OOE_UI_CARD_SHA256"]?.lowercased(), "OOE_UI_CARD_SHA256")
+        let file = url.lastPathComponent
+        guard let r = file.range(of: #"^oodos2-([0-9]+(\.[0-9]+)*)\.img(\.gz)?$"#, options: .regularExpression) else {
+            throw XCTSkip("OOE_UI_CARD's name says no version (oodos2-<version>.img.gz): \(file)")
+        }
+        let version = String(file[r].dropFirst("oodos2-".count).prefix { $0.isNumber || $0 == "." })
+        let image = file.hasSuffix(".gz") ? try Self.gunzip(bytes) : bytes
+        return (image, version.hasSuffix(".") ? String(version.dropLast()) : version)
+    }
+
+    /// A gzip file's contents (RFC 1952: its header, then raw DEFLATE, then CRC and length).
+    private static func gunzip(_ gz: Data) throws -> Data {
+        let b = [UInt8](gz)
+        guard b.count > 18, b[0] == 0x1F, b[1] == 0x8B, b[2] == 8 else { throw XCTSkip("OOE_UI_CARD: not a gzip file") }
+        let flags = b[3]
+        var i = 10
+        if flags & 4 != 0 { i += 2 + (Int(b[i]) | Int(b[i + 1]) << 8) }
+        if flags & 8 != 0 { while i < b.count && b[i] != 0 { i += 1 }; i += 1 }
+        if flags & 16 != 0 { while i < b.count && b[i] != 0 { i += 1 }; i += 1 }
+        if flags & 2 != 0 { i += 2 }
+        return try (Data(b[i..<(b.count - 8)]) as NSData).decompressed(using: .zlib) as Data
+    }
+
+    func testAPointerNamingAnotherOODOSHasItsCardBootedAtLaunch() throws {
+        // A pointer of the test's naming another OODOS for the app's kit, oo2/0.14, has that card booted in place of
+        // the app's own. Until OODOS 2.14's card is published (oodos issue 183), the card is OOE_UI_CARD's, one built
+        // from oodos main for 0.14, kept in the support folder's Cards beforehand as a fetched card is kept (so no
+        // fetch: the app's own card's test fetches). Without one, skipped.
+        guard let card = try cardFor014() else {
+            throw XCTSkip("needs OOE_UI_CARD: a card for kit oo2/0.14 until OODOS 2.14's is published")
+        }
+        let name = "oodos2-\(card.version).img"
+        try FileManager.default.createDirectory(at: cards, withIntermediateDirectories: true)
+        try card.image.write(to: cards.appendingPathComponent(name))
+        let gzSum = String(repeating: "0", count: 64) // not fetched: kept already
+        let imageSum = SHA256.hash(data: card.image).map { String(format: "%02x", $0) }.joined()
         let pointer = support.appendingPathComponent("latest.json")
         try Data("""
-            {"version": "2.3.1", "kit": "oo2/0.12",
-             "url": "https://assets.oneoffendeavors.com/oo-2/oodos/2.3.1/oodos2-2.3.1.img.gz",
-             "gzipSha256": "5a4dfaf8ba748a50fa16ad6d45b9131ee6e7ca0c9e3163ed651746dfdbf9f235",
-             "imageSha256": "fff061b92068d63d1c89873077b8b12355dd5221753f782329460d40caaef1ad"}
+            {"version": "\(card.version)", "kit": "oo2/0.14",
+             "url": "https://assets.oneoffendeavors.com/oo-2/oodos/\(card.version)/\(name).gz",
+             "gzipSha256": "\(gzSum)", "imageSha256": "\(imageSum)"}
             """.utf8).write(to: pointer)
         let app = launch(["OOE_OODOS_LATEST": pointer.absoluteString])
         let terminal = atThePrompt(app)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: support.appendingPathComponent("Cards/oodos2-2.3.1.img").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: cards.appendingPathComponent("oodos2-\(appCard).img").path))
-        verAnswers(app, terminal, "OODOS 2.3.1")
+        verAnswers(app, terminal, "OODOS \(card.version)")
     }
 
     /// The debugger's window open on a tab (CPU's by default).
@@ -302,59 +346,6 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(10) { self.terminalText(app).contains("123456: A5 A5") }, terminalText(app))
     }
 
-    /// The Caps Lock key itself can't be pressed from here: XCUITest's Caps Lock (typeKey(.capsLock), or as a
-    /// modifier) never reaches the app as a key or a flags change (tried on the build Mac, 2026-12-06). The rule of
-    /// the press is OO2WindowTests' (UsbKeyboard.syncCaps() to usbLeds); this is the lamp in the window. The card's
-    /// Caps Lock is on from power-up; the machine's follows the Mac's (1.3), so the lamp shows the Mac's at launch and
-    /// after a cold start, and is dark with the power off.
-    func testTheCapsLampFollowsTheMacsCapsLockFromPowerUpAndIsDarkWithThePowerOff() throws {
-        let mac = NSEvent.modifierFlags.contains(.capsLock) ? "on" : "off"
-        let (app, _) = try atTheMonitor()
-        let caps = app.descendants(matching: .any)["caps-lamp"]
-        XCTAssertTrue(caps.waitForExistence(timeout: 10))
-        // "CAPS on" or "CAPS off": the label (the toolbar's item doesn't pass its value on).
-        let lit = { String(caps.label.split(separator: " ").last ?? "") }
-        XCTAssertTrue(eventually(5) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
-        menu(app, "Machine", "Power Off")
-        XCTAssertTrue(eventually(5) { lit() == "off" }, caps.label)
-        menu(app, "Machine", "Power On") // a cold start: the USB card's Caps Lock on, then the Mac's again
-        XCTAssertTrue(eventually(10) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
-    }
-
-    /// A program that sets the card's Caps Lock (its LOCKS register, $F8B008: OOBASIC turns it on as it starts, as
-    /// GW-BASIC did) has it put back to the Mac's at the next frame, with no key and no change of focus: 1.3's first
-    /// way compared only at power on, START, the screen taking the keys and the Mac's key, so after OOBASIC started
-    /// the lamp stayed lit with the Mac's off, typing gave capitals and the Mac's key seemed to do nothing. Here the
-    /// monitor writes LOCKS from the terminal's window, the screen's not key, and the lamp, then Q on the screen,
-    /// show the Mac's.
-    func testCapsLockSetByAProgramGoesBackToTheMacs() throws {
-        let macOn = NSEvent.modifierFlags.contains(.capsLock)
-        let mac = macOn ? "on" : "off"
-        let (app, terminal) = try atTheMonitor()
-        let caps = app.descendants(matching: .any)["caps-lamp"]
-        XCTAssertTrue(caps.waitForExistence(timeout: 10))
-        let lit = { String(caps.label.split(separator: " ").last ?? "") }
-        XCTAssertTrue(eventually(5) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
-        terminal.click()
-        terminal.typeText("F8B008: \(macOn ? "00" : "01")") // the other way from the Mac's
-        terminal.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(eventually(10) { self.terminalText(app).hasSuffix("*") }, terminalText(app))
-        // The monitor reads it back: the write happened, and the frame has put it back (bit 0 the Mac's).
-        terminal.typeText("F8B008")
-        terminal.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(eventually(10) {
-            let t = self.terminalText(app)
-            guard t.hasSuffix("*"), let r = t.range(of: "F8B008", options: .backwards) else { return false }
-            return t[r.upperBound...].contains(": \(macOn ? "01" : "00")")
-        }, terminalText(app))
-        XCTAssertTrue(eventually(5) { lit() == mac }, "the Mac's Caps Lock is \(mac): \(caps.label)")
-        keyCodeProgram(app, terminal)
-        app.images["screen"].click()
-        app.typeKey("q", modifierFlags: [])
-        XCTAssertTrue(eventually(10) { self.keyCode(app) != nil }, terminalText(app))
-        XCTAssertEqual(keyCode(app), macOn ? "51" : "71", "Q with the Mac's Caps Lock \(mac)")
-    }
-
     /// A program at $10000, run by the monitor's C: BIOS_GETC (wait for a key), BIOS_PUTHEX (the key's code in hex),
     /// RTL. What it prints after `10000 C` is the code of the first key the USB card (or COM1) gave.
     private func keyCodeProgram(_ app: XCUIApplication, _ terminal: XCUIElement) {
@@ -443,7 +434,7 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     /// A letter typed on the OO-2's screen comes in the Mac's case: Q as $71 with the Mac's Caps Lock off, $51 with it
-    /// on (the card's Caps Lock, on from power-up, follows the Mac's; 1.3's first candidate typed capitals).
+    /// on (kit oo2/0.14's card keeps no Caps Lock; the app sends Shift as the Mac's character needs).
     func testALetterOnTheScreenComesInTheMacsCase() throws {
         let code = NSEvent.modifierFlags.contains(.capsLock) ? "51" : "71"
         let (app, terminal) = try atTheMonitor()
@@ -548,6 +539,6 @@ final class OOEOO2UITests: XCTestCase {
         _ = panel.waitForExistence(timeout: 10)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         keep(panel.screenshot(), "oo2-panel")
-        keep(main.screenshot(), "oo2-caps-lamp")
+        keep(main.screenshot(), "oo2-window")
     }
 }

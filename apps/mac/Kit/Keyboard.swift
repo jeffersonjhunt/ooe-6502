@@ -9,6 +9,10 @@
 // (its menus' shortcuts) unless Settings ▸ Keyboard sends it to the machine as a Control key (CommandKeys.swift, control()), and ⌘- and ⌥-arrows go as Home, End, Page Up, Page Down and Ctrl+← and → (arrow()),
 // Shift, Control and Option are kept in step with each event's own flags, auto-repeat
 // is the card's job (repeats are swallowed), and everything held is let go when the window loses focus.
+// Letters come out as the Mac makes them, its own Caps Lock included: the app keeps no Caps Lock and never sends the
+// Caps Lock key (the owner, 2026-12-20, ooe-6502 issue 73). A letter goes with Shift when the Mac's character is a
+// capital and the card's own Caps Lock is off, or a small letter and it is on (`cardCaps`: the OO-1's card and the
+// OO-2's before firmware 1.2 keep one, on from power-up; firmware 1.2 keeps none).
 
 /// Virtual key code to HID usage: the page's table, through the code a browser gives each Mac key.
 public enum KeyMap {
@@ -63,14 +67,23 @@ public struct KeyModifiers: OptionSet, Sendable {
     public static let control = KeyModifiers(rawValue: 2)
     public static let option = KeyModifiers(rawValue: 4)
     public static let command = KeyModifiers(rawValue: 8)
+    /// The Mac's own Caps Lock: with Shift, it says whether the Mac makes a letter a capital.
+    public static let capsLock = KeyModifiers(rawValue: 16)
 }
 
 /// The page's UsbKeyboard: keys down and up as usages, the modifiers kept in step with each event.
 public final class UsbKeyboard {
     private var held = Set<UInt8>()
     private let send: (UInt8, Bool) -> Void
+    private let cardCaps: () -> Bool
 
-    public init(send: @escaping (UInt8, Bool) -> Void) { self.send = send }
+    /// - Parameters:
+    ///   - cardCaps: the card's own Caps Lock now (Machine.usbCapsLock): off on firmware 1.2, which keeps none
+    ///   - send: a key down or up, to the card
+    public init(cardCaps: @escaping () -> Bool = { false }, send: @escaping (UInt8, Bool) -> Void) {
+        self.cardCaps = cardCaps
+        self.send = send
+    }
 
     private static let commandKeys: Set<UInt16> = [0x37, 0x36]
 
@@ -89,9 +102,12 @@ public final class UsbKeyboard {
     @discardableResult
     public func down(keyCode: UInt16, modifiers: KeyModifiers) -> Bool {
         if modifiers.contains(.command) && !Self.commandKeys.contains(keyCode) { return false } // the app's shortcut
-        guard let usage = KeyMap.usage(forKeyCode: keyCode) else { return false }
+        guard let usage = KeyMap.usage(forKeyCode: keyCode), usage != KeyMap.capsLock else { return false }
         if usage < 0xE0 {
-            sync(modifiers.contains(.shift), 0xE1, 0xE5)
+            // A letter: Shift if the Mac's character (its Shift and its own Caps Lock) differs from the card's Caps Lock.
+            let letter = usage >= 0x04 && usage <= 0x1D
+            let capital = modifiers.contains(.shift) != modifiers.contains(.capsLock)
+            sync(letter ? capital != cardCaps() : modifiers.contains(.shift), 0xE1, 0xE5)
             sync(modifiers.contains(.control), 0xE0, 0xE4)
             sync(modifiers.contains(.option), 0xE2, 0xE6)
         }
@@ -110,34 +126,16 @@ public final class UsbKeyboard {
         return true
     }
 
-    /// A modifier changed (the Mac sends flagsChanged, not down and up, for these): down if now held, else up.
+    /// A modifier changed (the Mac sends flagsChanged, not down and up, for these): down if now held, else up. The
+    /// Mac's Caps Lock is the Mac's: never sent.
     public func modifier(keyCode: UInt16, isDown: Bool) {
-        guard let usage = KeyMap.usage(forKeyCode: keyCode), usage >= 0xE0 || usage == 0x39 else { return }
-        if usage == 0x39 { // Caps Lock: the Mac reports its state, so each change is a press and a release
-            send(usage, true)
-            send(usage, false)
-            return
-        }
+        guard let usage = KeyMap.usage(forKeyCode: keyCode), usage >= 0xE0 else { return }
         if isDown, !held.contains(usage) {
             held.insert(usage)
             send(usage, true)
         } else if !isDown, held.remove(usage) != nil {
             send(usage, false)
         }
-    }
-
-    /// Caps Lock brought in step with the Mac's, on a machine whose card keeps its own and lights it (the OO-2's,
-    /// firmware 1.1: on from power-up, where the Mac's is likely off). One press and release if the card's light
-    /// differs from the Mac's Caps Lock, none if they agree. Only with no keys queued: a press still in the card's
-    /// queue hasn't turned its light yet, so comparing then would press again. A press per change of the Mac's would
-    /// drift instead: the two start apart. @return nil to ask again (keys queued), else whether a press went
-    @discardableResult
-    public func syncCaps(mac: Bool, machine: Bool, queued: UInt32) -> Bool? {
-        guard queued == 0 else { return nil }
-        guard mac != machine else { return false }
-        send(KeyMap.capsLock, true)
-        send(KeyMap.capsLock, false)
-        return true
     }
 
     /// A Command shortcut sent as a Control key (CommandKeys.swift), as a real Control press: Shift, Option and

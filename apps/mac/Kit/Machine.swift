@@ -123,8 +123,12 @@ public final class Machine {
     public func usbKey(_ usage: UInt8, down: Bool) { ooe_usb_key(m, usage, down) }
     public var usbQueued: UInt32 { ooe_usb_queued(m) }
     public func usbDropKeys() { ooe_usb_drop_keys(m) }
-    /// The keyboard's lights as they show (C API 0.5.0), nil without the card. On the OO-2's card (firmware 1.1) Caps
-    /// Lock's is the card's Caps Lock, on from power-up; on the OO-1's the lights are the program's (LEDS) alone.
+    /// The card's own Caps Lock (C API 0.10.0): on from power-up on the OO-1's card and the OO-2's before firmware 1.2,
+    /// off on firmware 1.2 (kit oo2/0.14), which keeps none; false without the card. The keyboard types a letter with
+    /// Shift when the Mac's character's case differs from it.
+    public var usbCapsLock: Bool { ooe_usb_caps_lock(m) }
+    /// The keyboard's lights as they show (C API 0.5.0), nil without the card. On the OO-2's card with firmware 1.1 Caps
+    /// Lock's is the card's Caps Lock, on from power-up; elsewhere the lights are the program's (LEDS) alone.
     public var usbLeds: UsbLeds? {
         let v = ooe_usb_leds(m)
         return v < 0 ? nil : UsbLeds(rawValue: UInt8(v & 0x07))
