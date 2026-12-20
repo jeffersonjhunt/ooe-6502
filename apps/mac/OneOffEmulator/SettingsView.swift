@@ -18,8 +18,9 @@
 // picture of the pad whose buttons light as they are pressed, each labelled with what it is on the OO-2's pad, the
 // remap table (each of its buttons to one of the card's, or none) and Reset to Default. Each change is kept at once,
 // by the controller. Identifiers: `controller-<n>` (the list's rows, from 1: the value says its gamepad and
-// joystick), `controller-gamepad`, `controller-joystick`, `controller-face`, `controller-picture` (its value: what
-// the card has pressed), `remap-<button>` (`remap-east`) and `controller-reset`.
+// joystick), `controller-gamepad`, `controller-joystick`, `controller-face`, `controller-picture`,
+// `controller-pressed` (the line under it: what the card has pressed), `remap-<button>` (`remap-east`) and
+// `controller-reset`.
 
 import OOEKit
 import SwiftUI
@@ -253,6 +254,9 @@ struct ControllerDetail: View {
                 .accessibilityLabel("The controller")
                 .accessibilityValue(controller.bits.isEmpty ? "nothing pressed" : "pressed: " + OO2Buttons.describe(controller.bits))
                 .accessibilityIdentifier("controller-picture")
+            Text("On the OO-2's gamepad: " + (controller.bits.isEmpty ? "nothing pressed" : OO2Buttons.describe(controller.bits)))
+                .font(.callout)
+                .accessibilityIdentifier("controller-pressed")
             Text("Its buttons and what each is on the OO-2's gamepad").font(.headline)
             // A plain stack, not a List: every row is there at once.
             ScrollView {

@@ -179,10 +179,17 @@ final class OOEUITests: XCTestCase {
         add(shot)
     }
 
+    /// A static text's words: its value, or its label.
+    private func label(_ e: XCUIElement) -> String {
+        guard e.exists else { return "" }
+        if let v = e.value as? String, !v.isEmpty { return v }
+        return e.label
+    }
+
     /// Settings ▸ Controllers (issue 65). There is no game controller on the test Mac, so two fakes are put in through
     /// the same seam the real ones are read by (OOE_FAKE_CONTROLLERS, Input.swift): the second holds its right face
     /// button. Each takes the lowest free gamepad and joystick; the second set to gamepad 1 swaps the two; its
-    /// picture says the held button is A (by place), and B once its face buttons go by letter.
+    /// pane says the held button is A (by place), and B once its face buttons go by letter.
     func testSettingsControllersSetsWhichControllerIsWhichGamepad() {
         let app = launch(environment: ["OOE_FAKE_CONTROLLERS": "Fake Pad One;Fake Pad Two=east"])
         XCTAssertTrue(eventually { self.screenValue(app) == "lit" })
@@ -197,8 +204,9 @@ final class OOEUITests: XCTestCase {
         XCTAssertEqual(two.value as? String, "Gamepad 2 · Joystick 2")
 
         two.click()
-        let picture = app.descendants(matching: .any)["controller-picture"]
-        XCTAssertTrue(eventually(5) { picture.value as? String == "pressed: A" }, "\(picture.value ?? "")")
+        XCTAssertTrue(app.descendants(matching: .any)["controller-picture"].exists, "no picture of the pad")
+        let pressed = app.staticTexts["controller-pressed"]
+        XCTAssertTrue(eventually(5) { self.label(pressed) == "On the OO-2's gamepad: A" }, label(pressed))
         let gamepad = app.popUpButtons["controller-gamepad"]
         XCTAssertTrue(gamepad.exists)
         gamepad.click()
@@ -209,7 +217,7 @@ final class OOEUITests: XCTestCase {
         let face = app.popUpButtons["controller-face"]
         face.click()
         face.menuItems["By letter (Xbox: A below, B right)"].click()
-        XCTAssertTrue(eventually(5) { picture.value as? String == "pressed: B" }, "\(picture.value ?? "")")
+        XCTAssertTrue(eventually(5) { self.label(pressed) == "On the OO-2's gamepad: B" }, label(pressed))
         let shot = XCTAttachment(screenshot: app.windows.containing(.popUpButton, identifier: "controller-gamepad").firstMatch.screenshot())
         shot.name = "settings-controllers"
         shot.lifetime = .keepAlways
