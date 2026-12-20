@@ -661,8 +661,15 @@ final class OOEOO2CardUITests: XCTestCase {
         }
         let said = shell(app, "dbgt levels")
         note("dbgt levels: \(said.replacingOccurrences(of: "\n", with: " "))")
-        XCTAssertTrue(said.contains("dbgt: done"), "[13] DBGT didn't finish: \(said)")
-        menu(app, "Window", "Debug")
+        if !said.contains("dbgt: done") {
+            // What COM1's terminal showed, whole, to see why.
+            let text = XCTAttachment(string: terminalText(app))
+            text.name = "debug-13-com1-terminal"
+            text.lifetime = .keepAlways
+            add(text)
+            XCTFail("[13] DBGT didn't finish: \(said)")
+        }
+        menu(app, "Machine", "Debug Lines")
         let lines = app.textViews["debug-lines"]
         XCTAssertTrue(lines.waitForExistence(timeout: 10), "[13] no Debug window")
         let shown = { lines.value as? String ?? "" }

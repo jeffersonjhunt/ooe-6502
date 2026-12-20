@@ -1,13 +1,14 @@
-// DebugView.swift — the Debug window (Window ▸ Debug, ⌥⌘D; ooe-6502 issue 63, the owner's option A): OODOS's debug
-// lines, which the emulator takes out of COM1's bytes (OOEKit's DebugSplitter), so COM1's window shows the shell
-// without them.
+// DebugView.swift — the Debug window (Machine ▸ Debug Lines or Window ▸ Debug, ⇧⌘L; ooe-6502 issue 63, the owner's
+// option A): OODOS's debug lines, which the emulator takes out of COM1's bytes (OOEKit's DebugSplitter), so COM1's
+// window shows the shell without them.
 //
 // Each line is its frame (the machine's own time, its 60ths of a second since power-on: never the clock's), its
 // process ("-" for OODOS's own) and its level's letter, then its text, the marker and the escape codes taken out,
 // coloured by its level: errors red, warnings yellow, info as it is, debug cyan, trace dim. Above the lines: the
 // levels shown (E W I D T, each a toggle), the program (all, or one process), Find (the lines holding the text, case
 // not minded), Pause (the lines keep coming, but the view stops following them, so one can be read), Clear (the log)
-// and Save… (the lines shown, as text). Below: the levels shown, the lines kept and the lines OODOS said it dropped.
+// and Save… (the lines shown, as text). Every level shows at first: OODOS sends only those its DEBUG lets through.
+// Below: the levels shown, the lines kept and the lines OODOS said it dropped.
 //
 // The log is kept while the window is closed (the Emulator's DebugLog, the newest 20,000 lines). The text view is
 // read-only and selectable, so lines can be copied; it takes the new lines as they come and is rebuilt only when

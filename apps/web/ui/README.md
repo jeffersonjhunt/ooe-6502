@@ -91,7 +91,9 @@ errors red, warnings yellow, info as it is, debug cyan, trace dim. The
 levels shown (E W I D T), the program (all, or one process), Find, Pause
 (the lines keep coming; the view stops following them), Clear and Save…
 (the lines shown, as a text file) are above the lines, and the levels
-shown, the lines kept and the lines OODOS said it dropped below. The newest
+shown, the lines kept and the lines OODOS said it dropped below. Every
+level shows at first: OODOS already sends only the levels its DEBUG
+setting lets through. The newest
 20,000 lines are kept while the tab isn't showing.
 
 ## Publish it

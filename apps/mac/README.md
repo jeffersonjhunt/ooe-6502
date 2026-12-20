@@ -29,8 +29,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   5,000 lines. Typed keys and Paste go to COM1 as the page's terminal sends them (Return CR, Delete BS, Control
   with a letter its code; Caps, on by default, types capitals). The frame loop drains the line whether the
   window is open or not.
-- **The Debug window** (Window ▸ Debug, ⌥⌘D; `OneOffEmulator/DebugView.swift`, `Kit/DebugChannel.swift`; ooe-6502
-  issue 63) shows OODOS's debug lines (2.14's debug channel, `DBG_WRITE` and `dbg_printf`), which the app takes out of
+- **The Debug window** (Machine ▸ Debug Lines, ⇧⌘L, or Window ▸ Debug; `OneOffEmulator/DebugView.swift`,
+  `Kit/DebugChannel.swift`; ooe-6502 issue 63) shows OODOS's debug lines (2.14's debug channel, `DBG_WRITE` and `dbg_printf`), which the app takes out of
   COM1's bytes on a 65816 machine, so the serial terminal shows the shell without them: the marked line (`ESC _ d ;
   L ; pid ESC \`, then the line) and the form a full-screen program's lines take (the line inside the marker). Each
   line is its frame (the machine's cycles in 60ths of a second since power-on, never the clock's), its process (`-`
@@ -38,8 +38,10 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   it is, debug cyan, trace dim. Above the lines: the levels shown (E W I D T, each a toggle), the program (all, or one
   process), Find, Pause (the lines keep coming; the view stops following them), Clear and Save… (the lines shown, as
   text); below them, the levels shown, the lines kept and the lines OODOS said it dropped (its `W -- N debug lines
-  dropped`). The newest 20,000 lines are kept while the window is closed. The page's twin is the debugger's Debug
-  tab (`src/debug/`). OODOS's marker names a process by its number only, so the window shows the number.
+  dropped`). Every level shows at first: OODOS already sends only the levels its DEBUG setting lets through, so the
+  window hides none until asked. The newest 20,000 lines are kept while the window is closed. The page's twin is the
+  debugger's Debug tab (`src/debug/`). OODOS's marker names a process by its number only, so the window shows the
+  number; the program's name and the machine's DEBUG setting wait on OODOS saying them.
 
 - **The debugger** (`OneOffEmulator/DebuggerView.swift`, `Kit/Debugger.swift`) is the page's pane (`debugger/`) for the
   OO-1's 6502: Run, Halt and Step on the panel (the HALT switch and CONT); CPU (the registers, flags and cycle
@@ -231,8 +233,8 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
 - **UI tests** ([`Tests/OOEUITests`](Tests/OOEUITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
-  machine's window (the app quitting), and an SD card's file changes when the card is ejected; Window ▸ Debug opens
-  the Debug window with its levels, program, Find, Pause, Clear, Save… and footer; the debugger
+  machine's window (the app quitting), and an SD card's file changes when the card is ejected; Machine ▸ Debug Lines
+  opens the Debug window with its levels, program, Find, Pause, Clear, Save… and footer; the debugger
   halts, steps and runs, a breakpoint at ECHO stops the machine when a key is echoed, the CRT look turns on and
   off with the screen lit, ROMs and a disk show in the Apple II menu, and the catalog lists the site's cards
   (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
