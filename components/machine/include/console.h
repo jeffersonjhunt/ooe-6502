@@ -45,6 +45,9 @@ namespace ooe::emu
         virtual bool key(uint8_t ascii) = 0;
         /// The next character for the host's screen, if any.
         virtual bool output(uint8_t &ch) = 0;
+        /// A break on the serial terminal's line (its Send Break): dropped where nothing listening can show one.
+        /// @return false to offer it again later
+        virtual bool line_break() { return true; }
         /// Once per host poll: lets queued input move.
         virtual void service() {}
         /// The LCD's rows, if it has changed since the last call.

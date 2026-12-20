@@ -163,6 +163,8 @@ namespace ooe::emu
         /// @return false, not taken, while the FIFO is full, RTS is low or loopback is on
         bool receive(uint8_t byte, uint8_t errors);
         bool receive(uint8_t byte) override { return receive(byte, 0); }
+        /// A break: a 0 byte with LSR_BI, as the chip receives the line held at space.
+        bool receive_break() override { return receive(0, LSR_BI); }
         /// The console's terminal offers its keys whenever the line isn't in loopback: the UART receives
         /// whatever DTR says, and the waiting sender holds a key back while RTS is low (receive()), so keys
         /// typed while the machine starts (MCR 0 after /RESET) wait for the BIOS's set-up rather than go.

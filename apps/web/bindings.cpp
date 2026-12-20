@@ -292,6 +292,7 @@ namespace
         }
 
         void send(const std::string &bytes) { session_->send(bytes); }
+        void send_break() { session_->send_break(); }
         std::string take_output() { return session_->take_output(); }
 
         std::string cpu() const { return session_->cpu(); }
@@ -920,6 +921,7 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("cardRead", &WebMachine::card_read)
         .function("cardWrite", &WebMachine::card_write)
         .function("send", &WebMachine::send)
+        .function("sendBreak", &WebMachine::send_break)
         .function("takeOutput", &WebMachine::take_output)
         .function("cpu", &WebMachine::cpu)
         .function("regs", &WebMachine::regs)

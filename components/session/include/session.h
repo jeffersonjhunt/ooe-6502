@@ -261,6 +261,9 @@ namespace ooe::emu
         // The serial terminal
         /// Queue keys for the machine; each is offered until taken.
         void send(const std::string &bytes);
+        /// Queue a break on the terminal's serial line (a terminal's Send Break), after the keys queued before it:
+        /// the serial card's UART receives it as a 0 byte with its break bit (OODOS 2.14's Break on COM1).
+        void send_break();
         /// Everything the machine printed since the last call.
         std::string take_output();
 
@@ -515,6 +518,7 @@ namespace ooe::emu
 
         std::string input_;   ///< keys not yet taken
         size_t input_next_{0};
+        std::vector<size_t> breaks_; ///< breaks not yet taken: each goes before input_'s key at its index
         std::string output_;
         uint64_t next_service_{0};
         std::array<std::shared_ptr<DiskImage>, Disk2Card::DRIVES> disks_{};

@@ -234,6 +234,7 @@ namespace ooe::emu
         }
         input_.clear();
         input_next_ = 0;
+        breaks_.clear();
         reset();
         return true;
     }
@@ -622,17 +623,23 @@ namespace ooe::emu
         uint8_t ch = 0;
         while (console_->output(ch))
             output_ += static_cast<char>(ch);
-        if (input_next_ < input_.size() && console_->key(static_cast<uint8_t>(input_[input_next_])))
+        if (!breaks_.empty() && breaks_.front() == input_next_)
         {
-            if (++input_next_ == input_.size())
-            {
-                input_.clear();
-                input_next_ = 0;
-            }
+            if (console_->line_break())
+                breaks_.erase(breaks_.begin());
+        }
+        else if (input_next_ < input_.size() && console_->key(static_cast<uint8_t>(input_[input_next_])))
+            ++input_next_;
+        if (input_next_ != 0 && input_next_ == input_.size() && breaks_.empty())
+        {
+            input_.clear();
+            input_next_ = 0;
         }
     }
 
     void Session::send(const std::string &bytes) { input_ += bytes; }
+
+    void Session::send_break() { breaks_.push_back(input_.size()); }
 
     std::string Session::take_output()
     {

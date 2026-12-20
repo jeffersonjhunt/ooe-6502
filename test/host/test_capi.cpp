@@ -18,7 +18,8 @@
  * another screen mode (test_dpvideo shows 800 x 600's frame), 0 with no machine. And 0.9.0's ooe_set_ooap() and
  * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.14's) `ooap` line at the next open.
  * And 0.10.0's ooe_usb_caps_lock(): the card's own Caps Lock, on from power-up on the OO-1 and firmware 1.1, none on
- * firmware 1.2.
+ * firmware 1.2. 0.11.0's ooe_send_break() is a Session's send_break() (test_session holds the break's order and its
+ * bit); here, only that a machine not open takes it quietly.
  */
 
 #include "harness.h"
@@ -225,6 +226,8 @@ TEST(a_machine_not_open_answers_quietly)
     size_t n = 1;
     ooe_take_output(m.get(), &n);
     CHECK_EQ(n, size_t{0});
+    ooe_send_break(m.get()); // 0.11.0: nothing to break
+    ooe_send_break(nullptr);
     char text[16] = "x";
     CHECK_EQ(ooe_disassemble(m.get(), 0xC000, text, sizeof text), 0u);
     CHECK(ooe_symbol_at(m.get(), 0xC000) == nullptr);
