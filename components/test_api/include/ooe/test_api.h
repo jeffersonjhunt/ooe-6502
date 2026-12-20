@@ -160,7 +160,7 @@ namespace ooe::test_api
 
         /// Text typed on the USB card's keyboard (a US layout: ASCII, \r or \n for Enter, \b Backspace,
         /// \t Tab, \x1B Escape), at the keyboard's pace. The text comes out exactly as given, whatever the card's
-        /// Caps Lock is: each letter goes with Shift or without as Caps Lock's light is at its turn
+        /// Caps Lock is: each letter goes with Shift or without as the card's Caps Lock is at its turn
         /// (UsbCard::queue_typed()), and a Caps Lock key pressed before it (usb_key()) still turns Caps Lock over.
         /// @return false, with error(): no USB card, or a character with no key
         bool type_usb(const std::string &text);
