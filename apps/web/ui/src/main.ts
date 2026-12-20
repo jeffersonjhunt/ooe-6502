@@ -135,7 +135,6 @@ function start(root: HTMLElement, port: MachinePort): void {
 
   const canvas = h("canvas", { "aria-hidden": "true" });
   const crt = new Crt(canvas, terminal, { reducedMotion });
-  let caps = true;
 
   const dbg = debuggerPane(port, { wide: MACHINE.cpuBits === 24 });
   const speaker = new Speaker(port);
@@ -150,7 +149,6 @@ function start(root: HTMLElement, port: MachinePort): void {
   });
   const bar = toolbar(port, panel, {
     sound: sound.element,
-    caps: (on) => (caps = on),
     home: (import.meta.env.VITE_HOME_URL as string | undefined) || undefined,
   });
   const phosphor = phosphorPicker((p) => {
@@ -190,11 +188,11 @@ function start(root: HTMLElement, port: MachinePort): void {
   // The serial card's joysticks: gamepads, and keys while Settings' Keys switch is on (ui/joysticks.ts).
   const sticks = joysticks(port, undefined, { open: (from) => openSettings("joysticks", from) });
   let scene: Scene = "text";
-  const usbKeys = new UsbKeyboard((usage, down) => port.sendKey(usage, down));
+  const usbKeys = new UsbKeyboard((usage, down) => port.sendKey(usage, down), undefined, () => port.usbCapsLock());
   const onUsb = () => scene !== "text" && port.caps.usb;
   const onMouse = () => scene === "vga" && port.caps.usb;
   // The joysticks' keys, the USB keyboard's or the terminal's (crt/screen-keys.ts).
-  const keys = screenKeys({ sticks, usb: usbKeys, onUsb, caps: () => caps, serial: (bytes) => port.sendSerial(bytes) });
+  const keys = screenKeys({ sticks, usb: usbKeys, onUsb, serial: (bytes) => port.sendSerial(bytes) });
   // Tab and Escape are the machine's, so F6 is the way off the screen by keyboard; on Display's VGA picture, where F6
   // is the USB keyboard's (GW-BASIC's soft key), Ctrl+F6 or the key strip's Leave (crt/keyboard.ts, key-strip.ts).
   // Apple II mode keeps F6: the IIe's keyboard has none.
@@ -273,9 +271,9 @@ function start(root: HTMLElement, port: MachinePort): void {
     const text = e.clipboardData?.getData("text") ?? "";
     if (onUsb()) {
       usbKeys.releaseAll();
-      typeText(text, (usage, down) => port.sendKey(usage, down));
+      typeText(text, (usage, down) => port.sendKey(usage, down), port.usbCapsLock());
       pasting = true;
-    } else port.sendSerial(pasteBytes(text, caps));
+    } else port.sendSerial(pasteBytes(text));
   });
 
   // The screen: Terminal or Display, following the machine (ui/screen.ts).
@@ -292,7 +290,6 @@ function start(root: HTMLElement, port: MachinePort): void {
   const showScene = (s: Scene) => {
     if (s !== scene) usbKeys.releaseAll();
     scene = s;
-    bar.setCapsEnabled(!onUsb());
     glass.setAttribute(
       "aria-label",
       !onUsb()

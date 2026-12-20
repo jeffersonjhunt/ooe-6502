@@ -20,7 +20,7 @@ test("power-on: the splash on Display, then OODOS's text on it, and what is type
   const lit = (rows: number[]) => rows.filter((n) => n > 0).length;
   console.log(`OO-2 screen: ${lit(before)} text rows lit, COM1 ${lines} lines`);
   // VER and its answer's lines: rows lit that weren't.
-  await page.keyboard.type("ver");
+  await page.keyboard.type("VER");
   await page.keyboard.press("Enter");
   await onScreen(page, new RegExp(`${PROMPT}VER\n${VER_LINE.source}`)); // typed on Display: the screen's terminal answers
   await expect.poll(async () => lit(await litRows(page)), { timeout: 10_000 }).toBeGreaterThanOrEqual(lit(before) + 2);

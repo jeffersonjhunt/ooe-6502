@@ -20,7 +20,7 @@ async function atMonitor(page: Page): Promise<void> {
 
 const pc = (page: Page) => page.getByTestId("reg-pc").textContent();
 
-// The ROM's banks as the CPU sees them (oo-2's backplane/bios/bios.cfg and backplane.inc; kit oo2/0.12's labels):
+// The ROM's banks as the CPU sees them (oo-2's backplane/bios/bios.cfg and backplane.inc; kit oo2/0.14's labels):
 // page 0, the core, fixed at $FF; slot 0 ($FC) the monitor; slot 1 ($FD) the driver pages; slot 2 ($FE). At the `*`
 // the monitor isn't always in $FF: while the boot splash still plays, its key loop (key, $FC008A) polls keyhit ($FF)
 // and between keys far-calls the cards page's splash_poll ($FD0340) to ask whether the splash is over; only after it
@@ -53,7 +53,7 @@ test("CPU tab: PBR:PC in the ROM's bank, native mode; halted, Step goes one inst
 test("a fetch breakpoint at a 24-bit ROM address halts there; the hit, PC and the panel's lamps agree; Run goes on", async ({ page }) => {
   await atMonitor(page);
   await page.locator('[data-tab="bps"]').click();
-  await page.getByTestId("bp-input").fill("putc"); // the monitor's, at $FF0790 (kit oo2/0.12's labels)
+  await page.getByTestId("bp-input").fill("putc"); // the monitor's, at $FF0790 (kit oo2/0.14's labels)
   await page.getByTestId("bp-add").click();
   const row = page.getByTestId("bp-row");
   await expect(row).toContainText("putc $FF0790");

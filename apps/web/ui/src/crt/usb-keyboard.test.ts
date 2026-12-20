@@ -48,6 +48,28 @@ describe("USB keyboard", () => {
     expect(sent.length).toBe(6); // nothing more held
   });
 
+  test("letters as the host makes them, its Caps Lock included; the Caps Lock key never sent", () => {
+    // ooe-6502 issue 73: Shift goes with a letter when the host's character is a capital and the card's own Caps Lock
+    // is off (firmware 1.2), or a small letter and it is on (the OO-1's card, the OO-2's before 1.2).
+    const hostCaps = { getModifierState: (m: string) => m === "CapsLock" };
+    for (const cardCaps of [false, true]) {
+      const sent: [number, boolean][] = [];
+      const k = new UsbKeyboard((u, d) => sent.push([u, d]), false, () => cardCaps);
+      expect(k.down(ev("CapsLock", hostCaps))).toBe(false); // the host's: not sent
+      k.down(ev("KeyA", hostCaps)); // "A": the host's Caps Lock
+      k.up(ev("KeyA"));
+      k.down(ev("KeyB", { shiftKey: true, ...hostCaps })); // "b": Shift with the host's Caps Lock
+      k.up(ev("KeyB"));
+      k.down(ev("KeyC")); // "c"
+      k.up(ev("KeyC"));
+      expect(sent).toEqual(
+        cardCaps
+          ? [[0x04, true], [0x04, false], [0xe1, true], [0x05, true], [0x05, false], [0x06, true], [0x06, false]]
+          : [[0xe1, true], [0x04, true], [0x04, false], [0xe1, false], [0x05, true], [0x05, false], [0x06, true], [0x06, false]],
+      );
+    }
+  });
+
   test("modifiers follow the event's flags when their own events never came", () => {
     const sent: [number, boolean][] = [];
     const k = new UsbKeyboard((u, d) => sent.push([u, d]));

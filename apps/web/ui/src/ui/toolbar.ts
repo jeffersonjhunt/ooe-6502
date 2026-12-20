@@ -1,12 +1,13 @@
 /**
  * The bar across the top, one row: back to the project page, the name,
- * Run / Halt / Step through the panel, the clock; at the right, CAPS for
- * the keyboard, Sound, and the Settings and Debugger toggles (the drawer
- * binds them, ui/drawer.ts).
+ * Run / Halt / Step through the panel, the clock; at the right, Sound, and
+ * the Settings and Debugger toggles (the drawer binds them, ui/drawer.ts).
+ * There is no CAPS: the keys go as the host makes them, its own Caps Lock
+ * included.
  *
  * On a phone (PHONE) the row keeps back, the name, Run or Halt (whichever
  * the machine isn't doing), Sound and Settings, and the rest go under More:
- * Step inst, Step cycle, the clock, CAPS and Debugger. Between a phone
+ * Step inst, Step cycle, the clock and Debugger. Between a phone
  * and a wide window (MIDDLE) More holds the steps and the clock, and the
  * rest stays in the row; base.css drops the subtitle, then the toggles'
  * words, as it narrows. The same buttons, moved: they keep their state
@@ -25,7 +26,6 @@ export const PHONE = "(max-width: 600px)";
 export const MIDDLE = "(max-width: 1279px)";
 
 export interface ToolbarHooks {
-  caps: (on: boolean) => void;
   /** Sound's switch (ui/sound-button.ts), at the right with the toggles. */
   sound?: HTMLElement;
   /** Where the back link goes (the project page), if anywhere. */
@@ -86,21 +86,6 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
   let clocks = segmented<string>("Clock", speeds.map(option), picked, pick);
   const clockGroup = h("span", { class: "tb-clock" }, h("span", { class: "lbl" }, "Clock"), clocks.element);
 
-  let capsOn = prefs.get("caps") !== "off";
-  const caps = h("button", { class: "tbtn", type: "button", "aria-pressed": "true", title: "Send letters as capitals (the Woz Monitor wants them)", "data-testid": "tb-caps" }, "CAPS");
-  const showCaps = () => {
-    caps.classList.toggle("on", capsOn);
-    caps.setAttribute("aria-pressed", String(capsOn));
-  };
-  caps.addEventListener("click", () => {
-    capsOn = !capsOn;
-    showCaps();
-    hooks.caps(capsOn);
-    prefs.set("caps", capsOn ? "on" : "off");
-  });
-  showCaps();
-  hooks.caps(capsOn);
-
   const settings = toggle("settings", "Settings", MACHINE.rows.disk ? "Settings: ROMs, disks, the SD card, sound, display" : "Settings: the SD card, sound, joysticks, display");
   const debug = toggle("debugger", "Debugger", "Show or hide the debugger");
 
@@ -108,7 +93,7 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
   const menu = h("div", { class: "tb-menu", id: "tb-menu", hidden: true, "data-testid": "tb-menu" });
   const more = h(
     "button",
-    { class: "tbtn icon", type: "button", "aria-expanded": "false", "aria-controls": "tb-menu", "aria-label": "More: step, clock, caps, debugger", "data-testid": "tb-more" },
+    { class: "tbtn icon", type: "button", "aria-expanded": "false", "aria-controls": "tb-menu", "aria-label": "More: step, clock, debugger", "data-testid": "tb-more" },
     icon("more"),
   );
   const setMenu = (open: boolean) => {
@@ -137,16 +122,16 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
   const layout = () => {
     const lead = back ? [back, ttl] : [ttl];
     if (phone?.matches) {
-      menu.replaceChildren(stepInst, stepCycle, clockGroup, caps, debug);
-      more.setAttribute("aria-label", "More: step, clock, caps, debugger");
+      menu.replaceChildren(stepInst, stepCycle, clockGroup, debug);
+      more.setAttribute("aria-label", "More: step, clock, debugger");
       element.replaceChildren(...lead, grow(), run, halt, ...sound, settings, folded());
     } else if (middle?.matches) {
       menu.replaceChildren(stepInst, stepCycle, clockGroup);
       more.setAttribute("aria-label", "More: step, clock");
-      element.replaceChildren(...lead, sep(), run, halt, grow(), caps, ...sound, sep(), settings, debug, folded());
+      element.replaceChildren(...lead, sep(), run, halt, grow(), ...sound, sep(), settings, debug, folded());
     } else {
       setMenu(false);
-      element.replaceChildren(...lead, sep(), run, halt, stepInst, stepCycle, sep(), clockGroup, grow(), caps, ...sound, sep(), settings, debug);
+      element.replaceChildren(...lead, sep(), run, halt, stepInst, stepCycle, sep(), clockGroup, grow(), ...sound, sep(), settings, debug);
     }
   };
   phone?.addEventListener("change", layout);
@@ -176,11 +161,6 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
     const running = f.powered && !f.halted && !f.stopped;
     run.classList.toggle("on", running);
     halt.classList.toggle("on", f.powered && f.halted);
-  };
-  /** CAPS is the serial terminal's; on the USB keyboard the card has its own Caps Lock. */
-  const setCapsEnabled = (on: boolean) => {
-    caps.disabled = !on;
-    caps.title = on ? "Send letters as capitals (the Woz Monitor wants them)" : "The USB keyboard has its own Caps Lock (on at power-up)";
   };
   /** Where focus goes back to from the drawer: `button`, or More if it is folded away in the menu. */
   const focusBack = (button: HTMLElement) => {
@@ -214,5 +194,5 @@ export function toolbar(port: MachinePort, panel: PanelState, hooks: ToolbarHook
     }
     showFixed();
   };
-  return { element, update, setCapsEnabled, settings, debug, focusBack, nativeClock, setSpeeds };
+  return { element, update, settings, debug, focusBack, nativeClock, setSpeeds };
 }

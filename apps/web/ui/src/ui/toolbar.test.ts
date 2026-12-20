@@ -5,7 +5,7 @@ import { PanelState } from "./panel-state";
 import { toolbar } from "./toolbar";
 
 function bar(home?: string, port = new FakePort()) {
-  const tb = toolbar(port, new PanelState(port), { caps: () => {}, home });
+  const tb = toolbar(port, new PanelState(port), { home });
   document.body.replaceChildren(tb.element);
   return tb;
 }
@@ -28,10 +28,10 @@ describe("toolbar", () => {
     expect(a?.getAttribute("aria-label")).toBe("Back to the project page");
   });
 
-  test("one row: run, step and clock, then CAPS, Sound, Settings, Debugger; the phosphor is Settings' now", () => {
+  test("one row: run, step and clock, then Sound, Settings, Debugger; the phosphor is Settings' now", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {} })); // a wide window
     const tb = bar();
-    expect(ids(tb.element)).toEqual(["ttl", "sep", "tb-run", "tb-halt", "tb-step", "tb-step-cycle", "sep", "tb-clock", "grow", "tb-caps", "sep", "tb-settings", "tb-debugger"]);
+    expect(ids(tb.element)).toEqual(["ttl", "sep", "tb-run", "tb-halt", "tb-step", "tb-step-cycle", "sep", "tb-clock", "grow", "sep", "tb-settings", "tb-debugger"]);
     expect(tb.element.querySelector('[aria-label="Phosphor"]')).toBeNull();
     expect(tb.element.querySelector('[data-testid="tb-more"]')).toBeNull();
   });
@@ -41,12 +41,12 @@ describe("toolbar", () => {
     const port = new FakePort();
     const sound = document.createElement("button");
     sound.dataset.testid = "tb-sound";
-    const tb = toolbar(port, new PanelState(port), { caps: () => {}, sound, home: "/" });
+    const tb = toolbar(port, new PanelState(port), { sound, home: "/" });
     document.body.replaceChildren(tb.element);
     expect(ids(tb.element)).toEqual(["tb-home", "ttl", "grow", "tb-run", "tb-halt", "tb-sound", "tb-settings", "tb-more"]);
     const more = tb.element.querySelector<HTMLButtonElement>('[data-testid="tb-more"]')!;
     const menu = tb.element.querySelector<HTMLElement>('[data-testid="tb-menu"]')!;
-    expect(ids(menu)).toEqual(["tb-step", "tb-step-cycle", "tb-clock", "tb-caps", "tb-debugger"]);
+    expect(ids(menu)).toEqual(["tb-step", "tb-step-cycle", "tb-clock", "tb-debugger"]);
     expect(menu.hidden).toBe(true);
     more.click();
     expect(menu.hidden).toBe(false);
@@ -64,19 +64,10 @@ describe("toolbar", () => {
   test("between a phone and a wide window: the steps and the clock under More, the rest in the row", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("1279px"), addEventListener() {} }));
     const tb = bar();
-    expect(ids(tb.element)).toEqual(["ttl", "sep", "tb-run", "tb-halt", "grow", "tb-caps", "sep", "tb-settings", "tb-debugger", "tb-more"]);
+    expect(ids(tb.element)).toEqual(["ttl", "sep", "tb-run", "tb-halt", "grow", "sep", "tb-settings", "tb-debugger", "tb-more"]);
     const menu = tb.element.querySelector<HTMLElement>('[data-testid="tb-menu"]')!;
     expect(ids(menu)).toEqual(["tb-step", "tb-step-cycle", "tb-clock"]);
     expect(tb.element.querySelector('[data-testid="tb-more"]')!.getAttribute("aria-label")).toBe("More: step, clock");
-  });
-
-  test("CAPS is a toggle: pressed, and remembered", () => {
-    const tb = bar();
-    const caps = tb.element.querySelector<HTMLButtonElement>('[data-testid="tb-caps"]')!;
-    expect(caps.getAttribute("aria-pressed")).toBe("true");
-    caps.click();
-    expect(caps.getAttribute("aria-pressed")).toBe("false");
-    expect(localStorage.getItem("oo1.caps")).toBe("off");
   });
 
   // The clock buttons are the machine's speeds (the owner, 2026-12-07): the default, 1.02 MHz, Native and Max, until

@@ -1,8 +1,8 @@
 /**
  * Keys and pastes to the bytes a serial terminal sends. Enter is CR (the
  * Woz Monitor ends a line on CR), Backspace is BS, Escape ESC, Ctrl+letter
- * its control code. With CAPS on (the default: Woz only knows capitals)
- * letters go up in case. Keys with Alt or the platform key are left to the
+ * its control code. Characters go as the host makes them, its own Caps Lock
+ * included: the page keeps no Caps Lock. Keys with Alt or the platform key are left to the
  * browser, so its shortcuts keep working; but a character AltGr makes (@ [ ]
  * on a German keyboard), or Option on the Mac, is typed. The paste chords
  * are the browser's too (isPaste), and F6 (Ctrl+F6 on Display) leaves the
@@ -33,18 +33,17 @@ export function isMac(nav: { platform?: string; userAgentData?: { platform?: str
 }
 
 /** @returns the bytes to send, or null for a key the terminal does not take */
-export function keyBytes(e: KeyLike, caps: boolean, mac = IS_MAC): Uint8Array | null {
+export function keyBytes(e: KeyLike, mac = IS_MAC): Uint8Array | null {
   const altGraph = e.getModifierState?.("AltGraph") ?? false; // Windows also sets Ctrl and Alt for it
   if (e.metaKey || (e.altKey && !altGraph && !mac)) return null;
   if (e.key in NAMED) return Uint8Array.of(NAMED[e.key]);
   if (e.key.length !== 1) return null;
-  let c = e.key.charCodeAt(0);
+  const c = e.key.charCodeAt(0);
   if (c >= 0x80) return null;
   if (e.ctrlKey && !altGraph) {
     const upper = e.key.toUpperCase().charCodeAt(0);
     return upper >= 0x40 && upper <= 0x5f ? Uint8Array.of(upper & 0x1f) : null;
   }
-  if (caps && c >= 0x61 && c <= 0x7a) c -= 0x20;
   return Uint8Array.of(c);
 }
 
@@ -114,11 +113,11 @@ export function leavesScreen(e: KeyLike, usb = false): -1 | 0 | 1 {
   return e.shiftKey ? -1 : 1;
 }
 
-/** Pasted text: line ends become CR, other non-ASCII is dropped. */
-export function pasteBytes(text: string, caps: boolean): Uint8Array {
+/** Pasted text, as written: line ends become CR, other non-ASCII is dropped. */
+export function pasteBytes(text: string): Uint8Array {
   const out: number[] = [];
   const s = text.replace(/\r\n?|\n/g, "\r");
-  for (const ch of caps ? s.toUpperCase() : s) {
+  for (const ch of s) {
     const c = ch.charCodeAt(0);
     if (c === 0x0d || c === 0x09 || (c >= 0x20 && c < 0x7f)) out.push(c);
   }

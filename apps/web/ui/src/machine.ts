@@ -122,9 +122,8 @@ const OO2: MachineProfile = {
   ioSize: 0x10000,
   usbIo: 0xb000,
   breakKey: true,
-  // The card's revision 2 starts with Caps Lock on, as OODOS 2.x's User's Guide says (chapter 1).
-  keyboardNote:
-    "The USB card's keyboard is a US layout, with Caps Lock on from power-up: letters come as capitals unless Shift is held. On another layout, Terminal types yours",
+  // The card's firmware 1.2 (kit oo2/0.14) keeps no Caps Lock: letters come as your keyboard makes them.
+  keyboardNote: "The USB card's keyboard is a US layout; on another layout, Terminal types yours",
   panelBits: 24,
   topram: true,
   // Apple IIe mode, the BIOS row and the catalog are deferred on the OO-2 (the plan's "Deferred").

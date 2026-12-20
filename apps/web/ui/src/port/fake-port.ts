@@ -255,6 +255,11 @@ export class FakePort implements MachinePort {
   sendKey(usage: number, down: boolean): void {
     this.calls.push(["sendKey", usage, down]);
   }
+  /** The card's own Caps Lock, as a test sets it. */
+  cardCaps = false;
+  usbCapsLock(): boolean {
+    return this.cardCaps;
+  }
   sendMouse(mouse: MouseInput): void {
     this.calls.push(["sendMouse", mouse]);
   }

@@ -168,6 +168,7 @@ export interface CoreMachine {
   hasUsb(): boolean;
   usbKey(usage: number, down: boolean): void;
   usbQueued(): number;
+  usbCapsLock(): boolean;
   usbDropKeys(): void;
   usbMouseTo(x: number, y: number): void;
   usbMouseMove(dx: number, dy: number): void;
@@ -592,6 +593,10 @@ export class WasmPort implements MachinePort {
 
   stopTyping(): void {
     this.m?.usbDropKeys();
+  }
+
+  usbCapsLock(): boolean {
+    return this.m?.usbCapsLock() ?? false;
   }
 
   setJoystick(stick: number, pressed: number): void {
