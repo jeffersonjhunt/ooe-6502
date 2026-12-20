@@ -244,8 +244,12 @@ export interface ControllerInfo {
   bits: number;
 }
 
-const summary = (c: ControllerInfo) =>
-  [c.gamepad === null ? "No gamepad" : `Gamepad ${c.gamepad + 1}`, c.joystick === null ? "no joystick" : `Joystick ${c.joystick + 1}`].join(" · ");
+/** "Gamepad 1 · Joystick 2"; without the USB card's gamepads (the OO-1), the joystick alone. */
+const summary = (c: ControllerInfo, pads: boolean) => {
+  const n = c.joystick === null ? null : c.joystick + 1;
+  if (!pads) return n === null ? "No joystick" : `Joystick ${n}`;
+  return `${c.gamepad === null ? "No gamepad" : `Gamepad ${c.gamepad + 1}`} · ${n === null ? "no joystick" : `Joystick ${n}`}`;
+};
 
 const SVG = "http://www.w3.org/2000/svg";
 const svg = (tag: string, attrs: Record<string, string | number>) => {
@@ -268,13 +272,18 @@ const KEYS: Record<string, readonly [number, number, number, number, boolean]> =
  * The Controllers section: the connected pads (a button each, its gamepad and joystick beneath its name), then the
  * chosen one's gamepad, joystick and face buttons, its picture (the buttons light while pressed, each named for
  * what it is on the card), the remap table and Reset to default. `assign` and `settings` are the pads' (joysticks.ts).
+ * `hasPads`: whether the machine has the USB card's gamepads; without them (the OO-1) there is no Gamepad picker,
+ * and a pad's row names its joystick alone.
  */
 export function controllersPanel(
   settings: ControllerSettings,
   assign: (key: "gamepad" | "joystick", id: string, slot: Slot) => void,
+  hasPads: () => boolean = () => true,
 ) {
   let pads: ControllerInfo[] = [];
   let chosen: string | null = null;
+  /** What was last drawn: the machine's gamepads, and each pad's identity and numbers. */
+  let shown = "";
   const list = h("div", { class: "ctl-list", role: "group", "aria-label": "Connected gamepads", "data-testid": "ctl-list" });
   const empty = h("p", { class: "row-note ctl-empty", "data-testid": "ctl-empty" }, "No gamepad connected. Press a button on one and it shows here.");
   const detail = h("div", { class: "ctl-detail", "data-testid": "ctl-detail" });
@@ -309,7 +318,7 @@ export function controllersPanel(
           "button",
           { type: "button", class: "ctl-pad", "aria-pressed": String(c.id === chosen), "data-testid": `ctl-pad-${i + 1}` },
           h("span", { class: "name" }, c.name),
-          h("span", { class: "meta", "data-testid": `ctl-pad-${i + 1}-meta` }, summary(c)),
+          h("span", { class: "meta", "data-testid": `ctl-pad-${i + 1}-meta` }, summary(c, hasPads())),
         );
         b.addEventListener("click", () => {
           chosen = c.id;
@@ -332,10 +341,10 @@ export function controllersPanel(
       settings.update(c.id, f);
       render();
     };
-    const picks = h(
-      "div",
-      { class: "ctl-picks" },
-      h("label", {}, "Gamepad ", select("Gamepad", "ctl-gamepad", slotOptions(4, c.gamepad), String(s.gamepad), (v) => assign("gamepad", c.id, slotOf(v)))),
+    const picks = h("div", { class: "ctl-picks" });
+    if (hasPads())
+      picks.append(h("label", {}, "Gamepad ", select("Gamepad", "ctl-gamepad", slotOptions(4, c.gamepad), String(s.gamepad), (v) => assign("gamepad", c.id, slotOf(v)))));
+    picks.append(
       h("label", {}, "Joystick ", select("Joystick", "ctl-joystick", slotOptions(2, c.joystick), String(s.joystick), (v) => assign("joystick", c.id, slotOf(v)))),
     );
     if (c.standard)
@@ -401,8 +410,9 @@ export function controllersPanel(
     element,
     /** The pads there are now: redrawn when which or their numbers change, else only the lights. */
     show(now: ControllerInfo[]) {
-      const shape = (l: ControllerInfo[]) => l.map((c) => `${c.id}\n${c.gamepad}\n${c.joystick}`).join("\n\n");
-      const changed = shape(now) !== shape(pads);
+      const shape = `${hasPads()}\n\n` + now.map((c) => `${c.id}\n${c.gamepad}\n${c.joystick}`).join("\n\n");
+      const changed = shape !== shown;
+      shown = shape;
       pads = now;
       if (!pads.some((c) => c.id === chosen)) chosen = pads[0]?.id ?? null;
       if (changed) render();

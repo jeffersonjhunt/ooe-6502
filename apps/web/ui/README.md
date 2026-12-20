@@ -268,7 +268,8 @@ Settings, in sections:
   gives a serial, so pads alike go by the order they came in). The
   joysticks read a pad as before; the mapping is the gamepad's. A pad
   outside the standard mapping has its buttons by number and no face
-  setting.
+  setting. The OO-1's page, whose machine has no USB gamepads, has no
+  Gamepad picker.
 - **Display.** The phosphor.
 - **About.** The credits: three MIT notices, OODOS, the BIOS and the
   emulator (Jefferson J. Hunt), GW-BASIC on the demo card (Microsoft

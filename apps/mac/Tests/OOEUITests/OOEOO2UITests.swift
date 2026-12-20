@@ -394,6 +394,10 @@ final class OOEOO2UITests: XCTestCase {
 
         // Settings ▸ Keyboard: the app's own shortcuts shown as the app's; the master switch turned off there.
         app.typeKey(",", modifierFlags: .command)
+        // Its tab: Settings opens on the one last shown, which may be Controllers.
+        let keyboardTab = app.toolbars.buttons["Keyboard"]
+        XCTAssertTrue(keyboardTab.waitForExistence(timeout: 10), "no Settings window")
+        keyboardTab.click()
         let master = app.checkBoxes["cmdkeys-on"]
         XCTAssertTrue(master.waitForExistence(timeout: 10), "no Keyboard pane")
         XCTAssertTrue(app.checkBoxes["cmdkey-z"].exists && app.checkBoxes["cmdkey-shift-z"].exists)

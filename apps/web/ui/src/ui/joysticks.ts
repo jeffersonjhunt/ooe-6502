@@ -200,7 +200,7 @@ export function joysticks(
     const holder = infos.find((c) => c.id !== id && c[key] === slot)?.id ?? null;
     settings.assign(key, id, slot, infos.find((c) => c.id === id)?.[key] ?? null, holder);
     poll(); // at once, the power on or off
-  });
+  }, () => port.caps.pads);
   /** Who has each held joystick key, from its first press to its key-up: true a stick, false the keyboards. */
   const owner = new Map<string, boolean>();
   let rightShift = false;
