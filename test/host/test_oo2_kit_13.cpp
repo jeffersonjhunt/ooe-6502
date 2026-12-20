@@ -243,7 +243,7 @@ TEST(a_key_on_the_usb_keyboard_reaches_applesoft)
     Kit k(true);
     REQUIRE(k.ok);
     REQUIRE(k.enter());
-    REQUIRE(k.rig.type_usb("print 2+2\r")); // the keys unshifted: the IIe's caps lock makes them capitals
+    REQUIRE(k.rig.type_usb("PRINT 2+2\r")); // typed text is exact, whatever Caps Lock is (issue 66)
     k.rig.run_for(ms(500));
     CHECK(k.screen_has("]PRINT 2+2"));
     CHECK_EQ(k.row(3), std::string("4"));

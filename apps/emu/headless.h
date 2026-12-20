@@ -31,7 +31,7 @@
  * The debugger's commands (main.cpp's add_headless_commands(), on either CPU's debugger):
  *
  *   key [down|up] SPEC...   press and release each key (or only press, or only release); SPEC is MOD+...+KEY
- *   type TEXT               type TEXT on the USB keyboard, US layout
+ *   type TEXT               type TEXT on the USB keyboard, US layout, exactly as given whatever Caps Lock is
  *   mouse move DX DY | to X Y | down [B] | up [B] | click [B] | wheel N
  *   wait MS                 run MS milliseconds of machine time, then stop here again
  *   until TEXT              run until COM1 prints TEXT, then stop here again
@@ -50,6 +50,9 @@
  *
  * TEXT (type, until, and the command line's --until and --exit-on) takes escapes: \r Return, \n, \t, \e Esc,
  * \\ a backslash, \xHH any byte (unescape()).
+ *
+ * `type` gives each letter in its own case: its Shift is decided as its turn comes, by the card's Caps Lock light
+ * (UsbCard::queue_typed()), so a `key capslock` turns Caps Lock over and the text typed after it is still exact.
  *
  * The USB input is paced as a keyboard and mouse send it, in machine time: keys go to the card's own queue
  * (UsbCard::queue_key(): one change per 8 ms poll, a character waiting until the last is taken), and each mouse
@@ -165,12 +168,13 @@ namespace ooe::emu
             enum Kind : uint8_t
             {
                 KEY,
+                TYPED,
                 BUTTONS,
                 MOVE,
                 TO,
                 WHEEL,
             } kind;
-            int a{0}, b{0}; ///< KEY: usage, down; BUTTONS: the buttons; MOVE, TO: x, y; WHEEL: steps
+            int a{0}, b{0}; ///< KEY: usage, down; TYPED: usage, shift (a capital); BUTTONS: the buttons; MOVE, TO: x, y; WHEEL: steps
         };
         void send_input();
         bool parse_key(const std::string &spec, std::vector<uint8_t> &mods, uint8_t &usage, std::string &error) const;
