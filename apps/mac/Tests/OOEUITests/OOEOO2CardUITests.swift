@@ -21,11 +21,10 @@
 //      moves the cursor to the line's end and ⌘← back to its start, each as the real End and Home keys do (the
 //      status line's Line and Col the same); ⌥→ a word right, the menu bar not lit, and ⌥← back; ⇧⌘→ selects to the end as Shift+End does;
 //      in a text longer than the window, ⌘↑ and ⌘↓ do what Page Up and Page Down do.
-//  10. from the shell 8 (OODOS 2.8; VER says "the shell N", from 2.9 "OOShell N" on a line of its own), at the
-//      shell's prompt on the OO-2's own keyboard: two commands typed, Up twice and Return runs the first again, Down
-//      never runs a half-typed line, Left, Home, End and Right edit a line, Esc takes one back, ^L clears the screen
-//      keeping the line, and CLS clears it: what ran read from COM1's terminal, the screen's rows read from its
-//      picture, and the window kept at each step.
+//  10. (dropped, 2026-12-20, issue 70) the shell's line keys on the OO-2's own keyboard: it read what ran from COM1's
+//      terminal, which from OODOS 2.13 no longer echoes the screen's. oodos's test_oo2_shell covers the shell's line
+//      keys (history, editing, Esc, ^L) with the same USB keys, and checks 7, 9 and 12 here cover the Mac's arrows,
+//      Home, End and Escape reaching the OO-2.
 //  11. ⌥⇧→ in EDIT's Compare (Settings ▸ Keyboard): two one-line files made at the shell, differing in a word, compared
 //      side by side (Window, Compare); with the defaults ⌥⇧→ is Alt+Shift+→, Copy to the right: the right window's
 //      line changes and the menu bar stays shut; with ⌥⇧→ set to Ctrl+Shift+→ in the pane, it selects a word in the
@@ -326,6 +325,25 @@ final class OOEOO2CardUITests: XCTestCase {
         screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         pause(0.5)
         offThePicture(app)
+        // MODE 0: the screen these tests read, 640 x 480 in 80 x 30 cells, whatever the card's /System/Startup set
+        // (OODOS 2.13's sets MODE 1, 800 x 600, and FONT VGA, whose cell is 8 x 16 as the tests' is). Typed on the
+        // OO-2's own keyboard: on COM1's terminal MODE changes nothing (the modes are the main screen's). Done when
+        // the picture has changed, the shell's prompt line lit on it, and two screenshots agree.
+        let quiet = noise(screen)
+        app.typeText("mode 0")
+        let typed = settled(screen, noise: quiet)
+        app.typeKey(.return, modifierFlags: [])
+        var promptRow: Int?
+        let back = eventually(20) {
+            let p = self.picture(screen)
+            promptRow = (0..<Picture.rows).last { p.lit(row: $0) > 0.01 }
+            return !p.changed(from: typed, ignoring: quiet).isEmpty && promptRow != nil
+        }
+        let moded = settled(screen, noise: quiet.union(self.noise(screen)))
+        promptRow = (0..<Picture.rows).last { moded.lit(row: $0) > 0.01 }
+        keep(moded, "boot-mode-0")
+        note("MODE 0 typed on the picture: the prompt's line \(promptRow.map(String.init) ?? "none") lit")
+        guard back else { throw CardTestError("MODE 0 typed on the picture: the screen didn't change, or no prompt line lit") }
         return (app, screen, has)
     }
 
@@ -1004,128 +1022,5 @@ final class OOEOO2CardUITests: XCTestCase {
     /// Check 11 with ⌥⇧→ set to Ctrl+Shift+→ in the pane: it selects a word, and copies nothing.
     func testEditCompareSelectsAWordByOptionShiftRightSetToCtrlShift() throws {
         try compareOptionShiftRight(ctrlShift: true)
-    }
-
-    // MARK: check 10, the shell's line (the shell 8)
-
-    /// The lines COM1's terminal has said, each without its CR.
-    private func terminalLines(_ app: XCUIApplication) -> [String] {
-        terminalText(app).replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n")
-    }
-
-    /// How many of the terminal's lines are `line`, in either case (the OO-2's Caps Lock follows the Mac's).
-    private func count(_ app: XCUIApplication, _ line: String) -> Int {
-        terminalLines(app).filter { $0.lowercased() == line }.count
-    }
-
-    /// Keys to the picture (the USB keyboard): text, then the keys given.
-    private func keys(_ app: XCUIApplication, _ text: String, _ then: [XCUIKeyboardKey] = []) {
-        if !text.isEmpty { app.typeText(text) }
-        for k in then { app.typeKey(k, modifierFlags: []) }
-    }
-
-    /// Check 10: the shell's line keys on the OO-2's own keyboard. The terminal (COM1) is open behind the machine's
-    /// window, so what ran is read there; the keys go to the picture.
-    func testShellLineKeysOnTheOO2Keyboard() throws {
-        let (app, screen, has) = try boot()
-        defer { keepNotes("shell-notes") }
-        // The shell's version: OODOS 2.9 on says it on a line of its own ("OOShell 12"); before, VER's one line
-        // ended "the shell 11".
-        guard let r = has.version.range(of: "OOShell ") ?? has.version.range(of: "the shell "),
-              let v = Int(has.version[r.upperBound...].prefix(while: { $0.isNumber })), v >= 8 else {
-            throw XCTSkip("[10] the card's shell is before 8 (\(has.version)): no line editing to check")
-        }
-        let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        menu(app, "Machine", "Serial Terminal")
-        XCTAssertTrue(app.textViews["terminal"].waitForExistence(timeout: 10), "[10] no terminal")
-        main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
-        pause(0.5)
-        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-        pause(0.5)
-        offThePicture(app)
-        func ran(_ line: String, _ times: Int = 1) -> Bool { eventually(15) { self.count(app, line) >= times } }
-        /// The lit pixels in rows 2-28, columns 1-78: below the top row (whose glyphs reach a pixel or two into row
-        /// 1 as the screenshot is scaled) and inside the 1-pixel frame lines the element's screenshot has at its
-        /// edges.
-        func litBelowTop(_ p: Picture) -> Int {
-            var n = 0
-            for y in 2 * 16..<29 * 16 {
-                for x in 8..<79 * 8 {
-                    let i = (y * Picture.width + x) * 4
-                    if Int(p.rgba[i]) + Int(p.rgba[i + 1]) + Int(p.rgba[i + 2]) > 60 { n += 1 }
-                }
-            }
-            return n
-        }
-
-        // Two commands, then Up twice and Return: the first again.
-        keys(app, "echo first", [.return])
-        keys(app, "echo second", [.return])
-        XCTAssertTrue(ran("first") && ran("second"), "[10] the two commands didn't run")
-        keepWindow(app, "shell-10-1-two-commands")
-        keys(app, "", [.upArrow, .upArrow])
-        pause(1)
-        keepWindow(app, "shell-10-2-up-twice")
-        keys(app, "", [.return])
-        let again = ran("first", 2)
-        XCTAssertTrue(again, "[10] Up twice and Return didn't run the first command again")
-        note("[10] Up twice, Return: \(again ? "the first command ran again" : "not run again")")
-
-        // Down at a half-typed line does nothing; Return runs it.
-        keys(app, "echo half", [.downArrow])
-        pause(2)
-        let early = count(app, "half")
-        keepWindow(app, "shell-10-3-down-at-a-half-line")
-        keys(app, "", [.return])
-        let half = ran("half")
-        XCTAssertEqual(early, 0, "[10] Down ran a half-typed line")
-        XCTAssertTrue(half, "[10] Return didn't run the line after Down")
-        note("[10] Down at a half-typed line: \(early == 0 ? "nothing ran" : "it ran"); Return: \(half ? "ran" : "didn't run")")
-
-        // Left, Home, Right and End edit a line: echo bd -> echo abcde.
-        keys(app, "echo bd", [.leftArrow])
-        keys(app, "c", [.home, .rightArrow, .rightArrow, .rightArrow, .rightArrow, .rightArrow])
-        keys(app, "a", [.end])
-        keys(app, "e")
-        pause(1)
-        keepWindow(app, "shell-10-4-edited-line")
-        keys(app, "", [.rightArrow, .return]) // Right at the end: nothing, never the line erased
-        let edited = ran("abcde")
-        XCTAssertTrue(edited, "[10] Left, Home, Right and End didn't edit the line to abcde")
-        note("[10] Left/Home/Right/End: \(edited ? "echo abcde ran" : "not as edited"): \(terminalLines(app).suffix(3).joined(separator: " | "))")
-
-        // Esc takes back the line.
-        keys(app, "echo gone", [.escape])
-        pause(0.5)
-        keys(app, "echo kept", [.return])
-        let kept = ran("kept")
-        XCTAssertTrue(kept && count(app, "gone") == 0, "[10] Esc didn't take back the line")
-        note("[10] Esc: \(kept && count(app, "gone") == 0 ? "the line taken back, the next ran" : "not taken back")")
-
-        // ^L: the screen cleared, the prompt and the line at its top; then the line finished.
-        let noise = self.noise(screen)
-        keys(app, "echo ab")
-        app.typeKey("l", modifierFlags: .control)
-        let cleared = settled(screen, noise: noise)
-        keep(cleared, "shell-10-5-ctrl-l")
-        keepWindow(app, "shell-10-5-ctrl-l-window")
-        let rest = litBelowTop(cleared)
-        XCTAssertGreaterThan(cleared.lit(row: 0), 0.001, "[10] ^L: no prompt and line at the top")
-        XCTAssertEqual(rest, 0, "[10] ^L: the screen below the line isn't blank")
-        keys(app, "c", [.return])
-        let abc = ran("abc")
-        XCTAssertTrue(abc, "[10] ^L lost the line typed")
-        note("[10] ^L: \(rest) pixels lit below the top row; the line went on to \(abc ? "abc" : "something else")")
-
-        // CLS: the screen cleared, the prompt at its top.
-        keys(app, "cls", [.return])
-        pause(1)
-        let cls = settled(screen, noise: noise)
-        keep(cls, "shell-10-6-cls")
-        keepWindow(app, "shell-10-6-cls-window")
-        let below = litBelowTop(cls)
-        XCTAssertGreaterThan(cls.lit(row: 0), 0.001, "[10] CLS: no prompt at the top")
-        XCTAssertEqual(below, 0, "[10] CLS: the screen isn't blank below the prompt")
-        note("[10] CLS: the prompt at the top, \(below) pixels lit below it")
     }
 }
