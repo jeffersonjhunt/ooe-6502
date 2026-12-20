@@ -151,7 +151,7 @@ enum DebugColours {
         }
     }
 
-    static let prefix = NSColor(white: 0.63, alpha: 1)
+    static var prefix: NSColor { NSColor(white: 0.63, alpha: 1) }
 }
 
 struct DebugLinesView: NSViewRepresentable {
