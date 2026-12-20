@@ -232,6 +232,7 @@ final class TerminalTextView: NSTextView {
         shownAlternate = terminal.alternate
         storage.append(screen(of: terminal))
         storage.endEditing()
+        needsDisplay = true // the cursor, drawn over the text
         if atBottom { scrollToEndOfDocument(nil) }
     }
 
@@ -239,7 +240,7 @@ final class TerminalTextView: NSTextView {
         guard !range.isEmpty else { return }
         let text = NSMutableAttributedString()
         for i in range {
-            let line = styled(terminal.cells(i), xterm: terminal.xterm, cursor: nil)
+            let line = styled(terminal.cells(i), xterm: terminal.xterm)
             line.append(NSAttributedString(string: "\n", attributes: Self.attributes))
             committedLines.append(line.length)
             text.append(line)
@@ -257,27 +258,50 @@ final class TerminalTextView: NSTextView {
             end -= 1
         }
         let out = NSMutableAttributedString()
-        let cursorShown = terminal.xterm && terminal.cursorShown
         for r in 0..<end {
             if r > 0 { out.append(NSAttributedString(string: "\n", attributes: Self.attributes)) }
-            let cursor = cursorShown && r == terminal.row ? min(terminal.col, terminal.width - 1) : nil
-            out.append(styled(terminal.screenRow(r), xterm: terminal.xterm, cursor: cursor))
+            out.append(styled(terminal.screenRow(r), xterm: terminal.xterm))
         }
         return out
+    }
+
+    /// The screen's top, in the text container: where its first row starts.
+    private func screenTop() -> CGFloat? {
+        guard let terminal = emulator?.terminal, let layout = layoutManager, let container = textContainer else { return nil }
+        let start = terminal.alternate ? 0 : committedLength
+        if start < (textStorage?.length ?? 0) {
+            return layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: start), effectiveRange: nil).minY
+        }
+        layout.ensureLayout(for: container)
+        return layout.extraLineFragmentRect.minY
+    }
+
+    /// The xterm's cursor, drawn over its cell as the cell reversed: not a character of the text, so the text is
+    /// the screen's alone (as it is read, copied and tested).
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let terminal = emulator?.terminal, terminal.xterm, terminal.cursorShown, emulator?.powered == true,
+              let top = screenTop(), let container = textContainer else { return }
+        let origin = textContainerOrigin
+        let rect = NSRect(x: origin.x + container.lineFragmentPadding + CGFloat(min(terminal.col, terminal.width - 1)) * Self.cell.width,
+                          y: origin.y + top + CGFloat(terminal.row) * Self.cell.height,
+                          width: Self.cell.width, height: Self.cell.height)
+        guard rect.intersects(dirtyRect) else { return }
+        NSColor.white.set()
+        rect.fill(using: .difference)
     }
 
     private static func isBlank(_ cells: [TermCell]) -> Bool {
         cells.allSatisfy { $0.ch == 0x20 && $0.attr.bg == TermAttr.normal && $0.attr.flags & TermAttr.reverse == 0 }
     }
 
-    /// A row's cells as text in their colours, to the last that shows (or the cursor's, drawn reversed).
-    private func styled(_ cells: [TermCell], xterm: Bool, cursor: Int?) -> NSMutableAttributedString {
+    /// A row's cells as text in their colours, to the last that shows.
+    private func styled(_ cells: [TermCell], xterm: Bool) -> NSMutableAttributedString {
         var end = cells.count
         while end > 0 && cells[end - 1].ch == 0x20 && cells[end - 1].attr.bg == TermAttr.normal
             && cells[end - 1].attr.flags & TermAttr.reverse == 0 {
             end -= 1
         }
-        if let cursor { end = max(end, cursor + 1) }
         let out = NSMutableAttributedString()
         guard xterm else {
             var s = String.UnicodeScalarView()
@@ -287,14 +311,11 @@ final class TerminalTextView: NSTextView {
         }
         var i = 0
         while i < end {
-            var attr = cells[i].attr
-            if i == cursor { attr.flags ^= TermAttr.reverse }
+            let attr = cells[i].attr
             var s = String.UnicodeScalarView()
             var j = i
             while j < end {
-                var a = cells[j].attr
-                if j == cursor { a.flags ^= TermAttr.reverse }
-                guard a == attr else { break }
+                guard cells[j].attr == attr else { break }
                 s.append(Unicode.Scalar(cells[j].ch) ?? "\u{FFFD}")
                 j += 1
             }
@@ -373,16 +394,8 @@ final class TerminalTextView: NSTextView {
 
     /// The screen's cell under the event, from (0, 0) at its top left.
     private func cellAt(_ event: NSEvent) -> (column: Int, row: Int)? {
-        guard let terminal = emulator?.terminal, let layout = layoutManager, let container = textContainer else { return nil }
+        guard let terminal = emulator?.terminal, let container = textContainer, let top = screenTop() else { return nil }
         let p = convert(event.locationInWindow, from: nil)
-        let start = terminal.alternate ? 0 : committedLength
-        let top: CGFloat
-        if start < (textStorage?.length ?? 0) {
-            top = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: start), effectiveRange: nil).minY
-        } else {
-            layout.ensureLayout(for: container)
-            top = layout.extraLineFragmentRect.minY
-        }
         let origin = textContainerOrigin
         let row = Int(((p.y - origin.y - top) / Self.cell.height).rounded(.down))
         let column = Int(((p.x - origin.x - container.lineFragmentPadding) / Self.cell.width).rounded(.down))
