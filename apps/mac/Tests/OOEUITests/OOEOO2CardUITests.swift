@@ -752,6 +752,7 @@ final class OOEOO2CardUITests: XCTestCase {
         XCTAssertTrue(eventually(30) { said().contains("A full-screen program has COM1") }, "[14] no second screen: \(said())")
         XCTAssertTrue(eventually(10) { self.terminalText(app).contains("File") }, "[14] no menu bar: \(terminalText(app).prefix(400))")
         XCTAssertTrue(said().contains("Mouse: on"), "[14] EDIT didn't take the mouse: \(said())")
+        pause(5) // EDIT's whole screen drawn at the line's speed, for the picture
         keep("edit")
         terminal.typeKey(".", modifierFlags: .command)
         XCTAssertTrue(eventually(20) { self.terminalText(app).contains("ended by Break") }, "[14] Send Break didn't end EDIT: \(terminalText(app).suffix(400))")
@@ -759,7 +760,9 @@ final class OOEOO2CardUITests: XCTestCase {
         keep("ended")
 
         // ⌘. at the prompt: a new one.
-        XCTAssertTrue(eventually(10) { self.terminalText(app).hasSuffix(self.prompt) || self.terminalText(app).hasSuffix(self.prompt + " ") })
+        // The view's text runs on past the prompt (the screen's blank rows below it): its end, the blanks left out.
+        let atPrompt = { self.terminalText(app).trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(self.prompt) }
+        XCTAssertTrue(eventually(10, atPrompt), "[14] no prompt after EDIT: \(terminalText(app).suffix(300))")
         let prompts = terminalText(app).components(separatedBy: prompt).count
         terminal.typeKey(".", modifierFlags: .command)
         XCTAssertTrue(eventually(10) { self.terminalText(app).components(separatedBy: self.prompt).count > prompts },
