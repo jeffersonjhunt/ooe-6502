@@ -1,12 +1,13 @@
 /**
- * @file test_oo2_kit_14.cpp
- * @brief The OO-2's kit oo2/0.14, the latest: what each ROM BIOS from 0.5 to 0.14 added, on BIOS 0.14.
+ * @file test_oo2_kit_15.cpp
+ * @brief The OO-2's kit oo2/0.15, the latest: what each ROM BIOS from 0.5 to 0.15 added, on BIOS 0.15.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * oo2/0.14 is oo-2's machine file (oo2/0.13's: the sound card, the Disk II, the OO-AP's line, fitted only with the
- * emulator's OO-AP switch on, off here as by default; with the USB card at $B2 with firmware 1.2) and ROM BIOS 0.14, as
+ * oo2/0.15 is oo-2's machine file (oo2/0.13's: the sound card, the Disk II, the OO-AP's line, fitted only with the
+ * emulator's OO-AP switch on, off here as by default; with the USB card at $B2 with firmware 1.2, and the video card
+ * with firmware 1.1) and ROM BIOS 0.15, as
  * oo-2's tools/make_kit.py wrote them (its MANIFEST, held by tools/check_kit.py). The earlier kits are frozen and held
- * to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.14,
+ * to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.15,
  * run here on the latest one (the owner, 2026-12-18: the superseded kits' runs repeated these). In the order the BIOS
  * gained them:
  *
@@ -44,15 +45,17 @@
  * - BIOS 0.13 is 0.12's code, for the kit whose machine file has the OO-AP's line (oo-2's hw/bios.md, decision 43):
  *   with the switch on, the card at the ROM's monitor is test_ooap_monitor's.
  * - BIOS 0.14 is 0.13's code, for the kit whose USB card has firmware 1.2 (oo-2's hw/bios.md, decision 44).
+ * - BIOS 0.15 is 0.14's code, for the kit whose video card has firmware 1.1 (decision 45): the card reports 1.1 and
+ *   WIDE256, bitmap 256's WIDE (oo-2 issue 36; the drawing is test_dpvideo's).
  *
- * test_oo2_kit_14_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
+ * test_oo2_kit_15_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
  */
 
 #ifndef EMU_OO2_BANNER
-#define EMU_OO2_BANNER "OO-2 BIOS 0.14"
+#define EMU_OO2_BANNER "OO-2 BIOS 0.15"
 #endif
 #ifndef EMU_OO2_MINOR
-#define EMU_OO2_MINOR 14 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
+#define EMU_OO2_MINOR 15 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
 #endif
 
 #include "harness.h"
@@ -1343,6 +1346,22 @@ TEST(a_dump_in_the_middle_of_memory_prints_its_rows_1000_101f)
         CHECK_EQ(r[0], row_of(m.rig, 0x001000, 16));
         CHECK_EQ(r[1], row_of(m.rig, 0x001010, 16));
     }
+}
+
+// ==== BIOS 0.15: the video card's firmware 1.1, bitmap 256's WIDE ===================================================
+
+TEST(the_kits_video_card_reports_firmware_1_1_and_wide256)
+{
+    // oo-2's hw/bios.md, decision 45, and hw/design.md, "The card's firmware versions": the kit's dpvideo line is
+    // fw=1.1, so the CPU reads DP_FWVER 1.1 and DP_FEATURES's byte 2 with WIDE256 at the card's block, $F89000.
+    boot::BootKit m{{}};
+    REQUIRE(m.ok);
+    REQUIRE(m.until(boot::MONITOR));
+    constexpr uint32_t VIDEO = 0xF89000;
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + 0x7F), DpVideo::ID);
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FWVER), 1);
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FWVER + 1), 1);
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FEATURES + 2) & DpVideo::F_WIDE256, DpVideo::F_WIDE256);
 }
 
 int main()

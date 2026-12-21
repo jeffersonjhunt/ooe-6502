@@ -5,6 +5,15 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+Bitmap 256's WIDE, for a 320-wide picture across the whole screen (ooe-6502 issue 79, oo-2 issue 36). Kit
+`oo2/0.15` (BIOS 0.15, 0.14's code) has the video card's firmware 1.1 (`fw=1.1` on its `dpvideo` line). On it, CONFIG
+bit 3 on a bitmap 256 layer (TYPE 3) shows its I8 surface 320 pixels across, doubled to the full 640, from a surface of
+at least 320 x 240, and centred at 800 x 600 (x 80-719, y 60-539). Scrolling, the wrap at the surface's size, the
+palette, transparency and sprites work as on bitmap 256. The card reports DP_FWVER 1.1 and DP_FEATURES's byte 2
+bit 6, WIDE256. Without the bit, or on firmware 1.0 (every earlier kit, no `fw=`), bitmap 256 shows 256 across as
+before. The latest-kit suites move to `oo2/0.15`. The web page and the Mac app stay on kit `oo2/0.14` until they move
+to a later kit.
+
 The COM1 Terminal (ooe-6502 issue 64, the owner's option A). The Mac app's Serial Terminal is now the COM1 Terminal
 (still ⇧⌘T), and on the OO-2 it is an xterm, for OODOS 2.14's full-screen programs on COM1: resizable, its size given
 to OODOS when asked (`ESC [ 18 t`, the cursor's place, `ESC [ c`); UTF-8, line drawing and SGR's 16 colours; the

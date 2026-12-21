@@ -1,10 +1,10 @@
 /**
- * @file test_oo2_kit_14_carried.cpp
- * @brief The OO-2's kit oo2/0.14: what ROM BIOS 0.1, 0.2 and 0.4 added, on BIOS 0.14.
+ * @file test_oo2_kit_15_carried.cpp
+ * @brief The OO-2's kit oo2/0.15: what ROM BIOS 0.1, 0.2 and 0.4 added, on BIOS 0.15.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The earliest BIOSes' behaviour, each case still true of BIOS 0.14, run on the latest kit (EMU_OO2_KIT, CMake;
- * test_oo2_kit_14 has what BIOS 0.5 to 0.12 added). The earlier kits are frozen and held to their MANIFESTs by
+ * The earliest BIOSes' behaviour, each case still true of BIOS 0.15, run on the latest kit (EMU_OO2_KIT, CMake;
+ * test_oo2_kit_15 has what BIOS 0.5 to 0.12 added). The earlier kits are frozen and held to their MANIFESTs by
  * tools/check_kit.py alone (the owner, 2026-12-18). Each case boots the kit on the test API's Rig:
  *
  * - BIOS 0.4, the sound card (oo-2's hw/design.md, "The splash's sound", and the ROM's side of "The beep, the bell
@@ -21,13 +21,13 @@
  * - BIOS 0.1, the kickoff's "done" (oo-2's hw/design.md, "The order of work", item 6): the banner on COM1 and on the
  *   screen with the card table naming the machine file's cards; a monitor command typed on the USB keyboard answered
  *   on the screen; B with no card saying so; and load_kit() refusing a folder with two .machine files and no MANIFEST
- *   naming one. (B on a card is test_oo2_kit_14's, BIOS 0.7's.)
+ *   naming one. (B on a card is test_oo2_kit_15's, BIOS 0.7's.)
  *
  * The diagnostics' stage 10 (the sound card) is test_oo2_diag's.
  */
 
 #ifndef EMU_OO2_BANNER
-#define EMU_OO2_BANNER "OO-2 BIOS 0.14"
+#define EMU_OO2_BANNER "OO-2 BIOS 0.15"
 #endif
 
 #include "harness.h"
@@ -61,7 +61,7 @@ namespace
     const std::string KIT = EMU_OO2_KIT;
     const std::string BANNER = "\r\n" EMU_OO2_BANNER "\r\n"; // the BIOS's banner, on a line of its own
     const std::string READY = "? for its commands\r\n*"; // the monitor's first prompt
-    ScratchDir scratch("test_oo2_kit_14_carried");
+    ScratchDir scratch("test_oo2_kit_15_carried");
 
     constexpr uint16_t H_BOOTSND = 1;          // the BIOS's handle for the boot sound (bios.inc)
     constexpr uint32_t SPLASH = 0xF89009;      // the video card's SPLASH: bit 0 while the splash plays
