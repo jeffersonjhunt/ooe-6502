@@ -137,15 +137,15 @@ final class OOEOO2UITests: XCTestCase {
         return t[r.upperBound...].contains(monitor) && t.hasSuffix("*")
     }
 
-    /// VER at the prompt answers `version`: COM1 is a console of OODOS's as the keyboard is (the
-    /// command echoed as typed).
-    private func verAnswers(_ app: XCUIApplication, _ terminal: XCUIElement, _ version: String) {
+    /// VER at the prompt answers as OODOS: COM1 is a console of OODOS's as the keyboard is (the command echoed as
+    /// typed). Not its version: how OODOS words that is OODOS's business, and the card's checks name the card.
+    private func verAnswers(_ app: XCUIApplication, _ terminal: XCUIElement) {
         terminal.click()
         terminal.typeText("ver")
         terminal.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(eventually(20) {
             let t = self.terminalText(app)
-            return t.range(of: self.prompt + " ver", options: .backwards).map { t[$0.upperBound...].contains(version) } ?? false
+            return t.range(of: self.prompt + " ver", options: .backwards).map { t[$0.upperBound...].contains("OODOS") } ?? false
         }, terminalText(app))
     }
 
@@ -161,7 +161,7 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertFalse(appCard.isEmpty, "the app's oo2-card.json not read")
         XCTAssertTrue(FileManager.default.fileExists(atPath: cards.appendingPathComponent("oodos2-\(appCard).img").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: cards.appendingPathComponent("oodos2-\(appCard).img.json").path))
-        verAnswers(app, terminal, "OODOS \(appCard)")
+        verAnswers(app, terminal)
         XCTAssertTrue(eventually { self.screen(app) == "lit" }, screen(app))
         // File has the way to the OO-1, and back.
         menu(app, "File", "OO-1 1.0 Kit")
@@ -225,8 +225,10 @@ final class OOEOO2UITests: XCTestCase {
             """.utf8).write(to: pointer)
         let app = launch(["OOE_OODOS_LATEST": pointer.absoluteString])
         let terminal = atThePrompt(app)
+        // The pointer's card is the one kept and booted: the app's own was never fetched.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cards.appendingPathComponent(name).path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: cards.appendingPathComponent("oodos2-\(appCard).img").path))
-        verAnswers(app, terminal, "OODOS \(card.version)")
+        verAnswers(app, terminal)
     }
 
     /// The debugger's window open on a tab (CPU's by default).
@@ -240,13 +242,11 @@ final class OOEOO2UITests: XCTestCase {
     func testBreakTwiceLeavesOODOSForTheROMsMonitor() {
         let app = launch(["OOE_MACHINE": "oo2"])
         _ = atThePrompt(app)
-        // F15 on the machine's screen: the USB keyboard's Pause, OODOS's Break once: the shell starts again.
+        // F15 on the machine's screen: the USB keyboard's Pause, OODOS's Break once, which OODOS reports on COM1.
+        // Where its shell's prompt comes back is OODOS's business (its own tests'), so no wait for it here.
         app.images["screen"].click()
         app.typeKey(.F15, modifierFlags: [])
-        XCTAssertTrue(eventually(20) {
-            let t = self.terminalText(app)
-            return t.range(of: "OODOS: Break (another within a second", options: .backwards).map { t[$0.upperBound...].contains(self.prompt) } ?? false
-        }, terminalText(app))
+        XCTAssertTrue(eventually(20) { self.terminalText(app).contains("OODOS: Break") }, terminalText(app))
         // Machine ▸ Break's key, ⌘., twice within a second: the ROM's monitor.
         breakTwice(app)
         XCTAssertTrue(eventually(20) { self.atStar(app, after: "OODOS: Break twice") }, terminalText(app))
