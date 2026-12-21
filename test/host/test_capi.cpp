@@ -16,7 +16,7 @@
  * the OO-1 ($C580) and the OO-2 ($F8B000) alike, with the machine's own monitor setting and reading the card. And
  * 0.8.0's ooe_video_width() and ooe_video_height(): the frame's size, 640 x 480 on both until a program chooses
  * another screen mode (test_dpvideo shows 800 x 600's frame), 0 with no machine. And 0.9.0's ooe_set_ooap() and
- * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.14's) `ooap` line at the next open.
+ * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.15's) `ooap` line at the next open.
  * And 0.10.0's ooe_usb_caps_lock(): the card's own Caps Lock, on from power-up on the OO-1 and firmware 1.1, none on
  * firmware 1.2. 0.11.0's ooe_send_break() is a Session's send_break() (test_session holds the break's order and its
  * bit); here, only that a machine not open takes it quietly.
@@ -696,7 +696,7 @@ TEST(ooe_set_ooap_fits_the_oo_ap_at_the_next_open)
 TEST(ooe_usb_caps_lock_is_the_cards_own_on_each_kit)
 {
     // 0.10.0: the card's own Caps Lock, which the apps type letters by (ooe-6502 issue 73). On from power-up on the
-    // OO-1's card and on firmware 1.1 (oo2/0.11); none on firmware 1.2 (the latest kit, oo2/0.14).
+    // OO-1's card and on firmware 1.1 (oo2/0.11); none on firmware 1.2 (the latest kit, oo2/0.15, as 0.14).
     Machine oo1 = opened(), old(ooe_new()), latest(ooe_new()), none(ooe_new());
     REQUIRE(oo1 && old && latest && none);
     REQUIRE(ooe_open(old.get(), EMU_OO2_KIT, nullptr, nullptr));

@@ -89,6 +89,15 @@
  *   SPRDIRECT lowest-numbered sprites while a direct 640 layer is shown, else its SPRITES. The splash is drawn at
  *   640 x 480, centred, black round it; Apple IIe mode is entry 0's (its entry and exit are a /RESET).
  * - **Sprites** (an entry's X and Y): 15 bits each (X's byte 3 bit 7 is FULL), taken modulo the mode's wrap.
+ * - **Bitmap 256's WIDE** (firmware 1.1, `fw=1.1`; oo-2 issue 36; ooe-6502 issue 79): CONFIG bit 3 on bitmap 256
+ *   shows its I8 surface 320 across, doubled to 640 x 480, centred both ways as bitmap 256 is (the whole 640 at
+ *   640 x 480; x 80-719, y 60-539 at 800 x 600); the surface at least 320 x 240, else SURFBAD. Scrolls, wrap,
+ *   palette, transparency and sprites as bitmap 256's. Firmware 1.0 ignores the bit there, as every other type does
+ *   (the tile layer's TILE16); DP_FWVER reads 1.1 and DP_FEATURES's byte 2 has F_WIDE256 only with 1.1.
+ * - **BANK surfaces** (firmware 1.1; oo-2 issue 36): MEM_ALLOC's and SURF_ALLOC's flags bit 2 (DpCard's MA_BANK,
+ *   Identity::bank) makes the handle mappable and holds it only at a 64 KB boundary of the aperture's run: allocated
+ *   there if a bank's start has room, moved to one by MEM_HOST, E_APERTURE if none has. F_BANK says so. Firmware
+ *   1.0 ignores the bit, as before.
  *
  * - **The text cursor** (oo-2 issue 23; ooe-6502 issue 40; hw/design.md, "The text cursor"): drawn by
  *   draw_text() into the pixels of the text layer CURCTL's LAYER names, on the cell at column CURX, row CURY of
@@ -248,9 +257,17 @@ namespace ooe::emu
         static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
         static constexpr uint8_t E_FORMAT = 0x40;
         static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08, F_CURSOR = 0x10,
-                                 F_POINTER = 0x20; ///< DP_FEATURES byte 2
+                                 F_POINTER = 0x20, F_WIDE256 = 0x40, F_BANK = 0x80; ///< DP_FEATURES byte 2
+        /// The firmware (the machine line's `fw=`; hw/design.md, "The card's firmware versions"): 1.0, the kits
+        /// oo2/0.1-0.14's (no `fw=`), or 1.1, bitmap 256's WIDE and BANK surfaces, F_WIDE256 and F_BANK (kit oo2/0.15 on,
+        /// oo-2 issue 36).
+        enum Firmware : unsigned
+        {
+            FW_1_0,
+            FW_1_1,
+        };
 
-        DpVideo();
+        explicit DpVideo(Firmware fw = FW_1_0);
 
         /// The pitch of a surface `width` wide in `format` (0 for a format that isn't one).
         static uint32_t pitch_of(unsigned width, uint8_t format);
@@ -422,6 +439,7 @@ namespace ooe::emu
         Latched splash_src_;
         // VSYNC: one waits at the ring's head; the vertical blank lets it go
         bool vsync_wait_{false}, vsync_go_{false};
+        const bool wide_fw_; ///< firmware 1.1: bitmap 256's WIDE (oo-2 issue 36)
         // the beam
         Tick from_{0};
         uint64_t dots_{0};

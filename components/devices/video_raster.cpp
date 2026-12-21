@@ -162,9 +162,10 @@ namespace ooe::emu::raster
     {
         // 512x480, centred both ways (x 64-575 at 640x480, where the centring down is 0; halves rounded down, and
         // a screen smaller than 512x480 cuts it at the edges): 256x240 at 8 bits doubled, or 512x480 at 4 bits,
-        // left pixel high.
+        // left pixel high. Bitmap 256's WIDE (oo-2 issue 36): 640x480, 320x240 doubled, centred the same way.
         auto half_down = [](int n) { return n >= 0 ? n / 2 : -((1 - n) / 2); };
-        const int left = half_down(static_cast<int>(l.screen_w) - 512), top = half_down(static_cast<int>(l.screen_h) - 480);
+        const int shown_w = bpp8 && l.wide ? 640 : 512;
+        const int left = half_down(static_cast<int>(l.screen_w) - shown_w), top = half_down(static_cast<int>(l.screen_h) - 480);
         const int ry = static_cast<int>(y) - top;
         if (ry < 0 || ry >= 480)
             return; // above or below it: the border
@@ -172,7 +173,7 @@ namespace ooe::emu::raster
         const unsigned sy = ((bpp8 ? static_cast<unsigned>(ry) / 2 : static_cast<unsigned>(ry)) + l.vscroll) % h;
         const uint32_t row = l.map + sy * l.stride;
         const unsigned from = static_cast<unsigned>(std::max(0, left)),
-                       to = static_cast<unsigned>(std::clamp(left + 512, 0, static_cast<int>(l.screen_w)));
+                       to = static_cast<unsigned>(std::clamp(left + shown_w, 0, static_cast<int>(l.screen_w)));
         for (unsigned x = from; x < to; ++x)
         {
             const unsigned rx = static_cast<unsigned>(static_cast<int>(x) - left);

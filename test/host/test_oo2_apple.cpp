@@ -7,7 +7,7 @@
  * oo-2's hw/design.md, "Apple IIe Mode" and the north bridge's "Apple II mode", checked on the proof machine's bus by
  * hand, with no CPU and no fixtures. The IIe itself, booted by the ROM's launcher from the owner's ROMs (Applesoft,
  * the keyboard, the speaker, the character set on the video card, Ctrl-Reset, START and DOS 3.3 from slot 6), is
- * test_oo2_kit_14's, on the latest kit (BIOS 0.5's, stage A2): it replaced the stand-in launcher this suite carried
+ * test_oo2_kit_15's, on the latest kit (BIOS 0.5's, stage A2): it replaced the stand-in launcher this suite carried
  * until the ROM had one.
  */
 
