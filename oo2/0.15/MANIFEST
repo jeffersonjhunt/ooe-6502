@@ -2,7 +2,7 @@
 # (oo-2's hw/design.md, "The kit"). Written by oo-2's tools/make_kit.py; committed as built, frozen.
 # tools/check_kit.py holds each file to its sum here.
 #
-# Source: oo-2 c164d7475413; https://github.com/jeffersonjhunt/oo-2/tree/c164d74754135f8b95f146b854adbfbfb4ac01c0
+# Source: oo-2 0b9c955b3152; https://github.com/jeffersonjhunt/oo-2/tree/0b9c955b31524f2cca2ae65bbb45d1983952381e
 #   oo-2.machine              machine/oo-2.machine
 #   bios.rom                  make -C backplane/bios (ca65 and ld65)
 #   bios.rom.lbl              the same build: ld65 -Ln, 24-bit addresses
@@ -11,7 +11,7 @@
 #   LICENSE-CC-BY-SA-4.0.txt  backplane/bios/font/ (the font inside bios.rom)
 #
 # sha256                                                            file (from the repository's root)
-d5f80e8772a186b267a8e8e3a8a12f87adceebfa191942f1d210616380a25d95  oo2/0.15/oo-2.machine
+89b2445476fa8a72ff485f94fe4d60b2cf9c8fc06f03f570daf1f1995dbc5c82  oo2/0.15/oo-2.machine
 55153f52521d04cf6e7597db12ee61e4610eb00e9bd6b5aadf72b1ebd5e329a9  oo2/0.15/bios.rom
 821c6ce027f8156c92b9e26b1186218a191e8d6e2bf0af05a6a85753c62f2f34  oo2/0.15/bios.rom.lbl
 cba04455f2ae35eb14def2c5d3b44ed34a166cfa9f12482d713131cdff893c0f  oo2/0.15/bios-even.rom
