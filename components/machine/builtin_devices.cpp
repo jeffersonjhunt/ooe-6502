@@ -340,7 +340,8 @@ namespace ooe::emu
         }
 
         /// What a line that takes no `fw=` is told.
-        const char *const FW_WHY = "unknown option 'fw' (only a usb line, rev=2, takes a firmware: 1.0, 1.1 or 1.2)";
+        const char *const FW_WHY = "unknown option 'fw' (only a usb line, rev=2, takes a firmware: 1.0, 1.1 or 1.2; "
+                                   "a dpvideo line, 1.0 or 1.1)";
 
         /// The peripheral's options all taken: refuse what is left, else note it on its VIA.
         Built peripheral(BuildContext &ctx, DeviceLine &line, const std::string &via_name, std::unique_ptr<Peripheral> p,
@@ -540,11 +541,13 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The OO-2's video card on the device protocol (dp_video.h): a module's whole 4 KB block, ID $93.
+        // The OO-2's video card on the device protocol (dp_video.h): a module's whole 4 KB block, ID $93. `fw=1.1`
+        // the firmware with bitmap 256's WIDE (kit oo2/0.15 on, oo-2 issue 36); `fw=1.0` or none, 1.0 (the kits before).
         {
             DeviceType t;
             t.keyword = "dpvideo";
             t.unique = true;
+            t.options = {{"fw", FW_WHY}};
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 if (!ctx.machine.find<Oo2Bridge>() || line.space != Space::Io || size_of(line) != dp::BLOCK ||
                     line.map.first % dp::BLOCK)
@@ -552,7 +555,22 @@ namespace ooe::emu
                     error = "dpvideo: want a module's 4 KB block under northbridge oo2 (space=io n000-nFFF)";
                     return {};
                 }
-                return device(std::make_unique<DpVideo>());
+                DpVideo::Firmware fw = DpVideo::FW_1_0;
+                for (const auto &[key, value] : line.options)
+                {
+                    if (key != "fw")
+                        continue;
+                    if (value == "1.0")
+                        fw = DpVideo::FW_1_0;
+                    else if (value == "1.1")
+                        fw = DpVideo::FW_1_1;
+                    else
+                    {
+                        error = "dpvideo: fw= wants 1.0 or 1.1";
+                        return {};
+                    }
+                }
+                return device(std::make_unique<DpVideo>(fw));
             };
             // Apple IIe mode's display: banks $00 and $01 as the RAM card holds them, and the bridge's switches.
             t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {

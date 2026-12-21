@@ -3,7 +3,8 @@
  * @brief The OO-2's video card on the device protocol (dp_video.h): its identity and registers, surfaces and their
  * formats, each class command, the latch at vertical blank and SURFBAD, the text layer's cells, the screen modes (800 x 600
  * and back, and the modes' limits), the text cursor and the mouse pointer, the splash, the interrupt, the aperture on
- * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware.
+ * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware;
+ * firmware 1.1's bitmap 256 WIDE.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * The card alone is driven as test_dp_base drives the base: host_command() and host_events() for the records,
@@ -86,11 +87,11 @@ namespace
         c.write(at, uint8_t(v));
         c.write(at + 1, uint8_t(v >> 8));
     }
-    /// A card up, with surface 1 an I8 `w` x `h`.
+    /// A card up, with firmware `fw` (1.0, the kits' before oo2/0.15, unless a case says).
     struct Card
     {
         V c;
-        Card() { up(c); }
+        explicit Card(V::Firmware fw = V::FW_1_0) : c(fw) { up(c); }
         uint8_t px(uint16_t h, unsigned x, unsigned y) const
         {
             const auto *s = c.handle(h);
@@ -991,7 +992,7 @@ namespace
     /// A card with palette 1 (entry 1 white, 2 red, 3 blue, the border, 4 green) and nothing on.
     struct Painted : Card
     {
-        Painted()
+        explicit Painted(V::Firmware fw = V::FW_1_0) : Card(fw)
         {
             CHECK_EQ(surf(c, 1, 256, 1, V::FMT_RGB444), 0);
             CHECK(c.handle_write(1, 2, {0xFF, 0x0F, 0x00, 0x0F, 0x0F, 0x00, 0xF0, 0x00}));
@@ -1164,6 +1165,110 @@ TEST(the_modes_limits_are_enforced_direct_and_sprdirect)
     c.write(V::CTRL, V::DISPLAY | V::LAYER1_ON | V::SPRITES_ON);
     k.show();
     CHECK_EQ(at(c, 190, 50), WHITE);
+}
+
+// --- bitmap 256's WIDE (oo-2's hw/design.md, "Bitmap 256's WIDE"; oo-2 issue 36, ooe-6502 issue 79) ---------
+
+namespace
+{
+    /// Painted, on firmware `fw`, with layer 0 bitmap 256 (`wide`: with CONFIG's WIDE) on surface 4, an I8 of
+    /// `w` x 240: its (0, 0) white, (w - 1, 239) green, and on row 100 its first, middle and last columns red.
+    struct Wide : Painted
+    {
+        unsigned w;
+        Wide(V::Firmware fw, bool wide, unsigned width = 320) : Painted(fw), w(width)
+        {
+            CHECK_EQ(surf(c, 4, w, 240, V::FMT_I8), 0);
+            put(4, 0, 0, 1);
+            put(4, w - 1, 239, 4);
+            put(4, 0, 100, 2);
+            put(4, w / 2, 100, 2);
+            put(4, w - 1, 100, 2);
+            layer(0, static_cast<uint8_t>(V::BITMAP256 | (wide ? raster::WIDE : 0)), 4);
+            c.write(V::CTRL, V::DISPLAY | V::LAYER0_ON);
+            show();
+        }
+        uint8_t features() const { return c.peek(dp::FEATURES + 2); }
+    };
+} // namespace
+
+TEST(firmware_1_1_reports_its_version_and_the_wide256_bit)
+{
+    Card k(V::FW_1_1);
+    CHECK_EQ(k.c.peek(dp::FWVER), 1);
+    CHECK_EQ(k.c.peek(dp::FWVER + 1), 1);
+    CHECK_EQ(k.c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE | V::F_MODES | V::F_CURSOR | V::F_POINTER | V::F_WIDE256);
+    CHECK_EQ(V::F_WIDE256, 0x40);
+    // Firmware 1.0, the kits' before oo2/0.15: its version, and no WIDE256.
+    Card old;
+    CHECK_EQ(old.c.peek(dp::FWVER), 1);
+    CHECK_EQ(old.c.peek(dp::FWVER + 1), 0);
+    CHECK_EQ(old.c.peek(dp::FEATURES + 2) & V::F_WIDE256, 0);
+}
+
+TEST(a_320_wide_picture_on_a_wide_bitmap_256_fills_the_640_edge_to_edge)
+{
+    Wide k(V::FW_1_1, true);
+    V &c = k.c;
+    CHECK(!k.surfbad());
+    // Each of the surface's pixels 2 x 2, from the screen's first column to its last: no border either side.
+    CHECK_EQ(at(c, 0, 0), WHITE);
+    CHECK_EQ(at(c, 1, 1), WHITE);
+    CHECK_EQ(at(c, 639, 479), GREEN);
+    CHECK_EQ(at(c, 638, 478), GREEN);
+    CHECK_EQ(at(c, 0, 200), RED);   // row 100's first column: the left edge
+    CHECK_EQ(at(c, 1, 201), RED);
+    CHECK_EQ(at(c, 320, 200), RED); // its column 160: the middle
+    CHECK_EQ(at(c, 321, 201), RED);
+    CHECK_EQ(at(c, 319, 200), BLACK);
+    CHECK_EQ(at(c, 322, 200), BLACK);
+    CHECK_EQ(at(c, 639, 200), RED); // its column 319: the right edge
+    CHECK_EQ(at(c, 638, 201), RED);
+    CHECK_EQ(at(c, 637, 200), BLACK);
+    // HSCROLL wraps at the surface's 320: 319 puts its last column at the left edge, its first after it.
+    reg16(c, V::LAYER0 + V::HSCROLL, 319);
+    k.show();
+    CHECK_EQ(at(c, 0, 200), RED);
+    CHECK_EQ(at(c, 2, 200), RED);
+    CHECK_EQ(at(c, 2, 0), WHITE);
+    // A surface narrower than 320 can't fill it: nothing shows, SURFBAD.
+    Wide narrow(V::FW_1_1, true, 256);
+    CHECK(narrow.surfbad());
+}
+
+TEST(without_wide_or_on_firmware_1_0_bitmap_256_shows_256_across_as_before)
+{
+    // Firmware 1.1 without the bit, and firmware 1.0 with it (ignored): the same 256 x 240 doubled, x 64-575,
+    // the border either side, on the same 320-wide surface.
+    for (const bool fw11 : {true, false})
+    {
+        Wide k(fw11 ? V::FW_1_1 : V::FW_1_0, !fw11);
+        V &c = k.c;
+        CHECK(!k.surfbad());
+        CHECK_EQ(at(c, 63, 0), BLUE);
+        CHECK_EQ(at(c, 64, 0), WHITE);
+        CHECK_EQ(at(c, 64, 200), RED);
+        CHECK_EQ(at(c, 575, 200), BLACK); // column 255: the surface's 319 isn't shown
+        CHECK_EQ(at(c, 576, 200), BLUE);
+        CHECK_EQ(at(c, 639, 479), BLUE);
+    }
+}
+
+TEST(a_wide_bitmap_256_at_800x600_is_640x480_centred)
+{
+    Wide k(V::FW_1_1, true);
+    V &c = k.c;
+    reg16(c, V::SCREEN, 1);
+    k.show();
+    to_vblank(c);
+    REQUIRE(c.frame_width() == 800u);
+    CHECK(!k.surfbad());
+    CHECK_EQ(at(c, 79, 60), BLUE);
+    CHECK_EQ(at(c, 80, 59), BLUE);
+    CHECK_EQ(at(c, 80, 60), WHITE);
+    CHECK_EQ(at(c, 719, 539), GREEN);
+    CHECK_EQ(at(c, 720, 539), BLUE);
+    CHECK_EQ(at(c, 719, 540), BLUE);
 }
 
 // --- the text cursor and the mouse pointer (oo-2's hw/design.md, "The text cursor" and "The mouse pointer";
@@ -1586,6 +1691,15 @@ TEST(the_machine_lines)
     REQUIRE(named != nullptr);
     named->find<V>()->memory()[3] = 0x42;
     CHECK_EQ(named->bus().peek_physical(0xF00003), 0x42);
+    // fw=: 1.1 the firmware with bitmap 256's WIDE, 1.0 the one before; nothing else.
+    auto fw11 = Machine::build(oo2 + "dpvideo 9000-9FFF space=io fw=1.1\n", "v.machine", {}, error);
+    REQUIRE(fw11 != nullptr);
+    CHECK_EQ(fw11->find<V>()->peek(dp::FEATURES + 2) & V::F_WIDE256, V::F_WIDE256);
+    auto fw10 = Machine::build(oo2 + "dpvideo 9000-9FFF space=io fw=1.0\n", "v.machine", {}, error);
+    REQUIRE(fw10 != nullptr);
+    CHECK_EQ(fw10->find<V>()->peek(dp::FWVER + 1), 0);
+    CHECK(Machine::build(oo2 + "dpvideo 9000-9FFF space=io fw=1.2\n", "v.machine", {}, error) == nullptr);
+    CHECK(error.find("dpvideo: fw= wants 1.0 or 1.1") != std::string::npos);
     CHECK(Machine::build(oo2 + "dpvideo 9000-907F space=io\n", "v.machine", {}, error) == nullptr);
     CHECK(error.find("dpvideo: want a module's 4 KB block") != std::string::npos);
     CHECK(Machine::build(oo2 + "dpvideo 9000-9FFF space=io\ndpvideo A000-AFFF space=io\n", "v.machine", {}, error) ==
