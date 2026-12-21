@@ -94,6 +94,10 @@
  *   640 x 480; x 80-719, y 60-539 at 800 x 600); the surface at least 320 x 240, else SURFBAD. Scrolls, wrap,
  *   palette, transparency and sprites as bitmap 256's. Firmware 1.0 ignores the bit there, as every other type does
  *   (the tile layer's TILE16); DP_FWVER reads 1.1 and DP_FEATURES's byte 2 has F_WIDE256 only with 1.1.
+ * - **BANK surfaces** (firmware 1.1; oo-2 issue 36): MEM_ALLOC's and SURF_ALLOC's flags bit 2 (DpCard's MA_BANK,
+ *   Identity::bank) makes the handle mappable and holds it only at a 64 KB boundary of the aperture's run: allocated
+ *   there if a bank's start has room, moved to one by MEM_HOST, E_APERTURE if none has. F_BANK says so. Firmware
+ *   1.0 ignores the bit, as before.
  *
  * - **The text cursor** (oo-2 issue 23; ooe-6502 issue 40; hw/design.md, "The text cursor"): drawn by
  *   draw_text() into the pixels of the text layer CURCTL's LAYER names, on the cell at column CURX, row CURY of
@@ -253,9 +257,10 @@ namespace ooe::emu
         static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
         static constexpr uint8_t E_FORMAT = 0x40;
         static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08, F_CURSOR = 0x10,
-                                 F_POINTER = 0x20, F_WIDE256 = 0x40; ///< DP_FEATURES byte 2
+                                 F_POINTER = 0x20, F_WIDE256 = 0x40, F_BANK = 0x80; ///< DP_FEATURES byte 2
         /// The firmware (the machine line's `fw=`; hw/design.md, "The card's firmware versions"): 1.0, the kits
-        /// oo2/0.1-0.14's (no `fw=`), or 1.1, bitmap 256's WIDE and F_WIDE256 (kit oo2/0.15 on, oo-2 issue 36).
+        /// oo2/0.1-0.14's (no `fw=`), or 1.1, bitmap 256's WIDE and BANK surfaces, F_WIDE256 and F_BANK (kit oo2/0.15 on,
+        /// oo-2 issue 36).
         enum Firmware : unsigned
         {
             FW_1_0,

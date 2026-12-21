@@ -32,7 +32,8 @@ namespace ooe::emu
             if (fw == DpVideo::FW_1_1) // bitmap 256's WIDE (oo-2 issue 36)
             {
                 i.fw_minor = 1;
-                i.features[2] |= DpVideo::F_WIDE256;
+                i.features[2] |= DpVideo::F_WIDE256 | DpVideo::F_BANK; // and BANK surfaces
+                i.bank = true;
             }
             i.name = "OO-2 video";
             i.run_base = 0;

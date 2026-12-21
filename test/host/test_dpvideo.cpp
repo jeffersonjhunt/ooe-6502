@@ -4,7 +4,7 @@
  * formats, each class command, the latch at vertical blank and SURFBAD, the text layer's cells, the screen modes (800 x 600
  * and back, and the modes' limits), the text cursor and the mouse pointer, the splash, the interrupt, the aperture on
  * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware;
- * firmware 1.1's bitmap 256 WIDE.
+ * firmware 1.1's bitmap 256 WIDE and BANK surfaces.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * The card alone is driven as test_dp_base drives the base: host_command() and host_events() for the records,
@@ -1192,18 +1192,20 @@ namespace
     };
 } // namespace
 
-TEST(firmware_1_1_reports_its_version_and_the_wide256_bit)
+TEST(firmware_1_1_reports_its_version_and_the_wide256_and_bank_bits)
 {
     Card k(V::FW_1_1);
     CHECK_EQ(k.c.peek(dp::FWVER), 1);
     CHECK_EQ(k.c.peek(dp::FWVER + 1), 1);
-    CHECK_EQ(k.c.peek(dp::FEATURES + 2), V::F_DRAW | V::F_APPLE | V::F_MODES | V::F_CURSOR | V::F_POINTER | V::F_WIDE256);
+    CHECK_EQ(k.c.peek(dp::FEATURES + 2),
+             V::F_DRAW | V::F_APPLE | V::F_MODES | V::F_CURSOR | V::F_POINTER | V::F_WIDE256 | V::F_BANK);
     CHECK_EQ(V::F_WIDE256, 0x40);
+    CHECK_EQ(V::F_BANK, 0x80);
     // Firmware 1.0, the kits' before oo2/0.15: its version, and no WIDE256.
     Card old;
     CHECK_EQ(old.c.peek(dp::FWVER), 1);
     CHECK_EQ(old.c.peek(dp::FWVER + 1), 0);
-    CHECK_EQ(old.c.peek(dp::FEATURES + 2) & V::F_WIDE256, 0);
+    CHECK_EQ(old.c.peek(dp::FEATURES + 2) & (V::F_WIDE256 | V::F_BANK), 0);
 }
 
 TEST(a_320_wide_picture_on_a_wide_bitmap_256_fills_the_640_edge_to_edge)
@@ -1269,6 +1271,73 @@ TEST(a_wide_bitmap_256_at_800x600_is_640x480_centred)
     CHECK_EQ(at(c, 719, 539), GREEN);
     CHECK_EQ(at(c, 720, 539), BLUE);
     CHECK_EQ(at(c, 719, 540), BLUE);
+}
+
+// --- BANK surfaces (oo-2's hw/design.md, "BANK: a surface in one 65816 bank"; oo-2 issue 36, ooe-6502 issue 79) --
+
+namespace
+{
+    /// MEM_HOST of `h`: its status, and the aperture address it gave.
+    std::pair<uint8_t, uint32_t> host(V &c, uint16_t h)
+    {
+        const auto r = call(c, dp::MEM_HOST, le16(h));
+        if (r.status || r.data.size() < 3)
+            return {r.status, 0};
+        return {r.status, uint32_t(r.data[0] | r.data[1] << 8 | r.data[2] << 16)};
+    }
+    uint8_t mappable(V &c, uint16_t h, uint32_t size, uint8_t flags = dp::MA_MAPPABLE)
+    {
+        return call(c, dp::MEM_ALLOC, cat({le16(h), le32(size), {flags, 0}})).status;
+    }
+} // namespace
+
+TEST(a_bank_surface_starts_on_a_bank_boundary_and_stays_in_one_bank)
+{
+    Card k(V::FW_1_1);
+    V &c = k.c;
+    CHECK_EQ(mappable(c, 1, 1000), 0); // the run's first bytes taken
+    // A 320 x 200 I8 surface with BANK: 64,000 bytes at the next bank's start, $F10000, all in that bank.
+    CHECK_EQ(surf(c, 2, 320, 200, V::FMT_I8, dp::MA_CLEAR | dp::MA_BANK), 0);
+    const auto [st, a] = host(c, 2);
+    CHECK_EQ(st, 0);
+    CHECK_EQ(a, 0xF10000u);
+    CHECK_EQ((a + 64000 - 1) >> 16, a >> 16);
+    // Unmapped and held again: still at a bank's start.
+    CHECK_EQ(call(c, dp::MEM_UNMAP, le16(2)).status, 0);
+    const auto [st2, a2] = host(c, 2);
+    CHECK_EQ(st2, 0);
+    CHECK_EQ(a2 & 0xFFFF, 0u);
+    // Without BANK, as before: the first room in the run, after handle 1's 1,024 bytes.
+    CHECK_EQ(surf(c, 3, 100, 10, V::FMT_I8, dp::MA_MAPPABLE), 0);
+    CHECK_EQ(host(c, 3).second, 0xF00400u);
+    // On firmware 1.0 the bit is ignored: the surface goes where it always did.
+    Card old;
+    CHECK_EQ(mappable(old.c, 1, 1000), 0);
+    CHECK_EQ(surf(old.c, 2, 320, 200, V::FMT_I8, dp::MA_CLEAR | dp::MA_MAPPABLE | dp::MA_BANK), 0);
+    CHECK_EQ(host(old.c, 2).second, 0xF00400u);
+}
+
+TEST(with_no_banks_start_free_mem_host_of_a_bank_surface_fails_e_aperture)
+{
+    Card k(V::FW_1_1);
+    V &c = k.c;
+    // The run filled but for its last 32 KB, $78000-$7FFFF: room, but at no bank's start.
+    CHECK_EQ(mappable(c, 10, 0x100), 0);
+    CHECK_EQ(mappable(c, 11, 0x10000), 0);
+    CHECK_EQ(mappable(c, 12, 0x80000 - 0x10100 - 0x8000), 0);
+    CHECK_EQ(mappable(c, 13, 0x1000, dp::MA_BANK), 0); // allocated, but not where it can be held
+    CHECK_EQ(host(c, 13).first, dp::E_APERTURE);
+    // The same size without BANK is held in that room.
+    CHECK_EQ(mappable(c, 14, 0x1000), 0);
+    const auto [st, a] = host(c, 14);
+    CHECK_EQ(st, 0);
+    CHECK_EQ(a, 0xF78000u);
+    // Handles 10 and 11 freed: the run's first bank has room, and it is held at its start.
+    CHECK_EQ(call(c, dp::MEM_FREE, le16(10)).status, 0);
+    CHECK_EQ(call(c, dp::MEM_FREE, le16(11)).status, 0);
+    const auto [st2, a2] = host(c, 13);
+    CHECK_EQ(st2, 0);
+    CHECK_EQ(a2, 0xF00000u);
 }
 
 // --- the text cursor and the mouse pointer (oo-2's hw/design.md, "The text cursor" and "The mouse pointer";

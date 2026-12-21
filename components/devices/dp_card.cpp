@@ -1043,10 +1043,12 @@ namespace ooe::emu
                 break;
             }
             const uint32_t run_end = id_.run_base + id_.run_size;
-            if (h->addr < id_.run_base || h->addr + h->size > run_end)
+            // BANK (oo-2 issue 36): only at a 64 KB boundary of the run, never elsewhere.
+            const uint32_t align = h->bank ? BANK_SIZE : 1;
+            if (h->addr < id_.run_base || h->addr + h->size > run_end || aperture_offset(h->addr) % align)
             {
                 uint32_t at = 0;
-                if (!find_hole(id_.run_base, run_end, h->size, at))
+                if (!find_hole(id_.run_base, run_end, h->size, at, align))
                 {
                     r.status = E_APERTURE;
                     break;
@@ -1256,9 +1258,10 @@ namespace ooe::emu
         return it == handles_.end() ? nullptr : &it->second;
     }
 
-    bool DpCard::find_hole(uint32_t lo, uint32_t hi, uint32_t size, uint32_t &at) const
+    bool DpCard::find_hole(uint32_t lo, uint32_t hi, uint32_t size, uint32_t &at, uint32_t align) const
     {
-        uint32_t cur = lo;
+        auto up = [lo, align](uint64_t x) { return lo + ((x - lo + align - 1) & ~uint64_t{align - 1}); };
+        uint64_t cur = up(lo);
         for (const auto &[a, n] : used_)
         {
             if (a + n <= cur)
@@ -1267,14 +1270,14 @@ namespace ooe::emu
                 break;
             if (a >= cur && a - cur >= size)
             {
-                at = cur;
+                at = static_cast<uint32_t>(cur);
                 return true;
             }
-            cur = std::max(cur, a + n);
+            cur = up(std::max<uint64_t>(cur, uint64_t{a} + n));
         }
         if (cur < hi && hi - cur >= size)
         {
-            at = cur;
+            at = static_cast<uint32_t>(cur);
             return true;
         }
         return false;
@@ -1286,6 +1289,9 @@ namespace ooe::emu
             return dp::E_HANDLE;
         if (!size || size > mem_.size())
             return dp::E_PARAM;
+        const bool bank = id_.bank && (flags & dp::MA_BANK); // BANK, where the class takes it, implies MAPPABLE
+        if (bank)
+            flags |= dp::MA_MAPPABLE;
         if ((flags & dp::MA_MAPPABLE) && !id_.run_size)
             return dp::E_PARAM;
         size = (size + id_.unit - 1) & ~(id_.unit - 1);
@@ -1293,7 +1299,10 @@ namespace ooe::emu
         const uint32_t run_lo = id_.run_base, run_hi = id_.run_base + id_.run_size;
         uint32_t at = 0;
         bool found;
-        if (flags & dp::MA_MAPPABLE) // in the run if it has room, else anywhere (MEM_HOST moves it)
+        if (bank) // at a bank's start in the run if one has room, else outside it, never in the run's other room
+            found = find_hole(run_lo, run_hi, size, at, BANK_SIZE) ||
+                    (run_hi < limit && find_hole(run_hi, limit, size, at)) || find_hole(0, limit, size, at);
+        else if (flags & dp::MA_MAPPABLE) // in the run if it has room, else anywhere (MEM_HOST moves it)
             found = find_hole(run_lo, run_hi, size, at) || find_hole(0, limit, size, at);
         else // outside the run first, keeping it for surfaces
             found = (run_hi < limit && find_hole(run_hi, limit, size, at)) || find_hole(0, limit, size, at);
@@ -1303,6 +1312,7 @@ namespace ooe::emu
         n.addr = at;
         n.size = size;
         n.mappable = flags & dp::MA_MAPPABLE;
+        n.bank = bank;
         used_[at] = size;
         if (flags & dp::MA_CLEAR)
             std::fill_n(mem_.data() + at, size, uint8_t{0});

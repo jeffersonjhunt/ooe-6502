@@ -46,7 +46,7 @@
  *   with the switch on, the card at the ROM's monitor is test_ooap_monitor's.
  * - BIOS 0.14 is 0.13's code, for the kit whose USB card has firmware 1.2 (oo-2's hw/bios.md, decision 44).
  * - BIOS 0.15 is 0.14's code, for the kit whose video card has firmware 1.1 (decision 45): the card reports 1.1 and
- *   WIDE256, bitmap 256's WIDE (oo-2 issue 36; the drawing is test_dpvideo's).
+ *   WIDE256 and BANK, bitmap 256's WIDE and BANK surfaces (oo-2 issue 36; the drawing and placing are test_dpvideo's).
  *
  * test_oo2_kit_15_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
  */
@@ -1350,10 +1350,10 @@ TEST(a_dump_in_the_middle_of_memory_prints_its_rows_1000_101f)
 
 // ==== BIOS 0.15: the video card's firmware 1.1, bitmap 256's WIDE ===================================================
 
-TEST(the_kits_video_card_reports_firmware_1_1_and_wide256)
+TEST(the_kits_video_card_reports_firmware_1_1_wide256_and_bank)
 {
     // oo-2's hw/bios.md, decision 45, and hw/design.md, "The card's firmware versions": the kit's dpvideo line is
-    // fw=1.1, so the CPU reads DP_FWVER 1.1 and DP_FEATURES's byte 2 with WIDE256 at the card's block, $F89000.
+    // fw=1.1, so the CPU reads DP_FWVER 1.1 and DP_FEATURES's byte 2 with WIDE256 and BANK at the card's block, $F89000.
     boot::BootKit m{{}};
     REQUIRE(m.ok);
     REQUIRE(m.until(boot::MONITOR));
@@ -1361,7 +1361,8 @@ TEST(the_kits_video_card_reports_firmware_1_1_and_wide256)
     CHECK_EQ(m.rig.peek_cpu(VIDEO + 0x7F), DpVideo::ID);
     CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FWVER), 1);
     CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FWVER + 1), 1);
-    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FEATURES + 2) & DpVideo::F_WIDE256, DpVideo::F_WIDE256);
+    const uint8_t both = DpVideo::F_WIDE256 | DpVideo::F_BANK;
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FEATURES + 2) & both, both);
 }
 
 int main()
