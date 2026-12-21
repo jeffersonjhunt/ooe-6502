@@ -141,6 +141,29 @@ private func latest(_ folder: URL, pointer: Data?, published: [OO2Card] = []) as
     #expect(!FileManager.default.fileExists(atPath: other.file(in: f).path))
 }
 
+/// A card's JSON naming `version`, as the pointer's would.
+private func cardJSON(version: String) -> Data {
+    Data(#"{"url": "https://assets.oneoffendeavors.com/oo-2/oodos/card.img.gz", "gzipSha256": "\#(Catalog.sha256(small))", "imageSha256": "\#(Catalog.sha256(smallImage))", "version": "\#(version)", "kit": "oo2/0.14"}"#.utf8)
+}
+
+@Test func aBetasVersionIsReadAndGoesBeforeItsReleaseAndAfterTheOneBefore() throws {
+    // The Mac app 1.6 beta's card: OODOS 2.14 beta build 90.
+    let beta = try OO2Card.pointer(cardJSON(version: "2.14-beta-b90"))
+    #expect(beta.version == "2.14-beta-b90" && beta.title == "OODOS 2.14-beta-b90")
+    #expect(release("2.14-beta-b90").name == "oodos2-2.14-beta-b90.img" && release("2.14").name == "oodos2-2.14.img")
+    #expect(beta.isNewer(than: release("2.13")) && !release("2.13").isNewer(than: beta))
+    #expect(release("2.14").isNewer(than: beta) && !beta.isNewer(than: release("2.14")))
+    #expect(release("2.14-beta-b100").isNewer(than: release("2.14-beta-b90")))
+    #expect(release("2.14-rc1").isNewer(than: release("2.14-beta-b90")))
+    #expect(!beta.isNewer(than: beta))
+}
+
+@Test func aVersionWithAMalformedLabelIsStillRefused() {
+    for v in ["2.14-", "2.14-beta b90", "2.14_beta", "2.14-beta/b90", "-beta", "2.14-bêta", "beta"] {
+        #expect(throws: CatalogError.self, "\(v)") { try OO2Card.parse(cardJSON(version: v)) }
+    }
+}
+
 /// The app's own card: OneOffEmulator/oo2-card.json, as the bundle carries it.
 let appCardJSON = repository.appendingPathComponent("apps/mac/OneOffEmulator/oo2-card.json")
 
