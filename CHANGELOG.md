@@ -71,6 +71,13 @@ the levels shown, the lines kept and the lines OODOS said it dropped.
 The Mac app's serial terminal has no Caps button now (ooe-6502 issue 73): COM1 gets exactly the characters the Mac
 types, its own Caps Lock and Shift as in any Mac app. The OO-1's monitors know only capitals: type them so.
 
+An OO-2 card's version may carry a pre-release label, as OODOS 2.14 beta build 90's does (`"version":
+"2.14-beta-b90"`): the Mac app refused that card's JSON, so it couldn't boot the OO-2. A version is digits and dots,
+then perhaps `-` and a label of ASCII letters, digits, dots and dashes; anything else is still refused. A labelled
+version comes before its release and after the version before it (2.13, then 2.14-beta-b90, then 2.14), and two
+labels of the same numbers go run by run, digits as numbers and the rest as text (beta-b90, beta-b100, rc1). The card
+is kept under its own name (oodos2-2.14-beta-b90.img), never its release's. The web page doesn't read the version.
+
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
 The OO-2's video card's screen modes, 640×480 and 800×600, and its text layer's cell size; the OO-2's four gamepads
