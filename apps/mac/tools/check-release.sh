@@ -96,7 +96,7 @@ check_app() {
   # The notices.
   local n missing=""
   for n in LICENSE TRADEMARKS.md licenses/mos6502_LICENSE licenses/minimp3_LICENSE 1.0/LICENSE-CC-BY-SA-4.0.txt \
-           1.0/LICENSE-gwbasic.txt 0.12/LICENSE-CC-BY-SA-4.0.txt; do
+           1.0/LICENSE-gwbasic.txt 0.14/LICENSE-CC-BY-SA-4.0.txt; do
     [ -s "$res/$n" ] || missing="$missing $n"
   done
   [ -z "$missing" ] && ok "notices in the app" || bad "notices missing from the app:$missing"
