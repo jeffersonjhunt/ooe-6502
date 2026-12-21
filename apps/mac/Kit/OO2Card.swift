@@ -49,7 +49,7 @@ public struct OO2Card: Equatable, Sendable {
     }
 
     /// The JSON's card: `url` (https, a .gz), `gzipSha256` and `imageSha256`, and if it has them `version` (digits and
-    /// dots) and `kit`.
+    /// dots, and perhaps a pre-release label: "2.14-beta-b90") and `kit`.
     public static func parse(_ json: Data) throws -> OO2Card {
         guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
               let u = o["url"] as? String, let url = URL(string: u), url.scheme == "https", u.lowercased().hasSuffix(".gz"),
@@ -57,7 +57,7 @@ public struct OO2Card: Equatable, Sendable {
               [gz, img].allSatisfy({ $0.range(of: #"^[0-9a-fA-F]{64}$"#, options: .regularExpression) != nil })
         else { throw CatalogError("that JSON isn't a card's url and two sha256s") }
         let version = o["version"], kit = o["kit"]
-        guard version == nil || (version as? String).flatMap(versionNumbers) != nil,
+        guard version == nil || (version as? String).flatMap(versionParts) != nil,
               kit == nil || (kit as? String).map({ !$0.isEmpty }) == true
         else { throw CatalogError("that JSON's version or kit isn't one") }
         return OO2Card(url: url, gzipSha256: gz, imageSha256: img, version: version as? String, kit: kit as? String)
@@ -85,14 +85,60 @@ public struct OO2Card: Equatable, Sendable {
         return parts.compactMap { Int($0) }
     }
 
-    /// This card's version is after `other`'s (2.3.1 after 2.3, 2.10 after 2.9); an unknown version is the oldest.
+    /// "2.14-beta-b90" as its numbers [2, 14] and its pre-release label "beta-b90" ("2.14": no label); nil if it isn't
+    /// digits and dots, then perhaps "-" and a label of one or more ASCII letters, digits, dots and dashes. A beta's
+    /// version is never its release's, so their cards are never one file (oodos2-2.14-beta-b90.img, oodos2-2.14.img).
+    static func versionParts(_ v: String) -> (numbers: [Int], label: String?)? {
+        let dash = v.firstIndex(of: "-")
+        guard let numbers = versionNumbers(String(v[..<(dash ?? v.endIndex)])) else { return nil }
+        guard let dash else { return (numbers, nil) }
+        let label = String(v[v.index(after: dash)...])
+        guard !label.isEmpty, label.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") }) else { return nil }
+        return (numbers, label)
+    }
+
+    /// A label as its runs of digits and of other characters ("beta-b90": "beta-b", "90").
+    private static func runs(_ label: String) -> [Substring] {
+        var out: [Substring] = [], start = label.startIndex
+        for i in label.indices where i != start && label[i].isNumber != label[label.index(before: i)].isNumber {
+            out.append(label[start..<i])
+            start = i
+        }
+        if start < label.endIndex { out.append(label[start...]) }
+        return out
+    }
+
+    /// Label `a` is after label `b`: run by run, digits as numbers (b100 after b90) and the rest as text (rc after
+    /// beta); where one is the other and more, the longer is after.
+    private static func label(_ a: String, isAfter b: String) -> Bool {
+        let x = runs(a), y = runs(b)
+        for (p, q) in zip(x, y) where p != q {
+            if p.first?.isNumber == true && q.first?.isNumber == true {
+                let p0 = p.drop(while: { $0 == "0" }), q0 = q.drop(while: { $0 == "0" })
+                if p0.count != q0.count { return p0.count > q0.count }
+                if p0 != q0 { return p0 > q0 }
+                continue
+            }
+            return p > q
+        }
+        return x.count > y.count
+    }
+
+    /// This card's version is after `other`'s (2.3.1 after 2.3, 2.10 after 2.9); a labelled version is before its
+    /// release and after the version before (2.13 < 2.14-beta-b90 < 2.14), and two labels of the same numbers go by
+    /// `label(_:isAfter:)`. An unknown version is the oldest.
     public func isNewer(than other: OO2Card) -> Bool {
-        let a = version.flatMap(Self.versionNumbers) ?? [], b = other.version.flatMap(Self.versionNumbers) ?? []
-        for i in 0..<max(a.count, b.count) {
-            let x = i < a.count ? a[i] : 0, y = i < b.count ? b[i] : 0
+        guard let a = version.flatMap(Self.versionParts) else { return false }
+        guard let b = other.version.flatMap(Self.versionParts) else { return true }
+        for i in 0..<max(a.numbers.count, b.numbers.count) {
+            let x = i < a.numbers.count ? a.numbers[i] : 0, y = i < b.numbers.count ? b.numbers[i] : 0
             if x != y { return x > y }
         }
-        return false
+        switch (a.label, b.label) {
+        case (nil, nil), (_?, nil): return false
+        case (nil, _?): return true
+        case let (x?, y?): return Self.label(x, isAfter: y)
+        }
     }
 
     /// Downloaded bytes made the card's image: the gzip's sum checked before anything is unzipped, then the image's.
