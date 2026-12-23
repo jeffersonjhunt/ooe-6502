@@ -210,6 +210,13 @@ Under `dev`, in `check.sh changed main` at 4 jobs with the host's load about 12 
 entry 71.8 s, the shares 31.3 and 40.1 s, against 120 s each (the whole suite had been 104-120 s, and timed out
 once at 120.1 under load 17).
 
+On an x86 host the long case took 130 s alone under `dev` (ooe-6502 issue 91, 2026-12-23), against 74 s here. The
+sound card wasn't the cost: the bus decoder's `find()` was. It runs on every bus access, and it walked its mappings
+with reverse iterators. Unoptimised, each iterator operation is a call of its own, and ASan's stack-use-after-return
+check gives each one a frame on its fake stack. On x86 that frame costs a thread-local lookup through ASan's
+`__tls_get_addr` interceptor; on this ARM host the lookup is cheap. The walk is now a plain pointer loop, and the
+case takes 71 s alone on that host and 47 s here. The sanitizers check as before.
+
 **The GW-BASIC locale check** (the owner, 2026-11-20, fix/gwbasic-sort): `$(wildcard)` lists in the locale's
 collation (glob), and GW-BASIC's link order is its images' layout, so an unsorted source list made GWBASIC.COM and
 .OVL differ between LC_ALL=C and en_US.UTF-8 (`res/todo_i1.s` before `res/todo.s` under en_US). The Makefile's lists
