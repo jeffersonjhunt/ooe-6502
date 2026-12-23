@@ -59,10 +59,22 @@ using namespace ooe::emu;
 namespace
 {
     constexpr uint64_t HZ = BARE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
-    /// A bare card's time on: `cycles` of that clock, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle).
-    void tick(SdCard &card, uint64_t cycles) { card.advance_to(card.now() + cycles * Timeline::DEFAULT_TICKS); }
-    constexpr uint64_t INIT = ms_ceil(SdCard::INIT_MS).at(HZ);
-    constexpr uint64_t ACCESS = us_ceil(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us_ceil(SdCard::SECTOR_US).at(HZ);
+    /// A bare card's time on, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle), until `done(STATUS)`
+    /// holds: to its next event while it has one (a command at work), else a cycle at a time (its start-up, which
+    /// is a time, not an event), at most `limit` cycles, which only bound a failure. @return whether it holds
+    bool settle(SdCard &card, const std::function<bool(uint8_t)> &done, uint64_t limit = ms_ceil(1000).at(HZ))
+    {
+        const timebase::Tick end = card.now() + limit * Timeline::DEFAULT_TICKS;
+        while (!done(card.peek(SdCard::STATUS)) && card.now() < end)
+        {
+            const timebase::Tick next = card.next_event();
+            card.advance_to(next != Device::NO_EVENT && next > card.now() ? std::min(next, end)
+                                                                          : card.now() + Timeline::DEFAULT_TICKS);
+        }
+        return done(card.peek(SdCard::STATUS));
+    }
+    /// The card's command done, or its data ready.
+    bool settled(uint8_t st) { return (st & SdCard::DATA_READY) || !(st & SdCard::BUSY); }
     constexpr size_t SECTOR = SdCard::SECTOR;
     constexpr unsigned RECORD = 128, ENTRY = 32;
     const std::string CARD = "oodos.sparse";
@@ -158,7 +170,7 @@ namespace
         explicit Rig(std::vector<uint8_t> bytes) : media(std::make_shared<MemoryMedia>(std::move(bytes), CARD))
         {
             card.insert(media, false);
-            tick(card, INIT);
+            settle(card, [](uint8_t st) { return (st & SdCard::READY) != 0; }); // started up
         }
         Rig() : Rig(sd_image(CARD)) {}
         uint8_t reg(uint8_t r) { return card.read(r); }
@@ -173,7 +185,7 @@ namespace
             p.insert(p.end(), path.begin(), path.end());
             for (size_t i = 0; i < SECTOR; ++i)
                 set(SdCard::DATA, i < p.size() ? p[i] : 0);
-            tick(card, ACCESS);
+            settle(card, settled);
             return status() & SdCard::BUSY ? 0xFF : reg(SdCard::ERROR);
         }
         /// The size of the file `name` in the directory `dir`, by LIST. @return false if it isn't there
@@ -183,7 +195,7 @@ namespace
             set(SdCard::CMD, SdCard::LIST);
             for (size_t i = 0; i < SECTOR; ++i)
                 set(SdCard::DATA, i < dir.size() ? static_cast<uint8_t>(dir[i]) : 0);
-            tick(card, ACCESS);
+            settle(card, settled);
             bool found = false;
             while (status() & SdCard::DATA_READY)
             {
@@ -200,7 +212,7 @@ namespace
                         found = true;
                     }
                 }
-                tick(card, SECTOR_TIME);
+                settle(card, settled); // the next sector's, or the end
             }
             return found;
         }
@@ -217,7 +229,7 @@ namespace
         bool read(unsigned unit, uint32_t lba, uint8_t *out)
         {
             transfer(SdCard::READ, unit, lba);
-            tick(card, ACCESS);
+            settle(card, settled);
             if (!(status() & SdCard::DATA_READY))
                 return false;
             for (size_t i = 0; i < SECTOR; ++i)
@@ -232,7 +244,7 @@ namespace
                 return false;
             for (size_t i = 0; i < SECTOR; ++i)
                 set(SdCard::DATA, in[i]);
-            tick(card, SECTOR_TIME);
+            settle(card, [](uint8_t st) { return !(st & SdCard::BUSY); }); // written
             return status() == (SdCard::PRESENT | SdCard::READY);
         }
 
@@ -672,14 +684,23 @@ namespace
         {
             const size_t from = out.size();
             s->send(line + "\r");
-            // To the prompt (A>, 3A>), or a question (Y/N), which the next line answers
-            for (int i = 0; i < 600 && out.find("A>", from + line.size()) == std::string::npos &&
-                                out.find("(Y/N)?", from + line.size()) == std::string::npos; ++i)
+            // The line read: its echo (its first line's, as the CCP echoes what it reads; a SUBMIT running at the
+            // first prompt reads its own lines first). Then to the prompt that follows it (A>, 3A>), or a question
+            // (Y/N), which the next line answers.
+            const std::string echo = line.substr(0, line.find('\r'));
+            size_t after = std::string::npos;
+            for (int i = 0; i < 1200; ++i)
             {
+                if (after == std::string::npos && (after = out.find(echo, from)) != std::string::npos)
+                    after += echo.size();
+                if (after != std::string::npos &&
+                    (out.find("A>", after) != std::string::npos || out.find("(Y/N)?", after) != std::string::npos))
+                    break;
                 run_for(*s, frames(1));
                 out += s->take_output();
             }
-            run_for(*s, frames(10));
+            // Nothing more to wait for: the CCP prints nothing after its prompt or question, and the next line's
+            // keys are each offered until the machine takes them (Session::send()).
             out += s->take_output();
         }
         r.media = card;
@@ -710,7 +731,8 @@ TEST(the_oo1_writes_on_an_apple_disk_and_the_card_is_saved_for_interop_sh)
         p.insert(p.end(), path.begin(), path.end());
         for (size_t i = 0; i < SECTOR; ++i)
             sd.write(SdCard::DATA, i < p.size() ? p[i] : 0);
-        s.run(20'000);
+        for (int i = 0; i < 1000 && (sd.peek(SdCard::STATUS) & SdCard::BUSY); ++i) // the MOUNT done
+            s.run(100);
     };
     const std::string said = ccp_on_the_oo1(r, {"pip c:a.txt=readme.txt", "pip c:[g4]=pattern.bin", "dir c:[user=4]"}, false,
                                             mount_c);

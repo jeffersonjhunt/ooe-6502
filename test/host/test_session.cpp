@@ -69,6 +69,45 @@ namespace
         return false;
     }
 
+    /// A monitor store's line answered: the old byte ("\rADDR: xx") and the next line begun (its CR), the store
+    /// done. `addr` as the monitor prints it (four hex digits, capitals).
+    bool stored(Session &s, std::string &out, const std::string &addr, int limit = 60)
+    {
+        const std::string answer = "\r" + addr + ": ";
+        for (int i = 0; i <= limit; ++i)
+        {
+            const size_t at = out.find(answer);
+            if (at != std::string::npos && out.find('\r', at + answer.size()) != std::string::npos)
+                return true;
+            run_for(s, frames(1));
+            out += s.take_output();
+        }
+        std::printf("  never saw the store at %s answered in '%s'\n", addr.c_str(), out.c_str());
+        return false;
+    }
+
+    /// The monitor's key wait round `n` times (GETKEY's poll, from its label), an instruction at a time: a wait for
+    /// nothing (no key, no break-in), bounded by the loop's passes, not by a time. @return false if a run stopped
+    /// short (halted, stopped) or the loop was never reached
+    bool polls(Session &s, unsigned n = 3)
+    {
+        uint16_t wait = 0;
+        if (!s.resolve("GETKEY", wait))
+            return false;
+        for (unsigned i = 0; i < n; ++i)
+        {
+            int k = 0;
+            do
+            {
+                if (s.run(1).why != Session::Stop::Budget)
+                    return false;
+            } while (s.regs().pc != wait && ++k < 100'000);
+            if (s.regs().pc != wait)
+                return false;
+        }
+        return true;
+    }
+
     /// Booted to the monitor's prompt, output drained.
     std::unique_ptr<Session> booted()
     {
@@ -128,12 +167,13 @@ TEST(a_break_reaches_com1_as_a_0_byte_with_lsrs_break_bit_in_order_with_the_keys
     REQUIRE(card != nullptr);
     UartChannel &com1 = card->com(0);
     s->set_panel(true, false);
-    run_for(*s, frames(1));
+    for (int i = 0; i < 10 && !s->halted(); ++i)
+        run_for(*s, frames(1));
     REQUIRE(s->halted());
     s->send("A");
     s->send_break();
     s->send("B");
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 20 && com1.rx_count() < 3; ++i)
         run_for(*s, frames(1)); // halted: no cycles, but each run offers the next of them
     REQUIRE(com1.rx_count() == 3);
     CHECK_EQ(com1.read(UartChannel::RBR), 'A');
@@ -183,7 +223,7 @@ TEST(a_breakpoint_on_a_label_through_the_spi_registers)
     for (uint8_t i = 0; i < 3; ++i)
         s->card_write(static_cast<uint8_t>(ConsoleCard::BPADDR + i), static_cast<uint8_t>(phys >> (8 * i)));
     s->card_write(ConsoleCard::BPCTRL, ConsoleCard::BP_ENABLE | ConsoleCard::BP_FETCH);
-    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);      // nothing typed: no echo
+    CHECK(polls(*s)); // nothing typed: the monitor's key wait goes round, no echo, no halt
 
     s->send("A");
     Session::RunResult r;
@@ -216,8 +256,11 @@ TEST(output_reaches_the_screen_while_halted)
         out += s->take_output();
     }
     REQUIRE(s->halted());
-    run_for(*s, frames(1));                                          // halted: no cycles, but the screen catches up
-    out += s->take_output();
+    for (int i = 0; i < 10 && out.empty(); ++i) // halted: no cycles, but the screen catches up
+    {
+        run_for(*s, frames(1));
+        out += s->take_output();
+    }
     CHECK_EQ(out, std::string("Z"));
 }
 
@@ -228,8 +271,11 @@ TEST(the_card_interrupt_ends_a_wai)
     REQUIRE(s != nullptr);
     s->card_write(ConsoleCard::IEN, 0x01);
     s->send("300: CB DB\r300R\r");                          // WAI; STP
-    for (int i = 0; i < 5; ++i)
-        CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget); // waiting
+    for (int i = 0; i < 60 && !s->waiting(); ++i)           // the line taken, the program run to its WAI
+        CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);
+    REQUIRE(s->waiting());
+    CHECK_EQ(s->regs().pc, 0x301);
+    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget); // waiting
     CHECK(!s->irq());
     s->press(ConsoleCard::LOAD_ADRS);                       // a key press: ISR, IRQH bit 6
     CHECK(s->irq());                                        // the IRQ lamp
@@ -243,13 +289,15 @@ TEST(a_step_on_a_wai_waits_for_the_interrupt_and_stops_on_the_next_instruction)
     auto s = booted();
     REQUIRE(s != nullptr);
     s->send("300: CB DB\r300R\r");                          // WAI; STP (the BIOS has I set)
-    for (int i = 0; i < 5; ++i)
-        CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget); // waiting
+    for (int i = 0; i < 60 && !s->waiting(); ++i)           // the line taken, the program run to its WAI
+        CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);
+    REQUIRE(s->waiting());
     s->set_panel(true, false);
     CHECK(run_for(*s, frames(1)).why == Session::Stop::Halted);
     s->press(ConsoleCard::CONT);                            // S INST
     CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget); // the step waits, the clock running
-    CHECK(run_for(*s, frames(1)).why == Session::Stop::Budget);
+    CHECK(s->waiting());                                    // still in WAI, and nothing that could end it
+    CHECK(!s->irq());
     s->card_write(ConsoleCard::IEN, 0x01);                  // (on before CONT, CONT's own press would end it)
     s->press(ConsoleCard::LOAD_ADRS);                       // the card's interrupt ends the WAI
     CHECK(run_for(*s, frames(1)).why == Session::Stop::Halted);
@@ -321,8 +369,7 @@ TEST(start_and_power_cycle)
     REQUIRE(s != nullptr);
     std::string out;
     s->send("300: 42\r");
-    REQUIRE(run_until(*s, out, "00: "));                    // the monitor answers with the old byte
-    run_for(*s, frames(1));
+    REQUIRE(stored(*s, out, "0300"));                       // the monitor answers with the old byte, and stores
     CHECK_EQ(s->peek(0x0300), 0x42);
     s->set_switches(0x12345);
 
@@ -430,7 +477,8 @@ TEST(a_sid_tune_plays_on_the_card_changes_song_stops_and_goes_with_a_power_cycle
 
     REQUIRE(s->play_song(2, error));
     CHECK_EQ(s->sid_song(), 2u);
-    run_for(*s, ms(20));
+    for (int i = 0; i < 100 && chips.ram()[0xC000] != 1; ++i) // the player's init for song 2
+        run_for(*s, ms(1));
     CHECK_EQ(chips.ram()[0xC000], 1); // init again, with song 2 in A
     CHECK(chips.sid(0)[0x00] <= 1);  // from silence again
     CHECK(!s->play_song(3, error));
@@ -492,8 +540,11 @@ TEST(the_speaker_and_the_sound_card_mix_into_the_same_stream)
     s->take_audio(block.data(), 24'000); // what went before
     const double beep = rms();
     s->send("300R\r");
-    for (int i = 0; i < 6; ++i) // a tenth of a second for it to start and settle
+    const uint64_t toggled = s->usb()->speaker_toggles();
+    for (int i = 0; i < 60 && s->usb()->speaker_toggles() == toggled; ++i) // the program started: the speaker toggling
         run_for(*s, frames(1)), s->take_audio(block.data(), 24'000);
+    CHECK(s->usb()->speaker_toggles() > toggled);
+    run_for(*s, frames(1)), s->take_audio(block.data(), 24'000); // a frame of it, the speaker's filter settled
     const double both = rms();
     // Two squares a few % apart in pitch add as powers: the speaker's level is reported, not held to a figure (a
     // change of the speaker's level or filter is the USB card's suite's); what is held is that both are heard.
@@ -515,7 +566,7 @@ TEST(pause_break_on_the_usb_keyboard_breaks_into_the_monitor)
     usb->write(UsbCard::KBCFG, 0);
     usb->key(UsbCard::PAUSE, true);              // KBCFG bit 7 clear: nothing
     usb->key(UsbCard::PAUSE, false);
-    run_for(*s, frames(4));
+    CHECK(polls(*s)); // the monitor's key wait goes round: no /NMI taken
     CHECK_EQ(s->take_output(), std::string(""));
     usb->write(UsbCard::KBCFG, UsbCard::NMI_ON_PAUSE);
     usb->key(UsbCard::PAUSE, true);
@@ -574,7 +625,8 @@ TEST(start_after_apple_ii_mode_puts_the_cards_back_on_the_callers_clock)
         s->run(frame);
     REQUIRE(s->fixed_hz() == 1'020'484u);
     s->start();                                // the hard reset: native again, the machine kept
-    s->run(frame);                             // (a native frame: the mode reads as Apple II's until this run)
+    for (int i = 0; i < 100 && s->fixed_hz(); ++i) // (the mode reads as Apple II's until a run takes START)
+        s->run(16);
     CHECK_EQ(s->fixed_hz(), 0u);
     const uint64_t before = s->video()->frames();
     s->run(1'020'484);                         // native time: 7.5 frames, not the Apple clock's 60
@@ -640,7 +692,8 @@ TEST(rom_a_blocks_0_to_5_keep_what_they_hold_through_power_cycles_and_the_row_wr
         f->write(Flash::COMMAND_2 * 2u, 0x55);
         f->write(Flash::COMMAND_1 * 2u, 0xA0);
         f->write(offset, data);
-        run_for(*s, frames(1)); // 14 us, well within it
+        for (int i = 0; i < 1000 && f->busy(0); ++i) // its 14 us
+            s->run(10);
         return !f->busy(0) && at(offset) == data;
     };
     REQUIRE(rom_a() != nullptr);
@@ -705,7 +758,8 @@ TEST(the_row_rewrites_image_0_and_set_0_only_when_its_iie_rom_or_characters_chan
         f->write(Flash::COMMAND_2 * 2u, 0x55);
         f->write(Flash::COMMAND_1 * 2u, 0xA0);
         f->write(offset, data);
-        run_for(*s, frames(1));
+        for (int i = 0; i < 1000 && f->busy(0); ++i) // its 14 us
+            s->run(10);
         return !f->busy(0) && at(offset) == data;
     };
     REQUIRE(rom_a() != nullptr);
@@ -841,12 +895,12 @@ TEST(a_power_cycle_puts_the_north_bridges_map_and_winh_back)
     std::string out;
     REQUIRE(run_until(*s, out, GREETING));
     CHECK_EQ(s->bridge()->rngst() & CHIP, BackplaneBridge::RNG_CHIP); // the file's own option: unlocked
+    out.clear();
     s->send("C6A1: 0E\r");                                  // the monitor's stores: WIN1H and MAP
-    for (int i = 0; i < 10; ++i)
-        run_for(*s, frames(1));
+    REQUIRE(stored(*s, out, "C6A1"));
+    out.clear();
     s->send("C6A5: 00\r");
-    for (int i = 0; i < 10; ++i)
-        run_for(*s, frames(1));
+    REQUIRE(stored(*s, out, "C6A5"));
     s->take_output();
     CHECK_EQ(s->bridge()->winh(1), 0x0E);
     CHECK_EQ(s->bridge()->map(), 0x00);

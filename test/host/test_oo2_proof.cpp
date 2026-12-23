@@ -164,6 +164,21 @@ namespace
                     bus().irq();
             }
         }
+        /// Idle cycles, as idle() runs them, until `pred` holds (checked every 32), at most `limit`: the limit only
+        /// bounds a failure. @return whether it holds
+        bool idle_until(const std::function<bool()> &pred, uint64_t limit)
+        {
+            for (uint64_t i = 0; i < limit && !pred(); i += 32)
+                idle(32);
+            return pred();
+        }
+        /// A register's byte, by a read cycle (the card brought up to now, as a driver's read does).
+        uint8_t reg(uint32_t addr)
+        {
+            uint8_t v = 0;
+            read_cycles(addr, &v);
+            return v;
+        }
     };
 
     /// M3's SD card, built here (no fixture): eight sectors, 1 and 2 each beginning with the line the proof ROM
@@ -256,7 +271,7 @@ TEST(the_proof_rom_prints_its_banner)
     CHECK_EQ(std::count(text.begin(), text.end(), '\n'), 30);
     CHECK(text.find("\n\nusb B2 in module 0B: DEVICES 07, PADS 01, pad 0 0811, ISR 18\n"
                     "console E2 in module 0E: SWR 5A0F12\n") != std::string::npos);
-    rig.run_for(ms(20)); // a whole frame drawn since the registers were set
+    REQUIRE(rig.wait_frame(ms(100))); // a whole frame drawn since the registers were set
     const auto *video = rig.session().dp_video();
     REQUIRE(video != nullptr);
     CHECK_EQ(video->peek(DpVideo::STATUS) & DpVideo::ST_SURFBAD, 0); // every handle it shows is fit
@@ -520,7 +535,7 @@ TEST(the_poll_and_irqwho_see_the_serial_card)
     CHECK_EQ(v, 0x06);
     // The bridge's own tick (ID D) too: the lower ID comes first.
     b.write_cycles(NB + Oo2Bridge::TBCTL, 0xE0); // MSF and OVR cleared, MSIE on
-    for (int i = 0; i < 12000; ++i)              // past a millisecond at 10.23 MHz
+    for (int i = 0; i < 24000 && (b.reg(NB + Oo2Bridge::IRQH) & 0x20); ++i) // its millisecond (10,230 cycles)
         b.read_cycles(0x012000);
     b.read_cycles(NB + Oo2Bridge::IRQH, &v);
     CHECK_EQ(v, 0xDF); // D13 low
@@ -849,8 +864,34 @@ TEST(a_fly_by_from_the_flash_to_the_serial_card)
     b.dma_reg(4 * DmaController::BLOCK_SIZE + DmaController::CTRL, DmaController::ENABLE, 1);
     // One take: the takeover, the poll, and 13 transfers of 2 cycles while the FIFO has room.
     CHECK_EQ(b.run_until_tc(0x10), 2u + 2u * line.size());
-    b.idle(200'000); // the line's time on the wire
+    // The line's time on the wire: until the transmitter is empty (LSR's TEMT).
+    CHECK(b.idle_until([&] { return (b.reg(0xF86000 + UartChannel::LSR) & UartChannel::LSR_TEMT) != 0; }, 400'000));
     CHECK_EQ(sent, line);
+}
+
+TEST(the_test_apis_waits_on_a_protocol_card_keep_the_events_they_pass)
+{
+    // Test API 0.15.0: dp_ready() runs to the card's READY; dp_reply() to the REPLY of its tag, the events before it
+    // kept for dp_events(), in order; neither waits on a time. The ROM done first, so its own commands are answered.
+    Rig rig;
+    REQUIRE(rig.load(MACHINE));
+    REQUIRE(rig.dp_ready(0x9, ms(250)));
+    CHECK(rig.dp_card(0x9)->ready());
+    REQUIRE(rig.wait_for("ready\r\n", ms(600)));
+    rig.dp_events(0x9);
+    REQUIRE(rig.dp_command(0x9, dp::IDENTIFY, 0x51, {}));
+    REQUIRE(rig.dp_command(0x9, dp::IDENTIFY, 0x52, {}));
+    const auto second = rig.dp_reply(0x9, 0x52, ms(100));
+    REQUIRE(second.has_value());
+    CHECK_EQ(second->tag, 0x52);
+    const auto kept = rig.dp_events(0x9); // the first REPLY, read on the way and kept
+    REQUIRE(kept.size() >= 1u);
+    CHECK_EQ(kept[0].kind, dp::EV_REPLY);
+    CHECK_EQ(kept[0].tag, 0x51);
+    CHECK(!rig.dp_reply(0x9, 0x53, ms(5)).has_value()); // never sent: none, and why
+    CHECK(!rig.error().empty());
+    CHECK(!rig.dp_ready(0x0, ms(1))); // no card in module 0
+    CHECK(!rig.error().empty());
 }
 
 TEST(the_sound_cards_beep_reaches_the_sessions_audio)
@@ -865,7 +906,7 @@ TEST(the_sound_cards_beep_reaches_the_sessions_audio)
     CHECK(rig.wait_for("ready\r\n", ms(600))); // the ROM done: its boot sound playing
     rig.session().set_audio_rate(48'000);
     REQUIRE(rig.dp_command(0xA, dp::STOP, 0x41, {})); // stopped, as Break stops it
-    rig.run_for(ms(50));
+    REQUIRE(rig.dp_reply(0xA, 0x41, ms(100)));
     std::vector<float> out(2 * 48'000);
     rig.session().take_audio(out.data(), 48'000);
     const auto loudest = [&](size_t n) {
@@ -874,7 +915,9 @@ TEST(the_sound_cards_beep_reaches_the_sessions_audio)
             m = std::max(m, std::abs(out[i]));
         return m;
     };
-    rig.run_for(ms(50));
+    rig.session().machine().bus().sync();
+    CHECK(!snd->firmware().sounding()); // nothing playing on the card,
+    rig.run_for(ms(50));                // and none heard: 50 ms of its output (the span heard is the subject)
     CHECK(loudest(rig.session().take_audio(out.data(), 48'000)) < 0.01f); // quiet
     REQUIRE(rig.dp_command(0xA, SoundFw::DP_BEEP, 0x42, {0xE8, 0x03, 100, 0, 0})); // 1 kHz, 100 ms
     rig.run_for(ms(50));
@@ -924,7 +967,7 @@ TEST(the_sound_card_takes_its_loads_by_dma_channel_2)
     REQUIRE(b.ok());
     auto *snd = b.m->find<DpSound>();
     REQUIRE(snd != nullptr);
-    b.idle(300'000); // READY
+    b.idle_until([&] { return snd->ready(); }, 600'000); // READY
     REQUIRE(snd->ready());
     std::vector<uint8_t> bytes(64);
     for (size_t i = 0; i < bytes.size(); ++i)
@@ -951,7 +994,7 @@ TEST(the_sound_card_takes_its_loads_by_dma_channel_2)
         b.channel(2, 0x050000, 0, 0, 0, 64, DmaController::DEMAND | DmaController::TO_CARD, 0x0A);
         b.dma_reg(2 * DmaController::BLOCK_SIZE + DmaController::CTRL, DmaController::ENABLE, 1);
         b.run_until_tc(0x04);
-        b.idle(1000);
+        b.idle_until([&] { return (snd->peek(dp::STATUS) & dp::ST_EVT) != 0; }, 100'000); // XFERDONE, not yet read
         ev = snd->host_events();
         REQUIRE(ev.size() == 1u);
         CHECK_EQ(ev[0].kind, dp::EV_XFERDONE);
@@ -993,7 +1036,8 @@ TEST(the_sd_cards_word_port)
     REQUIRE(sd != nullptr);
     CHECK_EQ(sd->revision(), 2u);
     sd->insert(std::make_shared<MemoryMedia>(proof_card(), "proof"), false);
-    b.idle(600'000); // started up: about 50 ms
+    b.idle_until([&] { return (b.reg(SD + SdCard::STATUS) & (SdCard::READY | SdCard::BUSY)) == SdCard::READY; },
+                 2'000'000); // started up: about 50 ms
     uint8_t v = 0;
     b.read_cycles(SD + SdCard::ID_REG, &v);
     CHECK_EQ(v, 0x72);
@@ -1001,7 +1045,7 @@ TEST(the_sd_cards_word_port)
     CHECK(v & SdCard::READY);
     // IDENTIFY, its flags read through DATA.
     b.write_cycles(SD + SdCard::CMD, SdCard::IDENTIFY);
-    b.idle(2'000);
+    b.idle_until([&] { return (b.reg(SD + SdCard::STATUS) & SdCard::DATA_READY) != 0; }, 100'000);
     std::vector<uint8_t> id;
     for (unsigned i = 0; i < 512; ++i)
         id.push_back(b.read_cycles(SD + SdCard::DATA, &v) ? v : 0);
@@ -1011,7 +1055,7 @@ TEST(the_sd_cards_word_port)
              {SdCard::LBA, 1}, {SdCard::LBA + 1, 0}, {SdCard::LBA + 2, 0}, {SdCard::LBA + 3, 0},
              {SdCard::COUNT, 1}, {SdCard::COUNT + 1, 0}, {SdCard::CMD, SdCard::READ}})
         b.write_cycles(SD + reg, val);
-    b.idle(2'000);
+    b.idle_until([&] { return (b.reg(SD + SdCard::STATUS) & SdCard::DATA_READY) != 0; }, 100'000);
     CHECK_EQ(sd->peek(SdCard::DATAW), 's');
     CHECK_EQ(sd->peek(SdCard::DATAW + 1), 's'); // peeks take nothing
     std::string got;

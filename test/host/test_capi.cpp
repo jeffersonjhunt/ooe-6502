@@ -297,7 +297,8 @@ TEST(the_oo2_proof_machine_runs_and_its_65816_shows_in_the_debugger)
     std::string out;
     REQUIRE(until(m.get(), out, "OO-2 proof ROM", 30));
     const uint64_t frames = ooe_video_frames(m.get());
-    for (int i = 0; i < 60; ++i) // a second: the ROM's checks, then its banner drawn on the card
+    REQUIRE(until(m.get(), out, "ready\r\n")); // the ROM's checks done, its banner drawn on the card,
+    for (int i = 0; i < 10 && ooe_video_frames(m.get()) < frames + 2; ++i) // and a whole frame shown since
         out += frame(m.get());
     CHECK(ooe_video_frames(m.get()) > frames);
     const uint8_t *f = ooe_video_frame(m.get());
@@ -418,12 +419,11 @@ namespace
     constexpr uint8_t CONSOLE_CTRL = 0x06, CTRL_TOPRAM = 0x10; // console_card.h: revision 2's EXAM drives /TOPRAM
     constexpr uint8_t HID_CAPS_LOCK = 0x39;
 
-    /// Keys typed until the USB card has taken them all.
+    /// Keys typed until the USB card has reported them all (its Caps Lock and light change as it reports the key).
     void typed(ooe_machine *m)
     {
         for (int i = 0; i < 30 && ooe_usb_queued(m) > 0; ++i)
             frame(m);
-        frame(m);
     }
 } // namespace
 
@@ -513,7 +513,9 @@ TEST(the_oo1_answers_the_0_5_calls)
 
     ooe_set_panel(m.get(), false, false);
     ooe_press(m.get(), OOE_KEY_CONT);
-    frame(m.get());
+    for (int i = 0; i < 10 && ooe_halted(m.get()); ++i) // the BIOS running again
+        frame(m.get());
+    CHECK(!ooe_halted(m.get()));
     CHECK_EQ(ooe_usb_leds(m.get()), 0); // LEDS as the program wrote it: the BIOS doesn't
     ooe_usb_key(m.get(), HID_CAPS_LOCK, true);
     ooe_usb_key(m.get(), HID_CAPS_LOCK, false);
@@ -589,14 +591,28 @@ TEST(ooe_speeds_gives_the_kits_default_and_a_files_own_list)
 // card through the bus, and the call says what the card holds; a point sent then is where the program reads it.
 namespace
 {
-    /// A monitor line typed on the serial line; @return what the monitor said
+    /// A monitor line typed on the serial line, run until it is answered: on the OO-2 the monitor's prompt after
+    /// the line's echo; on the OO-1 (the Woz Monitor) its answer after the echo ("\rADDR: ...") and the next line
+    /// begun (its CR). @return what the monitor said
     std::string monitor(ooe_machine *m, const std::string &line)
     {
         const std::string text = line + "\r";
         ooe_send(m, text.c_str(), text.size());
+        const bool oo2 = std::string(ooe_cpu(m)) == "w65c816s";
         std::string out;
-        for (int i = 0; i < 30; ++i)
+        const auto answered = [&] {
+            const size_t echo = out.find(line);
+            if (echo == std::string::npos)
+                return false;
+            if (oo2)
+                return out.find("\r\n*", echo + line.size()) != std::string::npos;
+            const size_t answer = out.find(':', echo + line.size());
+            return answer != std::string::npos && out.find('\r', answer) != std::string::npos;
+        };
+        for (int i = 0; i < 120 && !answered(); ++i)
             out += frame(m);
+        if (!answered())
+            std::printf("  no answer to '%s' in '%s'\n", line.c_str(), out.c_str());
         return out;
     }
 

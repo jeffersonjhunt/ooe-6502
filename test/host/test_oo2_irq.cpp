@@ -71,6 +71,7 @@ namespace
         0x80, 0xFE,       // $2008  bra $2008
     };
     constexpr uint16_t ON_SPURIOUS = 0x2100, ON_SD = 0x2110;
+    constexpr uint32_t GO_LOOP = 0x002002, LOOP = 0x002008; // MAIN's two loops: GO's (I set), and past CLI
     const std::vector<uint8_t> COUNT_SPURIOUS = {0xEE, 0x00, 0x30, 0x40}; // inc $3000; rti
     const std::vector<uint8_t> COUNT_SD = {0xEE, 0x01, 0x30, 0x40};       // inc $3001; rti
 
@@ -103,12 +104,29 @@ namespace
             rig.write_physical(0x00FFFC, {0x00, 0x20});
             rig.write_physical(SPURIOUS, {0, 0, 0});
             rig.session().start();
-            rig.run_for(ms(1));
+            ok = rig.break_at_long(GO_LOOP, ms(10)); // in its GO loop, I set
         }
         uint8_t spurious() const { return rig.peek_physical(SPURIOUS); }
         uint8_t sd() const { return rig.peek_physical(SD_COUNT); }
         /// The flag set: the program clears I.
         void go() { rig.poke_physical(GO, 1); }
+        /// Run until the CPU is back at `pc` with `when` holding (the IRQ taken and the handler returned, say).
+        bool at(uint32_t pc, const std::function<bool()> &when = [] { return true; })
+        {
+            return rig.break_at_long(pc, ms(10), [&](const Rig &) { return when(); });
+        }
+        /// The loop at `pc` round `n` more times: each pass a point where an IRQ that is held would be taken. A wait
+        /// for nothing (no second IRQ, none while I is set), bounded by the program's passes, not by a time.
+        bool passes(uint32_t pc, int n = 3)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                rig.session().run(1);
+                if (!rig.break_at_long(pc, ms(1)))
+                    return false;
+            }
+            return true;
+        }
         uint8_t irqwho() const { return rig.peek_cpu(NB + Oo2Bridge::IRQWHO); }
     };
 } // namespace
@@ -118,19 +136,18 @@ TEST(a_spurious_irq_is_taken_once_at_entry_15)
     Program p;
     REQUIRE(p.ok);
     p.go();
-    p.rig.run_for(ms(2));
-    REQUIRE(p.rig.regs816().pc >= 0x2008); // in the loop, I clear
+    REQUIRE(p.at(LOOP)); // in the loop, I clear
     CHECK_EQ(p.spurious(), 0);
     CHECK(!p.rig.irq_held());
 
     REQUIRE(p.rig.spurious_irq());
     CHECK(p.rig.irq_held());
     CHECK_EQ(p.irqwho(), Oo2Bridge::IRQWHO_NONE | Oo2Bridge::IV_SPURIOUS); // no card in the poll
-    p.rig.run_for(ms(2));
+    REQUIRE(p.at(LOOP, [&] { return p.spurious() != 0; })); // taken, and back in the loop
     CHECK_EQ(p.spurious(), 1);
     CHECK_EQ(p.sd(), 0);
     CHECK(!p.rig.irq_held());
-    p.rig.run_for(ms(5));
+    REQUIRE(p.passes(LOOP));
     CHECK_EQ(p.spurious(), 1); // one-shot: gone once taken
     CHECK(!p.rig.stopped());
     CHECK_EQ(p.rig.regs816().pbr, 0); // back in the loop
@@ -138,7 +155,7 @@ TEST(a_spurious_irq_is_taken_once_at_entry_15)
 
     // And again: a second call once the first is gone.
     REQUIRE(p.rig.spurious_irq());
-    p.rig.run_for(ms(2));
+    REQUIRE(p.at(LOOP, [&] { return p.spurious() != 1; }));
     CHECK_EQ(p.spurious(), 2);
 }
 
@@ -147,7 +164,7 @@ TEST(a_raised_irq_is_held_while_i_is_set_and_taken_at_cli)
     Program p;
     REQUIRE(p.ok);
     REQUIRE(p.rig.spurious_irq());
-    p.rig.run_for(ms(5)); // the program waits for GO, I set
+    REQUIRE(p.passes(GO_LOOP)); // the program waits for GO, I set
     CHECK_EQ(p.spurious(), 0);
     CHECK(p.rig.irq_held());
     CHECK(!p.rig.spurious_irq()); // one at a time
@@ -155,7 +172,7 @@ TEST(a_raised_irq_is_held_while_i_is_set_and_taken_at_cli)
     CHECK(!p.rig.module_irq(SD_MODULE));
 
     p.go();
-    p.rig.run_for(ms(2));
+    REQUIRE(p.at(LOOP, [&] { return p.spurious() != 0; })); // taken at CLI
     CHECK_EQ(p.spurious(), 1);
     CHECK(!p.rig.irq_held());
 }
@@ -169,12 +186,12 @@ TEST(a_modules_irq_is_vectored_to_its_entry_once)
     CHECK_EQ(p.irqwho(), SD_MODULE); // the poll sees it
     CHECK_EQ(p.rig.peek_cpu(NB + Oo2Bridge::IRQL), static_cast<uint8_t>(~(1u << SD_MODULE)));
     p.go();
-    p.rig.run_for(ms(2));
+    REQUIRE(p.at(LOOP, [&] { return p.sd() != 0 || p.spurious() != 0; }));
     CHECK_EQ(p.sd(), 1);
     CHECK_EQ(p.spurious(), 0);
     CHECK(!p.rig.irq_held());
     CHECK_EQ(p.irqwho(), Oo2Bridge::IRQWHO_NONE | Oo2Bridge::IV_SPURIOUS);
-    p.rig.run_for(ms(5));
+    REQUIRE(p.passes(LOOP));
     CHECK_EQ(p.sd(), 1); // the card itself never asked
 
     // The refusals: ID $F's entry is the spurious one, and a module needs a card with its IRQ wired.
@@ -189,11 +206,12 @@ TEST(a_reset_drops_a_raised_irq)
     Program p;
     REQUIRE(p.ok);
     REQUIRE(p.rig.spurious_irq());
-    p.rig.run_for(ms(1));
+    REQUIRE(p.passes(GO_LOOP));
     CHECK(p.rig.irq_held());
     p.rig.session().start(); // START, taken by the next run: a reset through the bridge
     p.go();                  // the program runs again from reset, and clears I at once
-    p.rig.run_for(ms(2));
+    REQUIRE(p.at(LOOP));     // past CLI: a held IRQ would be taken in the loop's next passes
+    REQUIRE(p.passes(LOOP));
     CHECK(!p.rig.irq_held());
     CHECK_EQ(p.spurious(), 0);
 }
