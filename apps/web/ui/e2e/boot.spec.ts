@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { framesPass, io, onTerminal, openSettings, pastSplash, phosphor, powerOn, seen } from "./ui";
+import { framesPass, onTerminal, openSettings, pastSplash, phosphor, powerOn, seen } from "./ui";
 
 const GREETING = "BACKPLANE BIOS 0.26";
 
@@ -66,9 +66,11 @@ test("Halt holds the CPU, Run lets it go: a key typed while halted echoes after"
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
   await page.getByTestId("crt").click();
   await page.keyboard.type("Q");
-  await expect.poll(async () => (await seen(page)).keysQueued).toBe(0); // Q reported to the machine: in the USB card's KEY
-  await framesPass(page, 2); // frames run while halted...
-  expect((await io(page, 0x580))[0] >> 7, "the halted monitor took Q").toBe(1); // ...and KEY's strobe still set: not taken
+  // Halted, the machine's time stands still (no bus cycles, so neither the CPU nor the USB card's queue moves): the
+  // page's frames go on, and in them nothing runs that could echo Q.
+  const held = (await seen(page)).cycles;
+  await framesPass(page, 2);
+  expect((await seen(page)).cycles, "cycles ran while halted").toBe(held);
   await expect(page.getByTestId("crt-text")).not.toContainText("Q");
   await page.getByTestId("tb-step").click(); // one instruction: still halted
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
