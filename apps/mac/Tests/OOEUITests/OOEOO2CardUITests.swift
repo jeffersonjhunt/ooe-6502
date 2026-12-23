@@ -9,9 +9,9 @@
 //   3. the shortcuts after the mouse: after the moves and after the click, Alt+F opens File, Escape closes it, and
 //      a typed key lands (the status line's Line and Col change);
 //   4. a click in the text doesn't redraw the screen: the menu bar and the status line's left end stay as they were
-//      in every screenshot for 2.5 s after it;
-//   5. the time per key, reported: from a typed key, and from a cursor move, to the first screenshot showing it,
-//      against a limit (`keyLimit`, below) that only catches gross regressions;
+//      in every screenshot for 2.5 s of the machine's time after it;
+//   5. the time per key, reported: from a typed key, and from a cursor move, to the first screenshot showing it (a
+//      measurement: reported, not checked against a figure; a key that never shows fails);
 //   6. with BASIC.APP on the card (OODOS 2.7 on): BASIC, two lines typed, F5, a key back, and checks 1 to 4 there;
 //   7. the Mac's Command shortcuts as EDIT's Control keys (Settings ▸ Keyboard, on): ⌘F opens Find, Escape closes it;
 //   8. from OODOS 2.7, in EDIT and BASIC: two words typed, ⌘Z twice takes them back and ⇧⌘Z twice makes them again
@@ -53,6 +53,10 @@
 // The OO-2's picture is read from the screen's screenshots, at its own 640 x 480 in 8 x 16 cells (80 x 30): what
 // changes between two, cell by cell. The cells that change at rest (the text cursor's blink, the clock's colon) are
 // found first and left out. No pixel is pinned: each check compares the program with itself, before and after.
+//
+// They wait on the machine, never on the clock (ooe-6502 issue 85; MachineState.swift): the keys and the mouse taken
+// by the program, then the screen settled (two screenshots, a few of the machine's frames apart, agreeing), each wait
+// failing at its bound.
 //
 // They run in the scheme OODOSCard, a Release build (the app's own scheme, Debug, skips them: under a Debug core the
 // OO-2 runs too slowly, its keys lagging by seconds and some lost). The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment, -ApplePersistenceIgnoreState), and
@@ -146,6 +150,8 @@ struct CardTestError: Error, CustomStringConvertible {
 final class OOEOO2CardUITests: XCTestCase {
     private var support: URL!
     private var clock0 = Date()
+    /// The app launched (launch()): the built one, or OOE_UI_APP's.
+    private var driven: XCUIApplication?
     /// What each check found, attached to the result as text at the end (and printed to the log).
     private var notes: [String] = []
 
@@ -161,11 +167,10 @@ final class OOEOO2CardUITests: XCTestCase {
     /// The clock's cells, at the status line's right end (from column 71 in both): the minute can turn over during
     /// any check.
     private let clockCells = Set((70...79).map { Cell($0, 29) })
-    /// The limit on a key's time to the screen (check 5), in seconds. The investigation (2026-12-10, the app 1.2 with
-    /// OODOS 2.6) saw XCUITest's typeKey take about 0.31 s a key, a screenshot about 0.45 s, and a 30-key burst on the
-    /// screen 0.42 s after the last was sent: a key's time to the first screenshot showing it is under 1 s. The limit
-    /// is 2.5 times that, for gross regressions only; the times are reported, not pinned.
-    private let keyLimit = 2.5
+    /// How long a key may take to show (check 5) before the test says it never did, in seconds: a bound on a
+    /// failure, not a figure the times are held to (they are reported). The investigation (2026-12-10, the app 1.2
+    /// with OODOS 2.6) saw a key's time to the first screenshot showing it under 1 s.
+    private let keyBound = 10.0
 
     override func setUp() async throws {
         support = FileManager.default.temporaryDirectory.appendingPathComponent("ooe-ui-\(UUID().uuidString)")
@@ -248,6 +253,7 @@ final class OOEOO2CardUITests: XCTestCase {
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         // OOE_CMD_KEYS: Settings ▸ Keyboard's defaults, on (check 7), whatever the Mac's user has set.
         var setup = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_MACHINE": "oo2", "OOE_CMD_KEYS": "1"]
+            .merging(testStateOn) { $1 }
         if let card = try namedCard() {
             setup["OOE_SD_IMAGE"] = card.path
             setup["OOE_OODOS_LATEST"] = "" // nothing fetched
@@ -256,19 +262,40 @@ final class OOEOO2CardUITests: XCTestCase {
         }
         app.launchEnvironment = setup
         app.launch()
+        driven = app
         addTeardownBlock { @MainActor in app.terminate() }
         return app
     }
 
-    private func pause(_ s: Double) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
-
+    /// Polls `condition` until it holds or `timeout` seconds pass; the caller says what a miss means.
     private func eventually(_ timeout: Double = 20, _ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if condition() { return true }
-            pause(0.25)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25)) // the poll's interval
         }
         return condition()
+    }
+
+    /// The machine's window in front, by its title bar, and the picture given the keys by a click (at the shell's
+    /// prompt), until the screen has them; then the pointer off the picture.
+    private func keysToThePicture(_ app: XCUIApplication, _ screen: XCUIElement) {
+        let main = app.windows.containing(.image, identifier: "screen").firstMatch
+        main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
+        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        until("the screen to have the keys: \(machineState(app))") { self.machineState(app).flag("focus") }
+        mouseTaken(app)
+        offThePicture(app)
+    }
+
+    /// COM1's terminal quiet: its text the same over half a second of the machine's time (30 frames: a span, as
+    /// nothing says a program has finished writing), and COM1's transmitter empty.
+    private func com1Quiet(_ app: XCUIApplication) {
+        until("COM1 quiet: \(machineState(app))") {
+            let before = self.terminalText(app)
+            self.framesPass(app, 30)
+            return self.terminalText(app) == before && self.machineState(app).flag("tx")
+        }
     }
 
     private func menu(_ app: XCUIApplication, _ bar: String, _ item: String) {
@@ -321,7 +348,6 @@ final class OOEOO2CardUITests: XCTestCase {
         }
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
         note("at the prompt: \(main.title)")
-        pause(2) // the shell settled before the commands
         let version = shell(app, "ver").trimmingCharacters(in: .whitespacesAndNewlines)
         let commands = shell(app, "dir /system/commands").uppercased()
         let has = CardHas(version: version, edit: commands.contains("EDIT.APP"), basic: commands.contains("BASIC.APP"))
@@ -330,12 +356,8 @@ final class OOEOO2CardUITests: XCTestCase {
         // shell's prompt, so the picture has the keys; the pointer off it, above, before a program starts.
         let tw = app.windows["terminal"]
         if tw.exists { tw.buttons[XCUIIdentifierCloseWindow].click() }
-        pause(1)
-        main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
-        pause(0.5)
-        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-        pause(0.5)
-        offThePicture(app)
+        until("the terminal closed") { !tw.exists }
+        keysToThePicture(app, screen)
         // MODE 0: the screen these tests read, 640 x 480 in 80 x 30 cells, whatever the card's /System/Startup set
         // (OODOS 2.13's sets MODE 1, 800 x 600, and FONT VGA, whose cell is 8 x 16 as the tests' is). Typed on the
         // OO-2's own keyboard: on COM1's terminal MODE changes nothing (the modes are the main screen's). Done when
@@ -361,7 +383,7 @@ final class OOEOO2CardUITests: XCTestCase {
     private func offThePicture(_ app: XCUIApplication) {
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
         main.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0)).withOffset(CGVector(dx: 0, dy: 30)).hover()
-        pause(0.5)
+        until("the pointer off the picture: \(machineState(app))") { !self.machineState(app).flag("over") }
     }
 
     // MARK: the picture
@@ -371,24 +393,44 @@ final class OOEOO2CardUITests: XCTestCase {
         return Picture(screen.screenshot(), at: t)
     }
 
-    /// The screen once two screenshots in a row agree (outside `noise`), or after `timeout` seconds.
-    private func settled(_ screen: XCUIElement, noise: Set<Cell>, timeout: Double = 6) -> Picture {
-        var last = picture(screen)
-        let end = Date().addingTimeInterval(timeout)
-        while Date() < end {
-            pause(0.25)
+    /// The screen at rest: the keys and the mouse taken by the program, then screenshots, each at least `apart` of
+    /// the video card's frames after the last (a tenth of a second of the machine's time: the program's span to finish
+    /// with what it took), until two in a row agree outside `noise` and the cells seen blinking (changed, then back as
+    /// they were: the cursor's blink where the cursor now is). Past `bound` seconds a failure, and the last screenshot.
+    private func settled(_ screen: XCUIElement, noise: Set<Cell>, bound: Double = 60, apart: UInt64 = 6,
+                         file: StaticString = #filePath, line: UInt = #line) -> Picture {
+        let app = driven!
+        keysTaken(app, file: file, line: line)
+        mouseTaken(app, file: file, line: line)
+        var shots = [picture(screen)]
+        var blink = Set<Cell>()
+        var differ = Set<Cell>()
+        let end = Date().addingTimeInterval(bound)
+        repeat {
+            framesPass(app, apart, file: file, line: line)
             let next = picture(screen)
-            if next.changed(from: last, ignoring: noise).isEmpty { return next }
-            last = next
-        }
-        return last
+            let last = shots[shots.count - 1]
+            differ = next.changed(from: last, ignoring: noise)
+            if shots.count >= 2 {
+                let before = shots[shots.count - 2]
+                blink.formUnion(last.changed(from: before, ignoring: noise).intersection(differ)
+                    .subtracting(next.changed(from: before, ignoring: noise)))
+            }
+            shots.append(next)
+            if differ.subtracting(blink).isEmpty { return next }
+        } while Date() < end
+        XCTFail("the screen didn't settle in \(Int(bound)) s: \(differ.subtracting(blink).count) cells still changing \(differ.subtracting(blink).sorted { ($0.row, $0.col) < ($1.row, $1.col) }.prefix(12))", file: file, line: line)
+        return shots[shots.count - 1]
     }
 
-    /// The cells that change with nothing happening (the cursor's blink, the clock), over about 3 s, with the clock's.
+    /// The cells that change with nothing happening (the cursor's blink, the clock), with the clock's: seven
+    /// screenshots, each at least 12 of the video card's frames (a fifth of a second of the machine's time, whose
+    /// blink this is) after the last.
     private func noise(_ screen: XCUIElement) -> Set<Cell> {
+        let app = driven!
         var shots = [picture(screen)]
         for _ in 0..<6 {
-            pause(0.2)
+            framesPass(app, 12)
             shots.append(picture(screen))
         }
         var cells = clockCells
@@ -437,19 +479,19 @@ final class OOEOO2CardUITests: XCTestCase {
             let p = self.picture(screen)
             return p.lit(row: 0) > 0.6 && p.lit(row: 29) > 0.6
         }
-        let p = settled(screen, noise: clockCells, timeout: 8)
+        let p = settled(screen, noise: clockCells)
         keep(p, "\(name)-0-up")
         note("\(name) up: \(app.windows.containing(.image, identifier: "screen").firstMatch.title)")
         guard up else { throw CardTestError("\(name) didn't come up on the screen") }
     }
 
-    /// Lines typed into the program, each ended with Return.
+    /// Lines typed into the program, each ended with Return; every key taken.
     private func typeLines(_ app: XCUIApplication, _ lines: [String]) {
         for l in lines {
             app.typeText(l)
             app.typeKey(.return, modifierFlags: [])
         }
-        pause(1.5)
+        keysTaken(app)
     }
 
     /// The File menu open in `after` and not in `before` (many cells changed where it drops).
@@ -500,7 +542,7 @@ final class OOEOO2CardUITests: XCTestCase {
             var shots: [Picture] = []
             for c in cells {
                 at(screen, c).hover()
-                pause(0.6)
+                mouseTaken(app)
                 let p = settled(screen, noise: noise)
                 keep(p, "\(name)-1-pointer-at-\(c.col)x\(c.row)")
                 shots.append(p)
@@ -524,7 +566,7 @@ final class OOEOO2CardUITests: XCTestCase {
         // 2. A click on File opens the menu.
         XCTContext.runActivity(named: "\(name) 2: a click on File opens it") { _ in
             at(screen, fileMenu).hover()
-            pause(0.6)
+            mouseTaken(app)
             let before = settled(screen, noise: noise)
             keep(before, "\(name)-2-before-file-click")
             at(screen, fileMenu).click()
@@ -545,14 +587,22 @@ final class OOEOO2CardUITests: XCTestCase {
         let noiseBeforeClick = noise
         XCTContext.runActivity(named: "\(name) 4: a click in the text doesn't redraw the screen") { _ in
             at(screen, target).hover()
-            pause(0.6)
+            mouseTaken(app)
             let before = settled(screen, noise: noise)
             keep(before, "\(name)-4-before-text-click")
             at(screen, target).click()
             let t0 = now()
             var redrawn: [(Double, Int)] = []
             var worst: Picture?
-            while now() - t0 < 2.5 {
+            // A span, as nothing says the program won't redraw later: every screenshot for 2.5 s of the machine's time
+            // (150 of the video card's frames) after the click.
+            let from = machineState(app).int("frames") ?? 0
+            let end = Date().addingTimeInterval(60) // a bound on a failure: the machine not running
+            while (machineState(app).int("frames") ?? .max) < from + 150 {
+                if Date() > end {
+                    XCTFail("[4] \(name): the machine didn't run 2.5 s of its time in 60 s")
+                    break
+                }
                 let p = picture(screen)
                 let bars = p.changed(from: before, rows: 0...1, ignoring: noise)
                     .union(p.changed(from: before, rows: statusLeft.row...statusLeft.row, cols: statusLeft.cols, ignoring: noise))
@@ -588,7 +638,7 @@ final class OOEOO2CardUITests: XCTestCase {
         XCTContext.runActivity(named: "\(name) 2: the cursor is where the click was") { _ in
             let away = Cell(70, 24)
             at(screen, away).hover()
-            pause(0.6)
+            mouseTaken(app)
             let before = settled(screen, noise: noise)
             app.typeText("#")
             let after = settled(screen, noise: noise)
@@ -615,14 +665,14 @@ final class OOEOO2CardUITests: XCTestCase {
         let made = typed.changed(from: before, rows: 3...27, ignoring: noise).count
         XCTAssertGreaterThanOrEqual(made, 5, "[8] \(name): the two words typed changed only \(made) cells")
         app.typeKey("z", modifierFlags: .command)
-        pause(0.5)
+        keysTaken(app) // the first taken before the second
         app.typeKey("z", modifierFlags: .command)
         let undone = settled(screen, noise: noise)
         keep(undone, "\(name)-8-cmd-z-twice")
         let left = undone.changed(from: before, rows: 3...27, ignoring: noise).count
         XCTAssertLessThanOrEqual(left, 1, "[8] \(name): ⌘Z twice didn't take back the two words (\(left) cells differ from before them)")
         app.typeKey("z", modifierFlags: [.command, .shift])
-        pause(0.5)
+        keysTaken(app)
         app.typeKey("z", modifierFlags: [.command, .shift])
         let redone = settled(screen, noise: noise)
         keep(redone, "\(name)-8-shift-cmd-z-twice")
@@ -656,7 +706,7 @@ final class OOEOO2CardUITests: XCTestCase {
     private func after(_ app: XCUIApplication, _ screen: XCUIElement, _ key: XCUIKeyboardKey,
                        _ mods: XCUIElement.KeyModifierFlags, _ name: String, check: Int = 9) -> Picture {
         app.typeKey(key, modifierFlags: mods)
-        pause(1) // the key on the screen (well under 1 s, check 5), then the cursor's blink where it now is left out
+        keysTaken(app) // the key taken; then the cursor's blink where it now is left out, and the screen at rest
         let p = settled(screen, noise: noise(screen))
         keep(p, "EDIT-\(check)-\(name)")
         return p
@@ -680,7 +730,6 @@ final class OOEOO2CardUITests: XCTestCase {
         guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
             throw CardTestError("[13] no OODOS prompt: \(terminalText(app).suffix(400))")
         }
-        pause(2) // the shell settled before the commands
         guard shell(app, "dir /system/commands").uppercased().contains("DBGT") else {
             throw XCTSkip("the card has no DBGT (oodos's dbgcard.img has it, from OODOS 2.14)")
         }
@@ -722,7 +771,6 @@ final class OOEOO2CardUITests: XCTestCase {
         guard eventually(90, { self.terminalText(app).contains(self.prompt) }) else {
             throw CardTestError("[14] no OODOS prompt: \(terminalText(app).suffix(400))")
         }
-        pause(2) // the shell settled before the commands
         let window = app.windows["terminal"]
         let status = app.descendants(matching: .any)["com1-status"]
         let said = { (status.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? status.label }
@@ -752,7 +800,7 @@ final class OOEOO2CardUITests: XCTestCase {
         XCTAssertTrue(eventually(30) { said().contains("A full-screen program has COM1") }, "[14] no second screen: \(said())")
         XCTAssertTrue(eventually(10) { self.terminalText(app).contains("File") }, "[14] no menu bar: \(terminalText(app).prefix(400))")
         XCTAssertTrue(said().contains("Mouse: on"), "[14] EDIT didn't take the mouse: \(said())")
-        pause(5) // EDIT's whole screen drawn at the line's speed, for the picture
+        com1Quiet(app) // EDIT's whole screen drawn at the line's speed, for the picture
         keep("edit")
         terminal.typeKey(".", modifierFlags: .command)
         XCTAssertTrue(eventually(20) { self.terminalText(app).contains("ended by Break") }, "[14] Send Break didn't end EDIT: \(terminalText(app).suffix(400))")
@@ -881,7 +929,7 @@ final class OOEOO2CardUITests: XCTestCase {
         /// `key` pressed n times with Shift held throughout, the screen settled after them, kept as `name`.
         func held(_ key: XCUIKeyboardKey, _ n: Int, _ name: String) -> Picture {
             XCUIElement.perform(withKeyModifiers: .shift) { for _ in 0..<n { app.typeKey(key, modifierFlags: .shift) } }
-            pause(1)
+            keysTaken(app)
             let p = settled(screen, noise: noise(screen))
             keep(p, "EDIT-12-\(name)")
             return p
@@ -889,7 +937,7 @@ final class OOEOO2CardUITests: XCTestCase {
         /// `text` typed over what is marked; how many cells of line n changed.
         func over(_ marked: Picture, _ text: String, line: Int, _ name: String) -> Int {
             app.typeText(text)
-            pause(1)
+            keysTaken(app)
             let p = settled(screen, noise: noise(screen))
             keep(p, "EDIT-12-\(name)")
             return changed(marked, p, line: line)
@@ -938,7 +986,8 @@ final class OOEOO2CardUITests: XCTestCase {
     }
 
     /// Check 5: each key's time from being sent to the first screenshot showing it, typed and cursor moves, the mouse
-    /// never over the picture.
+    /// never over the picture. The time is the subject: the clock's, reported, never held to a figure (the owner,
+    /// 2026-12-23); a key not on the screen within `keyBound` fails.
     func testEditTimePerKey() throws {
         let (app, screen, has) = try boot()
         defer { keepNotes("EDIT-timing") }
@@ -952,7 +1001,7 @@ final class OOEOO2CardUITests: XCTestCase {
             send()
             let sent = now() - t0
             var seen = Double.infinity
-            while now() - t0 < 10 {
+            while now() - t0 < keyBound {
                 let p = picture(screen)
                 if statusChanged(before, p, noise: noise) {
                     seen = now() - t0
@@ -969,13 +1018,13 @@ final class OOEOO2CardUITests: XCTestCase {
         func fmt(_ t: [(send: Double, screen: Double)]) -> String {
             t.map { String(format: "%.2f (sent %.2f)", $0.screen, $0.send) }.joined(separator: ", ")
         }
-        note("[5] EDIT: a typed key to the screen, s: \(fmt(typed)); max \(String(format: "%.2f", typed.map(\.screen).max() ?? 0)); limit \(keyLimit)")
-        note("[5] EDIT: a cursor move (Up) to the screen, s: \(fmt(moves)); max \(String(format: "%.2f", moves.map(\.screen).max() ?? 0)); limit \(keyLimit)")
+        note("[5] EDIT: a typed key to the screen, s: \(fmt(typed)); max \(String(format: "%.2f", typed.map(\.screen).max() ?? 0))")
+        note("[5] EDIT: a cursor move (Up) to the screen, s: \(fmt(moves)); max \(String(format: "%.2f", moves.map(\.screen).max() ?? 0))")
         for (i, t) in typed.enumerated() {
-            XCTAssertLessThanOrEqual(t.screen, keyLimit, "[5] EDIT: typed key \(i + 1) took \(t.screen) s to reach the screen (limit \(keyLimit) s)")
+            XCTAssertTrue(t.screen.isFinite, "[5] EDIT: typed key \(i + 1) never reached the screen (\(keyBound) s)")
         }
         for (i, t) in moves.enumerated() {
-            XCTAssertLessThanOrEqual(t.screen, keyLimit, "[5] EDIT: cursor move \(i + 1) took \(t.screen) s to reach the screen (limit \(keyLimit) s)")
+            XCTAssertTrue(t.screen.isFinite, "[5] EDIT: cursor move \(i + 1) never reached the screen (\(keyBound) s)")
         }
     }
 
@@ -1013,7 +1062,7 @@ final class OOEOO2CardUITests: XCTestCase {
         keep(before, "BASIC-6-program")
         app.typeKey(.F5, modifierFlags: [])
         let ran = eventually(20) { self.picture(screen).changed(from: before, ignoring: noise).count > 200 }
-        let run = settled(screen, noise: clockCells, timeout: 8)
+        let run = settled(screen, noise: clockCells)
         keep(run, "BASIC-6-run")
         XCTAssertTrue(ran, "[6] BASIC: F5 didn't give the screen to OOBASIC")
         app.typeKey(.space, modifierFlags: [])
@@ -1026,17 +1075,6 @@ final class OOEOO2CardUITests: XCTestCase {
     }
 
     // MARK: check 11, ⌥⇧→ in Compare
-
-    /// The machine's window to the front by its title bar, a click on the picture (at the shell's prompt), the
-    /// pointer off it: the picture has the keys, as boot() leaves it.
-    private func keysToThePicture(_ app: XCUIApplication, _ screen: XCUIElement) {
-        let main = app.windows.containing(.image, identifier: "screen").firstMatch
-        main.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).click()
-        pause(0.5)
-        screen.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
-        pause(0.5)
-        offThePicture(app)
-    }
 
     /// Check 11: two files compared in EDIT, the cursor in their one difference (line 1, the left window's), then
     /// ⌥⇧→. With `ctrlShift`, Settings ▸ Keyboard's ⌥⇧→ is set to Ctrl+Shift+→ first, in the pane.
@@ -1052,7 +1090,7 @@ final class OOEOO2CardUITests: XCTestCase {
         _ = shell(app, "echo the quick brown fox jumps over the lazy dog > cmpb.txt")
         let tw = app.windows["terminal"]
         if tw.exists { tw.buttons[XCUIIdentifierCloseWindow].click() }
-        pause(1)
+        until("the terminal closed") { !tw.exists }
 
         let pick = app.popUpButtons["arrowkey-opt-shift-right"]
         app.typeKey(",", modifierFlags: .command)
@@ -1076,11 +1114,18 @@ final class OOEOO2CardUITests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
         settings.typeKey("w", modifierFlags: .command)
-        pause(1)
+        until("Settings closed") { !settings.exists }
         keysToThePicture(app, screen)
 
         try start(app, screen, "edit cmpa.txt cmpb.txt", "EDIT")
-        pause(3) // the second file loaded, its window (cmpb) in front
+        // The second file loaded, its window (cmpb) in front: the card quiet a tenth of a second of the machine's time
+        // (a span: nothing says EDIT has read its last file), then the screen at rest.
+        until("the SD card quiet: \(machineState(app))") {
+            let before = self.machineState(app).int("sdcmds")
+            self.framesPass(app, 6)
+            return self.machineState(app).int("sdcmds") == before
+        }
+        _ = settled(screen, noise: clockCells)
         var noise = self.noise(screen)
         let loaded = settled(screen, noise: noise)
         keep(loaded, "EDIT-11-\(name)-loaded")
@@ -1094,9 +1139,9 @@ final class OOEOO2CardUITests: XCTestCase {
             keepWindow(app, "EDIT-11-\(name)-no-compare")
             throw XCTSkip("[11] the card's EDIT has no Compare (Window, Compare... opened nothing: \(opened) cells changed): \(has.version)")
         }
-        pause(1) // the dialog's focus set, the other window chosen
+        // (the dialog settled above: its focus set, the other window chosen)
         app.typeKey(.return, modifierFlags: [])
-        pause(2)
+        _ = settled(screen, noise: clockCells) // Compare done, before the cells at rest are found again
         noise = self.noise(screen)
         let compared = settled(screen, noise: noise)
         keep(compared, "EDIT-11-\(name)-compared")
@@ -1105,7 +1150,7 @@ final class OOEOO2CardUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(tiled, 40, "[11] Compare didn't put the windows side by side (\(tiled) cells changed)")
 
         app.typeKey(.rightArrow, modifierFlags: [.option, .shift])
-        pause(1)
+        keysTaken(app)
         let after = settled(screen, noise: noise.union(self.noise(screen)))
         keep(after, "EDIT-11-\(name)-opt-shift-right")
         keepWindow(app, "EDIT-11-\(name)-opt-shift-right-window")

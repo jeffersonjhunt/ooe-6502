@@ -21,7 +21,8 @@
 // debugger, Settings) the menus have them as before, and the app's own shortcuts are never mapped. The mouse over the picture goes to
 // the USB card (Input.swift). A display link (vsync) drives the emulator's frames. For the UI tests the view is
 // an accessibility image, "screen", whose value is "off", "dark" (on, nothing drawn) or "lit", and whose label
-// says when the CRT look is on.
+// says when the CRT look is on. With OOE_TEST_STATE=1 in the launch environment its title is the machine's state
+// for the UI tests to wait on (Emulator's testState(): the frames, the keys and the mouse taken, the cards' state).
 
 import AppKit
 import OOEKit
@@ -79,6 +80,14 @@ final class ScreenNSView: NSView {
             stride(from: 0, to: px.count, by: 4).contains { px[$0] | px[$0 + 1] | px[$0 + 2] != 0 }
         } ?? false
         return lit && emulator.frameImage != nil ? "lit" : "dark"
+    }
+
+    /// The UI tests' state (OOE_TEST_STATE=1), read when asked: what the machine has done, and whether the screen has
+    /// the keys and the Mac's pointer is over the picture. Otherwise AppKit's own.
+    override func accessibilityTitle() -> String? {
+        guard Emulator.testStateOn, let emulator else { return super.accessibilityTitle() }
+        let focus = window?.isKeyWindow == true && window?.firstResponder === self
+        return emulator.testState(focus: focus, over: pointerOver)
     }
 
     /// The window's content made 4:3 once, from its width, so the picture fills it at the start.
@@ -344,9 +353,13 @@ final class ScreenNSView: NSView {
     /// Bit 0 left, 1 right, 2 middle: the Mac's pressed buttons are HID's order.
     private var buttons: UInt8 { UInt8(truncatingIfNeeded: NSEvent.pressedMouseButtons & 7) }
 
+    /// The Mac's pointer is over the picture, as the last mouse event had it (the UI tests' state).
+    private var pointerOver = false
+
     private func mouse(_ event: NSEvent) {
         guard let emulator else { return }
         let p = picturePoint(event)
+        pointerOver = p.inside
         if p.inside || NSEvent.pressedMouseButtons != 0 { emulator.mouse(x: p.x, y: p.y, buttons: buttons) }
         // A program drawing its own pointer: the Mac's hides over the picture, so one shows.
         let hide = p.inside && emulator.machineHasPointer
@@ -375,6 +388,7 @@ final class ScreenNSView: NSView {
     // point is the only one, and the machine's pointer stayed where it was until the next move.
     override func mouseEntered(with event: NSEvent) { mouse(event) }
     override func mouseExited(with event: NSEvent) {
+        pointerOver = false
         if cursorHidden {
             cursorHidden = false
             NSCursor.unhide()

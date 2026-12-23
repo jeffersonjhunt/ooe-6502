@@ -28,7 +28,8 @@ final class OOEStage2bUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         // The OO-1: the app opens the OO-2 at launch (the owner, 2026-12-09), so these name the machine they drive.
-        app.launchEnvironment = ["OOE_MACHINE": "oo1", "OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0"].merging(environment) { $1 }
+        app.launchEnvironment = ["OOE_MACHINE": "oo1", "OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0"]
+            .merging(testStateOn) { $1 }.merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
@@ -38,7 +39,7 @@ final class OOEStage2bUITests: XCTestCase {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25)) // the poll's interval
         }
         return condition()
     }
@@ -79,8 +80,13 @@ final class OOEStage2bUITests: XCTestCase {
         // A few steps: the PC moves (a loop may come back, so not every step is a new address).
         var seen: Set<String> = [before]
         for _ in 0..<4 {
+            // Step taken: the machine's cycles moved, and the readout shows the PC the machine has now.
+            let cycles = machineState(app).int("cycles")
             app.buttons["dbg-step"].click()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+            until("the step taken and shown: \(text(pc)), \(machineState(app))") {
+                let s = self.machineState(app)
+                return s.int("cycles") != cycles && s["pc"] == self.text(pc)
+            }
             seen.insert(text(pc))
         }
         XCTAssertGreaterThan(seen.count, 1, "the PC stayed at \(before)")
@@ -161,13 +167,13 @@ final class OOEStage2bUITests: XCTestCase {
         let app = launch(["OOE_CRT": "1"])
         let screen = app.images["screen"]
         XCTAssertTrue(eventually { (screen.value as? String) == "lit" })
-        RunLoop.current.run(until: Date().addingTimeInterval(3)) // the BIOS's screen settled
+        until("the BIOS's splash over: \(machineState(app))") { self.machineState(app)["splash"] == "0" }
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
         keep(main.screenshot(), "oo1-crt")
         menu(app, "View", "CRT Look") // off again: the debugger's picture with the plain screen beside it
         openDebugger(app)
         app.buttons["dbg-halt"].click()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        until("halted") { self.text(app.staticTexts["dbg-state"]) == "halted" }
         let debugger = app.windows.containing(.button, identifier: "dbg-halt").firstMatch
         keep(debugger.screenshot(), "oo1-debugger")
         app.buttons["dbg-run"].click()
