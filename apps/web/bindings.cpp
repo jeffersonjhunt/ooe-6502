@@ -65,7 +65,9 @@
  * spaces cut, each ending in '\n', characters outside $20-$7E as '.', as
  * the test API's Rig::screen_text() gives it (100 x 37 at 800 x 600). Empty
  * without the OO-2's card, with the display off, in Apple II mode, or with
- * no text layer showing.
+ * no text layer showing. screenCells() is the same layer's cells, read-only,
+ * for the same tests: its columns and rows, a byte each, then a character and
+ * its attribute a cell, a row at a time (what a selection changes).
  *
  * setClock(hz) is the clock the caller runs the CPU at (0 for flat out),
  * so the video card keeps 60 frames a second at any speed.
@@ -384,6 +386,30 @@ namespace
         /// scrolls applied. Reads only: nothing on the card or the bus moves.
         std::string screen_text() const
         {
+            const std::string cells = screen_cells();
+            if (cells.size() < 2)
+                return {};
+            const unsigned cols = static_cast<uint8_t>(cells[0]), rows = static_cast<uint8_t>(cells[1]);
+            std::string out;
+            for (unsigned r = 0; r < rows; ++r)
+            {
+                std::string line;
+                for (unsigned c = 0; c < cols; ++c)
+                {
+                    const uint8_t ch = static_cast<uint8_t>(cells[2 + (r * cols + c) * 2]);
+                    line += ch >= 0x20 && ch < 0x7F ? static_cast<char>(ch) : '.';
+                }
+                line.erase(line.find_last_not_of(' ') + 1);
+                out += line + '\n';
+            }
+            return out;
+        }
+        /// The same layer's cells as screen_text() finds them, a character and its attribute each, for the page's
+        /// tests (what a selection or a colour changes, which the text alone doesn't show; and no cursor's blink,
+        /// which is the card's drawing, not its memory): the columns and the rows, a byte each, then the cells, a row
+        /// at a time, the scrolls applied. Empty where screen_text() is. Reads only.
+        std::string screen_cells() const
+        {
             const DpVideo *v = session_->dp_video();
             if (!v || v->apple_mode() || !(v->peek(DpVideo::CTRL) & DpVideo::DISPLAY))
                 return {};
@@ -404,18 +430,14 @@ namespace
                     return {}; // no such handle, or too small: nothing shows
                 const unsigned first = (reg16(DpVideo::VSCROLL) % (rows * 16) & 0x3FF) / 16,
                                left = (reg16(DpVideo::HSCROLL) % (cols * 8) & 0x3FF) / 8;
-                std::string out;
+                std::string out{static_cast<char>(cols), static_cast<char>(rows)};
                 for (unsigned r = 0; r < rows; ++r)
-                {
-                    std::string line;
                     for (unsigned c = 0; c < cols; ++c)
                     {
-                        const uint8_t ch = map[((first + r) % rows) * cols * 2 + ((left + c) % cols) * 2];
-                        line += ch >= 0x20 && ch < 0x7F ? static_cast<char>(ch) : '.';
+                        const size_t at = ((first + r) % rows) * cols * 2 + ((left + c) % cols) * 2;
+                        out += static_cast<char>(map[at]);
+                        out += static_cast<char>(map[at + 1]);
                     }
-                    line.erase(line.find_last_not_of(' ') + 1);
-                    out += line + '\n';
-                }
                 return out;
             }
             return {};
@@ -959,6 +981,7 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("vramPeek", &WebMachine::vram_peek)
         .function("vramPoke", &WebMachine::vram_poke)
         .function("screenText", &WebMachine::screen_text)
+        .function("screenCells", &WebMachine::screen_cells)
         .function("setClock", &WebMachine::set_clock)
         .function("nativeHz", &WebMachine::native_hz)
         .function("fixedHz", &WebMachine::fixed_hz)

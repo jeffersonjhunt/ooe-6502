@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { onTerminal, openSettings, pastSplash, phosphor, powerOn } from "./ui";
+import { framesPass, io, onTerminal, openSettings, pastSplash, phosphor, powerOn, seen } from "./ui";
 
 const GREETING = "BACKPLANE BIOS 0.26";
 
@@ -19,7 +19,9 @@ test("the page starts the machine off: the dark screen says to turn the key, and
   await expect(hint).toBeVisible();
   await expect(hint).toContainText("Turn the key to RUN");
   await expect(page.getByTestId("crt")).toHaveAttribute("aria-describedby", "power-hint"); // said to a screen reader too
-  await page.waitForTimeout(1000);
+  const off = await seen(page);
+  await framesPass(page, 2); // the page goes on with its frames while the machine is off: nothing runs in them
+  expect(await seen(page)).toMatchObject({ powered: false, cycles: off.cycles });
   await expect(page.getByTestId("crt-text")).toHaveText(""); // nothing has run
   await page.screenshot({ path: `test-results/off-${test.info().project.name}.png` });
   await key.click();
@@ -64,7 +66,9 @@ test("Halt holds the CPU, Run lets it go: a key typed while halted echoes after"
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
   await page.getByTestId("crt").click();
   await page.keyboard.type("Q");
-  await page.waitForTimeout(600);
+  await expect.poll(async () => (await seen(page)).keysQueued).toBe(0); // Q reported to the machine: in the USB card's KEY
+  await framesPass(page, 2); // frames run while halted...
+  expect((await io(page, 0x580))[0] >> 7, "the halted monitor took Q").toBe(1); // ...and KEY's strobe still set: not taken
   await expect(page.getByTestId("crt-text")).not.toContainText("Q");
   await page.getByTestId("tb-step").click(); // one instruction: still halted
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);

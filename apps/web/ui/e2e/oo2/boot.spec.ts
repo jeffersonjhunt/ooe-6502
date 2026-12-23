@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { openSettings, powerOn } from "../ui";
+import { framesPass, openSettings, powerOn, seen } from "../ui";
 import { test } from "./oodos";
 import { BANNER } from "./ui";
 
@@ -72,8 +72,12 @@ test("prints the OO-2's emulated speed at Native and at Max (a measurement, not 
   await powerOn(page);
   await atMonitor(page);
   const status = page.getByTestId("status");
+  // The page measures over its own windows of about a second (FrameState.hz): the first to end after a click may
+  // have begun before it, so the second is the one read, all of it at the speed clicked.
   const read = async () => {
-    await page.waitForTimeout(4000); // a few of the port's one-second windows
+    const from = (await seen(page)).speedWindows;
+    await expect.poll(async () => (await seen(page)).speedWindows - from, { timeout: 20_000 }).toBeGreaterThanOrEqual(2);
+    await framesPass(page, 1); // the strip drawn with it
     return ((await status.textContent()) ?? "").replace(/^RUNNING · /, "");
   };
   // Max first, then Native: the strip's figure at Native is then the one measured there, not the clock's own label.

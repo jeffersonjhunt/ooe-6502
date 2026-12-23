@@ -129,3 +129,76 @@ export async function pasteOnScreen(page: Page, text: string): Promise<void> {
     glass.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   }, text);
 }
+
+// Waits on the machine, never on the clock (ooe-6502 issue 85): the page's read-only test hook, main.ts's ooeTest.
+
+/** The last frame the page drew, as the test hook gives it: `frames` drawn since the page opened, then its figures. */
+export interface Seen {
+  frames: number;
+  cycles: number;
+  powered: boolean;
+  halted: boolean;
+  apple: boolean;
+  /** Key changes the USB card holds back, not yet reported to the machine. */
+  keysQueued: number;
+  hz: number;
+  /** The port's speed windows ended (FrameState.hz's). */
+  speedWindows: number;
+}
+type Hook = {
+  frame(): Seen;
+  io(offset: number, length?: number): Promise<number[]>;
+  cpu(addr: number, length?: number): Promise<number[]>;
+  cells(): number[];
+  usbIo: number;
+};
+const hook = (page: Page) => page.evaluate(() => (window as unknown as { ooeTest: Hook }).ooeTest.frame());
+
+/** What the machine has done, as of the last frame drawn. */
+export const seen = (page: Page): Promise<Seen> => hook(page);
+
+/** I/O registers, read with no bus cycle: what a program would read, and nothing changed by the look. */
+export const io = (page: Page, offset: number, length = 1): Promise<number[]> =>
+  page.evaluate(([o, n]) => (window as unknown as { ooeTest: Hook }).ooeTest.io(o, n), [offset, length] as const);
+
+/** Memory as the CPU would read it now, with no bus cycle. */
+export const cpu = (page: Page, addr: number, length = 1): Promise<number[]> =>
+  page.evaluate(([a, n]) => (window as unknown as { ooeTest: Hook }).ooeTest.cpu(a, n), [addr, length] as const);
+
+/** Until `n` more frames have been drawn: whatever was asked of the page has reached the machine and the screen. */
+export async function framesPass(page: Page, n: number, timeout = 15_000): Promise<void> {
+  const from = (await hook(page)).frames;
+  await expect.poll(async () => (await hook(page)).frames - from, { message: `${n} frames drawn`, timeout }).toBeGreaterThanOrEqual(n);
+}
+
+/**
+ * Until the machine has run `n` more bus cycles: a span of the machine's own time, for a check that something does
+ * NOT happen, where no event says it would have by then. Say what the span is for where it's used.
+ */
+export async function cyclesPass(page: Page, n: number, timeout = 30_000): Promise<void> {
+  const from = (await hook(page)).cycles;
+  await expect.poll(async () => (await hook(page)).cycles - from, { message: `${n} cycles run`, timeout }).toBeGreaterThanOrEqual(n);
+}
+
+/**
+ * Until every key change the page gave the USB card has been reported to the machine and its characters taken: the
+ * card's queue empty, and KEY's strobe (bit 7) clear, so the last character was read and cleared. With software that
+ * reads the keyboard running, nothing typed is then still on its way. With `fifo`, the raw event FIFO empty too
+ * (EVCOUNT 0), for software that takes its events, as OODOS 2.x does on the OO-2; the OO-1's BIOS never reads it.
+ */
+export async function keysTaken(page: Page, { fifo = false, timeout = 15_000 } = {}): Promise<void> {
+  const state = () =>
+    page.evaluate(async (fifo) => {
+      const t = (window as unknown as { ooeTest: Hook }).ooeTest;
+      const [key, , , evcount] = await t.io(t.usbIo, 4); // KEY, KEYCLR, MODS, EVCOUNT
+      return { queued: t.frame().keysQueued, strobe: key >> 7, events: fifo ? evcount : 0 };
+    }, fifo);
+  await expect.poll(state, { message: "every key reported and taken", timeout }).toEqual({ queued: 0, strobe: 0, events: 0 });
+}
+
+/** The USB card's MBTN: the mouse's buttons as the machine reads them, bit 0 the left. */
+export const mouseButtons = (page: Page): Promise<number> =>
+  page.evaluate(async () => {
+    const t = (window as unknown as { ooeTest: Hook }).ooeTest;
+    return (await t.io(t.usbIo + 0x11))[0];
+  });

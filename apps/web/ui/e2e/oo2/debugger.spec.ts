@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { onTerminal, openDebugger, powerOn } from "../ui";
+import { framesPass, onTerminal, openDebugger, powerOn } from "../ui";
 import { test } from "./oodos";
 import { BANNER } from "./ui";
 
@@ -38,14 +38,14 @@ test("CPU tab: PBR:PC in the ROM's bank, native mode; halted, Step goes one inst
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
   const at = await pc(page);
   expect(at).toMatch(IN_ROM);
-  await page.waitForTimeout(200);
+  await framesPass(page, 2); // the CPU tab refreshed since
   expect(await pc(page)).toBe(at); // halted: still
   await page.getByTestId("tb-step").click();
   await expect.poll(() => pc(page)).not.toBe(at);
   expect(await pc(page)).toMatch(IN_ROM);
   await expect(page.getByTestId("status")).toHaveText(/HALTED/); // one instruction, then held again
   const stepped = await pc(page);
-  await page.waitForTimeout(200);
+  await framesPass(page, 2);
   expect(await pc(page)).toBe(stepped);
   await page.screenshot({ path: `test-results/oo2-debugger-cpu-${test.info().project.name}.png` });
 });

@@ -115,6 +115,8 @@ export interface CoreMachine {
   vramPoke(addr: number, value: number): void;
   /** The OO-2's video card's text, read-only: its text layer's rows, '\n' after each; "" without it (bindings.cpp). */
   screenText(): string;
+  /** The same layer's cells: the columns and the rows, a byte each, then a character and its attribute a cell (bindings.cpp). */
+  screenCells(): string;
   setAudioRate(rate: number): void;
   loadSid(bytes: string, song: number): boolean;
   sidSong(song: number): boolean;
@@ -318,6 +320,7 @@ export class WasmPort implements MachinePort {
   private speedCycles = 0;
   private speedMs = 0;
   private hz = 0;
+  private windows = 0;
   private readonly diskNames = ["", ""];
   private sdName = "";
   private sdCommands = 0;
@@ -514,6 +517,7 @@ export class WasmPort implements MachinePort {
     this.speedMs += ms;
     if (this.speedMs >= 1000) {
       this.hz = (this.speedCycles * 1000) / this.speedMs;
+      ++this.windows;
       this.speedCycles = 0;
       this.speedMs = 0;
     }
@@ -535,6 +539,11 @@ export class WasmPort implements MachinePort {
     if (frames === this.videoSeen) return null;
     this.videoSeen = frames;
     return { width: m.videoWidth(), height: m.videoHeight(), frames, pixels: new Uint8ClampedArray(m.videoFrame()) };
+  }
+
+  /** The speed windows (FrameState.hz's) ended since the port was made: a test waits for one to end, not for a time. */
+  get speedWindows(): number {
+    return this.windows;
   }
 
   setClock(clock: Clock): void {
@@ -663,6 +672,14 @@ export class WasmPort implements MachinePort {
    */
   screenText(): string {
     return this.m?.screenText() ?? "";
+  }
+
+  /**
+   * The same text's cells, a character and its attribute each (the core's screenCells()), for the page's tests: the
+   * columns and the rows, a byte each, then the cells a row at a time. Reads only; empty where screenText() is "".
+   */
+  screenCells(): Uint8Array {
+    return stringToBytes(this.m?.screenCells() ?? "");
   }
 
   writeCardMemory(addr: number, bytes: Uint8Array): void {

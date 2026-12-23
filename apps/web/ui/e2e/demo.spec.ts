@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { onTerminal, openSettings, pasteOnScreen, powerOn, untilVga } from "./ui";
+import { onTerminal, openDebugger, openSettings, pasteOnScreen, powerOn, untilVga } from "./ui";
+import { inKeyLoop, loadBiosLabels } from "./bios-labels";
 
 // The demo card: the page puts it in the SD slot at every visit, so a power-on boots OODOS from it after the
 // splash. A key during the splash is the Woz Monitor instead, and so is a power-on once it's ejected. The other
@@ -11,6 +12,22 @@ const BOOTING = "BOOTING THE SD CARD: A KEY FOR THE MONITOR";
 async function command(page: Page, line: string) {
   await page.keyboard.type(line);
   await page.keyboard.press("Enter");
+}
+
+/**
+ * Past the splash, and the BIOS's monitor waiting for a key: the splash over (the glass's data-splash, SPLASH bit 0),
+ * then PC in the monitor's key loop (GETKEY to TAKE), where the BIOS goes only once it has given up on booting the
+ * card (its wait for the splash's end is in AUTOBOOT, not there). The debugger is left open on the CPU tab.
+ */
+async function monitorWaiting(page: Page) {
+  await expect(page.getByTestId("crt")).toHaveAttribute("data-splash", "off", { timeout: 15_000 });
+  await loadBiosLabels(page);
+  await openDebugger(page);
+  await page.locator('[data-tab="cpu"]').click();
+  await expect
+    .poll(async () => inKeyLoop(parseInt((await page.getByTestId("reg-pc").textContent()) ?? "", 16)), { timeout: 15_000 })
+    .toBe(true);
+  await page.getByTestId("crt").click(); // the keyboard back on the screen
 }
 
 /** Off, then on again: a cold start, the card left in. */
@@ -61,7 +78,7 @@ test("a key during the splash is the Woz Monitor, the demo card still in", async
   await onTerminal(page);
   await page.keyboard.press("Space");
   await expect(crt).toContainText("\\", { timeout: 10_000 });
-  await page.waitForTimeout(8_000); // past the splash: still the monitor
+  await monitorWaiting(page); // past the splash: still the monitor
   await expect(crt).not.toContainText("A>");
   await command(page, "C683");
   await expect(crt).toContainText("C683: 7F"); // the monitor answers
@@ -78,7 +95,7 @@ test("ejected, the next power-on is the Woz Monitor; a reload puts the demo card
   await onTerminal(page);
   const crt = page.getByTestId("crt-text");
   await expect(crt).toContainText(GREETING, { timeout: 15_000 });
-  await page.waitForTimeout(8_000); // past the splash
+  await monitorWaiting(page); // past the splash
   await expect(crt).not.toContainText(BOOTING); // no card: it says nothing of one
   await command(page, "C683");
   await expect(crt).toContainText("C683: 7F");
@@ -119,7 +136,7 @@ test("a demo card that never arrives doesn't hold the page up: power-on is the W
   await onTerminal(page);
   const crt = page.getByTestId("crt-text");
   await expect(crt).toContainText(GREETING, { timeout: 15_000 });
-  await page.waitForTimeout(8_000); // past the splash
+  await monitorWaiting(page); // past the splash
   await expect(crt).not.toContainText(BOOTING);
   await command(page, "C683");
   await expect(crt).toContainText("C683: 7F");
