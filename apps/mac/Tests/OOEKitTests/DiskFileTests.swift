@@ -36,7 +36,12 @@ func writeZeros(_ m: Machine, onHalfTrack: Bool, frames: Int? = nil) {
     if let frames {
         runFrames(m, frames)
     } else {
-        for _ in 0..<60 where m.diskWrites(0) == writes { runFrames(m, 1) }
+        // The card brought up to the machine's time each frame (its status read, as the app's frame loop reads it),
+        // so its writes are counted.
+        for _ in 0..<60 where m.diskWrites(0) == writes {
+            runFrames(m, 1)
+            _ = m.diskStatus
+        }
         #expect(m.diskWrites(0) != writes, "the drive wrote nothing")
     }
     examine(m, "C60E") // Q7 off
