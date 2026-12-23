@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { keysTaken, machineTime } from "../ui";
 import { bootOodos, litRows, onScreen, PROMPT, said, test, VER_ANSWER, VER_LINE } from "./oodos";
 
 // The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.2, in the page's kit), into its OODOS's
@@ -43,37 +44,34 @@ test("Break under the screen ends the running shell, which starts again; twice w
 // A Mac's Command- and Option-arrows in EDIT (crt/usb-keyboard.ts, arrowPress), as the Mac app sends them: ⌘→ is End,
 // ⌘← Home, ⌥→ and ⌥← a word right and left (Ctrl+→ and Ctrl+←). Only on a Mac: the platform is given to the page
 // before it loads (navigator.platform, which it reads once). The cursor's place is read from EDIT's status line
-// ("Line: 1 Col: 44"), row 29, as each cell's pixels off the canvas; its clock, at the right end, is left out.
+// ("Line: 1 Col: 44"), the last row; its clock, at the right end, is left out. The screen is read as the video card
+// holds it (main.ts's test hook): each cell's character and colours, with no cursor's blink, which is the card's drawing.
 
-/** Each cell's pixels in a text row, columns `from` to `to`, hashed, a string a cell: the same text and colours, the same strings. */
-function cells(page: Page, row: number, from: number, to: number): Promise<string[]> {
-  return page.evaluate(
-    ([row, from, to]) => {
-      const c = document.querySelector<HTMLCanvasElement>("[data-testid=crt] canvas")!;
-      const k = c.width / 640;
-      const d = c.getContext("2d")!.getImageData(0, row * 16 * k, 640 * k, 16 * k).data;
-      const out: string[] = [];
-      for (let col = from; col <= to; ++col) {
-        let h = 5381;
-        for (let y = 0; y < 16; ++y)
-          for (let x = 0; x < 8; ++x) {
-            const i = ((y * k + (k >> 1)) * 640 * k + (col * 8 + x) * k + (k >> 1)) * 4;
-            h = (h * 33 + ((d[i] >> 5) << 6 | (d[i + 1] >> 5) << 3 | d[i + 2] >> 5)) >>> 0;
-          }
-        out.push(h.toString(36));
-      }
-      return out;
-    },
-    [row, from, to],
-  );
+/** A text row's cells, columns `from` to `to` (negative: from the right), a string a cell: its character and attribute. */
+async function cells(page: Page, row: number, from = 0, to = -1): Promise<string[]> {
+  const all = await page.evaluate(() => (window as unknown as { ooeTest: { cells(): number[] } }).ooeTest.cells());
+  const [cols, rows] = all;
+  const r = row < 0 ? rows + row : row;
+  const out: string[] = [];
+  for (let c = from < 0 ? cols + from : from; c <= (to < 0 ? cols + to : to); ++c) out.push(`${all[2 + (r * cols + c) * 2]}.${all[3 + (r * cols + c) * 2]}`);
+  return out;
 }
+/** The rows of the screen (37 at 800 x 600). */
+const rows = async (page: Page) => (await page.evaluate(() => (window as unknown as { ooeTest: { cells(): number[] } }).ooeTest.cells()))[1];
 
-/** The status line without its clock, once two reads a quarter second apart agree. */
+/** The program's span to finish with a key it has taken: a tenth of a second of the machine's time. */
+const SETTLE = 0.1;
+
+/**
+ * The status line without its clock (its last 20 columns), at rest: every key taken (keysTaken), then read until two
+ * reads a SETTLE of the machine's time apart agree, so EDIT has finished with them.
+ */
 async function status(page: Page): Promise<string[]> {
-  let last = await cells(page, 29, 0, 69);
+  await keysTaken(page, { fifo: true });
+  let last = await cells(page, -1, 0, -21);
   for (;;) {
-    await page.waitForTimeout(250);
-    const now = await cells(page, 29, 0, 69);
+    await machineTime(page, SETTLE);
+    const now = await cells(page, -1, 0, -21);
     if (now.join() === last.join()) return now;
     last = now;
   }
@@ -92,15 +90,15 @@ async function onPlatform(page: Page, platform: string): Promise<void> {
   }, platform);
 }
 /**
- * A chord as a person makes it: the modifier held a while first, as EDIT has polled the keyboard by then (pressed
- * together, Alt's press and release could both fall between two of EDIT's looks), then the arrow, then the modifier
- * let go.
+ * A chord as a person makes it: the modifier down and taken by the machine first, then the arrow, taken by EDIT while
+ * the modifier is still down (pressed together, Alt's press and release could both fall between two of EDIT's looks),
+ * then the modifier let go.
  */
 async function chord(page: Page, modifier: "Meta" | "Alt", key: string): Promise<void> {
   await page.keyboard.down(modifier);
-  await page.waitForTimeout(300);
+  await keysTaken(page, { fifo: true });
   await page.keyboard.press(key);
-  await page.waitForTimeout(300);
+  await keysTaken(page, { fifo: true });
   await page.keyboard.up(modifier);
 }
 const taken = (page: Page) => page.evaluate(() => (window as unknown as { taken: string[] }).taken);
@@ -124,7 +122,7 @@ test("on a Mac, in EDIT, ⌘→ lands where End does and ⌘← where Home does;
   test.setTimeout(150_000);
   await onPlatform(page, "MacIntel");
   const start = await editLine(page);
-  const menuBar = await cells(page, 1, 0, 79);
+  const menuBar = await cells(page, 1);
 
   await chord(page, "Meta", "ArrowRight");
   await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).not.toBe(start.join());
@@ -141,10 +139,10 @@ test("on a Mac, in EDIT, ⌘→ lands where End does and ⌘← where Home does;
   await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).not.toBe(start.join());
   const word = await status(page);
   expect(word.join(), "⌥→ went to the line's end, not a word right").not.toBe(cmdRight.join());
-  expect((await cells(page, 1, 0, 79)).join(), "⌥→ lit EDIT's menu bar: Alt reached it as a tap").toBe(menuBar.join());
+  expect((await cells(page, 1)).join(), "⌥→ lit EDIT's menu bar: Alt reached it as a tap").toBe(menuBar.join());
   await chord(page, "Alt", "ArrowLeft");
   await expect.poll(async () => (await status(page)).join(), { timeout: 10_000 }).toBe(start.join());
-  expect((await cells(page, 1, 0, 79)).join()).toBe(menuBar.join());
+  expect((await cells(page, 1)).join()).toBe(menuBar.join());
 
   // The page took every one of them from the browser.
   expect((await taken(page)).filter((t) => t.includes("+"))).toEqual([
@@ -152,29 +150,24 @@ test("on a Mac, in EDIT, ⌘→ lands where End does and ⌘← where Home does;
   ]);
 });
 
-/** The text area's cells, rows 2 to 28, at rest; and which of them changed over about 1.5 s (the cursor's blink). */
-async function textArea(page: Page): Promise<{ cells: string[]; blink: Set<number> }> {
-  const read = async () => (await Promise.all([...Array(27).keys()].map((i) => cells(page, 2 + i, 0, 79)))).flat();
-  const first = await read();
-  const blink = new Set<number>();
-  for (let n = 0; n < 6; ++n) {
-    await page.waitForTimeout(250);
-    (await read()).forEach((c, i) => c !== first[i] && blink.add(i));
-  }
-  return { cells: first, blink };
+/** The text area's cells, row 2 to the row above the status line, at rest (status()). */
+async function textArea(page: Page): Promise<string[]> {
+  await status(page);
+  const last = (await rows(page)) - 2;
+  const out: string[] = [];
+  for (let r = 2; r <= last; ++r) out.push(...(await cells(page, r)));
+  return out;
 }
-/** The text area's cells that differ between two reads, but those that blink in either. */
-const differ = (a: { cells: string[]; blink: Set<number> }, b: { cells: string[]; blink: Set<number> }) =>
-  a.cells.flatMap((c, i) => (c !== b.cells[i] && !a.blink.has(i) && !b.blink.has(i) ? [i] : []));
-/** A chord of several modifiers, held in order a while first (as chord()), then the arrow, then let go. */
+/** The text area's cells that differ between two reads. */
+const differ = (a: string[], b: string[]) => a.flatMap((c, i) => (c !== b[i] ? [i] : []));
+/** A chord of several modifiers, each down and taken in order first (as chord()), then the arrow, then let go. */
 async function chordOf(page: Page, modifiers: string[], key: string): Promise<void> {
   for (const m of modifiers) {
     await page.keyboard.down(m);
-    await page.waitForTimeout(150);
+    await keysTaken(page, { fifo: true });
   }
-  await page.waitForTimeout(150);
   await page.keyboard.press(key);
-  await page.waitForTimeout(300);
+  await keysTaken(page, { fifo: true });
   for (const m of [...modifiers].reverse()) await page.keyboard.up(m);
 }
 
@@ -189,13 +182,13 @@ for (const [platform, where] of [["MacIntel", "on a Mac"], ["Linux x86_64", "not
     test.setTimeout(150_000);
     await onPlatform(page, platform);
     const start = await editLine(page);
-    const menuBar = await cells(page, 1, 0, 79);
+    const menuBar = await cells(page, 1);
     const before = await textArea(page);
 
     await chordOf(page, ["Alt", "Shift"], "ArrowRight");
-    await page.waitForTimeout(1_000); // time for a key to show, had it gone as Ctrl+Shift+→ (well under a second)
+    await status(page); // the arrow taken and EDIT done with it: had it gone as Ctrl+Shift+→, it shows now
     await page.keyboard.press("Escape"); // the menu bar shut, had a D-Flat lit it (2.7's did)
-    await expect.poll(async () => (await cells(page, 1, 0, 79)).join(), { timeout: 10_000 }).toBe(menuBar.join());
+    await expect.poll(async () => (await cells(page, 1)).join(), { timeout: 10_000 }).toBe(menuBar.join());
     expect((await status(page)).join(), "⌥⇧→ moved the cursor: it went as Ctrl+Shift+→").toBe(start.join());
     expect(differ(before, await textArea(page)), "⌥⇧→ changed the text's cells: a word selected").toEqual([]);
 
@@ -214,7 +207,7 @@ test("not on a Mac, ⌘→ (Win+→) stays the browser's and the system's: EDIT'
   const start = await editLine(page);
   await chord(page, "Meta", "ArrowRight");
   await chord(page, "Meta", "ArrowDown");
-  await page.waitForTimeout(1_000); // time for a key to show, had it gone (well under a second)
+  await status(page); // every key that reached the machine taken, and EDIT done with them: one gone there shows now
   expect((await status(page)).join()).toBe(start.join());
   expect((await taken(page)).filter((t) => t.includes("+"))).toEqual(["Meta+ArrowRight:false", "Meta+ArrowDown:false"]);
 });

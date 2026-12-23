@@ -104,14 +104,16 @@ describe("the real-time clock", () => {
     expect(wallClock(d)).toBe(Date.UTC(2026, 9, 26, 13, 45, 7, 250));
   });
 
-  test("connect sets the DS3231 from this computer's clock, and it counts in the CPU's time", async () => {
-    const before = new Date();
+  test("connect sets the DS3231 from this computer's clock (a fixed one, 2026-12-04 12:00:00), and it counts in the CPU's time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const before = new Date(2026, 11, 4, 12, 0, 0); // local: the gate's test time, a Friday
+    vi.setSystemTime(before);
     const { port, step } = await open();
     const c = (await port.readClock())!;
     const bcd = (v: number) => (v >> 4) * 10 + (v & 15);
     // The wall clock as epoch milliseconds, not a local Date: no DST hour to land in twice
     const at = Date.UTC(2000 + bcd(c.time[6]), bcd(c.time[5] & 0x1f) - 1, bcd(c.time[4]), bcd(c.time[2]), bcd(c.time[1]), bcd(c.time[0]));
-    expect(Math.abs(at - wallClock(before))).toBeLessThan(5000);
+    expect(at).toBe(wallClock(before)); // set from it, to the second
     expect(c.time[3]).toBe(new Date(at).getUTCDay() + 1); // 1 = Sunday
     expect(c.chip[0x11]).toBe(25);
     expect(c.rtcctl & 0x04).toBe(0); // not LOST

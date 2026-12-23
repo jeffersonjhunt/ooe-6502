@@ -30,8 +30,10 @@ breakpoint nor Ctrl-] behind it mistakes those keys for debugger lines.
 And the Phase 2 logging contract: nothing is written unless --log is given
 (the terminal is the Apple-1's screen), and --log FILE gets the run.
 
-Each check has a timeout: "it hung" is the failure mode for two of these.
-Exit code 77 (CTest skip) only when there is no tty support at all.
+Each check has a limit: "it hung" is the failure mode for two of these.
+Every wait is for something to be printed, or to happen, with a limit
+only as the bound on a failure: never a time waited out (ooe-6502 issue
+85). Exit code 77 (CTest skip) only when there is no tty support at all.
 """
 
 import fcntl
@@ -51,16 +53,55 @@ RESET_BYTES = b"FF00  D8 A2 FF 9A"  # the debugger's fetch of the reset entry: C
 
 
 def read_until(fd, needle, timeout):
+    """Read until `needle` has come; `timeout` seconds bound a failure."""
+    return read_count(fd, needle, 1, timeout)
+
+
+def read_count(fd, needle, count, timeout):
+    """Read until `needle` has come `count` times, or the stream ends; `timeout` seconds, in all, bound a failure."""
     buf = b""
     deadline = time.monotonic() + timeout
-    while needle not in buf and time.monotonic() < deadline:
+    while buf.count(needle) < count and time.monotonic() < deadline:
         r, _, _ = select.select([fd], [], [], 0.1)
         if r:
             try:
-                buf += os.read(fd, 4096)
+                more = os.read(fd, 4096)
             except OSError:
                 break
+            if not more:
+                break
+            buf += more
     return buf
+
+
+def drain(fd, limit=10):
+    """Everything left to read once every writer has gone: to the stream's end (EOF; on a pty's master, EIO once
+    its slave is closed: close the slave first). No time is waited: `limit` seconds bound only a writer that never
+    goes, a failure."""
+    buf = b""
+    deadline = time.monotonic() + limit
+    while True:
+        r, _, _ = select.select([fd], [], [], max(0.0, deadline - time.monotonic()))
+        if not r:
+            break
+        try:
+            more = os.read(fd, 4096)
+        except OSError:  # EIO: the slave closed, and all of it read
+            break
+        if not more:
+            break
+        buf += more
+    return buf
+
+
+def wait_raw(slave, limit=10):
+    """Until the app has the terminal raw (ICANON and ECHO off). @return whether it did within `limit` seconds."""
+    deadline = time.monotonic() + limit
+    while termios.tcgetattr(slave)[LFLAG] & (termios.ICANON | termios.ECHO):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def start(binary, args, cwd):
@@ -90,10 +131,10 @@ def check_quit(name, binary, args, cwd, quit_action):
         failures.append(f"{name}: no monitor prompt within 10 s (got {banner[-200:]!r})")
     quit_action(proc, master)
     rc = finish(proc)
-    tail = read_until(master, b"\0", 0.5)  # drain whatever was printed on the way out
     after = termios.tcgetattr(slave)
-    os.close(master)
     os.close(slave)
+    tail = drain(master)  # whatever was printed on the way out
+    os.close(master)
 
     if rc is None:
         failures.append(f"{name}: still running 10 s after quitting")
@@ -136,6 +177,7 @@ print("SHELL: stopped icanon=%d echo=%d" % (bool(lflag & termios.ICANON), bool(l
 termios.tcsetattr(0, termios.TCSANOW, cooked)
 os.tcsetpgrp(0, pid)
 os.killpg(pid, signal.SIGCONT)
+print("SHELL: continued", flush=True)
 _, st = os.waitpid(pid, 0)
 sys.exit(os.waitstatus_to_exitcode(st))
 """
@@ -152,20 +194,17 @@ def check_job_control(binary, rom, cwd):
     out += read_until(master, b"\n", 1)
     if b"SHELL: stopped icanon=1 echo=1" not in out:
         failures.append(f"ctrl-z: terminal not restored while stopped (got {out[-200:]!r})")
-    deadline = time.monotonic() + 5  # continued: raw again
-    while time.monotonic() < deadline and termios.tcgetattr(slave)[LFLAG] & termios.ICANON:
-        time.sleep(0.05)
-    if termios.tcgetattr(slave)[LFLAG] & (termios.ICANON | termios.ECHO):
+    if not wait_raw(slave):  # continued: raw again
         failures.append("ctrl-z: terminal not raw again after continuing")
     os.write(master, b"A")
     if b"A" not in read_until(master, b"A", 5):
         failures.append("ctrl-z: the machine does not take keys after continuing")
     os.write(master, b"\x03")
     rc = finish(proc)
-    read_until(master, b"\0", 0.3)
     after = termios.tcgetattr(slave)
-    os.close(master)
     os.close(slave)
+    drain(master)
+    os.close(master)
     if rc != 0:
         failures.append(f"ctrl-z: exit status {rc}, want 0")
     if (before[LFLAG] & termios.ICANON) and not (after[LFLAG] & termios.ICANON):
@@ -175,10 +214,13 @@ def check_job_control(binary, rom, cwd):
     proc, master, slave = start(sys.executable, ["-I", "-c", JOB_SHELL, binary, "--halt", rom], cwd)
     read_until(master, b"debug> ", 10)
     os.write(master, b"\x1a")
-    out = read_until(master, b"SHELL: stopped", 10)
-    if b"SHELL: stopped icanon=1 echo=1" not in out + read_until(master, b"\n", 1):
+    # Stopped, then continued, its read at the prompt carrying on (the terminal stays cooked there, as the shell
+    # left it): what is typed then is the prompt's.
+    out = read_until(master, b"SHELL: continued", 10)
+    if b"SHELL: stopped icanon=1 echo=1" not in out:
         failures.append(f"ctrl-z at the prompt: not stopped as it was (got {out[-200:]!r})")
-    time.sleep(0.3)
+    if b"SHELL: continued" not in out:
+        failures.append("ctrl-z at the prompt: never continued")
     os.write(master, b"f FF00 4\n")
     out = read_until(master, RESET_BYTES, 5)
     if RESET_BYTES not in out:
@@ -213,12 +255,7 @@ def check_pipe(binary, rom, cwd):
     lines = 2500
     proc.stdin.write(b"M FF00\n" * lines)
     proc.stdin.flush()
-    out, deadline = b"", time.monotonic() + 60
-    while out.count(b"FF00=D8") < lines and time.monotonic() < deadline:
-        more = read_until(fd, b"\0", 3)
-        if not more:
-            break  # the machine has stopped answering: the rest was lost
-        out += more
+    out = read_count(fd, b"FF00=D8", lines, 60)  # every answer; were some lost, the 60 s run out
     if out.count(b"FF00=D8") != lines:
         failures.append(f"pipe: {lines} commands in one write, {out.count(b'FF00=D8')} answered")
     proc.stdin.write(b"\x1dq\n")
@@ -302,9 +339,9 @@ def main():
         # A ROM that is not there must stop the app, not run zeros.
         proc, master, slave = start(binary, [os.path.join(cwd, "missing.rom")], cwd)
         rc = finish(proc, timeout=5)
-        out = read_until(master, b"\0", 0.5).decode(errors="replace")
-        os.close(master)
         os.close(slave)
+        out = drain(master).decode(errors="replace")
+        os.close(master)
         if rc is None:
             failures.append("missing rom: still running after 5 s")
         elif rc == 0:
@@ -318,9 +355,9 @@ def main():
             f.write("ram 0000-7FFF\nflux 8000-FFFF\n")
         proc, master, slave = start(binary, ["--machine", bad], cwd)
         rc = finish(proc, timeout=5)
-        out = read_until(master, b"\0", 0.5).decode(errors="replace")
-        os.close(master)
         os.close(slave)
+        out = drain(master).decode(errors="replace")
+        os.close(master)
         if rc is None or rc == 0:
             failures.append(f"bad machine: exit status {rc}, want non-zero")
         elif "bad.machine:2:" not in out:

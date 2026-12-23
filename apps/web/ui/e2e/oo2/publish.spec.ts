@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { openSettings } from "../ui";
+import { BOOT_BOUND, openSettings } from "../ui";
 import { CARD, CARD_NAME, test } from "./oodos";
 import { atMonitor, BANNER, powerOn, said } from "./ui";
 
@@ -62,7 +62,7 @@ test("served without the trailing slash, it goes to the slash and boots", async 
   await page.goto(`${dir}?from=site&sd=empty`);
   await expect(page).toHaveURL(new URL(`${dir}/?from=site&sd=empty`, baseURL).href);
   await powerOn(page);
-  await expect(said(page)).toContainText(BANNER, { timeout: 20_000 });
+  await expect(said(page)).toContainText(BANNER, { timeout: BOOT_BOUND });
 });
 
 // version.txt is written when the website publishes the page (S1), so only a published page has it: this case is

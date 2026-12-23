@@ -42,7 +42,6 @@ import subprocess
 import sys
 import tempfile
 import termios
-import time
 
 SKIP = 77
 LFLAG = 3
@@ -70,15 +69,21 @@ def labels(path):
 
 
 class Session:
-    """One emulator run; send() returns everything printed until `until` (or the timeout)."""
+    """One emulator run; send() returns everything printed up to `until` (or all there is, at the timeout). What came
+    after it in the same read is kept for the next expect(), so a prompt already printed isn't waited for again."""
 
     def __init__(self, binary, args, cwd):
         self.proc, self.master, self.slave = tty.start(binary, args, cwd)
         self.before = termios.tcgetattr(self.slave)
         self.log = b""
+        self.pending = b""
 
     def expect(self, needle, timeout=10):
-        out = tty.read_until(self.master, needle, timeout)
+        if needle not in self.pending:
+            self.pending += tty.read_until(self.master, needle, timeout)
+        at = self.pending.find(needle)
+        end = len(self.pending) if at < 0 else at + len(needle)
+        out, self.pending = self.pending[:end], self.pending[end:]
         self.log += out
         return out
 
@@ -88,10 +93,11 @@ class Session:
 
     def close(self):
         rc = tty.finish(self.proc)
-        self.log += tty.read_until(self.master, b"\0", 0.3)
         after = termios.tcgetattr(self.slave)
-        os.close(self.master)
         os.close(self.slave)
+        self.log += self.pending + tty.drain(self.master)
+        self.pending = b""
+        os.close(self.master)
         lost = [f for f in ("ICANON", "ECHO")
                 if (self.before[LFLAG] & getattr(termios, f)) and not (after[LFLAG] & getattr(termios, f))]
         return rc, lost
@@ -226,9 +232,12 @@ def main():
         s = Session(binary, ["--machine", video, "--load", hexfile, "--screen", screen, "--halt", rom], cwd)
         s.expect(PROMPT)
         s.send(b"x pc=0300\n")
-        s.send(b"r\n", until=b"running")
-        s.expect(b"\0", timeout=0.5)  # a few frames at 1 MHz
-        s.send(b"\x1d")
+        s.send(b"b 0319\n")  # its JMP *: the border set
+        s.send(b"r\n", until=b"halted (break)")
+        s.expect(PROMPT)
+        s.send(b"d all\n")
+        s.send(b"wait 50\n", until=b"halted (wait)")  # 50 ms of the machine's time: frames drawn with it
+        s.expect(PROMPT)
         os.write(s.master, b"q\n")
         rc, lost = s.close()
         check(failures, "screen session: exit", rc == 0 and not lost, f"rc={rc} lost={lost} {text(s.log)}")
@@ -275,28 +284,22 @@ def main():
                     "rom 00000-7FFFF space=flash module=4\nserial 300-37F space=io name=serial wait=1\n")
         write_hex(hexfile, [(0x0300, [0xA9, 0x01, 0x8D, 0x85, 0xC6,   # LDA #$01; STA MODE: Apple II mode
                                       0x4C, 0x05, 0x03])])           # JMP *
-        s = Session(binary, ["--machine", apple, "--clock", "10000", "--load", hexfile, "--halt", rom], cwd)
+        # What the loop paces by is in the log at each change ("clock N Hz"): read there, not timed.
+        clocks = os.path.join(cwd, "apple.log")
+        s = Session(binary, ["--machine", apple, "--clock", "10000", "--log", clocks, "--load", hexfile, "--halt", rom],
+                    cwd)
         s.expect(PROMPT)
         s.send(b"x pc=0300\n")
-        s.send(b"r\n", until=b"running")
-        s.expect(b"\0", timeout=0.3)  # in Apple II mode, at 1.02 MHz
-        s.send(b"\x1d")
+        s.send(b"s 2\n")  # LDA, STA MODE: in Apple II mode, at 1.02 MHz
         s.send(b"reset\n")
-        out = s.send(b"x pc=0305\n")
-
-        def cycles(text):
-            found = re.findall(rb"cycles=(\d+)", text)
-            return int(found[-1]) if found else None
-
-        before = cycles(out)
+        s.send(b"x pc=0305\n")
         s.send(b"r\n", until=b"running")
-        s.expect(b"\0", timeout=1.0)
-        after = cycles(s.send(b"\x1d"))
+        s.send(b"\x1d")
         os.write(s.master, b"q\n")
         rc, lost = s.close()
-        ran = after - before if before is not None and after is not None else None
-        check(failures, "apple mode left: paced at --clock again", ran is not None and ran < 100_000,
-              f"{ran} cycles in about a second at --clock 10000 {text(s.log)}")
+        paced = re.findall(r"clock (\d+) Hz", open(clocks).read() if os.path.exists(clocks) else "")
+        check(failures, "apple mode left: paced at --clock again", paced[-2:] == ["1020484", "10000"],
+              f"the clocks paced by: {paced} {text(s.log)}")
         check(failures, "apple session: exit", rc == 0 and not lost, f"rc={rc} lost={lost}")
 
         # The flash's busy times are real time, counted at --clock: a sector
@@ -311,6 +314,10 @@ def main():
 
         def to_w1(block, addr, value):  # W1 = ROM A's block, then value to addr through it
             return [0xA9, 0x80 | block, 0x8D, 0x81, 0xC6, 0xA9, value, 0x8D, addr & 0xFF, addr >> 8]
+
+        def cycles(text):
+            found = re.findall(rb"cycles=(\d+)", text)
+            return int(found[-1]) if found else None
 
         erase = (to_w1(2, 0x6AAA, 0xAA) + to_w1(1, 0x5554, 0x55) + to_w1(2, 0x6AAA, 0x80) +  # the even chip:
                  to_w1(2, 0x6AAA, 0xAA) + to_w1(1, 0x5554, 0x55) + to_w1(3, 0x4000, 0x30))   # $C000's sector
@@ -363,7 +370,7 @@ def main():
         s = Session(binary, ["--halt", rom], cwd)
         s.expect(PROMPT)
         os.write(s.master, b"s 1000000000\n")
-        time.sleep(0.5)  # well into the step, the terminal raw again
+        check(failures, "ctrl-c in a step: the terminal raw again for the step", tty.wait_raw(s.slave))
         out = s.send(b"\x03")
         check(failures, "ctrl-c in a step: not cut short", b"interrupted after" in out and PROMPT in out, text(out))
         out = s.send(b"f FF00 4\n")

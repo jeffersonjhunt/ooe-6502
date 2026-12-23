@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { BOOT_BOUND, framesPass, machineTime } from "../ui";
 import { test } from "./oodos";
 import { atMonitor, BANNER, lamp, said, typeLine } from "./ui";
 
@@ -30,7 +31,7 @@ test("HALT stops the CPU: the address latched is 24 bits; CONT steps through the
   const seen = new Set<string>();
   for (let i = 0; i < 16; i++) {
     await ctl(page, "cont").click();
-    await page.waitForTimeout(60);
+    await framesPass(page, 2); // the readout drawn since, with the cycle CONT latched
     const at = (await page.getByTestId("readout-addr").textContent())!;
     seen.add(at);
     if (parseInt(at, 16) >= 0x800000) expect(await lamp(page, "A23"), at).toBe(1); // held, as latched: not a glow
@@ -77,7 +78,9 @@ test("keyswitch: LOCK ignores HALT and START, OFF powers down, RUN is a cold sta
   await expect(key).toHaveAttribute("data-pos", "lock");
   await ctl(page, "halt").click();
   await ctl(page, "start").click();
-  await page.waitForTimeout(500);
+  // Nothing to wait for when nothing happens: half a second of the machine's own time, in which a START taken would
+  // have restarted the BIOS and its banner come again.
+  await machineTime(page, 0.5);
   await expect(page.getByTestId("status")).toContainText("RUNNING"); // both ignored
   expect(await banners()).toBe(1); // START too: no restart
   await expect(page.getByTestId("tb-halt")).toBeDisabled();
@@ -87,11 +90,11 @@ test("keyswitch: LOCK ignores HALT and START, OFF powers down, RUN is a cold sta
   for (const dark of ["A23", "A20", "TOPRAM"]) expect(await lamp(page, dark), dark).toBe(0);
   await key.click(); // RUN
   await expect(page.getByTestId("status")).toContainText("RUNNING");
-  await expect(said(page)).toContainText(BANNER, { timeout: 20_000 });
-  await expect(said(page)).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect(said(page)).toContainText(BANNER, { timeout: BOOT_BOUND });
+  await expect(said(page)).toHaveText(/\*$/, { timeout: BOOT_BOUND });
   expect(await banners()).toBe(1); // a fresh screen
   await expect(page.getByTestId("tb-halt")).toBeEnabled();
   await ctl(page, "start").click(); // a hard reset through the bridge
-  await expect.poll(banners, { timeout: 20_000 }).toBe(2);
-  await expect(said(page)).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect.poll(banners, { timeout: BOOT_BOUND }).toBe(2);
+  await expect(said(page)).toHaveText(/\*$/, { timeout: BOOT_BOUND });
 });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { expect } from "@playwright/test";
-import { openSettings, powerOn } from "../ui";
+import { BOOT_BOUND, openSettings, powerOn } from "../ui";
 import { bootOodos, CARD, CARD_NAME, cardIn, onScreen, oodosCard, PROMPT, said, test } from "./oodos";
 
 // The OO-2 page's own card (docs/plans/oo2-web.md, W5): the page fetches OODOS's card from the site at each visit and
@@ -66,6 +66,6 @@ test("a card that isn't the one pinned stays out: the row says why, and power-on
   );
   await expect(page.getByTestId("sd-meta")).toHaveText("empty");
   await powerOn(page);
-  await expect(said(page)).toContainText("SD: no card", { timeout: 20_000 });
-  await expect(said(page)).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect(said(page)).toContainText("SD: no card", { timeout: BOOT_BOUND });
+  await expect(said(page)).toHaveText(/\*$/, { timeout: BOOT_BOUND });
 });

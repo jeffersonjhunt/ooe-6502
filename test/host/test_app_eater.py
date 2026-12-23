@@ -28,31 +28,36 @@ tty = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tty)
 
 
-def session(binary, args, cwd, steps, settle=0.0):
+def session(binary, args, cwd, steps):
     """Run, then for each (bytes to send, bytes to wait for): send and wait. Ctrl-C at the end.
 
-    `settle` seconds pass after the first step's output before anything is typed."""
+    The bytes go in one write: the app queues keys until the machine takes them (test_app_tty's pipe and backlog
+    checks), so none is lost to a program that reads slower than they come."""
     proc, master, slave = tty.start(binary, args, cwd)
     before = termios.tcgetattr(slave)
     seen = []
     for send, want in steps:
-        got = b""
-        for b in send:  # one at a time, as typed
-            os.write(master, bytes([b]))
-            got += tty.read_until(master, b"\0", 0.05)
-        if want not in got:
-            got += tty.read_until(master, want, 10)
-        if not seen and settle:
-            got += tty.read_until(master, b"\0", settle)
-        seen.append(got)
+        if send:
+            os.write(master, send)
+        seen.append(tty.read_until(master, want, 10))
     os.write(master, b"\x03")
     rc = tty.finish(proc)
     after = termios.tcgetattr(slave)
-    os.close(master)
     os.close(slave)
+    tty.drain(master)
+    os.close(master)
     lost = [f for f in ("ICANON", "ECHO")
             if (before[LFLAG] & getattr(termios, f)) and not (after[LFLAG] & getattr(termios, f))]
     return rc, lost, seen
+
+
+def listening(rom):
+    """kbd.rom's main loop, where it waits for keys: right after it enables CA1's interrupt and CLI (STA VIA_IER;
+    CLI), found in the ROM's bytes (it has no labels). The ROM is the top 32 KB, $8000-$FFFF."""
+    with open(rom, "rb") as f:
+        code = f.read()
+    at = code.find(bytes([0x8D, 0x0E, 0x60, 0x58]))  # STA $600E; CLI
+    return 0x8000 + at + 4 if at >= 0 else None
 
 
 def main():
@@ -79,22 +84,28 @@ def main():
             failures.append(f"monitor: rc={rc} lost={lost}")
 
         # The keyboard is the program's once it enables CA1's interrupt, after
-        # setting up the LCD: a key before that isn't offered. Wait first.
-        rc, lost, seen = session(binary, ["--machine", eater, keyboard], cwd,
-                                 [(b"", b"+----------------+"), (b"hi", b"|hi    ")], settle=0.5)
-        if b"|hi              |" not in seen[1]:
-            failures.append(f"keyboard: LCD box does not show 'hi' (got {seen[1][-400:]!r})")
-        if rc != 0 or lost:
-            failures.append(f"keyboard: rc={rc} lost={lost}")
+        # setting up the LCD: a key before that isn't offered. So the program
+        # is stopped at its main loop first (a breakpoint there), then let go,
+        # and typed to.
+        ready = listening(keyboard)
+        if ready is None:
+            failures.append("keyboard: kbd.rom's main loop not found (STA VIA_IER; CLI)")
+        else:
+            rc, lost, seen = session(binary, ["--machine", eater, "--break", f"{ready:04X}", keyboard], cwd,
+                                     [(b"", b"halted (break)"), (b"d all\nr\n", b"running"), (b"hi", b"|hi    ")])
+            if b"|hi              |" not in seen[2]:
+                failures.append(f"keyboard: LCD box does not show 'hi' (got {seen[2][-400:]!r})")
+            if rc != 0 or lost:
+                failures.append(f"keyboard: rc={rc} lost={lost}")
 
         bare = os.path.join(cwd, "bare.machine")
         with open(bare, "w") as f:
             f.write("ram 0000-7FFF\n")
         proc, master, slave = tty.start(binary, ["--machine", bare], cwd)
         rc = tty.finish(proc, timeout=5)
-        out = tty.read_until(master, b"\0", 0.5).decode(errors="replace")
-        os.close(master)
         os.close(slave)
+        out = tty.drain(master).decode(errors="replace")
+        os.close(master)
         if rc in (None, 0) or "no 'terminal'" not in out:
             failures.append(f"bare machine: rc={rc}, got {out[-300:]!r}")
 

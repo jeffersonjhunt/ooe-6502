@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDebugger, openSettings, powerOn } from "./ui";
+import { cpu, framesPass, openDebugger, openSettings, powerOn } from "./ui";
 import { fakeIIeRom } from "../src/port/fake-iie";
 
 // Apple II mode in the browser, with a stand-in IIe ROM (Apple's is never
@@ -58,8 +58,10 @@ test("a IIe ROM in, Start Apple IIe: the Apple's picture, AMODE, its clock and s
   expect(await lit(page, 20, 0, 620, 480)).toBe(0); // and spaces everywhere else
   expect(await lit(page, 0, 24, 20, 456)).toBe(0);
 
+  const resets = (await cpu(page, 0x300))[0]; // the stand-in counts its resets at $0300
   await page.getByTestId("apple-reset").click(); // Ctrl-Reset, in the strip: still the Apple
-  await page.waitForTimeout(200);
+  await expect.poll(async () => (await cpu(page, 0x300))[0]).not.toBe(resets); // the reset taken...
+  await framesPass(page, 2); // ...and the lamps drawn since
   expect(await lamp(page, "AMODE")).toBe(1);
 
   await openDebugger(page);

@@ -51,7 +51,10 @@ let loudest = 0;
 let splashSeen = false;
 let bootSoundSeen = false;
 let framesToReady = 0;
-const t0 = performance.now();
+// The clock is read only for the speed, and only when it is asked for (OOE_MEASURE=1): never in the gate.
+const measuring = process.env.OOE_MEASURE === "1";
+const now = () => (measuring ? performance.now() : 0);
+const t0 = now();
 let bootCycles = 0;
 for (; framesToReady < 60 * 30 && !out.includes(READY); ++framesToReady) {
   m.run(FRAME);
@@ -62,7 +65,7 @@ for (; framesToReady < 60 * 30 && !out.includes(READY); ++framesToReady) {
   splashSeen ||= (m.videoSplash() & 1) === 1;
   bootSoundSeen ||= m.soundDevice().boot;
 }
-const bootSecs = (performance.now() - t0) / 1000;
+const bootSecs = (now() - t0) / 1000;
 check("boot: the banner", BANNER.test(out), show(out));
 check("boot: SD: no card", out.includes("SD: no card"), show(out));
 check("boot: the monitor's prompt", out.includes(READY), show(out));
@@ -162,15 +165,15 @@ check("timebase: TBCTL, MS0-MS3, MSS", m.timebase().length === 7, String(m.timeb
 check("random: RNGST and RNGCNT", m.random().length === 2, String(m.random().length));
 
 // Speed, measured with OOE_MEASURE=1: 60 one-frame budgets at the monitor's prompt.
-const t1 = performance.now();
+const t1 = now();
 let ran = 0;
 for (let i = 0; i < 60; ++i) {
   m.run(FRAME);
   ran += m.lastCycles();
 }
-const secs = (performance.now() - t1) / 1000;
+const secs = (now() - t1) / 1000;
 const mhz = ran / secs / 1e6;
-if (process.env.OOE_MEASURE === "1") { // a measurement of the host as much as the core: asked for, never in the gate
+if (measuring) { // a measurement of the host as much as the core: asked for, never in the gate
   console.log(`speed: ${mhz.toFixed(1)} MHz emulated at the monitor's prompt; real time at ${MHZ.toFixed(2)} MHz takes ${(100 * secs).toFixed(0)}% of a core`);
   console.log(`speed: ${(bootCycles / bootSecs / 1e6).toFixed(1)} MHz emulated through the boot (${framesToReady} frames, splash and sound)`);
 }
