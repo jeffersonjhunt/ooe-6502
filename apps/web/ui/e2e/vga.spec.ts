@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { cyclesPass, framesPass, keysTaken, onTerminal, openDebugger, pastSplash, phosphor, powerOn } from "./ui";
+import { framesPass, machineTime, keysTaken, onTerminal, openDebugger, pastSplash, phosphor, powerOn } from "./ui";
 import { inKeyLoop, loadBiosLabels } from "./bios-labels";
 
 // Display: the video card's frames (the VGA scene), as the BIOS draws its screen.
@@ -339,9 +339,9 @@ test("a long paste on the USB keyboard can be stopped: Stop typing drops the res
   await framesPass(page, 2);
   const count = async () => ((await page.getByTestId("crt-text").textContent()) ?? "").split("C680: 00").length;
   const typed = await count();
-  // Nothing to wait for when nothing more is typed: a second of the machine's time at Native (8.18 MHz), in which a key
-  // still held back would have come (the card types one every 8 ms).
-  await cyclesPass(page, 8_181_818);
+  // Nothing to wait for when nothing more is typed: a second of the machine's time, in which a key still held back
+  // would have come (the card types one every 8 ms).
+  await machineTime(page, 1);
   await keysTaken(page);
   expect(await count()).toBe(typed);
   expect(typed).toBeLessThan(100);

@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { cyclesPass, framesPass } from "../ui";
+import { framesPass, machineTime } from "../ui";
 import { test } from "./oodos";
 import { atMonitor, BANNER, lamp, said, typeLine } from "./ui";
 
@@ -78,9 +78,9 @@ test("keyswitch: LOCK ignores HALT and START, OFF powers down, RUN is a cold sta
   await expect(key).toHaveAttribute("data-pos", "lock");
   await ctl(page, "halt").click();
   await ctl(page, "start").click();
-  // Nothing to wait for when nothing happens: half a second of the machine's own time at Native (10.23 MHz), in which
-  // a START taken would have restarted the BIOS and its banner come again.
-  await cyclesPass(page, 5_115_000);
+  // Nothing to wait for when nothing happens: half a second of the machine's own time, in which a START taken would
+  // have restarted the BIOS and its banner come again.
+  await machineTime(page, 0.5);
   await expect(page.getByTestId("status")).toContainText("RUNNING"); // both ignored
   expect(await banners()).toBe(1); // START too: no restart
   await expect(page.getByTestId("tb-halt")).toBeDisabled();

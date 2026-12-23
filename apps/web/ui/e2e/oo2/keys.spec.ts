@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { cyclesPass, keysTaken } from "../ui";
+import { keysTaken, machineTime } from "../ui";
 import { bootOodos, litRows, onScreen, PROMPT, said, test, VER_ANSWER, VER_LINE } from "./oodos";
 
 // The OO-2's keyboard on Display: the USB card's (revision 2 with firmware 1.2, in the page's kit), into its OODOS's
@@ -59,8 +59,8 @@ async function cells(page: Page, row: number, from = 0, to = -1): Promise<string
 /** The rows of the screen (37 at 800 x 600). */
 const rows = async (page: Page) => (await page.evaluate(() => (window as unknown as { ooeTest: { cells(): number[] } }).ooeTest.cells()))[1];
 
-/** The program's span to finish with a key it has taken: a tenth of a second of the machine's time at Native (10.23 MHz). */
-const SETTLE = 1_023_000;
+/** The program's span to finish with a key it has taken: a tenth of a second of the machine's time. */
+const SETTLE = 0.1;
 
 /**
  * The status line without its clock (its last 20 columns), at rest: every key taken (keysTaken), then read until two
@@ -70,7 +70,7 @@ async function status(page: Page): Promise<string[]> {
   await keysTaken(page, { fifo: true });
   let last = await cells(page, -1, 0, -21);
   for (;;) {
-    await cyclesPass(page, SETTLE);
+    await machineTime(page, SETTLE);
     const now = await cells(page, -1, 0, -21);
     if (now.join() === last.join()) return now;
     last = now;

@@ -541,6 +541,11 @@ export class WasmPort implements MachinePort {
     return { width: m.videoWidth(), height: m.videoHeight(), frames, pixels: new Uint8ClampedArray(m.videoFrame()) };
   }
 
+  /** The clock the machine runs at in native mode, its machine file's `clock cpu`; 0 before connect(). */
+  nativeHz(): number {
+    return this.m?.nativeHz() ?? 0;
+  }
+
   /** The speed windows (FrameState.hz's) ended since the port was made: a test waits for one to end, not for a time. */
   get speedWindows(): number {
     return this.windows;

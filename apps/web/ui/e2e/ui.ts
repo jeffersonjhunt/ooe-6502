@@ -142,6 +142,8 @@ export interface Seen {
   /** Key changes the USB card holds back, not yet reported to the machine. */
   keysQueued: number;
   hz: number;
+  /** The machine's own clock: Apple II mode's, else native mode's (its machine file's), in Hz. */
+  clockHz: number;
   /** The port's speed windows ended (FrameState.hz's). */
   speedWindows: number;
 }
@@ -172,12 +174,17 @@ export async function framesPass(page: Page, n: number, timeout = 15_000): Promi
 }
 
 /**
- * Until the machine has run `n` more bus cycles: a span of the machine's own time, for a check that something does
- * NOT happen, where no event says it would have by then. Say what the span is for where it's used.
+ * Until the machine has run `seconds` of its own time, in bus cycles at its own clock (Seen.clockHz): a span, for a
+ * check that something does NOT happen, where no event says it would have by then. Say what the span is for where it's
+ * used. The page runs at the machine's own clock unless a test picks another, so it is about as long on the wall.
  */
-export async function cyclesPass(page: Page, n: number, timeout = 30_000): Promise<void> {
-  const from = (await hook(page)).cycles;
-  await expect.poll(async () => (await hook(page)).cycles - from, { message: `${n} cycles run`, timeout }).toBeGreaterThanOrEqual(n);
+export async function machineTime(page: Page, seconds: number, timeout = 30_000): Promise<void> {
+  const start = await hook(page);
+  const n = Math.round(seconds * start.clockHz);
+  expect(n, "the machine's clock, from the page").toBeGreaterThan(0);
+  await expect
+    .poll(async () => (await hook(page)).cycles - start.cycles, { message: `${seconds} s of the machine's time`, timeout })
+    .toBeGreaterThanOrEqual(n);
 }
 
 /**

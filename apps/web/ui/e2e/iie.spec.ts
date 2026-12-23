@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { cyclesPass, openDebugger, openSettings, phosphor, powerOn } from "./ui";
+import { machineTime, openDebugger, openSettings, phosphor, powerOn } from "./ui";
 
 // The real enhanced IIe in the browser, when the owner's ROMs are in the
 // gitignored fixtures (test/host/fixtures/apple2e): picked as files, as a
@@ -212,9 +212,9 @@ test("a disk put in at BASIC's prompt boots on Reboot, and the drive says so", a
   await expect(page.getByTestId("disk-light")).not.toHaveClass(/on/, { timeout: 10_000 });
   await page.getByTestId("disk-file").setInputFiles(file("menu.woz", WOZ));
   await expect(page.getByTestId("disk-note")).toHaveText("Reboot boots it (or PR#6 in BASIC)");
-  // Nothing to wait for when nothing reads the disk: a second of the IIe's own time (1,020,484 cycles), in which the
-  // drive would have lit had BASIC's prompt gone to it.
-  await cyclesPass(page, 1_020_484);
+  // Nothing to wait for when nothing reads the disk: a second of the IIe's own time, in which the drive would have lit
+  // had BASIC's prompt gone to it.
+  await machineTime(page, 1);
   await expect(page.getByTestId("disk-light")).not.toHaveClass(/on/); // in, and nothing reads it: a real IIe's way
   await page.getByTestId("apple-reboot").click();
   await expect(page.getByTestId("disk-light")).toHaveClass(/on/, { timeout: 10_000 });
