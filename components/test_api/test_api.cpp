@@ -16,6 +16,7 @@
 #include "usb_card.h"
 #include "video_card.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -179,6 +180,7 @@ namespace ooe::test_api
         session_ = std::move(s);
         forget_faults(); // the old machine went with the old session
         output_.clear();
+        kept_.clear();
         error_.clear();
         return true;
     }
@@ -189,6 +191,7 @@ namespace ooe::test_api
         if (!session_->power_cycle(error))
             return fail(error);
         forget_faults(); // the old machine is gone: its faults with it
+        kept_.clear();
         return true;
     }
 
@@ -211,6 +214,70 @@ namespace ooe::test_api
             output_ += session_->take_output();
         }
         return output_.find(text) != std::string::npos;
+    }
+
+    bool Rig::run_until(const std::function<bool(const Rig &)> &pred, const Duration &limit, const Duration &step)
+    {
+        // As wait_for(): the limit in steps, so a halted machine's runs, which take no time but still offer the next
+        // key, count against it too.
+        const uint64_t each = std::max<uint64_t>(step.at(cpu_hz()), 1), steps = (limit.at(cpu_hz()) + each - 1) / each;
+        for (uint64_t i = 0; i < steps && !pred(*this); ++i)
+            session_->run(each);
+        return pred(*this);
+    }
+
+    bool Rig::wait_for_screen(const std::string &text, const Duration &limit)
+    {
+        return run_until([&](const Rig &r) { return r.screen_text().find(text) != std::string::npos; }, limit);
+    }
+
+    bool Rig::wait_frame(const Duration &limit)
+    {
+        if (!session_->video() && !session_->dp_video())
+            return fail("no video card");
+        const uint64_t from = session_->video_frames();
+        return run_until([&](const Rig &) { return session_->video_frames() >= from + 2; }, limit, us(100));
+    }
+
+    bool Rig::dp_ready(uint8_t module, const Duration &limit)
+    {
+        if (!session_->dp_card(module))
+            return fail("no protocol card in module " + std::to_string(module));
+        return run_until([module](const Rig &r) { return r.dp_card(module)->ready(); }, limit, us(100));
+    }
+
+    std::optional<ooe::emu::DpCard::Event> Rig::dp_reply(uint8_t module, uint8_t tag, const Duration &limit)
+    {
+        ooe::emu::DpCard *card = session_->dp_card(module);
+        if (!card)
+        {
+            fail("no protocol card in module " + std::to_string(module));
+            return std::nullopt;
+        }
+        std::optional<ooe::emu::DpCard::Event> reply;
+        auto &kept = kept_[module];
+        const auto look = [&] {
+            for (auto &e : card->host_events())
+            {
+                if (!reply && e.kind == ooe::emu::dp::EV_REPLY && e.tag == tag)
+                    reply = std::move(e);
+                else
+                    kept.push_back(std::move(e));
+            }
+            return reply.has_value();
+        };
+        // Kept events from before are another wait's: this REPLY may be among them.
+        for (auto it = kept.begin(); it != kept.end(); ++it)
+            if (it->kind == ooe::emu::dp::EV_REPLY && it->tag == tag)
+            {
+                reply = std::move(*it);
+                kept.erase(it);
+                return reply;
+            }
+        run_until([&](const Rig &) { return look(); }, limit, us(100));
+        if (!reply)
+            fail("no REPLY tagged " + std::to_string(tag) + " from module " + std::to_string(module));
+        return reply;
     }
 
     std::string Rig::take_output()
@@ -444,7 +511,16 @@ namespace ooe::test_api
     std::vector<ooe::emu::DpCard::Event> Rig::dp_events(uint8_t module)
     {
         ooe::emu::DpCard *card = session_->dp_card(module);
-        return card ? card->host_events() : std::vector<ooe::emu::DpCard::Event>{};
+        std::vector<ooe::emu::DpCard::Event> out;
+        if (auto k = kept_.find(module); k != kept_.end())
+        {
+            out = std::move(k->second);
+            kept_.erase(k);
+        }
+        if (card)
+            for (auto &e : card->host_events())
+                out.push_back(std::move(e));
+        return out;
     }
 
     std::vector<uint8_t> Rig::dp_read(uint8_t module, uint16_t h, uint32_t offset, size_t n) const

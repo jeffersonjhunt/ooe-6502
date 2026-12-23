@@ -238,6 +238,9 @@ namespace ooe::emu
         Tick now() const { return now_; }
         /// DP_STATUS's READY: the firmware is up.
         bool ready() const { return ready_; }
+        /// The firmware's start-up (power-on's, or a FWRESTART's) is over: READY, or with a fault never, stays as it is
+        /// until the next restart. Read-only, for a test that waits on it (ooe-6502 issue 85).
+        bool started() const { return booted_; }
         /// The card's milliseconds since power-on (DP_TIME).
         uint32_t ms() const { return static_cast<uint32_t>(MS.cycles_at(now_)); }
 

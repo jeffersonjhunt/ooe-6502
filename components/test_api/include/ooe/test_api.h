@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.14.0
- * @date 2026-12-19
+ * @version 0.15.0
+ * @date 2026-12-23
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -47,7 +47,10 @@
  * owner, 2026-12-05); fault_sd_read(lba) stays unit 0's. 0.13.0 (additive) set_observer(): a caller's cycle observer
  * on the machine, kept through power_cycle() and every later load(), as the cycle profiler (cycle_profiler.h,
  * docs/PROFILE.md) wants. 0.14.0 (additive) set_ooap(): the OO-AP switch (Session::Config::ooap), off by default, for
- * every later load() and power_cycle(), so a suite can run a kit with the optional card fitted.
+ * every later load() and power_cycle(), so a suite can run a kit with the optional card fitted. 0.15.0 (additive) the
+ * waits on a condition (ooe-6502 issue 85): run_until(), wait_for_screen(), wait_frame(), dp_ready() and dp_reply().
+ * Each runs until what a test waits for has happened, and its limit, in the machine's time, only bounds a failure:
+ * a test waits on the machine, never on a guess at how long it takes.
  */
 
 #include "ooe/test_time.h"
@@ -58,6 +61,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -148,6 +152,16 @@ namespace ooe::test_api
         /// Run `step` at a time, at most `limit`, until the serial output not yet taken holds `text`.
         /// @return whether it does
         bool wait_for(const std::string &text, const Duration &limit, const Duration &step = frames(1));
+        /// (0.15.0) Run `step` at a time, at most `limit`, until `pred` holds (checked before the first step, and
+        /// after each). The limit bounds a failure; it is never the wait. @return whether it holds
+        bool run_until(const std::function<bool(const Rig &)> &pred, const Duration &limit,
+                       const Duration &step = frames(1));
+        /// (0.15.0) Run a frame at a time, at most `limit`, until screen_text() holds `text`. @return whether it does
+        bool wait_for_screen(const std::string &text, const Duration &limit);
+        /// (0.15.0) Run, at most `limit`, until the video card has shown a whole frame drawn from the machine as it
+        /// is now: its frame count up by two (the first vertical blank latches the registers, the second ends the
+        /// frame drawn from them), checked every 0.1 ms. @return whether it has; false with no video card
+        bool wait_frame(const Duration &limit);
 
         // ---- the serial line ---------------------------------------------------------------------------------
 
@@ -190,9 +204,16 @@ namespace ooe::test_api
         bool dp_send(uint8_t module, const std::vector<uint8_t> &record);
         /// The same from its parts: the operation, its tag, its arguments and its flags.
         bool dp_command(uint8_t module, uint8_t op, uint8_t tag, const std::vector<uint8_t> &args, uint8_t flags = 0);
-        /// The card's events since the last call (its event ring read to its head, and the tail moved); empty
-        /// with no card.
+        /// The card's events since the last call (its event ring read to its head, and the tail moved), after those
+        /// dp_reply() read and kept (0.15.0); empty with no card.
         std::vector<ooe::emu::DpCard::Event> dp_events(uint8_t module);
+        /// (0.15.0) Run, at most `limit`, until the protocol card in `module` is READY (DP_STATUS: its firmware
+        /// up), checked every 0.1 ms. @return whether it is; false with no card
+        bool dp_ready(uint8_t module, const Duration &limit);
+        /// (0.15.0) Run, at most `limit`, until the card in `module` has posted the REPLY to the command tagged
+        /// `tag`, its event ring read every 0.1 ms. The other events read meanwhile are kept, in order, for the next
+        /// dp_events(), which returns them before the ring's. @return the REPLY, or nothing (none came, or no card)
+        std::optional<ooe::emu::DpCard::Event> dp_reply(uint8_t module, uint8_t tag, const Duration &limit);
         /// Bytes of handle `h` from `offset`, no bus cycle: empty if there's no card, no such handle, or they run
         /// past it.
         std::vector<uint8_t> dp_read(uint8_t module, uint16_t h, uint32_t offset, size_t n) const;
@@ -434,6 +455,7 @@ namespace ooe::test_api
         ooe::emu::CycleObserver *observer_{nullptr}; ///< set_observer()'s, for each machine
         bool ooap_{false}; ///< set_ooap()'s, for each load()
         std::string output_; ///< taken from the session, not yet by take_output()
+        std::map<uint8_t, std::vector<ooe::emu::DpCard::Event>> kept_; ///< dp_reply()'s other events, by module
         Labels labels_;
         std::string error_;
     };
