@@ -174,7 +174,8 @@ extension Emulator {
     /// The mouse at a point on the 640 x 480 picture, with the buttons held (nil: unchanged).
     func mouse(x: Int, y: Int, buttons: UInt8?) {
         guard powered, !appleMode, machine.hasUsb else { return }
-        machine.usbMouseAt(pictureX: x, y: y)
+        let at = machine.usbMouseAt(pictureX: x, y: y)
+        mouseSent = machine.usbMouseAbsolute ? at : nil
         if let buttons { machine.usbMouseButtons(buttons) }
     }
 

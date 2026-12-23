@@ -12,7 +12,7 @@
 // network, as the catalog's does, and fail (never skip) without it. Each run has its own support folder
 // (OOE_SUPPORT_DIR), so each fetches afresh. No test reads the published pointer (OOE_OODOS_LATEST empty: the app's
 // own card, oo2-card.json's), so a later OODOS published doesn't change what they boot; the pointer's test writes its own. The skill's macOS rules hold as in OOEUITests.swift (click, launchEnvironment,
-// -ApplePersistenceIgnoreState).
+// -ApplePersistenceIgnoreState). They wait on the machine, never on the clock (MachineState.swift).
 
 import AppKit
 import CryptoKit
@@ -58,7 +58,8 @@ final class OOEOO2UITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
-        app.launchEnvironment = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_OODOS_LATEST": ""].merging(environment) { $1 }
+        app.launchEnvironment = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_OODOS_LATEST": ""]
+            .merging(testStateOn) { $1 }.merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
@@ -68,9 +69,20 @@ final class OOEOO2UITests: XCTestCase {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25)) // the poll's interval
         }
         return condition()
+    }
+
+    /// The debugger's Step clicked, and taken: the machine's cycles moved, and the PC readout showing the PC the
+    /// machine has now.
+    private func step(_ app: XCUIApplication, _ pc: XCUIElement) {
+        let before = machineState(app).int("cycles")
+        app.buttons["dbg-step"].click()
+        until("the step taken and shown: \(text(pc)), \(machineState(app))") {
+            let s = self.machineState(app)
+            return s.int("cycles") != before && s["pc"] == self.text(pc)
+        }
     }
 
     private func menu(_ app: XCUIApplication, _ bar: String, _ item: String) {
@@ -267,8 +279,7 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertNotNil(before.range(of: #"^[0-9A-F]{2}:[0-9A-F]{4}$"#, options: .regularExpression), before) // PBR:PC
         var seen: Set<String> = [before]
         for _ in 0..<6 {
-            app.buttons["dbg-step"].click()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            step(app, pc)
             seen.insert(text(pc))
         }
         XCTAssertGreaterThan(seen.count, 1, "the PC stayed at \(before)")
@@ -310,7 +321,9 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertFalse(app.buttons["swr-24"].exists)
         app.buttons["panel-halt"].click()
         XCTAssertTrue(eventually(5) { lamp("HALT") == "on" && lamp("RUN") == "off" }, "HALT \(lamp("HALT")), RUN \(lamp("RUN"))")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5)) // the halt's stop cycle latched before EXAM
+        // The halt's stop cycle latched before EXAM: the machine run once more, halted (OO2WindowTests' one cycle).
+        until("the machine halted: \(machineState(app))") { self.machineState(app).flag("halted") }
+        turnsPass(app, 2)
         let swr = app.staticTexts["panel-readout-swr"], addr = app.staticTexts["panel-readout-addr"]
         let data = app.staticTexts["panel-readout-data"]
         func setSwitches(_ value: UInt32) {
@@ -356,7 +369,12 @@ final class OOEOO2UITests: XCTestCase {
         XCTAssertTrue(eventually(10) { self.terminalText(app).hasSuffix("*") }, terminalText(app))
         terminal.typeText("10000 C")
         terminal.typeKey(.return, modifierFlags: [])
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        // C taken: the monitor shows the address ("010000: 22"), then runs the program, which waits in BIOS_GETC
+        // (a key typed before it gets there waits in KEY, the card's latch, until GETC takes it).
+        until("the monitor's C taken: \(terminalText(app).suffix(200))") {
+            let t = self.terminalText(app)
+            return t.range(of: "10000 C", options: .backwards).map { t[$0.upperBound...].contains(":") } ?? false
+        }
     }
 
     /// What the program printed after the last `10000 C`, up to the monitor's prompt (nil while it waits; "" for
@@ -427,7 +445,10 @@ final class OOEOO2UITests: XCTestCase {
         keyCodeProgram(app, openTerminal(app))
         screen.click()
         app.typeKey("z", modifierFlags: .command)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        // Whatever ⌘Z gave the card reported and its character taken (the ROM's GETC reads KEY alone, not the event
+        // FIFO), then the frame loop round twice more, so anything the program printed is in the terminal.
+        keysTaken(app, events: false)
+        turnsPass(app, 2)
         XCTAssertNil(keyCode(app), "⌘Z reached the machine with the setting off: \(terminalText(app).suffix(200))")
         app.typeKey("q", modifierFlags: [])
         XCTAssertTrue(eventually(10) { self.keyCode(app) != nil }, terminalText(app))
@@ -464,18 +485,25 @@ final class OOEOO2UITests: XCTestCase {
         let kept = support.appendingPathComponent("Cards/oodos2-\(appCard).img")
         let original = try Data(contentsOf: kept)
         typeCommand(app, terminal, "mkdir m8a")
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        // MKDIR's writes in the card (changed since its file had it), and the card idle a frame.
+        until("MKDIR's writes on the card: \(machineState(app))") {
+            let s = self.machineState(app)
+            return s.flag("sd") && !s.flag("sdbusy")
+        }
         XCTAssertEqual(try Data(contentsOf: kept), original, "written before it was saved")
 
         // Save SD Card As…: a copy with the folder in it, put in the support folder through the save panel.
         menu(app, "Machine", "Save SD Card As…")
         let save = app.buttons["Save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10), "no save panel")
-        app.typeKey("g", modifierFlags: [.command, .shift]) // Go to Folder
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
-        app.typeText(support.path + "\n")
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
         let name = app.textFields["saveAsNameTextField"]
+        // Go to Folder: its field shows (one field more than the panel had), takes the path, and goes.
+        let fields = { app.textFields.count + app.comboBoxes.count }
+        let had = fields()
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        until("the Go to Folder field") { fields() > had }
+        app.typeText(support.path + "\n")
+        until("the Go to Folder field gone") { fields() <= had }
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.click()
         name.typeKey("a", modifierFlags: .command)
@@ -490,7 +518,10 @@ final class OOEOO2UITests: XCTestCase {
 
         // Another change, and Eject: the card's own file gets it.
         typeCommand(app, terminal, "mkdir m8b")
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        until("MKDIR's writes on the card: \(machineState(app))") {
+            let s = self.machineState(app)
+            return s.flag("sd") && !s.flag("sdbusy")
+        }
         menu(app, "Machine", "Eject SD Card")
         XCTAssertTrue(eventually(10) { (try? Data(contentsOf: kept)).map { $0 != copied } ?? false }, "Eject didn't write MKDIR's change")
         XCTAssertFalse(app.buttons["OK"].exists, "a save reported a failure")
@@ -510,15 +541,15 @@ final class OOEOO2UITests: XCTestCase {
         }
         let app = launch(["OOE_MACHINE": "oo2"])
         _ = atThePrompt(app)
-        RunLoop.current.run(until: Date().addingTimeInterval(6)) // the splash out of the way
+        until("the splash over: \(machineState(app))") { self.machineState(app)["splash"] == "0" }
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
         keep(main.screenshot(), "oo2-prompt")
         let terminal = app.windows.containing(.textView, identifier: "terminal").firstMatch
         keep(terminal.screenshot(), "oo2-terminal")
         openDebugger(app)
         app.buttons["dbg-halt"].click()
-        app.buttons["dbg-step"].click()
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(eventually(5) { self.text(app.staticTexts["dbg-state"]) == "halted" })
+        step(app, app.staticTexts["dbg-pc"])
         let debugger = app.windows.containing(.button, identifier: "dbg-halt").firstMatch
         keep(debugger.screenshot(), "oo2-debugger")
         app.buttons["dbg-run"].click()
@@ -529,16 +560,16 @@ final class OOEOO2UITests: XCTestCase {
             field.click()
             field.typeText("123456")
             app.buttons["dbg-bp-add"].click()
+            until("the breakpoint listed") { !app.descendants(matching: .any)["dbg-bp-none"].exists }
         }
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
         keep(debugger.screenshot(), "oo2-debugger-breakpoint")
         openDebugger(app, tab: "Trace")
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        until("the trace shown") { app.descendants(matching: .any)["dbg-trace"].exists }
         keep(debugger.screenshot(), "oo2-debugger-trace")
         menu(app, "Machine", "Front Panel")
         let panel = app.windows.containing(.button, identifier: "panel-halt").firstMatch
         _ = panel.waitForExistence(timeout: 10)
-        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        until("the panel's POWER lamp lit") { app.descendants(matching: .any)["lamp-POWER"].label.hasSuffix(" on") }
         keep(panel.screenshot(), "oo2-panel")
         keep(main.screenshot(), "oo2-window")
     }

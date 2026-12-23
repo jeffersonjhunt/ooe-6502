@@ -267,8 +267,11 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or
   0: the look at the start), `OOE_MACHINE` (`oo1`, `oo2`, or a machine file: the one to start with; the OO-1's
   tests name `oo1`), `OOE_CMD_KEYS` (1 or 0: Settings ▸ Keyboard's defaults with the master switch so, nothing
-  kept) and `OOE_OODOS_LATEST` (the pointer's URL, a `file:` one for a test; empty for none, as
-  offline) for them.
+  kept), `OOE_OODOS_LATEST` (the pointer's URL, a `file:` one for a test; empty for none, as
+  offline) and `OOE_TEST_STATE` (1: the screen's accessibility title is the machine's state, read only, so a test
+  waits on the machine and never on the clock: its frames, the USB card's keys and mouse taken, the SD card and the
+  disk, COM1's transmitter, the splash, and whether the screen has the keys; `Emulator.swift`'s `testState()`,
+  `Tests/OOEUITests/MachineState.swift`) for them.
   The screenshot tests run only with `TEST_RUNNER_OOE_SHOTS=1`; their pictures are the result bundle's
   attachments.
   **An OODOS card's programs with the mouse** (`OOEOO2CardUITests`, in the scheme `OODOSCard` only, a Release build: a
@@ -276,7 +279,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   a card and EDIT, and BASIC when the card has it, are driven with the Mac's pointer and keys: the OO-2's pointer
   follows the Mac's, a click lands where it is (File opens; the cursor goes to the clicked cell), Alt+F, Escape and
   a typed key work after the moves and after a click, a click in the text doesn't redraw the screen, each key's
-  time to the screen is reported against a limit, ⌘F opens EDIT's Find (Settings ▸ Keyboard's Ctrl+F), and ⌘→, ⌘←,
+  time to the screen is reported (a measurement, not held to a figure), ⌘F opens EDIT's Find (Settings ▸ Keyboard's Ctrl+F), and ⌘→, ⌘←,
   ⌥→, ⌥←, ⇧⌘→, ⌘↑ and ⌘↓ move EDIT's cursor as End, Home, Ctrl+→, Ctrl+←, Shift+End, Page Up and Page Down do, and
   in EDIT's Compare (a card whose EDIT has it) ⌥⇧→ copies a difference to the right with the defaults, and selects a
   word once the pane sets it to Ctrl+Shift+→; Shift with → and ← marks EDIT's text, and Shift+Home selects as ⇧⌘←

@@ -22,7 +22,7 @@ final class OOEUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         // The OO-1: the app opens the OO-2 at launch (the owner, 2026-12-09), so these name the machine they drive.
-        app.launchEnvironment = ["OOE_MACHINE": "oo1"].merging(environment) { $1 }
+        app.launchEnvironment = ["OOE_MACHINE": "oo1"].merging(testStateOn) { $1 }.merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
@@ -33,7 +33,7 @@ final class OOEUITests: XCTestCase {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25)) // the poll's interval
         }
         return condition()
     }
@@ -146,7 +146,12 @@ final class OOEUITests: XCTestCase {
         terminal.click()
         terminal.typeKey("v", modifierFlags: .command)
         XCTAssertTrue(eventually { self.terminalText(app).contains("800R") }, terminalText(app))
-        RunLoop.current.run(until: Date().addingTimeInterval(3)) // the program runs, and the card is quiet
+        // The program run: back at the monitor's prompt after it, and its write in the card.
+        XCTAssertTrue(eventually {
+            let t = self.terminalText(app)
+            return t.range(of: "800R", options: .backwards).map { t[$0.upperBound...].contains("\\") } ?? false
+        }, terminalText(app))
+        XCTAssertTrue(eventually { self.machineState(app).flag("sd") }, "the program's write not in the card: \(machineState(app))")
         XCTAssertTrue(try Data(contentsOf: card).prefix(512).allSatisfy { $0 == 0 }, "written before the eject")
 
         menu(app, "Eject SD Card")

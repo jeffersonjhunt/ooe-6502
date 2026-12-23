@@ -26,12 +26,24 @@ func runFrames(_ m: Machine, _ frames: Int) {
     }
 }
 
-/// Drive 1's head to quarter track `quarter` (0 or 2) with the motor on, Q7 on for `frames` frames, then all off.
-func writeZeros(_ m: Machine, onHalfTrack: Bool, frames: Int) {
+/// Drive 1's head to quarter track `quarter` (0 or 2) with the motor on, Q7 on for `frames` frames (nil: until the
+/// drive has written some bits, so the disk has changed; 60 frames at most), then all off.
+func writeZeros(_ m: Machine, onHalfTrack: Bool, frames: Int? = nil) {
     examine(m, "C609") // the motor on
     if onHalfTrack { examine(m, "C603") } // phase 1 on: the head to quarter track 2
+    let writes = m.diskWrites(0)
     examine(m, "C60F") // Q7 on: writing
-    runFrames(m, frames)
+    if let frames {
+        runFrames(m, frames)
+    } else {
+        // The card brought up to the machine's time each frame (its status read, as the app's frame loop reads it),
+        // so its writes are counted.
+        for _ in 0..<60 where m.diskWrites(0) == writes {
+            runFrames(m, 1)
+            _ = m.diskStatus
+        }
+        #expect(m.diskWrites(0) != writes, "the drive wrote nothing")
+    }
     examine(m, "C60E") // Q7 off
     if onHalfTrack { examine(m, "C602") }
     examine(m, "C608") // the motor off (it runs on a second)
@@ -61,15 +73,15 @@ let sectorImage: Data = {
     let disk = try DiskFile(url: url, drive: 0, in: m)
     #expect(disk.format == "dsk" && !disk.readOnly && !disk.changed(m))
     _ = atTheMonitor(m)
-    writeZeros(m, onHalfTrack: true, frames: 6)
+    writeZeros(m, onHalfTrack: true)
     #expect(disk.changed(m))
-    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000_000)], ofItemAtPath: url.path)
+    // The file made other than the disk first, so what is in it after the save says it was written (its content,
+    // never its date).
+    try Data(repeating: 0xE5, count: sectorImage.count).write(to: url)
     #expect(try disk.save(m))
     #expect(!disk.changed(m))
-    // The 35 tracks read back as they went in: the file is its sectors again, and it was written.
+    // The 35 tracks read back as they went in: the file is its sectors again.
     #expect(try Data(contentsOf: url) == sectorImage)
-    let written = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
-    #expect((written ?? .distantPast) > Date(timeIntervalSince1970: 1_000_000_000))
     #expect(!(try disk.save(m))) // nothing more to write
 }
 
@@ -111,7 +123,7 @@ let sectorImage: Data = {
     let disk = try DiskFile(url: woz, drive: 0, in: m)
     #expect(disk.format == "woz")
     _ = atTheMonitor(m)
-    writeZeros(m, onHalfTrack: true, frames: 6)
+    writeZeros(m, onHalfTrack: true)
     #expect(try disk.save(m))
     let saved = try Data(contentsOf: woz)
     #expect(saved.prefix(4) == Data("WOZ2".utf8))
@@ -126,7 +138,7 @@ let sectorImage: Data = {
     let disk = try DiskFile(url: url, drive: 0, in: m, quiet: 2, now: 0)
     #expect(!(try disk.tick(m, now: 10, spinning: false))) // unchanged: nothing to write
     _ = atTheMonitor(m)
-    writeZeros(m, onHalfTrack: true, frames: 6)
+    writeZeros(m, onHalfTrack: true)
     #expect(!(try disk.tick(m, now: 20, spinning: false))) // writes since the last look: wait
     #expect(!(try disk.tick(m, now: 25, spinning: true)))  // the drive still turning: wait
     #expect(!(try disk.tick(m, now: 26, spinning: false)))

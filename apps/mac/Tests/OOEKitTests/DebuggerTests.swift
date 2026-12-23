@@ -29,18 +29,18 @@ func bootedWithLabels() throws -> Machine {
 @Test func haltAndStepGoAnInstructionAtATime() throws {
     let m = try bootedWithLabels()
     PanelControl.halt(m)
-    m.run(cycles: 1000)
+    for _ in 0..<10 where !m.halted { m.run(cycles: 1000) } // until the halt is taken
     #expect(m.halted)
-    let at = m.registers.pc
+    let at = m.registers.pc, cycles = m.cycles
     let length = try #require(m.disassemble(at)).length
     PanelControl.step(m)
-    m.run(cycles: 1000)
+    for _ in 0..<10 where m.cycles == cycles { m.run(cycles: 1000) } // until the step has run
     #expect(m.halted)
     let pc = m.registers.pc
     #expect(pc != at) // on by one instruction (or a branch's or a call's target)
     _ = length
     PanelControl.run(m)
-    m.run(cycles: 10_000)
+    for _ in 0..<10 where m.halted { m.run(cycles: 1000) } // until RUN is taken
     #expect(!m.halted)
 }
 
