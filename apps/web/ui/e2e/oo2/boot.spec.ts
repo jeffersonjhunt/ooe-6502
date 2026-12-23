@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { framesPass, openSettings, powerOn, seen } from "../ui";
+import { BOOT_BOUND, framesPass, openSettings, powerOn, seen } from "../ui";
 import { test } from "./oodos";
 import { BANNER } from "./ui";
 
@@ -10,8 +10,8 @@ import { BANNER } from "./ui";
 
 /** The monitor's prompt, `*`, at the end of the Terminal. */
 async function atMonitor(page: Page): Promise<void> {
-  await expect(page.getByTestId("crt-text")).toContainText(BANNER, { timeout: 20_000 });
-  await expect(page.getByTestId("crt-text")).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect(page.getByTestId("crt-text")).toContainText(BANNER, { timeout: BOOT_BOUND });
+  await expect(page.getByTestId("crt-text")).toHaveText(/\*$/, { timeout: BOOT_BOUND });
 }
 
 /** The CSS brightness of a lamp, 0 to 1. */

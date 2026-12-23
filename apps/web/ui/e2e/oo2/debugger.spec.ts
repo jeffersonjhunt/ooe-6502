@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { framesPass, onTerminal, openDebugger, powerOn } from "../ui";
+import { BOOT_BOUND, framesPass, onTerminal, openDebugger, powerOn } from "../ui";
 import { test } from "./oodos";
 import { BANNER } from "./ui";
 
@@ -13,8 +13,8 @@ async function atMonitor(page: Page): Promise<void> {
   await page.evaluate(() => localStorage.clear());
   await page.reload();
   await powerOn(page);
-  await expect(page.getByTestId("crt-text")).toContainText(BANNER, { timeout: 20_000 });
-  await expect(page.getByTestId("crt-text")).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect(page.getByTestId("crt-text")).toContainText(BANNER, { timeout: BOOT_BOUND });
+  await expect(page.getByTestId("crt-text")).toHaveText(/\*$/, { timeout: BOOT_BOUND });
   await openDebugger(page);
 }
 

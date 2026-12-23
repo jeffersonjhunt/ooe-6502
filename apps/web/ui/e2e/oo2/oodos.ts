@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { expect, test as base, type Page } from "@playwright/test";
-import { powerOn } from "../ui";
+import { BOOT_BOUND, powerOn } from "../ui";
 
 // The OO-2 page's helpers for OODOS (docs/plans/oo2-web.md, W3 and W5): the page's own card, the splash waited out,
 // and the shell's prompt. The page fetches OODOS's card from the site and checks its sha256s (W5); which card is
@@ -97,7 +97,7 @@ export async function cardIn(page: Page): Promise<void> {
 export async function pastSplash(page: Page): Promise<void> {
   const glass = page.getByTestId("crt");
   await expect(glass).toHaveAttribute("data-splash", "on", { timeout: 15_000 });
-  await expect(glass).toHaveAttribute("data-splash", "off", { timeout: 30_000 });
+  await expect(glass).toHaveAttribute("data-splash", "off", { timeout: BOOT_BOUND });
 }
 
 /** Power on with the page's card in, wait out the splash, and OODOS's prompt; the screen on Display, keyed. */

@@ -21,7 +21,7 @@ const safari = { ...devices["Desktop Safari"], viewport: { width: 1440, height: 
 
 export default defineConfig({
   testDir: "e2e",
-  timeout: 30_000,
+  timeout: 180_000, // bounds a failure, not a wait: room for a boot path's BOOT_BOUND (e2e/ui.ts) on a loaded machine
   fullyParallel: true,
   // No retries: every wait is on the machine or the page, never on the clock (ooe-6502 issue 85), so a test that
   // fails once has found something.

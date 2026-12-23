@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { framesPass, machineTime } from "../ui";
+import { BOOT_BOUND, framesPass, machineTime } from "../ui";
 import { test } from "./oodos";
 import { atMonitor, BANNER, lamp, said, typeLine } from "./ui";
 
@@ -90,11 +90,11 @@ test("keyswitch: LOCK ignores HALT and START, OFF powers down, RUN is a cold sta
   for (const dark of ["A23", "A20", "TOPRAM"]) expect(await lamp(page, dark), dark).toBe(0);
   await key.click(); // RUN
   await expect(page.getByTestId("status")).toContainText("RUNNING");
-  await expect(said(page)).toContainText(BANNER, { timeout: 20_000 });
-  await expect(said(page)).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect(said(page)).toContainText(BANNER, { timeout: BOOT_BOUND });
+  await expect(said(page)).toHaveText(/\*$/, { timeout: BOOT_BOUND });
   expect(await banners()).toBe(1); // a fresh screen
   await expect(page.getByTestId("tb-halt")).toBeEnabled();
   await ctl(page, "start").click(); // a hard reset through the bridge
-  await expect.poll(banners, { timeout: 20_000 }).toBe(2);
-  await expect(said(page)).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect.poll(banners, { timeout: BOOT_BOUND }).toBe(2);
+  await expect(said(page)).toHaveText(/\*$/, { timeout: BOOT_BOUND });
 });

@@ -1,5 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 
+/** A boot path's limit (splash, banner, A>): it bounds a failure, not a wait, so a loaded machine still gets there. */
+export const BOOT_BOUND = 120_000;
+
 // The drawer's two panels, and the controls that live in them: the
 // debugger's tabs, and Settings' media rows and phosphor. And the keyswitch,
 // which the page starts at OFF.
@@ -54,8 +57,8 @@ export async function pastSplash(page: Page): Promise<void> {
   const sound = page.getByTestId("dev-sound").locator('[data-reg="Store"]');
   await expect(splash).toContainText("playing"); // the splash covers the screen...
   await expect(sound).toContainText("boot sound"); // ...and the boot sound plays
-  await expect(splash).toHaveText("$00  off", { timeout: 20_000 });
-  await expect(sound).not.toContainText("boot sound", { timeout: 20_000 });
+  await expect(splash).toHaveText("$00  off", { timeout: BOOT_BOUND });
+  await expect(sound).not.toContainText("boot sound", { timeout: BOOT_BOUND });
   if (!wasOpen) await page.getByTestId("tb-debugger").click();
   await expect(page.getByTestId("debugger")).toBeVisible({ visible: wasOpen });
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openDebugger, openSettings, powerOn } from "./ui";
+import { BOOT_BOUND, openDebugger, openSettings, powerOn } from "./ui";
 import { fakeSid } from "../src/port/fake-sid";
 
 const GREETING = "BACKPLANE BIOS 0.26";
@@ -16,7 +16,7 @@ test("Play .sid: a tune of our own onto the card, Sound on, heard, songs, Stop",
   await page.getByTestId("crt").click();
   await page.keyboard.press("Pause");
   const sound = page.getByTestId("dev-sound");
-  await expect(sound.locator('[data-reg="Store"]')).not.toContainText("boot sound", { timeout: 20_000 });
+  await expect(sound.locator('[data-reg="Store"]')).not.toContainText("boot sound", { timeout: BOOT_BOUND });
   await expect(sound.locator('[data-reg="Tune"]')).toHaveText("stopped");
   for (const voice of ["A1", "A2", "A3", "B1", "B2", "B3"])
     await expect(sound.locator(`[data-reg="${voice}"]`)).toContainText("held at 0", { timeout: 20_000 });

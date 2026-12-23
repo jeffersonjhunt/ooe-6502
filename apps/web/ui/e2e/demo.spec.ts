@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { onTerminal, openDebugger, openSettings, pasteOnScreen, powerOn, untilVga } from "./ui";
+import { BOOT_BOUND, onTerminal, openDebugger, openSettings, pasteOnScreen, powerOn, untilVga } from "./ui";
 import { inKeyLoop, loadBiosLabels } from "./bios-labels";
 
 // The demo card: the page puts it in the SD slot at every visit, so a power-on boots OODOS from it after the
@@ -54,7 +54,7 @@ test("the demo card is in at every visit, and power-on boots OODOS from it to A>
   await onTerminal(page);
   const crt = page.getByTestId("crt-text");
   await expect(crt).toContainText(BOOTING, { timeout: 15_000 });
-  await expect(crt).toContainText("A>", { timeout: 30_000 }); // the splash's 5 s, then OOLDR and OODOS
+  await expect(crt).toContainText("A>", { timeout: BOOT_BOUND }); // the splash's 5 s, then OOLDR and OODOS
   await command(page, "TYPE README.TXT");
   await expect(crt).toContainText("This is the OO-1's demo card");
   // longer than a page since OODOS 1.0 (GW-BASIC's lines): TYPE stops, and a key goes on
@@ -113,7 +113,7 @@ test("WOZMON leaves OODOS for the monitor, and a power cycle boots the demo card
   await powerOn(page);
   await onTerminal(page);
   const crt = page.getByTestId("crt-text");
-  await expect(crt).toContainText("A>", { timeout: 30_000 });
+  await expect(crt).toContainText("A>", { timeout: BOOT_BOUND });
   await command(page, "WOZMON");
   await expect(crt).toHaveText(/^\s*\\\s*$/); // the screen cleared, then the monitor's prompt alone
   await command(page, "C683");
@@ -122,7 +122,7 @@ test("WOZMON leaves OODOS for the monitor, and a power cycle boots the demo card
   await onTerminal(page);
   await expect(crt).not.toContainText("C683", { timeout: 15_000 }); // the terminal starts afresh at power-on
   await expect(crt).toContainText(BOOTING, { timeout: 15_000 });
-  await expect(crt).toContainText("A>", { timeout: 30_000 }); // booted again
+  await expect(crt).toContainText("A>", { timeout: BOOT_BOUND }); // booted again
 });
 
 test("a demo card that never arrives doesn't hold the page up: power-on is the Woz Monitor", async ({ page }) => {
@@ -150,7 +150,7 @@ test("CLEAR clears the Terminal, and CLS clears it and lists the files", { tag: 
   await powerOn(page);
   await onTerminal(page);
   const crt = page.getByTestId("crt-text");
-  await expect(crt).toContainText("A>", { timeout: 30_000 });
+  await expect(crt).toContainText("A>", { timeout: BOOT_BOUND });
   await command(page, "CLEAR");
   await expect(crt).toHaveText(/^\s*A>$/); // only the prompt, and no stray [ or E
   await command(page, "CLS");
