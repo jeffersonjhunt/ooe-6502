@@ -538,6 +538,10 @@ set_tests_properties(test_test_api PROPERTIES TIMEOUT 300) # two builds of a sma
 # ooe_c.h as the Mac app (apps/mac) drives it: the kit's machine file opened by itself, through C calls only; the
 # OO-2's kit oo2/0.11 too, for 0.5.0's lamps, keyboard lights and trace bank.
 # On the testhooks set, as every suite here is; the app links the plain ooe_capi, the same source.
+# Split (ooe-6502#89): over its 120 s under the sanitizers on an x86 host (dev, case by case, alone, 2026-12-23:
+# 164 s, 82 of them the mouse mode case's, which has an entry of its own; the rest in two halves).
+set(EMU_SPLIT_test_capi 2)
+set(EMU_SPLIT_ALONE_test_capi ooe_usb_mouse_mode_is_the_cards_on_the_oo1_and_the_oo2)
 emu_add_test(test_capi)
 target_link_libraries(test_capi PRIVATE ooe_capi_testhooks)
 target_compile_definitions(test_capi PRIVATE EMU_OO1_KIT="${EMU_OO1_KIT}"
