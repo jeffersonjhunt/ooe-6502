@@ -423,9 +423,10 @@ final class OOEOO2CardUITests: XCTestCase {
         return shots[shots.count - 1]
     }
 
-    /// The cells that change with nothing happening (the cursor's blink, the clock), with the clock's: seven
-    /// screenshots, each at least 12 of the video card's frames (a fifth of a second of the machine's time, whose
-    /// blink this is) after the last.
+    /// The cells that change with nothing happening (the cursor's blink, the clock), with the clock's and the text
+    /// cursor's (its cell as the video card has it: screenshots a regular span apart can all catch its blink in one
+    /// phase): seven screenshots, each at least 12 of the video card's frames (a fifth of a second of the machine's
+    /// time, whose blink this is) after the last.
     private func noise(_ screen: XCUIElement) -> Set<Cell> {
         let app = driven!
         var shots = [picture(screen)]
@@ -434,6 +435,9 @@ final class OOEOO2CardUITests: XCTestCase {
             shots.append(picture(screen))
         }
         var cells = clockCells
+        if let at = machineState(app)["cursor"]?.split(separator: ","), at.count == 2, let col = Int(at[0]), let row = Int(at[1]) {
+            cells.insert(Cell(col, row))
+        }
         for s in shots.dropFirst() { cells.formUnion(s.changed(from: shots[0])) }
         for (a, b) in zip(shots, shots.dropFirst()) { cells.formUnion(b.changed(from: a)) }
         return cells

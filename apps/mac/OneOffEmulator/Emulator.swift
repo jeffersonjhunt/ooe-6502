@@ -752,6 +752,8 @@ extension Emulator {
     /// - `sd`, the card changed since its file last had it; `sdbusy`, commands started since the last frame;
     ///   `sdcmds`, the commands the card has started; `disk1`, drive 1's writes;
     /// - `tx`, COM1's transmitter empty (LSR's TEMT); `splash`, the video card's SPLASH (the boot splash playing);
+    ///   `cursor`, the OO-2's text cursor's cell (CURX and CURY, "col,row" of its layer's map; "-" on the OO-1),
+    ///   whose blink is the card's, and `curshow`, CURCTL's SHOW;
     /// - and the view's own: `focus`, the screen has the keys (its window key, the view its first responder); `over`,
     ///   the Mac's pointer over the picture.
     func testState(focus: Bool, over: Bool) -> String {
@@ -767,6 +769,7 @@ extension Emulator {
         }
         let fixed = machine.fixedHz
         let mouse = mouseSent.map { "\($0.x),\($0.y)" } ?? "-"
+        let cursor = is65816 ? "\(word(video + 0x74)),\(word(video + 0x76))" : "-"
         let b = { (on: Bool) in on ? "1" : "0" }
         return [
             "frames=\(machine.videoFrames)", "turns=\(turnsRun)", "cycles=\(machine.cycles)",
@@ -774,7 +777,7 @@ extension Emulator {
             "keys=\(machine.usbQueued)", "key=\(ioPeek(usb) >> 7)", "events=\(ioPeek(usb + 0x03))",
             "abs=\(b(ioPeek(usb + 0x10) & 1 != 0))", "mouse=\(mouse)", "read=\(word(usb + 0x12)),\(word(usb + 0x14))",
             "sd=\(b(machine.sdInfo?.changed ?? false))", "sdbusy=\(b(sdBusy))", "sdcmds=\(machine.sdCommands)",
-            "disk1=\(machine.diskWrites(0))", "tx=\(b(ioPeek(com1 + 5) & 0x40 != 0))", "splash=\(ioPeek(video + 0x09) & 1)",
+            "disk1=\(machine.diskWrites(0))", "tx=\(b(ioPeek(com1 + 5) & 0x40 != 0))", "splash=\(ioPeek(video + 0x09) & 1)", "cursor=\(cursor)", "curshow=\(b(is65816 && ioPeek(video + 0x70) & 1 != 0))",
             "focus=\(b(focus))", "over=\(b(over))",
         ].joined(separator: " ")
     }
