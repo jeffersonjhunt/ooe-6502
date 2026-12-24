@@ -19,6 +19,21 @@ with E_APERTURE and never places the surface elsewhere. The card reports this as
 Surfaces without BANK, and every surface on firmware 1.0, are placed as before. The latest-kit suites move to `oo2/0.15`. The web page and the Mac app stay on kit `oo2/0.14` until they move
 to a later kit.
 
+The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
+`wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
+
+## Mac app 1.6 (2026-12-23, with OODOS 2.14)
+
+The COM1 Terminal, an xterm on the OO-2, with Send Break (⌘.) and a status bar; a Debug window for OODOS's debug
+lines (⇧⌘L); Settings ▸ Controllers, which controller is which and its buttons; kit `oo2/0.14`, with no Caps Lock in
+the app or the OO-2's card; an OO-2 card's version may carry a pre-release label; OODOS 2.14's card as the one it
+falls back on.
+
+The card the app falls back on is OODOS 2.14's (`apps/mac/OneOffEmulator/oo2-card.json`, for kit `oo2/0.14`; 1.5
+named 2.12's, for kit `oo2/0.12`; the 1.6 beta, accepted with 2.14 beta build 90's, named that): it goes in only
+offline, or with a bad pointer, and no card kept for the kit. The kits are `oo1/1.0` and `oo2/0.14`; the
+`latest.json` pointer the app reads is 1.5's.
+
 The COM1 Terminal (ooe-6502 issue 64, the owner's option A). The Mac app's Serial Terminal is now the COM1 Terminal
 (still ⇧⌘T), and on the OO-2 it is an xterm, for OODOS 2.14's full-screen programs on COM1: resizable, its size given
 to OODOS when asked (`ESC [ 18 t`, the cursor's place, `ESC [ c`); UTF-8, line drawing and SGR's 16 colours; the
@@ -40,7 +55,7 @@ send the Caps Lock key, and send a letter with Shift when its case differs from 
 is exact on the OO-1 and the older OO-2 kits, whose cards keep one, too). C API 0.10.0 adds `ooe_usb_caps_lock()`,
 the card's own Caps Lock, with its web binding. Removed: the Mac app's toolbar CAPS lamp and its following of the
 Mac's Caps Lock, and the web page's CAPS toggle and its setting. The Mac app's card for kit 0.14 comes with OODOS
-2.14 (oodos issue 183); until then its pin is still OODOS 2.12's.
+2.14 (oodos issue 183): 1.6 falls back on 2.14's.
 
 Typed text comes out as given, whatever the USB card's Caps Lock is (ooe-6502 issue 66). The OO-2's card (firmware
 1.1) starts with Caps Lock on, so text the headless emulator typed with Shift for capitals came out with each
@@ -91,9 +106,6 @@ then perhaps `-` and a label of ASCII letters, digits, dots and dashes; anything
 version comes before its release and after the version before it (2.13, then 2.14-beta-b90, then 2.14), and two
 labels of the same numbers go run by run, digits as numbers and the rest as text (beta-b90, beta-b100, rc1). The card
 is kept under its own name (oodos2-2.14-beta-b90.img), never its release's. The web page doesn't read the version.
-
-The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
-`wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
 
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
