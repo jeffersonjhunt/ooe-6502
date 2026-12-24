@@ -144,14 +144,15 @@ namespace ooe::emu
 
     void SoundEngine::advance_samples(timebase::Tick t)
     {
-        // The chips to each sample the firmware acts at, then the firmware; the samples between in one step.
+        // The chips to each sample's end, then the firmware's step for it: a sample's mix takes the ADC's samples the
+        // chips have made by then, and no more, whatever t is. (Run to the next action only, the samples before it
+        // were mixed with the chips already past them, as far as t let them go: the output hung on the host's step.)
         const uint64_t whole = CODEC.cycles_at(t); // the samples ended by t
         while (samples_ < whole)
         {
-            const uint64_t at = std::min(samples_ + fw_.next_action(), whole);
-            run_chips(CODEC.time_of(at));
-            fw_.advance(at - samples_);
-            samples_ = at;
+            run_chips(CODEC.time_of(samples_ + 1));
+            fw_.advance(1);
+            ++samples_;
         }
         next_sample_ = CODEC.time_of(samples_ + 1);
         run_chips(t);
