@@ -20,6 +20,7 @@
 #include "sound_mod.h"
 
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -35,7 +36,27 @@ namespace
     using Event = DpCard::Event;
 
     void run_ms(DpCard &c, uint32_t ms) { c.advance_to(c.now() + DpCard::MS.time_of(ms)); }
-    void up(DpCard &c) { run_ms(c, DpCard::STARTUP_MS + 1); }
+    /// The card run a sample at a time (the firmware's own grain, 48 kHz) until `done()` holds. Not by `max_ms`:
+    /// a failure, said, naming `what`. The waits end on the card's state or its events; `max_ms` is only how long
+    /// before that counts as never.
+    template <typename P>
+    bool run_until(DpCard &c, P done, const char *what, uint32_t max_ms = 5000)
+    {
+        const auto end = c.now() + DpCard::MS.time_of(max_ms);
+        const auto sample = DpCard::MS.time_of(1) / F::SAMPLES_PER_MS;
+        while (!done())
+        {
+            if (c.now() >= end)
+            {
+                std::printf("  run_until: no %s in %u ms\n", what, max_ms);
+                return false;
+            }
+            c.advance_to(c.now() + sample);
+        }
+        return true;
+    }
+    /// Up: READY (power-on or a restart; STARTUP_MS on the card, the spec's limit 250 ms).
+    bool up(DpCard &c) { return run_until(c, [&] { return c.ready(); }, "READY", 250); }
 
     std::vector<uint8_t> le16(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8)}; }
     std::vector<uint8_t> le32(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)}; }
@@ -54,7 +75,7 @@ namespace
     {
         S c;
         std::vector<Event> seen;
-        Card() { up(c); }
+        Card() { CHECK(up(c)); }
         void take()
         {
             for (auto &e : c.host_events())
@@ -88,7 +109,7 @@ namespace
                 return r;
             for (const uint8_t b : bytes)
                 c.write(dp::DATA, b);
-            run_ms(c, 1);
+            CHECK(until_event(dp::EV_XFERDONE));
             return first(dp::EV_XFERDONE, true);
         }
         /// The first event of `kind` seen (and taken, with `take_it`), or one of kind 0.
@@ -120,6 +141,12 @@ namespace
             for (const Event &e : seen)
                 n += e.kind == kind;
             return n;
+        }
+        /// Until `n` events of `kind` are in `seen` (each kept), `max_ms` at most: false, said, if they don't come.
+        bool until_event(uint8_t kind, size_t n = 1, uint32_t max_ms = 5000)
+        {
+            const std::string what = "event $" + std::to_string(kind) + " (x" + std::to_string(n) + ")";
+            return run_until(c, [&] { return count(kind) >= n; }, what.c_str(), max_ms);
         }
         F &fw() { return c.firmware(); }
         /// `ms` of the tap's source `src` (F::TAP_OUT the output), left then right.
@@ -259,7 +286,7 @@ TEST(the_identity_features_and_info)
     CHECK_EQ(c.peek(dp::FEATURES + 2), 0xFF);
     CHECK_EQ(c.peek(dp::FEATURES + 3), 0x0F); // TONE, SIDMODEL, FWUPDATE, MOD; SNES 0
     CHECK(!(c.peek(dp::STATUS) & dp::ST_READY));
-    up(c);
+    CHECK(up(c));
     CHECK(c.peek(dp::STATUS) & dp::ST_READY);
     Card k;
     const auto id = k.call(dp::IDENTIFY);
@@ -294,7 +321,7 @@ TEST(handles_typed_and_plain_and_the_protocols_memory_commands)
     CHECK_EQ(k.status(dp::MEM_COPY, cat({le16(3), le32(0), le16(2), le32(0), le32(1)})), F::DP_E_KIND);
     CHECK_EQ(k.status(dp::MEM_WRITE, cat({le16(3), le32(0), le32(1)})), 0); // a plain handle takes bytes
     k.c.write(dp::DATA, 0x55);
-    run_ms(k.c, 1);
+    CHECK(k.until_event(dp::EV_XFERDONE));
     CHECK_EQ(k.status(dp::MEM_READ, cat({le16(3), le32(0), le32(1)})), dp::E_UNKNOWN);
     CHECK_EQ(k.status(dp::MEM_ALLOC, cat({le16(4), le32(256), {dp::MA_MAPPABLE}})), dp::E_PARAM); // no aperture
     // A plain handle played: E_KIND; one that isn't: E_HANDLE.
@@ -312,7 +339,7 @@ TEST(handles_typed_and_plain_and_the_protocols_memory_commands)
     CHECK_EQ(k.status(F::DP_MUSIC_LOAD, cat({le16(6), le32(64)}), 3), 0);
     k.c.write(dp::DATA, 1);
     k.c.write(dp::CTRL, dp::CTRL_XABORT);
-    run_ms(k.c, 1);
+    CHECK(k.until_event(dp::EV_XFERDONE));
     CHECK_EQ(k.first(dp::EV_XFERDONE).status, dp::E_ABORTED);
     CHECK(k.c.handle(6) == nullptr);
     // FREEALL: every object.
@@ -348,15 +375,18 @@ TEST(the_commands_answer_at_their_class_numbers)
     CHECK(k.fw().beeping());
     const auto t = k.tap(F::TAP_OUT, 20);
     CHECK(peak(t, 0) > 1000);
-    run_ms(k.c, 20);
+    CHECK(k.until_event(F::EV_BEEP_DONE));
     const auto done = k.first(F::EV_BEEP_DONE);
     CHECK_EQ(done.kind, F::EV_BEEP_DONE);
     CHECK_EQ(done.tag, 0x42);
-    // RESET: every sound stops, the volumes 255, the EQ off; the handles stay.
+    // RESET: every sound stops, the volumes 255, the EQ off; the handles stay. It acts as it is written (the base's
+    // reset_card(), the firmware's dp_reset()), so all of it is checked at once, with no time for a late stop to
+    // hide in; READY stays set across it.
     CHECK_EQ(k.status(dp::MEM_ALLOC, cat({le16(1), le32(256), {0}})), 0);
     CHECK_EQ(k.status(F::DP_BEEP, cat({le16(500), le16(2000), {0}})), 0);
+    REQUIRE(k.fw().beeping());
     k.c.write(dp::CTRL, dp::CTRL_RESET);
-    up(k.c);
+    CHECK(k.c.peek(dp::STATUS) & dp::ST_READY);
     CHECK(!k.fw().beeping());
     CHECK_EQ(k.fw().volume_left(), 255);
     CHECK(!k.fw().eq_enabled());
@@ -378,7 +408,9 @@ TEST(a_sid_tune_plays_through_the_6510)
     REQUIRE(info.data.size() == 104u);
     CHECK_EQ(std::string(reinterpret_cast<const char *>(&info.data[8])), std::string("DP TUNE"));
     CHECK_EQ(k.status(F::DP_TUNE_PLAY, cat({le16(10), {0, 0}, le32(0), le16(0)}), 0x21), 0);
-    run_ms(k.c, 200);
+    CHECK(k.until_event(F::EV_TUNE_STARTED));
+    // Five play calls made, as TUNE_STATUS counts them (one a frame).
+    CHECK(run_until(k.c, [&] { return u32(k.call(F::DP_TUNE_STATUS).data, 10) >= 5u; }, "5 play calls"));
     const auto started = k.first(F::EV_TUNE_STARTED);
     CHECK_EQ(started.tag, 0x21);
     CHECK_EQ(u16(started.data, 0), 10u);
@@ -409,7 +441,7 @@ TEST(a_sample_effect_plays_on_the_es5503)
     CHECK(peak(t, 0) > 500);
     const double hz = crossings_hz(t, 0);
     CHECK(hz > 235 && hz < 265);
-    run_ms(k.c, 400); // 4,096 bytes at 8 kHz: half a second
+    CHECK(k.until_event(F::EV_VOICE_DONE)); // 4,096 bytes at 8 kHz: half a second
     const auto vd = k.first(F::EV_VOICE_DONE);
     CHECK_EQ(vd.tag, 0x33);
     REQUIRE(vd.data.size() == 2u);
@@ -443,7 +475,7 @@ TEST(a_stream_plays_its_chunks_and_ends)
     const auto t = k.tap(F::SRC_STREAMS, 60);
     CHECK(peak(t, 0) > 1000);
     CHECK(std::abs(crossings_hz(t, 0) - 375.0) < 30);
-    run_ms(k.c, 100);
+    CHECK(k.until_event(F::EV_STREAM_ENDED));
     const auto ended = k.first(F::EV_STREAM_ENDED);
     CHECK_EQ(ended.tag, 0x50);
     CHECK_EQ(u16(ended.data, 0), 30u);
@@ -470,7 +502,7 @@ TEST(music_names_its_samples_by_handle_and_frees_its_block_when_done)
     CHECK_EQ(u32(done.data, 4), 1u); // entries
     CHECK_EQ(k.status(F::DP_MUSIC_PLAY, cat({le16(40), {2}}), 0x41), 0); // its handle freed when done
     CHECK_EQ(k.fw().music_state(), F::M_PLAYING);
-    run_ms(k.c, 100);
+    CHECK(k.until_event(F::EV_MUSIC_DONE));
     const auto md = k.first(F::EV_MUSIC_DONE);
     CHECK_EQ(md.tag, 0x41);
     CHECK_EQ(u16(md.data, 0), 40u);
@@ -512,18 +544,19 @@ TEST(a_mod_plays_its_notes_positions_and_end)
     CHECK_EQ(pos.tag, 0x81);
     CHECK(pos.data == std::vector<uint8_t>({50, 0, 0, 0}));
     // Position 1 at 960 ms (16 rows x 3 ticks x 20 ms): C-4 on channel 2 (right), an octave up.
-    run_ms(k.c, 600);
+    CHECK(k.until_event(F::EV_MOD_POSITION));
     pos = k.first(F::EV_MOD_POSITION, true);
     CHECK(pos.data == std::vector<uint8_t>({50, 0, 1, 1}));
     t = k.tap(F::SRC_MOD, 400);
     CHECK(std::abs(crossings_hz(t, 1) - 518.0) < 12);
     // The end at 1,920 ms: MOD_ENDED with its time, then silence.
-    run_ms(k.c, 600);
+    CHECK(k.until_event(F::EV_MOD_ENDED));
     const auto end = k.first(F::EV_MOD_ENDED);
     CHECK_EQ(end.tag, 0x81);
     CHECK_EQ(u16(end.data, 0), 50u);
     CHECK(u32(end.data, 2) >= 1915u && u32(end.data, 2) <= 1925u);
     CHECK_EQ(k.call(F::DP_MOD_STATUS).data[0], 3); // ended
+    // Nothing sounds after the end: 50 ms (two and a half of the player's 20 ms ticks), a span with no state to end it.
     CHECK_EQ(peak(k.tap(F::SRC_MOD, 50), 0), 0);
 }
 
@@ -537,16 +570,19 @@ TEST(a_mod_loops_pauses_mixes_mono_and_stops_at_its_length)
     auto t = k.tap(F::SRC_MOD, 100);
     CHECK(peak(t, 0) > 1000 && peak(t, 1) > 1000); // mono: both sides
     CHECK_EQ(k.status(F::DP_MOD_PAUSE), 0);
+    // Nothing sounds while paused: 50 ms (two and a half ticks), a span with no state to end it.
     CHECK_EQ(peak(k.tap(F::SRC_MOD, 50), 0), 0);
     CHECK_EQ(k.status(F::DP_MOD_PAUSE), dp::E_STATE);
     CHECK_EQ(k.status(F::DP_MOD_RESUME), 0);
-    run_ms(k.c, 250);
+    CHECK(k.until_event(F::EV_MOD_ENDED));
     const auto end = k.first(F::EV_MOD_ENDED);
     CHECK(u32(end.data, 2) >= 299u && u32(end.data, 2) <= 301u);
     // LOOP over the song's end: back to the restart position, no MOD_ENDED.
     k.seen.clear();
     CHECK_EQ(k.status(F::DP_MOD_PLAY, mod_play_args(51, 1, ModPlayer::LOOP)), 0);
-    run_ms(k.c, 2000); // position 1 at speed 6 (the speed is set in position 0): 1,920 ms
+    // Position 1 at speed 6 (the speed is set in position 0): 1,920 ms, then back to 0 (its second MOD_POSITION):
+    // the song's end passed, and no MOD_ENDED.
+    CHECK(k.until_event(F::EV_MOD_POSITION, 2));
     CHECK_EQ(k.count(F::EV_MOD_ENDED), 0u);
     CHECK_EQ(k.count(F::EV_MOD_POSITION), 2u); // 1, then 0
     CHECK_EQ(k.status(F::DP_MOD_STOP), 0);
@@ -723,7 +759,7 @@ TEST(a_beep_of_no_length_answers_with_its_own_tag)
     Card k;
     CHECK_EQ(k.status(F::DP_BEEP, cat({le16(1000), le16(100), {0}}), 0x21), 0);
     CHECK_EQ(k.status(F::DP_BEEP, cat({le16(1000), le16(0), {0}}), 0x22), 0);
-    run_ms(k.c, 5);
+    CHECK(k.until_event(F::EV_BEEP_DONE, 2));
     k.take();
     std::vector<uint8_t> tags;
     for (const Event &e : k.seen)
@@ -739,7 +775,7 @@ TEST(a_mod_that_ends_on_its_first_row_says_so)
     const auto file = mod({{{0, 0, 428, 1, 0xF, 0}}}, {0});
     CHECK_EQ(k.load(F::DP_MOD_LOAD, cat({le16(51), le32(uint32_t(file.size()))}), file).status, 0);
     CHECK_EQ(k.status(F::DP_MOD_PLAY, mod_play_args(51, 0, 0), 0x83), 0);
-    run_ms(k.c, 20);
+    CHECK(k.until_event(F::EV_MOD_ENDED));
     CHECK_EQ(k.count(F::EV_MOD_ENDED), 1u);
     CHECK_EQ(k.first(F::EV_MOD_ENDED).tag, 0x83);
     CHECK_EQ(u16(k.first(F::EV_MOD_ENDED).data, 0), 51u);

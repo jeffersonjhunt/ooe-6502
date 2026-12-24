@@ -730,8 +730,9 @@ and `trace_probe SCENARIO --bench` measures it by hand.
 
 `OOE_MEASURE=1` (the owner, 2026-12-18, from the test audit): the measurements kept out of the gate are taken and
 printed, never checked: the demo's golden frames (`test_bios`) and the OO-2 web build's speed (`boot-oo2.mjs`).
-The host's own time in a suite (a SID's catch-up, a full audio buffer's writes, hostile MP3 frames) is printed
-through `perf_record()` as `host-us`, never held to a bound, and kept out of the ledger.
+No suite reads the host's clock (the owner, 2026-12-18: no wall-clock time in a test, gate, bench or profile). The
+three that printed the host's time as `host-us` (a SID's catch-up, a full audio buffer's writes, hostile MP3 frames)
+measured only the host's speed, so they came out (ooe-6502#85).
 
 ## Open questions ##
 

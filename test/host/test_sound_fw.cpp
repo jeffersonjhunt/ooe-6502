@@ -75,15 +75,72 @@ namespace
     };
 
     /// A firmware on a fake port, powered on and up.
+    ///
+    /// Its waits end on what the firmware does (READY, a reply by its tag, an event, a transfer open), a sample at a
+    /// time; the limit (a second of the card's samples by default) is only how long before that counts as never: a
+    /// wait that reaches it says what it waited for and returns false, and the case fails on it. A wait that reads
+    /// EVT keeps what it read for events().
     struct Card
     {
         FakePort port;
         SoundFw fw;
-        explicit Card(unsigned units = 128) : fw(port, units)
+        std::vector<Event> kept; ///< events a wait read from EVT, not yet given out by events()
+        static constexpr uint64_t SECOND = SoundFw::RATE; ///< a second of the card's samples
+        explicit Card(unsigned units = 128) : fw(port, units) { CHECK(until_ready()); }
+        /// A sample at a time until `done()`; false (said) if it hasn't by `limit` samples.
+        template <typename F>
+        bool until(F done, const std::string &what, uint64_t limit = SECOND)
         {
-            fw.advance(SoundFw::STARTUP_MS * SoundFw::SAMPLES_PER_MS);
-            CHECK(fw.ready());
+            for (uint64_t n = 0; !done(); ++n)
+            {
+                if (n >= limit)
+                {
+                    std::printf("  Card: no %s in %llu samples\n", what.c_str(), static_cast<unsigned long long>(limit));
+                    return false;
+                }
+                fw.advance(1);
+            }
+            return true;
         }
+        bool until_ready() { return until([&] { return fw.ready(); }, "READY"); }
+        /// Until the transfer of the command tagged `tag` is open (its reply in EVT with it).
+        bool until_open(uint8_t tag)
+        {
+            return until([&] { return fw.xfer_open() && fw.xtag() == tag; }, "transfer open for tag " + std::to_string(tag));
+        }
+        /// Until `n` replies tagged `tag` have come since the call (read from EVT, kept for events()).
+        bool until_reply(uint8_t tag, unsigned n = 1)
+        {
+            const size_t from = kept.size();
+            return until(
+                [&] {
+                    read();
+                    unsigned seen = 0;
+                    for (size_t i = from; i < kept.size(); ++i)
+                        seen += kept[i].kind == SoundFw::EV_REPLY && kept[i].tag() == tag;
+                    return seen >= n;
+                },
+                "reply tagged " + std::to_string(tag));
+        }
+        /// Until an event of `kind` has come since the call (read from EVT, kept for events()).
+        bool until_event(uint8_t kind)
+        {
+            const size_t from = kept.size();
+            return until(
+                [&] {
+                    read();
+                    for (size_t i = from; i < kept.size(); ++i)
+                        if (kept[i].kind == kind)
+                            return true;
+                    return false;
+                },
+                "event of kind " + std::to_string(kind));
+        }
+        /// The record for `cmd` can't run: EVT hasn't the room its reply needs, so run_one() holds it (and nobody
+        /// reading, it stays held).
+        bool reply_held(uint8_t cmd) const { return SoundFw::EVT_BYTES - fw.evt_len() < SoundFw::reply_room_for(cmd); }
+        /// Nothing more to come: every record run (their replies out) and EVT read to empty.
+        bool idle() const { return fw.cmd_free() == SoundFw::CMD_BYTES && !fw.evt_len(); }
         void send(uint8_t cmd, uint8_t tag, std::vector<uint8_t> params = {})
         {
             send_raw(cmd, static_cast<uint8_t>(params.size()), tag, params);
@@ -101,10 +158,9 @@ namespace
             for (const uint8_t b : bytes)
                 CHECK(fw.data_write(b));
         }
-        /// Every event waiting, parsed.
-        std::vector<Event> events()
+        /// Every event waiting in EVT, parsed, into `kept`.
+        void read()
         {
-            std::vector<Event> out;
             while (fw.evt_len())
             {
                 Event e;
@@ -112,8 +168,15 @@ namespace
                 const uint8_t n = fw.evt_read();
                 for (unsigned i = 0; i < n; ++i)
                     e.body.push_back(fw.evt_read());
-                out.push_back(e);
+                kept.push_back(e);
             }
+        }
+        /// Every event since the last call: those a wait read, then those waiting, parsed.
+        std::vector<Event> events()
+        {
+            read();
+            std::vector<Event> out;
+            out.swap(kept);
             return out;
         }
     };
@@ -179,7 +242,7 @@ TEST(ready_comes_after_the_start_up_and_identify_says_what_the_card_is)
     CHECK(!fw.take_ready());
     Card c(64);
     c.send(SoundFw::IDENTIFY, 7);
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(7));
     const auto ev = c.events();
     REQUIRE(ev.size() == 1);
     CHECK_EQ(ev[0].kind, SoundFw::EV_REPLY);
@@ -205,7 +268,10 @@ TEST(every_command_gets_one_reply_in_order)
     c.send(SoundFw::CHECKSUM, 2, {SoundFw::SAMPLE_LOAD, 5});
     c.send(SoundFw::NOP, 3);
     c.send(SoundFw::TIME, 4);
-    c.fw.advance(5);
+    REQUIRE(c.until_reply(1));
+    // A named span: the three behind it were due with the load (a sample after their last byte) and were held then,
+    // waiting on its transfer; a millisecond more (a step of the firmware's own) shows they stay held.
+    c.fw.advance(SoundFw::SAMPLES_PER_MS);
     auto ev = c.events();
     REQUIRE(ev.size() == 1); // the load's reply; the rest wait
     CHECK_EQ(ev[0].tag(), 1);
@@ -217,7 +283,7 @@ TEST(every_command_gets_one_reply_in_order)
     CHECK(!c.fw.xfer_open());
     CHECK(c.fw.take_xdone());
     CHECK(!c.fw.data_write(0)); // no transfer: dropped
-    c.fw.advance(5);
+    REQUIRE(c.until_reply(4));
     ev = c.events();
     REQUIRE(ev.size() == 4);
     CHECK_EQ(ev[0].kind, SoundFw::EV_XFERDONE);
@@ -249,12 +315,19 @@ TEST(a_full_event_fifo_loses_events_never_replies)
     {
         c.send(SoundFw::SAMPLE_LOAD, i, sample_load(i, 16));
         issued.push_back(i);
-        c.fw.advance(2);
-        if (!c.fw.xfer_open())
+        // Run (its transfer open) or held: its reply can't have its room, nobody reading, so it waits. Which of the
+        // two is the firmware's state, never a count of samples.
+        REQUIRE(c.until([&] { return c.fw.cmd_free() == SoundFw::CMD_BYTES || c.reply_held(SoundFw::SAMPLE_LOAD); },
+                        "SAMPLE_LOAD run or held for room"));
+        if (c.fw.cmd_free() != SoundFw::CMD_BYTES)
             break; // its reply has no room: it waits
+        REQUIRE(c.fw.xfer_open());
+        const size_t len = c.fw.evt_len();
+        const uint32_t lost_before = c.fw.events_lost();
         c.data(noise(16, i));
         ++completed;
-        c.fw.advance(2);
+        REQUIRE(c.until([&] { return c.fw.evt_len() > len || c.fw.events_lost() > lost_before; },
+                        "XFERDONE posted or counted lost"));
     }
     CHECK(c.fw.evlost());
     CHECK(completed > 100);
@@ -265,19 +338,28 @@ TEST(a_full_event_fifo_loses_events_never_replies)
     }
     std::vector<uint8_t> replies;
     unsigned done = 0;
-    for (int round = 0; round < 50; ++round)
+    // Read, a sample at a time, until every command is answered and nothing more can come: every record run, no
+    // transfer open, EVT read to empty (the last load's XFERDONE, a sample after its data, read too).
+    for (uint64_t n = 0;; ++n)
     {
         for (const Event &e : c.events())
             if (e.kind == SoundFw::EV_REPLY)
                 replies.push_back(e.tag());
             else if (e.kind == SoundFw::EV_XFERDONE)
                 ++done;
+        if (replies.size() >= issued.size() && c.idle() && !c.fw.xfer_open())
+            break;
+        if (n >= Card::SECOND)
+        {
+            std::printf("  still %zu replies of %zu after a second\n", replies.size(), issued.size());
+            break;
+        }
         if (c.fw.xfer_open()) // the waiting load opened its transfer now
         {
             c.data(noise(16, 99));
             ++completed;
         }
-        c.fw.advance(2);
+        c.fw.advance(1);
     }
     std::printf("  %u loads done, %u XFERDONEs read, %u lost; %zu replies of %zu commands\n", completed, done,
                 c.fw.events_lost(), replies.size(), issued.size());
@@ -286,7 +368,7 @@ TEST(a_full_event_fifo_loses_events_never_replies)
     CHECK_EQ(done + c.fw.events_lost(), completed);
     const uint32_t lost = c.fw.events_lost();
     c.send(SoundFw::LOSTCLR, 9);
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(9));
     const auto ev = c.events();
     REQUIRE(ev.size() == 1);
     CHECK_EQ(ev[0].body[2] | ev[0].body[3] << 8, static_cast<int>(lost));
@@ -304,7 +386,7 @@ TEST(a_record_with_the_wrong_n_is_refused_at_the_door)
     c.send(0x1F, 3); // no such command
     CHECK_EQ(c.fw.error(), SoundFw::E_UNKNOWN);
     c.send(SoundFw::NOP, 4);
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(4));
     const auto ev = c.events();
     REQUIRE(ev.size() == 4);
     CHECK_EQ(ev[0].tag(), 1);
@@ -329,11 +411,26 @@ namespace
         {
             const uint8_t slot = static_cast<uint8_t>(first_slot + i);
             c.send(SoundFw::SAMPLE_LOAD, 0xF0, sample_load(slot, 16));
-            c.fw.advance(2);
-            if (!c.fw.xfer_open())
+            // Run (its transfer open) or held for its reply's room, by the firmware's state (as in
+            // a_full_event_fifo_loses_events_never_replies).
+            if (!c.until([&] { return c.fw.cmd_free() == SoundFw::CMD_BYTES || c.reply_held(SoundFw::SAMPLE_LOAD); },
+                         "SAMPLE_LOAD run or held for room"))
+            {
+                ::ooe::test::fail(__FILE__, __LINE__, "flood: a load neither ran nor was held");
+                break;
+            }
+            if (c.fw.cmd_free() != SoundFw::CMD_BYTES)
                 break; // its reply waits for room
+            if (!c.fw.xfer_open())
+            {
+                ::ooe::test::fail(__FILE__, __LINE__, "flood: a load ran but opened no transfer");
+                break;
+            }
+            const size_t len = c.fw.evt_len();
+            const uint32_t lost = c.fw.events_lost();
             c.data(noise(16, slot));
-            c.fw.advance(2);
+            if (!c.until([&] { return c.fw.evt_len() > len || c.fw.events_lost() > lost; }, "XFERDONE posted or counted lost"))
+                ::ooe::test::fail(__FILE__, __LINE__, "flood: no XFERDONE");
         }
         return SoundFw::EVT_BYTES - c.fw.evt_len();
     }
@@ -345,12 +442,8 @@ namespace
             if (c.fw.evt_len())
                 bytes.push_back(c.fw.evt_read());
             c.fw.advance(1);
-            if (!c.fw.evt_len() && guard > 20)
-            {
-                c.fw.advance(20);
-                if (!c.fw.evt_len())
-                    break;
-            }
+            if (c.idle()) // every record run and its reply read: nothing more comes
+                break;
         }
         std::vector<Event> out;
         for (size_t i = 0; i + 1 < bytes.size();)
@@ -380,13 +473,13 @@ TEST(a_reply_keeps_its_room_with_the_fifo_nearly_full)
     tune.push_back(0x60);
     tune.push_back(0x60);
     c.send(SoundFw::TUNE_LOAD, 1, {0, static_cast<uint8_t>(tune.size()), 0, 0});
-    c.fw.advance(2);
+    REQUIRE(c.until_open(1));
     c.data(tune);
     c.send(SoundFw::SAMPLE_LOAD, 2, sample_load(200, 64));
-    c.fw.advance(2);
+    REQUIRE(c.until_open(2));
     c.data(noise(64, 3));
     c.send(SoundFw::EFFECT_DEF, 3, {1, 0, 1, 0xFF, 0x10, 0x27, 0x21, 0x00, 0x1B, 0x00, 0, 8, 0x00, 0xF0, 0, 0, 0});
-    c.fw.advance(4);
+    REQUIRE(c.until_reply(3)); // behind the sample's XFERDONE
     for (const Event &e : c.events())
         if (e.kind == SoundFw::EV_XFERDONE)
             CHECK_EQ(e.body.at(6), 0); // the tune and the sample taken
@@ -427,7 +520,7 @@ TEST(a_reply_keeps_its_room_with_the_fifo_nearly_full)
     s.send(SoundFw::EFFECT_DEF, 3, {1, 0, 1, 0xFF, 0x10, 0x27, 0x21, 0x00, 0x1B, 0x00, 0, 8, 0x00, 0xF0, 0, 0, 0});
     for (int i = 0; i < 6; ++i)
         s.send(SoundFw::PLAY, 4, {1, 255, 128, 0, 0, 0, 1});
-    s.fw.advance(4);
+    REQUIRE(s.until_reply(4, 6)); // the six PLAYs', behind EFFECT_DEF's
     s.events();
     flood(s, 10);
     // 12 bytes free, as the review found it: room for PLAY's reply (5), or for VOICE_STOLEN (9), not both.
@@ -456,7 +549,7 @@ TEST(a_record_too_short_is_refused_at_the_door_too)
     CHECK_EQ(c.fw.error(), SoundFw::E_PARAM);
     c.send(SoundFw::TIME, 3); // the next parses
     CHECK(!c.fw.err());
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(3));
     const auto ev = c.events();
     REQUIRE(ev.size() == 3);
     CHECK_EQ(ev[0].status(), SoundFw::E_PARAM);
@@ -472,12 +565,14 @@ TEST(events_masked_off_are_neither_sent_nor_lost)
     Card c;
     CHECK_EQ(c.fw.event_mask(), 0xFF);
     c.send(SoundFw::EVENTS, 1, {static_cast<uint8_t>(0xFF & ~0x02)});
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(1));
     CHECK_EQ(c.fw.event_mask(), 0xFD);
     c.send(SoundFw::SAMPLE_LOAD, 2, sample_load(0, 4));
-    c.fw.advance(2);
+    REQUIRE(c.until_open(2));
     c.data(noise(4, 1));
-    c.fw.advance(2);
+    // A named span: the firmware finishes a transfer at the next sample (its XFERDONE then, here masked off); a
+    // millisecond of the card shows nothing is sent or counted lost.
+    c.fw.advance(SoundFw::SAMPLES_PER_MS);
     auto ev = c.events();
     REQUIRE(ev.size() == 2);
     CHECK_EQ(ev[0].kind, SoundFw::EV_REPLY);
@@ -486,9 +581,9 @@ TEST(events_masked_off_are_neither_sent_nor_lost)
     CHECK(!c.fw.evlost());
     c.send(SoundFw::EVENTS, 3, {0xFF});
     c.send(SoundFw::SAMPLE_LOAD, 4, sample_load(1, 4));
-    c.fw.advance(2);
+    REQUIRE(c.until_open(4));
     c.data(noise(4, 2));
-    c.fw.advance(2);
+    REQUIRE(c.until_event(SoundFw::EV_XFERDONE));
     ev = c.events();
     REQUIRE(ev.size() == 3);
     CHECK_EQ(ev[2].kind, SoundFw::EV_XFERDONE);
@@ -502,7 +597,7 @@ TEST(xferabort_runs_at_once_behind_a_record_waiting_on_its_load)
     c.send(SoundFw::TUNE_LOAD, 1, {0, 200, 0, 0});
     c.send(SoundFw::TUNE_PLAY, 2, {0, 0, 0, 0, 0, 0, 0, 0, 0});
     c.send(SoundFw::XFERABORT, 3);
-    c.fw.advance(4);
+    REQUIRE(c.until_reply(2)); // the play's, last
     CHECK(!c.fw.xfer_open());
     const auto ev = c.events();
     REQUIRE(ev.size() == 3);
@@ -524,9 +619,11 @@ namespace
         t.resize(size, 0);
         t[0x7C] = 0x60;
         c.send(SoundFw::TUNE_LOAD, 0x31, {slot, static_cast<uint8_t>(size), static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size >> 16)});
-        c.fw.advance(2);
+        if (!c.until_open(0x31))
+            return 0xFF;
         c.data(t);
-        c.fw.advance(2);
+        if (!c.until_event(SoundFw::EV_XFERDONE))
+            return 0xFF;
         uint8_t status = 0xFF;
         for (const Event &e : c.events())
             if (e.kind == SoundFw::EV_XFERDONE)
@@ -537,7 +634,8 @@ namespace
     uint8_t load_sample(Card &c, uint8_t slot, uint32_t len)
     {
         c.send(SoundFw::SAMPLE_LOAD, 0x32, sample_load(slot, len));
-        c.fw.advance(2);
+        if (!c.until_reply(0x32))
+            return 0xFF;
         uint8_t status = 0xFF;
         for (const Event &e : c.events())
             if (e.kind == SoundFw::EV_REPLY)
@@ -545,14 +643,16 @@ namespace
         if (status)
             return status;
         c.data(std::vector<uint8_t>(len, 0x55));
-        c.fw.advance(2);
+        if (!c.until_event(SoundFw::EV_XFERDONE))
+            return 0xFF;
         c.events();
         return 0;
     }
     uint8_t ask_status(Card &c, uint8_t cmd, const std::vector<uint8_t> &p = {})
     {
         c.send(cmd, 0x33, p);
-        c.fw.advance(3);
+        if (!c.until_reply(0x33))
+            return 0xFF; // said; no status is 0xFF, so the caller's check fails
         for (const Event &e : c.events())
             if (e.kind == SoundFw::EV_REPLY && e.tag() == 0x33)
                 return e.status();
@@ -629,9 +729,8 @@ TEST(a_refused_load_leaves_the_slot_as_it_was)
     const uint8_t playing = c.fw.tune_state();
     CHECK(playing != SoundFw::T_STOPPED);
     c.send(SoundFw::SAMPLE_LOAD, 0x34, sample_load(9, 100));
-    c.fw.advance(2);
+    REQUIRE(c.until_open(0x34));
     c.events();
-    REQUIRE(c.fw.xfer_open());
     CHECK_EQ(ask_status(c, SoundFw::TUNE_LOAD, {0, 200, 0, 0}), SoundFw::E_XFER);
     CHECK_EQ(c.fw.tune_state(), playing);
     CHECK_EQ(ask_status(c, SoundFw::TUNE_INFO, {0}), 0);
@@ -688,12 +787,12 @@ TEST(every_way_of_freeing_gives_the_store_back)
             for (int i = 0; i < 4; ++i)
                 blk.push_back(static_cast<uint8_t>(x >> (8 * i)));
         c.send(SoundFw::MUSIC_LOAD, 0x35, {0, static_cast<uint8_t>(blk.size()), 0, 0});
-        c.fw.advance(2);
+        REQUIRE(c.until_open(0x35));
         c.data(blk);
-        c.fw.advance(2);
+        REQUIRE(c.until_event(SoundFw::EV_XFERDONE));
         CHECK_EQ(c.fw.store_free(), all - blk.size());
         CHECK_EQ(ask_status(c, SoundFw::MUSIC_PLAY, {0, 2}), 0);
-        c.fw.advance(30 * SoundFw::SAMPLES_PER_MS);
+        REQUIRE(c.until([&] { return c.fw.music_state() == SoundFw::M_STOPPED; }, "the block's end")); // its 10 ms note
         CHECK_EQ(c.fw.store_free(), all);
     }
     {
@@ -729,15 +828,15 @@ TEST(the_store_refuses_what_doesn_t_fit_at_each_size)
         c.send(SoundFw::SAMPLE_LOAD, 2, sample_load(0, size));     // all of it
         c.send(SoundFw::XFERABORT, 3);
         c.send(SoundFw::SAMPLE_LOAD, 4, sample_load(1, size / 2)); // half, twice: then nothing more
-        c.fw.advance(2);
+        REQUIRE(c.until_open(4));
         c.data(std::vector<uint8_t>(size / 2, 0x11));
-        c.fw.advance(2);
+        REQUIRE(c.until_event(SoundFw::EV_XFERDONE));
         c.send(SoundFw::SAMPLE_LOAD, 5, sample_load(2, size / 2));
-        c.fw.advance(2);
+        REQUIRE(c.until_open(5));
         c.data(std::vector<uint8_t>(size / 2, 0x22));
-        c.fw.advance(2);
+        REQUIRE(c.until_event(SoundFw::EV_XFERDONE));
         c.send(SoundFw::SAMPLE_LOAD, 6, sample_load(3, 1));
-        c.fw.advance(2);
+        REQUIRE(c.until_reply(6));
         std::vector<uint8_t> status;
         for (const Event &e : c.events())
             if (e.kind == SoundFw::EV_REPLY)
@@ -759,10 +858,10 @@ TEST(checksum_is_crc_32_of_what_came)
     {
         const std::vector<uint8_t> bytes = noise(len, static_cast<uint32_t>(len));
         c.send(SoundFw::SAMPLE_LOAD, 1, sample_load(9, static_cast<uint32_t>(len)));
-        c.fw.advance(2);
+        REQUIRE(c.until_open(1));
         c.data(bytes);
         c.send(SoundFw::CHECKSUM, 2, {SoundFw::SAMPLE_LOAD, 9});
-        c.fw.advance(3);
+        REQUIRE(c.until_reply(2)); // behind the XFERDONE
         const auto ev = c.events();
         REQUIRE(ev.size() == 3);
         CHECK_EQ(ev[2].status(), 0);
@@ -770,7 +869,7 @@ TEST(checksum_is_crc_32_of_what_came)
         CHECK_EQ(le32(ev[2].body, 6), len);
     }
     c.send(SoundFw::CHECKSUM, 3, {SoundFw::SAMPLE_LOAD, 10}); // nothing there
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(3));
     const auto ev = c.events();
     REQUIRE(ev.size() == 1);
     CHECK_EQ(ev[0].status(), SoundFw::E_SLOT);
@@ -779,12 +878,14 @@ TEST(checksum_is_crc_32_of_what_came)
 TEST(reset_empties_both_fifos_and_abandons_a_transfer_but_keeps_the_store)
 {
     Card c;
+    // The waits here leave EVT unread, so RESET has its events to empty.
     c.send(SoundFw::SAMPLE_LOAD, 1, sample_load(0, 10));
-    c.fw.advance(2);
+    REQUIRE(c.until_open(1));
+    const size_t len = c.fw.evt_len();
     c.data(noise(10, 3));
-    c.fw.advance(2);
+    REQUIRE(c.until([&] { return c.fw.evt_len() > len; }, "XFERDONE"));
     c.send(SoundFw::SAMPLE_LOAD, 2, sample_load(1, 10));
-    c.fw.advance(2);
+    REQUIRE(c.until_open(2));
     CHECK(c.fw.xfer_open());
     c.fw.cmd_write(SoundFw::NOP); // a half-written record
     const unsigned before = c.port.silenced;
@@ -796,16 +897,16 @@ TEST(reset_empties_both_fifos_and_abandons_a_transfer_but_keeps_the_store)
     CHECK(c.fw.ready());
     c.send(SoundFw::CHECKSUM, 3, {SoundFw::SAMPLE_LOAD, 0}); // kept; the record parses afresh
     c.send(SoundFw::CHECKSUM, 4, {SoundFw::SAMPLE_LOAD, 1}); // abandoned
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(4));
     const auto ev = c.events();
     REQUIRE(ev.size() == 2);
     CHECK_EQ(ev[0].status(), 0);
     CHECK_EQ(ev[1].status(), SoundFw::E_SLOT);
     c.fw.restart(); // FWRESTART: the store emptied, READY again later
     CHECK(!c.fw.ready());
-    c.fw.advance(SoundFw::STARTUP_MS * SoundFw::SAMPLES_PER_MS);
+    REQUIRE(c.until_ready());
     c.send(SoundFw::CHECKSUM, 5, {SoundFw::SAMPLE_LOAD, 0});
-    c.fw.advance(2);
+    REQUIRE(c.until_reply(5));
     const auto ev2 = c.events();
     REQUIRE(ev2.size() == 1);
     CHECK_EQ(ev2[0].status(), SoundFw::E_SLOT);
@@ -815,18 +916,104 @@ namespace
 {
     // --- tunes, on the real front end ---------------------------------------------------------------------
 
+    /// Dev(PACED): a scene's script at a millisecond a step, as mixed_hash()'s pinned hash was taken.
+    constexpr bool PACED = true;
+
     /// The card at PAL's SID clock as the host's (a host cycle a SID clock), powered on and up.
+    ///
+    /// Its waits end on what the card does (READY, a reply by its tag, an event, a transfer open), checked each
+    /// sample's worth of host cycles; the limit is only how long before that counts as never: a wait that reaches it
+    /// says what it waited for and returns false. Paced, each of the constructor's, load()'s, play()'s and ask()'s
+    /// waits still ends on its condition, then the rest of its step runs (the start-up's 21 ms, a millisecond a
+    /// command), so the card's time at each command is the script's.
     struct Dev
     {
         SoundCard3 card;
         BareClock bare{SoundCard::PAL_HZ}; ///< the host's cycles: PAL SID clocks
-        Dev()
+        std::vector<Event> kept;            ///< events a wait read from EVT, not yet given out by events()
+        bool paced{false};
+        static constexpr uint64_t SAMPLE = SoundCard::PAL_HZ / SoundFw::RATE; ///< host cycles a wait steps: about a sample
+        explicit Dev(bool pace = false) : paced(pace)
         {
-            ms(SoundFw::STARTUP_MS + 1);
+            CHECK(until([&] { return (card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_READY) != 0; }, "READY"));
+            step_to(0, SoundFw::STARTUP_MS + 1);
             card.write(SoundCard3::ISR, 0xFF);
         }
         void ms(unsigned n) { tick(static_cast<uint64_t>(n) * SoundCard::PAL_HZ / 1000); }
         void tick(uint64_t cycles) { bare.run(card, cycles); }
+        /// Paced: on to `ms` milliseconds after host cycle `from` (where the step began). Unpaced: nothing.
+        void step_to(uint64_t from, unsigned ms)
+        {
+            if (!paced)
+                return;
+            const uint64_t end = from + static_cast<uint64_t>(ms) * SoundCard::PAL_HZ / 1000;
+            if (bare.cycles() > end)
+                ::ooe::test::fail(__FILE__, __LINE__, "a paced step's wait ran past its step");
+            else
+                tick(end - bare.cycles());
+        }
+        /// A sample's worth at a time until `done()`; false (said) if it hasn't in `limit_ms` of card time.
+        template <typename F>
+        bool until(F done, const std::string &what, unsigned limit_ms = 1000)
+        {
+            const uint64_t end = bare.cycles() + static_cast<uint64_t>(limit_ms) * SoundCard::PAL_HZ / 1000;
+            while (!done())
+            {
+                if (bare.cycles() >= end)
+                {
+                    std::printf("  Dev: no %s in %u ms\n", what.c_str(), limit_ms);
+                    return false;
+                }
+                tick(SAMPLE);
+            }
+            return true;
+        }
+        /// Every event waiting in EVT, parsed, into `kept`.
+        void read()
+        {
+            while (card.peek(SoundCard3::EVTLEN))
+            {
+                Event e;
+                e.kind = card.read(SoundCard3::EVT);
+                const uint8_t n = card.read(SoundCard3::EVT);
+                for (unsigned i = 0; i < n; ++i)
+                    e.body.push_back(card.read(SoundCard3::EVT));
+                kept.push_back(e);
+            }
+        }
+        /// Until an event `match`es, since the call (read from EVT, kept for events()); it in `out` if given.
+        template <typename F>
+        bool until_read(F match, const std::string &what, unsigned limit_ms, Event *out = nullptr)
+        {
+            const size_t from = kept.size();
+            return until(
+                [&] {
+                    read();
+                    for (size_t i = from; i < kept.size(); ++i)
+                        if (match(kept[i]))
+                        {
+                            if (out)
+                                *out = kept[i];
+                            return true;
+                        }
+                    return false;
+                },
+                what, limit_ms);
+        }
+        bool until_event(uint8_t kind, unsigned limit_ms = 1000, Event *out = nullptr)
+        {
+            return until_read([&](const Event &e) { return e.kind == kind; }, "event of kind " + std::to_string(kind),
+                              limit_ms, out);
+        }
+        bool until_reply(uint8_t tag, Event *out = nullptr)
+        {
+            return until_read([&](const Event &e) { return e.kind == SoundFw::EV_REPLY && e.tag() == tag; },
+                              "reply tagged " + std::to_string(tag), 1000, out);
+        }
+        bool until_open()
+        {
+            return until([&] { return (card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_XFER) != 0; }, "transfer open");
+        }
         void send(uint8_t cmd, uint8_t tag, const std::vector<uint8_t> &params = {})
         {
             card.write(SoundCard3::CMD, cmd);
@@ -835,55 +1022,77 @@ namespace
             for (const uint8_t b : params)
                 card.write(SoundCard3::CMD, b);
         }
+        /// Every event since the last call: those a wait read, then those waiting, parsed.
         std::vector<Event> events()
         {
+            read();
             std::vector<Event> out;
-            while (card.peek(SoundCard3::EVTLEN))
-            {
-                Event e;
-                e.kind = card.read(SoundCard3::EVT);
-                const uint8_t n = card.read(SoundCard3::EVT);
-                for (unsigned i = 0; i < n; ++i)
-                    e.body.push_back(card.read(SoundCard3::EVT));
-                out.push_back(e);
-            }
+            out.swap(kept);
             return out;
         }
+        /// What a helper gives when the card didn't answer: the case has failed (said); the filler, as long as any
+        /// reply, only keeps a caller's indexing in range.
+        static std::vector<uint8_t> missing() { return std::vector<uint8_t>(255, 0xFF); }
         /// A tune into `slot`: TUNE_LOAD, its bytes by DATA, XFERDONE. @return XFERDONE's body
         std::vector<uint8_t> load(uint8_t slot, const std::vector<uint8_t> &file)
         {
+            const uint64_t t0 = bare.cycles();
             send(SoundFw::TUNE_LOAD, 0x40, {slot, static_cast<uint8_t>(file.size()), static_cast<uint8_t>(file.size() >> 8),
                                             static_cast<uint8_t>(file.size() >> 16)});
-            ms(1);
+            const bool open = until_open();
+            step_to(t0, 1);
+            if (!open)
+            {
+                ::ooe::test::fail(__FILE__, __LINE__, "load: TUNE_LOAD opened no transfer");
+                return missing();
+            }
+            const uint64_t t1 = bare.cycles();
             for (const uint8_t b : file)
                 card.write(SoundCard3::DATA, b);
-            ms(1);
-            for (const Event &e : events())
-                if (e.kind == SoundFw::EV_XFERDONE)
-                    return e.body;
-            return {};
+            Event done;
+            const bool came = until_event(SoundFw::EV_XFERDONE, 1000, &done);
+            step_to(t1, 1);
+            events(); // the rest, as ever
+            if (!came)
+            {
+                ::ooe::test::fail(__FILE__, __LINE__, "load: no XFERDONE");
+                return missing();
+            }
+            return done.body;
         }
         /// TUNE_PLAY: song, flags, length and fade in ms. @return its reply's status
         uint8_t play(uint8_t slot, uint8_t song, uint8_t flags = 0, uint32_t length = 0, uint16_t fade = 0)
         {
+            const uint64_t t0 = bare.cycles();
             send(SoundFw::TUNE_PLAY, 0x41, {slot, song, flags, static_cast<uint8_t>(length), static_cast<uint8_t>(length >> 8),
                                             static_cast<uint8_t>(length >> 16), static_cast<uint8_t>(length >> 24),
                                             static_cast<uint8_t>(fade), static_cast<uint8_t>(fade >> 8)});
-            ms(1);
-            for (const Event &e : events())
-                if (e.kind == SoundFw::EV_REPLY && e.tag() == 0x41)
-                    return e.status();
-            return 0xFF;
+            Event r;
+            const bool came = until_reply(0x41, &r);
+            step_to(t0, 1);
+            events(); // the rest, as ever
+            if (!came)
+            {
+                ::ooe::test::fail(__FILE__, __LINE__, "play: no reply to TUNE_PLAY");
+                return 0xFF;
+            }
+            return r.status();
         }
-        /// A command's reply. @return its body (tag, status, results)
+        /// A command's reply. @return its body (tag, status, results); with none, a failure and missing()'s filler
         std::vector<uint8_t> ask(uint8_t cmd, const std::vector<uint8_t> &params = {})
         {
+            const uint64_t t0 = bare.cycles();
             send(cmd, 0x42, params);
-            ms(1);
-            for (const Event &e : events())
-                if (e.kind == SoundFw::EV_REPLY && e.tag() == 0x42)
-                    return e.body;
-            return {};
+            Event r;
+            const bool came = until_reply(0x42, &r);
+            step_to(t0, 1);
+            events(); // the rest, as ever
+            if (!came)
+            {
+                ::ooe::test::fail(__FILE__, __LINE__, "ask: no reply to command " + std::to_string(cmd));
+                return missing();
+            }
+            return r.body;
         }
     };
 
@@ -970,11 +1179,11 @@ TEST(pause_holds_the_6510_s_cycles_and_silences_its_chips)
     Dev d;
     d.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0x60}, 21));
     CHECK_EQ(d.play(0, 0), 0);
-    d.ms(200);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED)); // going: init run, its first play call
     CHECK_EQ(d.ask(SoundFw::TUNE_PAUSE)[1], 0);
     const uint64_t c0 = d.card.chips().cpu().cycles();
     const uint32_t ms0 = le32(d.ask(SoundFw::TUNE_STATUS), 6);
-    d.ms(300);
+    d.ms(300); // a named span: paused, nothing moves; 300 ms is 15 of its play periods
     CHECK_EQ(d.card.chips().cpu().cycles(), c0); // held where it is
     CHECK_EQ(d.card.chips().chip(0).regs()[0x18] & 0x0F, 0);
     const auto s = d.ask(SoundFw::TUNE_STATUS);
@@ -1009,9 +1218,10 @@ TEST(a_stalled_tune_says_so_after_2_s)
     Dev e;
     e.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0xEE, 0x01, 0xC0, 0xAD, 0x01, 0xC0, 0xC9, 0x19, 0xD0, 0x05, 0xA9, 0x00, 0x8D, 0x04, 0xDE, 0x60}, 21));
     CHECK_EQ(e.play(0, 0), 0);
-    e.ms(600);
-    CHECK_EQ(e.card.chips().ram()[0xC001], 0x19);
-    const auto s = e.ask(SoundFw::TUNE_STATUS);
+    REQUIRE(e.until([&] { return e.card.chips().ram()[0xC001] == 0x19; }, "25 play calls"));
+    // The 25th call has run its INC; the firmware counts it at its next millisecond: until TUNE_STATUS says 25.
+    std::vector<uint8_t> s;
+    REQUIRE(e.until([&] { s = e.ask(SoundFw::TUNE_STATUS); return le32(s, 10) == 25u; }, "the 25th call counted"));
     const uint32_t last = e.card.firmware().ms() - le16(s, 16); // the card's ms at the last call
     e.ms(last + 1995 - e.card.firmware().ms());
     CHECK(of_kind(e.events(), SoundFw::EV_TUNE_STALL).empty());
@@ -1030,7 +1240,7 @@ TEST(a_jam_stops_the_tune_with_e_jam)
     Dev d;
     d.load(0, psid(std::vector<uint8_t>{0xEA, 0x02}, 0x10)); // init: NOP, JAM
     CHECK_EQ(d.play(0, 0), 0);
-    d.ms(10);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_JAM));
     const auto jam = of_kind(d.events(), SoundFw::EV_TUNE_JAM);
     REQUIRE(jam.size() == 1);
     std::printf("  jammed at $%04X\n", le16(jam[0].body, 5));
@@ -1044,13 +1254,13 @@ TEST(the_length_and_fade_end_it_once)
     Dev d;
     d.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0x60}, 21));
     CHECK_EQ(d.play(0, 0, 0, 500, 100), 0);
-    d.ms(1500);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_ENDED, 5000)); // its 500 ms
     const auto ended = of_kind(d.events(), SoundFw::EV_TUNE_ENDED);
     REQUIRE(ended.size() == 1);
     CHECK_EQ(le32(ended[0].body, 5), 500u);
     CHECK_EQ(d.ask(SoundFw::TUNE_STATUS)[2], SoundFw::T_ENDED);
     const uint64_t c0 = d.card.chips().cpu().cycles();
-    d.ms(100);
+    d.ms(100); // a named span: ended, nothing more runs or comes; 100 ms is five of its play periods
     CHECK_EQ(d.card.chips().cpu().cycles(), c0); // stopped
     CHECK(of_kind(d.events(), SoundFw::EV_TUNE_ENDED).empty());
     CHECK_EQ(d.card.firmware().tune_chips(), 0);
@@ -1062,7 +1272,7 @@ TEST(a_tune_takes_whole_chips_and_gives_them_back)
     d.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0x60}, 21));
     d.load(1, psid(SAW + std::vector<uint8_t>{0xA9, 0x0F, 0x8D, 0x38, 0xD4, 0x60, 0x60}, 26, 1, 0xD420)); // and $D438 on B
     CHECK_EQ(d.play(0, 0), 0);
-    d.ms(50);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED)); // init run
     CHECK_EQ(d.card.firmware().tune_chips(), 1);
     CHECK_EQ(d.card.chips().sid(0)[0x18], 0x0F);
     CHECK_EQ(d.card.chips().sid(1)[0x18], 0x00); // a one-SID tune on SID A alone: no BOTH
@@ -1072,7 +1282,7 @@ TEST(a_tune_takes_whole_chips_and_gives_them_back)
     CHECK_EQ(regs[2 + 4], 0x21);
     CHECK_EQ(regs[2 + 25 + 0x18], 0x00);
     CHECK_EQ(d.play(1, 0), 0); // the next tune: the first gives its chips back
-    d.ms(50);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED)); // init run
     CHECK_EQ(d.card.firmware().tune_chips(), 3);
     CHECK_EQ(d.card.chips().sid(1)[0x18], 0x0F);
     CHECK_EQ(d.ask(SoundFw::TUNE_STOP)[1], 0);
@@ -1095,13 +1305,13 @@ TEST(a_one_sid_tune_s_read_of_d423_gives_sid_a_s_d403)
     Dev one;
     one.load(0, psid(code, 12));
     CHECK_EQ(one.play(0, 0), 0);
-    one.ms(5);
+    REQUIRE(one.until_event(SoundFw::EV_TUNE_STARTED)); // init run
     CHECK_EQ(one.card.chips().ram()[0xC000], 0x08);
     CHECK_EQ(one.card.chips().sid(1)[0x03], 0x00); // SID B untouched: the read came from A
     Dev two;
     two.load(0, psid(code, 12, 1, 0xD420));
     CHECK_EQ(two.play(0, 0), 0);
-    two.ms(5);
+    REQUIRE(two.until_event(SoundFw::EV_TUNE_STARTED)); // init run
     CHECK_EQ(two.card.chips().ram()[0xC000], 0x00); // its own SID B, never written
 }
 
@@ -1180,7 +1390,7 @@ TEST(the_beep_is_at_its_pitch_within_0_1_percent_over_a_tune_and_a_stream)
         CHECK(std::fabs(f - hz) / hz < 0.001);
         CHECK(regs_d == regs_q); // the tune's SIDs untouched by the beep
         CHECK_EQ(d.card.firmware().stream_state(0), SoundFw::S_PLAYING); // the stream still playing under it
-        d.ms(20);
+        REQUIRE(d.until_event(SoundFw::EV_BEEP_DONE)); // its 2,000 ms over
         CHECK_EQ(of_kind(d.events(), SoundFw::EV_BEEP_DONE).size(), 1u);
         CHECK(!d.card.firmware().beeping());
     }
@@ -1194,7 +1404,7 @@ TEST(a_mono_tune_is_heard_in_both_ears)
     Dev d;
     d.load(0, tone_tune(0x1C00, 0x21)); // a sawtooth, about 420 Hz
     CHECK_EQ(d.play(0, 0), 0);
-    d.ms(100);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED)); // sounding
     d.card.set_tap(true);
     d.ms(500);
     const auto tap = d.card.take_tap();
@@ -1211,7 +1421,7 @@ TEST(the_eq_and_vis_page_cover_the_sids)
     Dev d;
     d.load(0, tone_tune(51090, 0x11));
     CHECK_EQ(d.play(0, 0), 0);
-    d.ms(200);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED)); // sounding
     d.card.set_tap(true);
     d.ms(200);
     const double before = rms(d.card.take_tap(), 0);
@@ -1295,7 +1505,7 @@ namespace
     /// in the card's first second.
     uint64_t mixed_hash()
     {
-        Dev d;
+        Dev d(PACED); // the hash is of this script's timing: each command a millisecond after the last
         d.card.set_audio_rate(44'100);
         d.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0xEE, 0x01, 0xD4, 0x60}, 21)); // play: INC $D401
         CHECK_EQ(d.play(0, 0), 0);
@@ -1379,8 +1589,7 @@ TEST(the_boot_sound_plays_from_the_card_s_flash)
     for (unsigned o = 4; o < 8; ++o)
         CHECK_EQ(doc.peek(static_cast<uint8_t>(0xA0 + o)) & 1, 0);
     CHECK(d.card.firmware().boot_sound_playing());
-    d.ms(5000); // 300 frames: 5 s
-    CHECK(!d.card.firmware().boot_sound_playing());
+    REQUIRE(d.until([&] { return !d.card.firmware().boot_sound_playing(); }, "the boot sound's end", 10'000)); // 300 frames: 5 s
     for (unsigned o = 0; o < fl::OSCS; ++o)
         CHECK_EQ(doc.peek(static_cast<uint8_t>(0xA0 + o)) & 1, 1);
     const auto tap = d.card.take_tap();
@@ -1395,7 +1604,7 @@ TEST(a_one_sid_tune_leaves_sid_b_to_what_plays_there)
     Dev d;
     d.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0x60}, 21));
     CHECK_EQ(d.play(0, 0), 0);
-    d.ms(20);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED));
     std::vector<uint8_t> blk{1, 1, 0, 0, 1, 0, 0, 0, 0, 0x20, 0x09, 0xA9, 0x00, 0x08, 0xFF, 128, 0x00, 60};
     for (const uint32_t x : {5'000'000u, 5'000'000u})
         for (int i = 0; i < 4; ++i)
@@ -1403,10 +1612,9 @@ TEST(a_one_sid_tune_leaves_sid_b_to_what_plays_there)
     CHECK_EQ(d.ask(SoundFw::MUSIC_LOAD, {0, static_cast<uint8_t>(blk.size()), 0, 0})[1], 0);
     for (const uint8_t b : blk)
         d.card.write(SoundCard3::DATA, b);
-    d.ms(1);
+    REQUIRE(d.until_event(SoundFw::EV_XFERDONE));
     CHECK_EQ(d.ask(SoundFw::MUSIC_PLAY, {0, 0})[1], 0);
-    d.ms(20);
-    REQUIRE(d.card.firmware().voice_use(3) == SoundFw::V_MUSIC);
+    REQUIRE(d.until([&] { return d.card.firmware().voice_use(3) == SoundFw::V_MUSIC; }, "the note on SID B"));
     const auto b = d.card.chips().sid(1);
     std::printf("  SID B: control $%02X, AD $%02X, SR $%02X, $18 $%02X\n", b[4], b[5], b[6], b[0x18]);
     CHECK_EQ(b[4] & 1, 1); // its note gated
@@ -1420,7 +1628,10 @@ TEST(a_one_sid_tune_leaves_sid_b_to_what_plays_there)
         CHECK(alike);
         CHECK(d.card.firmware().voice_use(3) == SoundFw::V_MUSIC);
     };
+    // After each command, a named span: 10 ms of the card (ten of the firmware's millisecond steps) in which SID B
+    // must not change; after TUNE_PLAY from the tune's start (init run, its first play call).
     CHECK_EQ(d.play(0, 0), 0); // the tune again
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED));
     d.ms(10);
     same("TUNE_PLAY");
     CHECK_EQ(d.ask(SoundFw::TUNE_PAUSE)[1], 0);
@@ -1444,11 +1655,11 @@ TEST(identify_says_the_sids_model_a_tune_set)
     CHECK(models() == std::make_pair(uint8_t{1}, uint8_t{1})); // the 6581, as the jumper is at first
     d.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0x60}, 21, 1, 0, 0x24)); // written for the 8580
     CHECK_EQ(d.play(0, 0), 0);
-    d.ms(5);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED));
     CHECK(models() == std::make_pair(uint8_t{2}, uint8_t{2}));
     d.load(1, psid(SAW + std::vector<uint8_t>{0x60, 0x60}, 21));
     CHECK_EQ(d.play(1, 0), 0);
-    d.ms(5);
+    REQUIRE(d.until_event(SoundFw::EV_TUNE_STARTED));
     CHECK(models() == std::make_pair(uint8_t{1}, uint8_t{1}));
 }
 
@@ -1474,7 +1685,8 @@ TEST(tune_ntsc_is_the_clock_tune_play_chose)
 TEST(stream_buffered_and_underruns_total_are_what_stream_status_says)
 {
     // stream_buffered(): STREAM_STATUS's +5-8 (the ring's bytes not yet played) while it buffers and plays: the
-    // reply's figure between the accessor's before the ask and after it (the ask takes 1 ms, 22 bytes);
+    // reply's figure between the accessor's before the ask and after it (the ask waits for its reply: under 1 ms,
+    // 22 bytes);
     // underruns_total(): its +19-20 summed over two streams, each counting from its own open.
     Dev d;
     std::vector<uint8_t> st;
@@ -1498,7 +1710,8 @@ TEST(stream_buffered_and_underruns_total_are_what_stream_status_says)
             status();
             d.ms(150);
         }
-        d.ms(1200); // past its 0.9 s: an underrun
+        const uint64_t under0 = d.card.firmware().underruns_total();
+        REQUIRE(d.until([&] { return d.card.firmware().underruns_total() > under0; }, "an underrun", 3000)); // past its 0.9 s
         status();
         CHECK_EQ(d.card.firmware().stream_buffered(0), 0u);
         const unsigned under = static_cast<unsigned>(st[2 + 19] | st[2 + 20] << 8);

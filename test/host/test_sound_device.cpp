@@ -49,7 +49,7 @@ namespace
                 std::printf("  %s\n", error.c_str());
             card = m ? m->find<SoundCard3>() : nullptr;
             if (card)
-                run_ms(SoundFw::STARTUP_MS + 1);
+                CHECK(until_ready());
         }
         Decoder &bus() { return m->bus(); }
         uint8_t reg(uint8_t r) { return bus().read(static_cast<uint16_t>(CARD + r)); }
@@ -72,11 +72,64 @@ namespace
             }
         }
         void run_ms(unsigned n) { run(cycles(ms(n), *this)); }
+        /// The host run a cycle at a time until `done()` holds. Not by `max_ms`: a failure, said, naming `what`. The
+        /// waits end on the card's registers or its events; `max_ms` is only how long before that counts as never.
+        template <typename P>
+        bool run_until(P done, const char *what, unsigned max_ms = 1000)
+        {
+            const uint64_t most = cycles(ms(max_ms), *this);
+            for (uint64_t i = 0; !done(); ++i)
+            {
+                if (i >= most)
+                {
+                    std::printf("  run_until: no %s in %u ms\n", what, max_ms);
+                    return false;
+                }
+                run(1);
+            }
+            return true;
+        }
+        /// A STATUS bit set (peeked: no read's side effects).
+        bool until_status(uint8_t bit, const char *what) { return run_until([&] { return card->peek(SoundCard3::STATUS) & bit; }, what); }
+        /// READY: power-on or a restart (STARTUP_MS).
+        bool until_ready() { return until_status(SoundCard3::STATUS_READY, "READY"); }
+        /// The transfer the last command opened, open (its tag in XTAG), as a host waits for it before DATA.
+        bool until_open(uint8_t tag)
+        {
+            return run_until([&] { return (card->peek(SoundCard3::STATUS) & SoundCard3::STATUS_XFER) && card->peek(SoundCard3::XTAG) == tag; },
+                             "transfer open");
+        }
+        /// An ISR bit set (peeked).
+        bool until_isr(uint8_t bit, const char *what) { return run_until([&] { return card->peek(SoundCard3::ISR) & bit; }, what); }
+        /// Until an event of `kind` (with `tag`, for a REPLY) has come: the events read meanwhile kept for events().
+        bool until_event(uint8_t kind, int tag = -1)
+        {
+            auto has = [&] {
+                for (const Event &e : pending)
+                    if (e.kind == kind && (tag < 0 || (!e.body.empty() && e.body[0] == tag)))
+                        return true;
+                return false;
+            };
+            return run_until([&] {
+                read_events(pending);
+                return has();
+            }, kind == SoundFw::EV_REPLY ? "reply" : "event");
+        }
+        /// The REPLY with `tag` come (the events read meanwhile kept for events()).
+        bool until_reply(uint8_t tag) { return until_event(SoundFw::EV_REPLY, tag); }
         /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
         uint32_t cpu_hz() const { return m->cpu_hz(); }
+        std::vector<Event> pending; ///< events read by a wait, not yet taken
+        /// Every event come: those a wait read, then the rest.
         std::vector<Event> events()
         {
             std::vector<Event> out;
+            out.swap(pending);
+            read_events(out);
+            return out;
+        }
+        void read_events(std::vector<Event> &out)
+        {
             while (reg(SoundCard3::EVTLEN))
             {
                 Event e;
@@ -86,7 +139,6 @@ namespace
                     e.body.push_back(reg(SoundCard3::EVT));
                 out.push_back(e);
             }
-            return out;
         }
         /// Channel 2: `count` bytes (0: 65,536) from `from` to the card, demand mode.
         void channel(uint32_t from, uint32_t count)
@@ -170,20 +222,20 @@ TEST(a_load_s_bytes_go_in_by_channel_2_demand_dma_and_checksum)
     for (size_t i = 0; i < bytes.size(); ++i)
         b.bus().write_physical(0x10000 + static_cast<uint32_t>(i), bytes[i]);
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_DRQ);
-    b.run(100);
+    b.run(100); // a span with nothing to wait for: DRQ on, no transfer, and nothing asks across it
     CHECK(!b.card->drq()); // DRQ on, but no transfer: nothing asks
     b.send(SoundFw::SAMPLE_LOAD, 1, sample_load(3, 10000));
-    b.run(1000);
+    REQUIRE(b.until_open(1));
     CHECK(b.card->drq());
     b.channel(0x10000, 10000);
-    b.run(12000);
+    CHECK(b.run_until([&] { return !b.armed(); }, "channel 2's terminal count", 10));
     CHECK(!b.armed()); // all of it in: terminal count
     CHECK(!b.card->drq());
     CHECK(b.reg(SoundCard3::ISR) & SoundCard3::INT_XDONE);
-    b.run(30000); // longer: still nothing asks
+    b.run(30000); // a span with nothing to wait for (about 4 ms): after the transfer, still nothing asks
     CHECK(!b.card->drq());
     b.send(SoundFw::CHECKSUM, 2, {SoundFw::SAMPLE_LOAD, 3});
-    b.run(1000);
+    CHECK(b.until_reply(2));
     const auto ev = b.events();
     REQUIRE(ev.size() == 3);
     CHECK_EQ(ev[0].kind, SoundFw::EV_REPLY);
@@ -203,14 +255,14 @@ TEST(a_load_by_word_grants_takes_both_bytes_of_each)
         b.bus().write_physical(0x10000 + static_cast<uint32_t>(i), bytes[i]);
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_DRQ);
     b.send(SoundFw::SAMPLE_LOAD, 1, sample_load(3, 10000));
-    b.run(1000);
+    REQUIRE(b.until_open(1));
     b.channel(0x10000, 10000);
     b.bus().poke(0xC42C, 0x1A); // channel 2's CARD
     CHECK_EQ(b.m->find<DmaController>()->peek_channel(2, DmaController::CARD), 0x1A);
-    b.run(12000);
+    CHECK(b.run_until([&] { return !b.armed(); }, "channel 2's terminal count", 10));
     CHECK(!b.armed());
     b.send(SoundFw::CHECKSUM, 2, {SoundFw::SAMPLE_LOAD, 3});
-    b.run(1000);
+    CHECK(b.until_reply(2));
     const auto ev = b.events();
     REQUIRE(ev.size() == 3);
     CHECK_EQ(ev[1].kind, SoundFw::EV_XFERDONE);
@@ -225,10 +277,10 @@ TEST(a_peek_of_xleft_is_live_in_all_three_bytes)
     Board b;
     REQUIRE(b.card != nullptr);
     b.send(SoundFw::SAMPLE_LOAD, 1, sample_load(3, 40000));
-    b.run(1000);
+    REQUIRE(b.until_open(1));
     for (int i = 0; i < 300; ++i)
         b.put(SoundCard3::DATA, 1);
-    b.run(1000);
+    b.run(1000); // a span with nothing to wait for: DATA takes each byte as it is written; the peek after it still live
     const uint32_t left = uint32_t{b.card->peek(SoundCard3::XLEFT)} | uint32_t{b.card->peek(SoundCard3::XLEFT + 1)} << 8 |
                           uint32_t{b.card->peek(SoundCard3::XLEFT + 2)} << 16;
     CHECK_EQ(left, 39700u);
@@ -242,11 +294,11 @@ TEST(evt_is_a_level_and_no_event_is_lost_between_the_drain_and_the_clear)
     b.put(SoundCard3::ISR, 0xFF);
     CHECK(!b.card->irq());
     b.send(SoundFw::NOP, 1);
-    b.run(1000);
+    CHECK(b.run_until([&] { return b.card->peek(SoundCard3::EVTLEN) != 0; }, "NOP's reply"));
     CHECK(b.card->irq());
     CHECK_EQ(b.events().size(), 1u); // the handler drains it...
     b.send(SoundFw::NOP, 2);         // ...an event comes before its write to ISR...
-    b.run(1000);
+    CHECK(b.run_until([&] { return b.card->peek(SoundCard3::EVTLEN) != 0; }, "NOP's reply"));
     b.put(SoundCard3::ISR, SoundCard3::INT_EVT); // ...which clears nothing: the line stays
     CHECK(b.card->irq());
     CHECK(b.reg(SoundCard3::STATUS) & SoundCard3::STATUS_IRQ);
@@ -259,7 +311,7 @@ TEST(xleft_latches_all_three_bytes_on_the_low_read)
     Board b;
     REQUIRE(b.card != nullptr);
     b.send(SoundFw::SAMPLE_LOAD, 1, sample_load(0, 0x10001));
-    b.run(1000);
+    REQUIRE(b.until_open(1));
     CHECK_EQ(b.reg(SoundCard3::XTAG), 1);
     b.put(SoundCard3::DATA, 0x00); // left $010000
     CHECK_EQ(b.reg(SoundCard3::XLEFT), 0x00);
@@ -278,13 +330,13 @@ TEST(reset_abandons_a_transfer_and_empties_both_fifos_but_keeps_the_store)
         Board b;
         REQUIRE(b.card != nullptr);
         b.send(SoundFw::SAMPLE_LOAD, 1, sample_load(0, 4));
-        b.run(1000);
+        REQUIRE(b.until_open(1));
         for (int i = 0; i < 4; ++i)
             b.put(SoundCard3::DATA, static_cast<uint8_t>(i));
         b.send(SoundFw::SAMPLE_LOAD, 2, sample_load(1, 100));
         b.put(SoundCard3::IEN, SoundCard3::INT_EVT);
         b.put(SoundCard3::CTRL, SoundCard3::CTRL_DRQ);
-        b.run(1000);
+        CHECK(b.until_open(2));
         CHECK(b.reg(SoundCard3::STATUS) & SoundCard3::STATUS_XFER);
         b.put(SoundCard3::CMD, SoundFw::NOP); // half a record
         if (by_bus)
@@ -300,7 +352,7 @@ TEST(reset_abandons_a_transfer_and_empties_both_fifos_but_keeps_the_store)
         CHECK(b.reg(SoundCard3::STATUS) & SoundCard3::STATUS_READY); // the firmware ran on
         b.send(SoundFw::CHECKSUM, 3, {SoundFw::SAMPLE_LOAD, 0});
         b.send(SoundFw::CHECKSUM, 4, {SoundFw::SAMPLE_LOAD, 1});
-        b.run(1000);
+        CHECK(b.until_reply(4));
         const auto ev = b.events();
         REQUIRE(ev.size() == 2);
         CHECK_EQ(ev[0].body[1], 0);              // kept
@@ -345,7 +397,7 @@ TEST(fwrestart_empties_the_store)
     Board b;
     REQUIRE(b.card != nullptr);
     b.send(SoundFw::SAMPLE_LOAD, 1, sample_load(0, 2));
-    b.run(1000);
+    REQUIRE(b.until_open(1));
     b.put(SoundCard3::DATA, 1);
     b.put(SoundCard3::DATA, 2);
     b.put(SoundCard3::ISR, 0xFF);
@@ -358,7 +410,7 @@ TEST(fwrestart_empties_the_store)
     CHECK(b.reg(SoundCard3::ISR) & SoundCard3::INT_READY);
     b.events();
     b.send(SoundFw::CHECKSUM, 2, {SoundFw::SAMPLE_LOAD, 0});
-    b.run(1000);
+    CHECK(b.until_reply(2));
     const auto ev = b.events();
     REQUIRE(ev.size() == 1);
     CHECK_EQ(ev[0].body[1], SoundFw::E_SLOT);
@@ -372,7 +424,7 @@ TEST(a_byte_to_data_with_no_transfer_is_dropped)
     CHECK_EQ(b.card->data_dropped(), 1u);
     CHECK(!(b.reg(SoundCard3::STATUS) & SoundCard3::STATUS_DATA));
     b.send(SoundFw::NOP, 1);
-    b.run(1000);
+    CHECK(b.until_reply(1));
     const auto ev = b.events();
     REQUIRE(ev.size() == 1); // nothing else came of it
     CHECK_EQ(ev[0].body[0], 1);
@@ -401,7 +453,7 @@ TEST(cmdfree_and_cmdrdy_hold_a_whole_record)
         b.put(SoundCard3::CMD, SoundFw::NOP); // to the brim with half a record
     b.put(SoundCard3::CMD, SoundFw::NOP);      // dropped
     CHECK(!(b.reg(SoundCard3::ISR) & SoundCard3::INT_CMDROOM));
-    b.run_ms(SoundFw::STARTUP_MS + 1); // up: the records run
+    CHECK(b.until_isr(SoundCard3::INT_CMDROOM, "CMDROOM")); // up: the records run
     CHECK(b.reg(SoundCard3::ISR) & SoundCard3::INT_CMDROOM);
     CHECK_EQ(b.reg(SoundCard3::CMDFREE), 255);
 }
@@ -441,18 +493,18 @@ namespace
     {
         const uint32_t n = static_cast<uint32_t>(img.size());
         b.send(SoundFw::FW_BEGIN, 1, {static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(n >> 16), 0});
-        b.run(1000);
+        CHECK(b.until_open(1));
         for (const uint8_t x : img)
             b.put(SoundCard3::DATA, x);
-        b.run(1000);
+        CHECK(b.until_event(SoundFw::EV_XFERDONE));
         b.send(SoundFw::FW_COMMIT, 2);
-        b.run(1000);
+        CHECK(b.until_reply(2));
         uint8_t commit = 0xFF;
         for (const Event &e : b.events())
-            if (e.kind == SoundFw::EV_REPLY && e.body[0] == 2)
+            if (e.kind == SoundFw::EV_REPLY && e.body.size() >= 2 && e.body[0] == 2)
                 commit = e.body[1];
         CHECK_EQ(commit, 0); // taken at once, checked after
-        b.run_ms(SoundFw::FLASH_MS + 2);
+        CHECK(b.until_event(SoundFw::EV_FWRESULT)); // the flash written (FLASH_MS)
         for (const Event &e : b.events())
             if (e.kind == SoundFw::EV_FWRESULT)
                 return e.body[5];
@@ -469,13 +521,13 @@ TEST(a_good_image_boots_after_fwrestart_and_says_its_version)
     b.card->bus_reset();                         // /RESET keeps the slots and runs on
     CHECK_EQ(b.reg(SoundCard3::FWVER + 1), MINOR);
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_FWRESTART);
-    b.run_ms(SoundFw::STARTUP_MS + 1);
+    CHECK(b.until_ready());
     CHECK_EQ(b.reg(SoundCard3::FWVER), MAJOR);
     CHECK_EQ(b.reg(SoundCard3::FWVER + 1), NEXT); // the update booted
     CHECK_EQ(b.card->firmware().running_slot(), 1);
     b.events();
     b.send(SoundFw::IDENTIFY, 3);
-    b.run(1000);
+    CHECK(b.until_reply(3));
     const auto ev = b.events();
     REQUIRE(ev.size() == 1 && ev[0].body.size() == 2 + 32u);
     CHECK_EQ(ev[0].body[3], MAJOR);
@@ -484,7 +536,7 @@ TEST(a_good_image_boots_after_fwrestart_and_says_its_version)
     // The next update goes into A, the slot not running.
     CHECK_EQ(update(b, fw_image(MAJOR, AFTER)), 0);
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_FWRESTART);
-    b.run_ms(SoundFw::STARTUP_MS + 1);
+    CHECK(b.until_ready());
     CHECK_EQ(b.reg(SoundCard3::FWVER + 1), AFTER);
     CHECK_EQ(b.card->firmware().running_slot(), 0);
 }
@@ -498,15 +550,19 @@ TEST(a_restart_during_the_flash_write_keeps_the_old_image)
     const auto img = fw_image(MAJOR, NEXT);
     const uint32_t n = static_cast<uint32_t>(img.size());
     b.send(SoundFw::FW_BEGIN, 1, {static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(n >> 16), 0});
-    b.run(1000);
+    REQUIRE(b.until_open(1));
     for (const uint8_t x : img)
         b.put(SoundCard3::DATA, x);
-    b.run(1000);
+    CHECK(b.until_event(SoundFw::EV_XFERDONE));
     b.send(SoundFw::FW_COMMIT, 2);
-    b.run_ms(10);
+    CHECK(b.until_reply(2));
+    b.run_ms(10); // 10 ms into the 50 ms write: the time is the subject
     b.events();
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_FWRESTART);
-    b.run_ms(SoundFw::STARTUP_MS + SoundFw::FLASH_MS + 10);
+    CHECK(b.until_ready()); // the old image up again
+    // A span with nothing to wait for: past where the abandoned write would have ended (FLASH_MS from the commit, and
+    // 10 ms more), no FWRESULT comes.
+    b.run_ms(SoundFw::FLASH_MS + 10);
     bool result = false;
     for (const Event &e : b.events())
         result = result || e.kind == SoundFw::EV_FWRESULT;
@@ -515,12 +571,12 @@ TEST(a_restart_during_the_flash_write_keeps_the_old_image)
     CHECK_EQ(b.reg(SoundCard3::FWVER + 1), MINOR); // the old one
     CHECK_EQ(b.card->firmware().running_slot(), 0);
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_FWRESTART); // and again: still the old one
-    b.run_ms(SoundFw::STARTUP_MS + 1);
+    CHECK(b.until_ready());
     CHECK_EQ(b.reg(SoundCard3::FWVER + 1), MINOR);
     b.events();
     CHECK_EQ(update(b, img), 0);
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_FWRESTART);
-    b.run_ms(SoundFw::STARTUP_MS + 1);
+    CHECK(b.until_ready());
     CHECK_EQ(b.reg(SoundCard3::FWVER + 1), NEXT);
     CHECK_EQ(b.card->firmware().running_slot(), 1);
 }
@@ -536,13 +592,13 @@ TEST(a_bad_crc_or_another_card_s_image_leaves_the_old_one)
                             fw_image(2, 0, 0xA3, 3000, 0, "OOSD", 1, 1)})
         CHECK_EQ(update(b, img), SoundFw::E_FIRMWARE);
     b.put(SoundCard3::CTRL, SoundCard3::CTRL_FWRESTART);
-    b.run_ms(SoundFw::STARTUP_MS + 1);
+    CHECK(b.until_ready());
     CHECK_EQ(b.reg(SoundCard3::FWVER), MAJOR);
     CHECK_EQ(b.reg(SoundCard3::FWVER + 1), MINOR); // the old one
     CHECK_EQ(b.card->firmware().running_slot(), 0);
     // A commit with no image: E_STATE.
     b.send(SoundFw::FW_COMMIT, 9);
-    b.run(1000);
+    CHECK(b.until_reply(9));
     const auto ev = b.events();
     REQUIRE(ev.size() == 1);
     CHECK_EQ(ev[0].body[1], SoundFw::E_STATE);
@@ -558,7 +614,7 @@ TEST(selftest_names_the_part_that_fails)
         b.card->firmware().set_faults(fault);
         b.send(SoundFw::SELFTEST, 1, {0x0F});
         b.send(SoundFw::SELFTEST, 2, {0x05}); // the store and the SIDs alone
-        b.run(1000);
+        CHECK(b.until_reply(2));
         const auto ev = b.events();
         REQUIRE(ev.size() == 2);
         CHECK_EQ(ev[0].body[2], 0x0F);
