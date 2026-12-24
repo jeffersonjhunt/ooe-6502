@@ -825,15 +825,20 @@ namespace
         return most;
     }
 
-    /// After a QUIET on revision 3 (CTRL's RESET): nothing plays, IEN 0 (the host's /IRQ high), and from a frame
-    /// on the card's output is silent (the last of what was made before it given that frame; the SIDs' DC filter
-    /// settling, under 1e-3 of full scale).
+    /// After a QUIET on revision 3 (CTRL's RESET), called at the monitor's prompt that follows it: nothing plays,
+    /// IEN 0 (the host's /IRQ high), and from two frames on the card's output is silent (under 1e-3 of full scale).
+    ///
+    /// The two frames are a span whose time is the subject (kind 1), not a wait for something: QUIET stops every
+    /// sound at once, and what is left is the SIDs' output settling after the reset, a smooth decay with nothing
+    /// playing. Measured from Break's prompt, the loudest sample of each quarter frame: 176, 116, 76, 50, 33, 22, 14,
+    /// 9, 6, 4, 3, 2, 1, 1, 0, 0, under 33 about 1.25 frames after QUIET. Two frames give it that and some to spare;
+    /// a sound left playing would still be loud after them.
     void check_quiet(Board &b)
     {
         CHECK(!any_sound(b));
         CHECK_EQ(dev(b).peek(SoundCard3::IEN), 0);
         CHECK(!b.machine->bus().irq());
-        b.run(FRAME);
+        b.run(video_frames(2)); // the settling: from the prompt, two frames
         dev(b).take_tap();
         b.run(video_frames(10));
         const int after = loudest_tap(b);
