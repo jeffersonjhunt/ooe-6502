@@ -346,10 +346,6 @@ namespace ooe::emu
         /// `samples` of the card's clock: due commands run, millisecond steps, the digital path.
         void advance(uint64_t samples);
         uint64_t now() const { return now_; }
-        /// Samples until the firmware next acts on its own (a millisecond step, a record falling due, a
-        /// transfer's check, READY): the samples between are the digital path's alone, so a front end may
-        /// clock its chips to that sample in one step. At least 1.
-        uint64_t next_action() const;
         uint32_t ms() const { return static_cast<uint32_t>(now_ / SAMPLES_PER_MS); }
 
         // --- resets ----------------------------------------------------------------------------------------

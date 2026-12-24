@@ -1509,4 +1509,53 @@ TEST(stream_buffered_and_underruns_total_are_what_stream_status_says)
     }
 }
 
+namespace
+{
+    /// A tune (play: INC $D401, a saw's pitch stepped each frame) started `offset` host cycles into a millisecond,
+    /// then the card's output tapped for a second with the host ticking it `step` cycles at a time. Everything
+    /// before the tapped second is the same whatever `step` is.
+    std::vector<int16_t> tune_ticked(uint64_t offset, uint64_t step)
+    {
+        Dev d;
+        d.load(0, psid(SAW + std::vector<uint8_t>{0x60, 0xEE, 0x01, 0xD4, 0x60}, 21));
+        d.tick(offset);
+        CHECK_EQ(d.play(0, 0), 0);
+        d.card.set_tap(true);
+        for (uint64_t t = 0; t < SoundCard::PAL_HZ; t += step)
+            d.tick(step);
+        return d.card.take_tap();
+    }
+} // namespace
+
+TEST(a_tune_s_output_is_the_same_however_the_host_ticks_the_card)
+{
+    // The card's samples are the codec's, on its own clock: how the host catches the card up (a cycle at a time, a
+    // millisecond, or steps that end inside a sample, about 20.5 host cycles) must not change one of them, wherever
+    // in a sample the tune started. ooe-6502#99.
+    unsigned differ = 0;
+    for (const uint64_t offset : {0u, 5u, 10u, 15u, 20u, 333u, 501u, 997u})
+    {
+        const auto one = tune_ticked(offset, 1);
+        for (const uint64_t step : {uint64_t{1000}, uint64_t{997}, uint64_t{31}})
+        {
+            const auto other = tune_ticked(offset, step);
+            const size_t n = std::min(one.size(), other.size());
+            size_t first = n;
+            for (size_t i = 0; i < n && first == n; ++i)
+                if (one[i] != other[i])
+                    first = i;
+            if (first != n)
+            {
+                ++differ;
+                std::printf("  started %llu cycles in, ticked by %llu: frame %zu differs (%d, not %d)\n",
+                            static_cast<unsigned long long>(offset), static_cast<unsigned long long>(step), first / 2,
+                            other[first], one[first]);
+            }
+            CHECK(n > 2 * 47000u);
+            CHECK(first == n);
+        }
+    }
+    std::printf("  %u of 24 differ from a cycle at a time\n", differ);
+}
+
 int main() { return run_all(); }
