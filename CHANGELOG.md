@@ -7,12 +7,12 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 The COM1 Terminal, an xterm on the OO-2, with Send Break (⌘.) and a status bar; a Debug window for OODOS's debug
 lines (⇧⌘L); Settings ▸ Controllers, which controller is which and its buttons; kit `oo2/0.14`, with no Caps Lock in
-the app or the OO-2's card; an OO-2 card's version may carry a pre-release label; OODOS 2.14 beta build 90's card as
-the one it falls back on.
+the app or the OO-2's card; an OO-2 card's version may carry a pre-release label; OODOS 2.14's card as the one it
+falls back on.
 
-The card the app falls back on is OODOS 2.14 beta build 90's (`apps/mac/OneOffEmulator/oo2-card.json`, version
-`2.14-beta-b90`, for kit `oo2/0.14`; 1.5 named 2.12's, for kit `oo2/0.12`), the card 1.6 was accepted with: it goes
-in only offline, or with a bad pointer, and no card kept for the kit. The kits are `oo1/1.0` and `oo2/0.14`; the
+The card the app falls back on is OODOS 2.14's (`apps/mac/OneOffEmulator/oo2-card.json`, for kit `oo2/0.14`; 1.5
+named 2.12's, for kit `oo2/0.12`; the 1.6 beta, accepted with 2.14 beta build 90's, named that): it goes in only
+offline, or with a bad pointer, and no card kept for the kit. The kits are `oo1/1.0` and `oo2/0.14`; the
 `latest.json` pointer the app reads is 1.5's.
 
 The COM1 Terminal (ooe-6502 issue 64, the owner's option A). The Mac app's Serial Terminal is now the COM1 Terminal
@@ -36,7 +36,7 @@ send the Caps Lock key, and send a letter with Shift when its case differs from 
 is exact on the OO-1 and the older OO-2 kits, whose cards keep one, too). C API 0.10.0 adds `ooe_usb_caps_lock()`,
 the card's own Caps Lock, with its web binding. Removed: the Mac app's toolbar CAPS lamp and its following of the
 Mac's Caps Lock, and the web page's CAPS toggle and its setting. The Mac app's card for kit 0.14 comes with OODOS
-2.14 (oodos issue 183): 1.6 falls back on 2.14 beta build 90's.
+2.14 (oodos issue 183): 1.6 falls back on 2.14's.
 
 Typed text comes out as given, whatever the USB card's Caps Lock is (ooe-6502 issue 66). The OO-2's card (firmware
 1.1) starts with Caps Lock on, so text the headless emulator typed with Shift for capitals came out with each
