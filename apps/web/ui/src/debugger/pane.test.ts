@@ -1,14 +1,16 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, test } from "vitest";
 import { FakePort } from "../port/fake-port";
+import { until } from "../test-until";
 import { debuggerPane } from "./pane";
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
+/** The pane's clock, set by hand: the running poll's throttle never reads real time. */
+const clock = { t: 1000, now: () => clock.t };
 
 function setup() {
   const port = new FakePort();
   port.labels.set("ECHO", 0xc951);
-  const pane = debuggerPane(port);
+  const pane = debuggerPane(port, { now: clock.now });
   document.body.replaceChildren(pane.element);
   pane.setOpen(true); // the drawer shows it
   pane.connect();
@@ -53,8 +55,7 @@ describe("debugger pane", () => {
       { cycle: 11, physical: 0x0c301, cpu: 0xc301, data: 0x10, module: 6, write: false, sync: false, vpb: false },
       { cycle: 12, physical: 0x001fd, cpu: 0x01fd, data: 0x41, module: 0, write: true, sync: false, vpb: false },
     ];
-    pane.update({ ...frame(), cycles: 12 });
-    await tick();
+    await pane.update({ ...frame(), cycles: 12 }); // the poll it starts: the trace read and shown
     const rows = [...q('[data-testid="trace-rows"]').children] as HTMLElement[];
     expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
       ["10", "FC888", "C888", "AD", "R", "SYNC"],
@@ -70,16 +71,12 @@ describe("debugger pane", () => {
     q<HTMLButtonElement>('[data-tab="bps"]').click();
     q<HTMLInputElement>('[data-testid="bp-input"]').value = "ECHO";
     q<HTMLFormElement>("form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await tick();
-    await tick();
-    expect(q('[data-testid="bp-row"]').getAttribute("data-armed")).toBe("true");
+    await until(() => expect(q('[data-testid="bp-row"]')?.getAttribute("data-armed")).toBe("true"), "the breakpoint added and armed");
     expect(q('[data-testid="bp-row"]').textContent).toContain("ECHO $C951 → FC951");
     expect(port.card.get(0x0b)).toBe(0x03);
 
     for (const [o, v] of [[0x0c, 0x03], [0x10, 0x51], [0x11, 0xc9], [0x12, 0x0f], [0x13, 0x48], [0x14, 0x03]]) port.card.set(o, v);
-    pane.update({ ...frame(), halted: true, cycles: 99 });
-    await tick();
-    await tick();
+    await pane.update({ ...frame(), halted: true, cycles: 99 }); // the poll it starts: the hit read and shown
     expect(q<HTMLElement>('[data-testid="bp-hit"]').hidden).toBe(false);
     expect(q('[data-testid="bp-hit-text"]').textContent).toBe("hit: FC951  data 48  fetch");
     q<HTMLButtonElement>('[data-testid="bp-clear"]').click();
@@ -96,16 +93,18 @@ describe("debugger pane", () => {
       reads++;
       return read(max);
     };
-    pane.update({ ...frame(), halted: true, cycles: 100 });
-    await tick();
-    pane.update({ ...frame(), halted: true, cycles: 100 }); // nothing ran: no read
-    await tick();
-    pane.update({ ...frame(), halted: true, cycles: 104 }); // a step, straight after
-    await tick();
+    const started = pane.update({ ...frame(), halted: true, cycles: 100 });
+    expect(started).toBeDefined();
+    await started;
+    expect(pane.update({ ...frame(), halted: true, cycles: 100 })).toBeUndefined(); // nothing ran: no poll
+    await pane.update({ ...frame(), halted: true, cycles: 104 }); // a step, straight after
     expect(reads).toBe(2);
-    pane.update({ ...frame(), cycles: 120_000 }); // running, inside the 250 ms: wait
-    await tick();
+    clock.t += 249;
+    expect(pane.update({ ...frame(), cycles: 120_000 })).toBeUndefined(); // running, inside the 250 ms: wait
     expect(reads).toBe(2);
+    clock.t += 1;
+    await pane.update({ ...frame(), cycles: 130_000 }); // running, 250 ms on: read again
+    expect(reads).toBe(3);
   });
 
   test("a bad address shows an error", async () => {
@@ -113,8 +112,7 @@ describe("debugger pane", () => {
     q<HTMLButtonElement>('[data-tab="bps"]').click();
     q<HTMLInputElement>('[data-testid="bp-input"]').value = "NOWHERE";
     q<HTMLFormElement>("form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await tick();
-    expect(q('[data-testid="bp-error"]').textContent).toMatch(/NOWHERE/);
+    await until(() => expect(q('[data-testid="bp-error"]').textContent).toMatch(/NOWHERE/), "the error shown");
   });
 
   test("the not-restored notice has its own line: a later error doesn't hide it", async () => {
@@ -125,8 +123,7 @@ describe("debugger pane", () => {
     expect(q('[data-testid="bp-notice"]').textContent).toMatch(/SLOT1 \$4123 → E04123/);
     q<HTMLInputElement>('[data-testid="bp-input"]').value = "NOWHERE";
     q<HTMLFormElement>("form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await tick();
-    expect(q('[data-testid="bp-error"]').textContent).toMatch(/NOWHERE/);
+    await until(() => expect(q('[data-testid="bp-error"]').textContent).toMatch(/NOWHERE/), "the error shown");
     expect(q('[data-testid="bp-notice"]').textContent).toMatch(/SLOT1/);
   });
 
@@ -138,8 +135,7 @@ describe("debugger pane", () => {
     port.io.set(0xc6a5, 0x01); // MAP: AP8 set
     const pane = debuggerPane(port);
     document.body.replaceChildren(pane.element);
-    pane.connect();
-    await tick();
+    await pane.connect(); // and its bank 8 recheck
     expect(pane.breakpoints.list).toEqual([]);
     pane.element.querySelector<HTMLButtonElement>('[data-tab="bps"]')!.click();
     expect(pane.element.querySelector('[data-testid="bp-notice"]')?.textContent).toMatch(/84123/);
@@ -154,8 +150,7 @@ describe("debugger pane", () => {
     port.io.set(0xc4ff, 0x92); // the video card, whose bank 8 a program has taken back as RAM
     const pane = debuggerPane(port);
     document.body.replaceChildren(pane.element);
-    pane.connect();
-    await tick();
+    await pane.connect(); // and its bank 8 recheck
     expect(pane.breakpoints.list).toEqual([bank8]);
     expect(pane.breakpoints.notRestored).toEqual([]);
   });
@@ -165,8 +160,7 @@ describe("debugger pane", () => {
     q<HTMLButtonElement>('[data-tab="bps"]').click();
     q<HTMLInputElement>('[data-testid="bp-input"]').value = "ECHO";
     q<HTMLFormElement>("form").dispatchEvent(new Event("submit", { cancelable: true }));
-    await tick();
-    await tick();
+    await until(() => expect(q('[data-testid="bp-row"]')?.getAttribute("data-armed")).toBe("true"), "the breakpoint added and armed");
     pane.update({ ...frame(), powered: false });
     const before = port.callsTo("cardWrite").length;
     pane.update({ ...frame(), powered: true });

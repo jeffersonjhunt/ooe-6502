@@ -16,7 +16,6 @@ import { debuggerPane } from "./pane";
 import { regs816Text } from "./registers";
 import { isIo } from "./trace";
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
 const frame = (over: Partial<FrameState> = {}): FrameState => ({
   cycles: 0, powered: true, halted: false, stopped: false, irq: false, hz: 0, serialOut: new Uint8Array(0), lights: null, regs: null,
   fixedHz: 0, apple: false, disk: null, sd: null, video: null, audio: null, soundRunning: false, keysQueued: 0, videoCard: null, ...over,
@@ -70,8 +69,7 @@ describe("the OO-2's debugger", () => {
       { cycle: 11, physical: 0xf8b07f, cpu: 0xb07f, bank: 0xf8, data: 0xb2, module: 0xb, write: false, sync: false, vpb: false },
       { cycle: 12, physical: 0x00c301, cpu: 0xc301, bank: 0x00, data: 0x41, module: 0, write: true, sync: false, vpb: false },
     ];
-    p.update(frame({ cycles: 12 }));
-    await tick();
+    await p.update(frame({ cycles: 12 })); // the poll it starts: the trace read and shown
     const rows = [...q('[data-testid="trace-rows"]').children] as HTMLElement[];
     expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
       ["10", "FF04B5", "FF:04B5", "A9", "R", "SYNC"],
@@ -108,8 +106,7 @@ describe("the OO-2's debugger", () => {
     const { port, p, q } = pane();
     q<HTMLButtonElement>('[data-tab="bps"]').click();
     for (const [o, v] of [[CARD.STATUS, 0x02], [CARD.LADDR, 0xb5], [CARD.LADDR + 1, 0x04], [CARD.LADDR + 2, 0xff], [CARD.LDATA, 0xa9], [CARD.LSTAT, 0x03]]) port.card.set(o, v);
-    p.update(frame({ cycles: 5, halted: true }));
-    for (let i = 0; i < 10; ++i) await tick();
+    await p.update(frame({ cycles: 5, halted: true })); // the poll it starts: the hit read and shown
     expect(q('[data-testid="bp-hit-text"]').textContent).toBe("hit: FF04B5  data A9  fetch");
   });
 

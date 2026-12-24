@@ -10,10 +10,8 @@ import { memoryDiskStore } from "./disk-store";
 import { h } from "./dom";
 import { sdBar } from "./sd-bar";
 import { sidBar } from "./sid-bar";
+import { until } from "../test-until";
 
-const flush = async () => {
-  for (let i = 0; i < 10; ++i) await new Promise((r) => setTimeout(r, 0));
-};
 const $ = (el: ParentNode, id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
 const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const BASE = "https://assets.example/oo-1/catalogs/";
@@ -24,10 +22,11 @@ function entry(file: string, bytes: Uint8Array, more: Record<string, unknown> = 
 }
 const index = (items: unknown[]) => ({ version: 1, updated: "2026-11-18T22:40:11Z", items, skipped: [{ file: "oops.img", why: "no oops.img.json" }] });
 
-/** A fetch over `files` (URL → JSON, bytes, or an HTTP status), counting what was asked for. */
+/** A fetch over `files` (URL → JSON, bytes, or an HTTP status), counting what was asked for, and what was answered. */
 function server(files: Record<string, unknown>) {
   const asked: string[] = [];
-  const get = (async (input: RequestInfo | URL) => {
+  const done = { answered: 0 };
+  const answer = async (input: RequestInfo | URL) => {
     const url = String(input);
     asked.push(url);
     if (!(url in files)) return new Response("no", { status: 404 });
@@ -36,8 +35,15 @@ function server(files: Record<string, unknown>) {
     if (typeof f === "number") return new Response("", { status: f });
     if (f instanceof Uint8Array) return new Response(new Uint8Array(f));
     return new Response(JSON.stringify(f));
+  };
+  const get = (async (input: RequestInfo | URL) => {
+    try {
+      return await answer(input);
+    } finally {
+      ++done.answered;
+    }
   }) as typeof fetch;
-  return { get, asked };
+  return { get, asked, answered: () => done.answered };
 }
 
 describe("the index", () => {
@@ -194,18 +200,16 @@ describe("the sheet", () => {
     const m = make({ [`${BASE}sd/index.json`]: sdIndex });
     const b = m.cat.button("sd", m.take, "sd-catalog");
     m.row.append(b.button);
-    b.follow(m.own);
-    await flush();
+    b.follow(m.own); // a fetch starts at once, in the call that asks for it: so none here is none at all
     expect(m.srv.asked).toEqual([]);
     expect(b.button.hidden).toBe(true);
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     expect(m.srv.asked).toEqual([`${BASE}sd/index.json`]);
-    expect(b.button.hidden).toBe(false);
     m.cat.refresh(); // within the minute: not again
+    expect(m.srv.asked.length).toBe(1);
     m.tick(60_000);
     m.cat.refresh();
-    await flush();
     expect(m.srv.asked.length).toBe(2);
   });
 
@@ -216,7 +220,7 @@ describe("the sheet", () => {
     iie.follow(m.own);
     bios.follow(m.own);
     m.cat.refresh();
-    await flush();
+    await until(() => expect(bios.button.hidden).toBe(false), "the folder answered"); // and so did iie's, the same folder
     expect(m.srv.asked).toEqual([`${BASE}roms/index.json`]); // one fetch for the five ROM rows
     expect([iie.button.hidden, bios.button.hidden]).toEqual([true, false]);
   });
@@ -225,7 +229,7 @@ describe("the sheet", () => {
     const m = make({ [`${BASE}sd/index.json`]: sdIndex });
     const b = m.cat.button("sd", m.take, "sd-catalog");
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     m.own.hidden = true;
     b.follow(m.own);
     expect(b.button.hidden).toBe(true);
@@ -242,7 +246,7 @@ describe("the sheet", () => {
     m.row.append(b.button);
     b.follow(m.own);
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     b.button.click();
     expect(m.body.hidden).toBe(true);
     expect(m.cat.sheet.hidden).toBe(false);
@@ -263,7 +267,7 @@ describe("the sheet", () => {
     const m = make({ [`${BASE}sd/index.json`]: sdIndex });
     const b = m.cat.button("sd", m.take, "sd-catalog");
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     b.button.click();
     expect(m.cat.sheet.querySelectorAll('[data-testid="catalog-item"]').length).toBe(1);
     expect($(m.cat.sheet, "catalog-draft")).toBe(null);
@@ -275,19 +279,18 @@ describe("the sheet", () => {
     m.row.append(b.button);
     b.follow(m.own);
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     b.button.click();
     $(m.cat.sheet, "catalog-item").click();
     $(m.cat.sheet, "catalog-take").click();
-    await flush();
+    await until(() => expect(m.cat.sheet.hidden).toBe(true), "taken: the sheet gone");
     expect(m.takes).toEqual([{ name: "demo.img", size: 2048, protect: false, bytes: card }]);
-    expect(m.cat.sheet.hidden).toBe(true);
     expect(m.body.hidden).toBe(false);
     expect(document.activeElement).toBe(b.button);
     b.button.click(); // the draft says to protect it
     m.cat.sheet.querySelectorAll<HTMLElement>('[data-testid="catalog-item"]')[1].click();
     $(m.cat.sheet, "catalog-take").click();
-    await flush();
+    await until(() => expect(m.cat.sheet.hidden).toBe(true), "taken: the sheet gone");
     expect(m.takes[1]).toMatchObject({ name: "draft.img", protect: true });
   });
 
@@ -297,14 +300,13 @@ describe("the sheet", () => {
     const m = make({ [`${BASE}sd/index.json`]: sdIndex, [`${BASE}sd/demo.img.gz`]: broken });
     const b = m.cat.button("sd", m.take, "sd-catalog");
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     b.button.click();
     $(m.cat.sheet, "catalog-item").click();
     $(m.cat.sheet, "catalog-take").click();
-    await flush();
+    await until(() => expect($(m.cat.sheet, "catalog-note").textContent).toBe("demo.img.gz: the download is broken: its bytes don't match the catalog's checksum. The slot is as it was."), "the note");
     expect(m.takes[0].error).toBe("the download is broken: its bytes don't match the catalog's checksum");
     expect(m.cat.sheet.hidden).toBe(false);
-    expect($(m.cat.sheet, "catalog-note").textContent).toBe("demo.img.gz: the download is broken: its bytes don't match the catalog's checksum. The slot is as it was.");
   });
 
   test("the row refusing the file: its own words in the sheet, which stays", async () => {
@@ -312,12 +314,11 @@ describe("the sheet", () => {
     m.answerWith("demo.img: not an SD card image");
     const b = m.cat.button("sd", m.take, "sd-catalog");
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     b.button.click();
     $(m.cat.sheet, "catalog-item").click();
     $(m.cat.sheet, "catalog-take").click();
-    await flush();
-    expect($(m.cat.sheet, "catalog-note").textContent).toBe("demo.img: not an SD card image");
+    await until(() => expect($(m.cat.sheet, "catalog-note").textContent).toBe("demo.img: not an SD card image"), "the note");
     expect(m.cat.sheet.hidden).toBe(false);
   });
 
@@ -326,17 +327,15 @@ describe("the sheet", () => {
     const m = make(files);
     const b = m.cat.button("disk", m.take, "disk-catalog", "Disk II, drive 1");
     m.cat.refresh();
-    await flush();
-    expect(b.button.hidden).toBe(false);
-    b.button.click();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
+    b.button.click(); // the state at once, from the folder's answer; it asks again too
     expect($(m.cat.sheet, "catalog-title").textContent).toBe("Catalog · Disk II, drive 1");
-    await flush();
+    await until(() => expect(m.srv.answered()).toBe(m.srv.asked.length), "the second ask answered (the same), so Try again asks anew");
     expect($(m.cat.sheet, "catalog-state").textContent).toBe("The catalog didn't loadassets.example didn't answer. Insert… still takes a disk of your own.Try again");
     expect($(m.cat.sheet, "catalog-take").hidden).toBe(true); // nothing to take: Try again is the way on
     files[`${BASE}disks/index.json`] = index([entry("blank.dsk", card)]);
     $(m.cat.sheet, "catalog-retry").click();
-    await flush();
-    expect($(m.cat.sheet, "catalog-state").hidden).toBe(true);
+    await until(() => expect($(m.cat.sheet, "catalog-state").hidden).toBe(true), "the list, once it answered");
     expect(m.cat.sheet.querySelectorAll('[data-testid="catalog-item"]').length).toBe(1);
     expect($(m.cat.sheet, "catalog-take").hidden).toBe(false);
   });
@@ -347,14 +346,15 @@ describe("the sheet", () => {
     const sid = m.cat.button("sid", m.take, "sid-catalog");
     const disk = m.cat.button("disk", m.take, "disk-catalog");
     m.cat.refresh();
-    await flush();
-    expect([sd.button.hidden, sid.button.hidden, disk.button.hidden]).toEqual([false, false, true]);
+    await until(() => expect(sd.button.hidden).toBe(false), "the folder answered");
+    await until(() => expect(sid.button.hidden).toBe(false), "the folder answered");
     sd.button.click();
     expect($(m.cat.sheet, "catalog-state").textContent).toContain("assets.example sent a catalog this page can't read (an index of version 9, not 1).");
     sid.button.click();
     expect($(m.cat.sheet, "catalog-state").textContent).toContain("assets.example answered 503. Play .sid… still takes a tune of your own.");
-    disk.button.click(); // hidden, but if it is reached: the empty state
-    expect($(m.cat.sheet, "catalog-state").textContent).toContain("Nothing here yet");
+    disk.button.click(); // hidden, but if it is reached: the empty state, once its folder answered
+    await until(() => expect($(m.cat.sheet, "catalog-state").textContent).toContain("Nothing here yet"), "the empty state");
+    expect(disk.button.hidden).toBe(true);
   });
 
   test("more than eight entries: the filter, by title, description or file", async () => {
@@ -362,7 +362,7 @@ describe("the sheet", () => {
     const m = make({ [`${BASE}disks/index.json`]: index(many) });
     const b = m.cat.button("disk", m.take, "disk-catalog");
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     b.button.click();
     const filter = $(m.cat.sheet, "catalog-filter") as HTMLInputElement;
     expect(filter.closest("[hidden]")).toBe(null);
@@ -382,7 +382,7 @@ describe("the sheet", () => {
     let drawerHeard = false;
     m.cat.sheet.closest(".drawer")!.addEventListener("keydown", () => (drawerHeard = true));
     m.cat.refresh();
-    await flush();
+    await until(() => expect(b.button.hidden).toBe(false), "the folder answered");
     b.button.click();
     $(m.cat.sheet, "catalog-item").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect([m.cat.sheet.hidden, m.body.hidden, drawerHeard]).toEqual([true, false, false]);
@@ -404,11 +404,11 @@ describe("each row's Catalog… goes to the row's own code", () => {
     const cat = catalog({ base: BASE, host: "oneoffendeavors.com", get });
     const aside = h("aside", {}, h("div", {}, "rows"), cat.sheet);
     document.body.replaceChildren(aside);
-    const pickIt = async (button: HTMLElement) => {
+    /** The entry taken on `button`'s sheet: the caller waits for what its row does with it. */
+    const pickIt = (button: HTMLElement) => {
       button.click();
       $(cat.sheet, "catalog-item").click();
       $(cat.sheet, "catalog-take").click();
-      await flush();
     };
     return { cat, aside, pickIt };
   }
@@ -419,9 +419,9 @@ describe("each row's Catalog… goes to the row's own code", () => {
     const bar = sdBar(port, () => {}, { addEventListener: () => {}, confirm: () => true } as unknown as Window, { catalog: c.cat.button });
     c.aside.prepend(bar.element);
     c.cat.refresh();
-    await flush();
-    expect($(bar.element, "sd-catalog").hidden).toBe(false);
-    await c.pickIt($(bar.element, "sd-catalog"));
+    await until(() => expect($(bar.element, "sd-catalog").hidden).toBe(false), "the folder answered");
+    c.pickIt($(bar.element, "sd-catalog"));
+    await until(() => expect(c.cat.sheet.hidden).toBe(true), "taken: the sheet gone");
     expect(port.callsTo("insertSd").map(([b, n]) => [(b as Uint8Array).length, n])).toEqual([[1024, "blank.img"]]);
     expect(port.callsTo("setSdWriteProtect")).toEqual([[true]]);
     expect($(bar.element, "sd-note").textContent).toContain("C809R");
@@ -435,8 +435,9 @@ describe("each row's Catalog… goes to the row's own code", () => {
     const bar = diskBar(port, store, () => {}, { catalog: c.cat.button }, 1);
     c.aside.prepend(bar.element);
     c.cat.refresh();
-    await flush();
-    await c.pickIt($(bar.element, "disk-catalog-2"));
+    await until(() => expect($(bar.element, "disk-catalog-2").hidden).toBe(false), "the folder answered");
+    c.pickIt($(bar.element, "disk-catalog-2"));
+    await until(() => expect(c.cat.sheet.hidden).toBe(true), "taken: the sheet gone");
     expect(port.callsTo("insertDisk").map(([d, b, n]) => [d, (b as Uint8Array).length, n])).toEqual([[1, 1024, "blank.dsk"]]);
     expect((await store.get(1))?.name).toBe("blank.dsk");
   });
@@ -447,13 +448,12 @@ describe("each row's Catalog… goes to the row's own code", () => {
     const bar = appleBar(port, { started: () => {}, catalog: c.cat.button });
     c.aside.prepend(bar.element);
     c.cat.refresh();
-    await flush();
-    expect($(bar.element, "apple-catalog").hidden).toBe(false);
+    await until(() => expect($(bar.element, "apple-catalog").hidden).toBe(false), "the folder answered");
     expect($(bar.element, "apple-chars-catalog").hidden).toBe(true); // nothing for that row
-    await c.pickIt($(bar.element, "apple-catalog"));
+    c.pickIt($(bar.element, "apple-catalog"));
     const why = "small.rom: 100 bytes is no IIe ROM (want 16 KB, two 8 KB halves, a 4 KB character ROM, and the Disk II's two 256-byte PROMs)";
+    await until(() => expect($(c.cat.sheet, "catalog-note").textContent).toBe(why), "the refusal in the sheet");
     expect($(bar.element, "apple-note").textContent).toBe(why);
-    expect($(c.cat.sheet, "catalog-note").textContent).toBe(why);
     expect(port.callsTo("insertCartridge")).toEqual([]);
   });
 
@@ -464,12 +464,11 @@ describe("each row's Catalog… goes to the row's own code", () => {
     const bar = sidBar(port, { soundOn: () => (order.push("on"), true), soundOff: () => order.push("off"), catalog: c.cat.button });
     c.aside.prepend(bar.element);
     c.cat.refresh();
-    await flush();
+    await until(() => expect($(bar.element, "sid-catalog").hidden).toBe(false), "the folder answered");
     $(bar.element, "sid-catalog").click();
     $(c.cat.sheet, "catalog-item").click();
     $(c.cat.sheet, "catalog-take").click();
     expect(order).toEqual(["on"]); // synchronously, in the click
-    await flush();
-    expect(port.callsTo("playSid")).toEqual([[1024, 0]]);
+    await until(() => expect(port.callsTo("playSid")).toEqual([[1024, 0]]), "the tune onto the card");
   });
 });

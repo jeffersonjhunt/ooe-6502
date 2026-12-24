@@ -5,12 +5,18 @@
  */
 import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { PROFILES } from "../machine";
 import { PAD, type FrameState } from "./machine-port";
 import { WasmPort, type CoreModule, type Scheduler } from "./wasm-port";
 
 describe("WasmPort on the OO-2's core", () => {
+  // The port sets the machine's clock from this computer's as it runs: a set one here, the gate's test time.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 4, 12, 0, 0));
+  });
+  afterEach(() => vi.useRealTimers());
   const core = fileURLToPath(new URL("../../public-oo2/core/oo2.mjs", import.meta.url));
   let t = 0;
   const clock: Scheduler = { now: () => t, request: () => 1, cancel: () => {} };
@@ -43,8 +49,9 @@ describe("WasmPort on the OO-2's core", () => {
           top = Math.max(top, f.lights.addr[23]);
         }
       });
-      for (let i = 1; i <= 40; ++i) {
-        t = i * 50; // 50 ms a frame: the port runs that much of the machine's time
+      // Frames until the splash has shown and the ROM runs in bank $FF (A20-A23 lit); 400 is a limit, not a wait.
+      for (let i = 0; i < 400 && !(splash && top > 0); ++i) {
+        t += 50; // 50 ms a frame: the port runs that much of the machine's time
         port.frame();
       }
       expect(splash).toBe(true);
@@ -83,7 +90,7 @@ describe("WasmPort on the OO-2's core", () => {
       line("F8B017: 3F 06");
       line("F8B010: 1");
       expect(until("F8B010: 1")).toBe(true);
-      for (let i = 0; i < 4; ++i) (t += 50), port.frame();
+      for (let i = 0; i < 100 && !port.mouseAbsolute(); ++i) (t += 50), port.frame(); // until the card takes MCTRL; a limit
       expect(port.mouseAbsolute()).toBe(true);
       port.sendMouse({ x: 320, y: 240, buttons: 1 });
       out = "";
@@ -127,8 +134,10 @@ describe("WasmPort on the OO-2's core", () => {
       port.watchRegisters(true);
       port.setLights(true);
       port.setTrace(true, 256);
-      for (let i = 1; i <= 20; ++i) {
-        t = i * 50;
+      // Frames until the ROM runs in bank $FF and the trace holds 64 rows; 400 is a limit, not a wait.
+      const pbr = () => (last as FrameState | null)?.regs816?.pbr;
+      for (let i = 0; i < 400 && !(pbr() === 0xff && (await port.readTrace(64)).length === 64); ++i) {
+        t += 50;
         port.frame();
       }
       const f = last as FrameState | null;
