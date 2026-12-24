@@ -39,6 +39,7 @@
 #include "test_support.h"
 
 #include "backplane_bridge.h"
+#include "bus_cycle.h"
 #include "console.h"
 #include "console_card.h"
 #include "fault_devices.h"
@@ -46,6 +47,7 @@
 #include "joystick_ports.h"
 #include "machine.h"
 #include "sd_card.h"
+#include "serial_card.h"
 #include "sd_images.h"
 #include "sound_card3.h"
 #include "usb_card.h"
@@ -132,6 +134,16 @@ namespace
         return text;
     }
 
+    /// The CPU's reads of the USB card's KEY ($C580), counted: U3 polls it once its KEYCLR has dropped any key
+    /// before its line.
+    struct KeyReads : CycleObserver
+    {
+        uint64_t n{0};
+        void on_cycle(const BusCycle &c) override { n += !c.write && !c.dma && c.addr == 0xC580; }
+    };
+
+    const std::string GREETING_TEXT = "BACKPLANE BIOS 0.26\r";
+
     struct Rig
     {
         std::unique_ptr<Machine> machine;
@@ -144,6 +156,8 @@ namespace
         std::string out;
         std::function<void(uint16_t)> watch; ///< before each instruction
         bool halted{false};                 ///< the console card held the CPU (a breakpoint, say)
+        CycleTee observers;                 ///< the console card's (its breakpoints), then key_reads
+        KeyReads key_reads;
 
         /// `card`: an SD card image in the slot from power-on (AUTOBOOT boots it), or none.
         explicit Rig(uint32_t switches = 0, const std::string &rom = EMU_BIOS_ROM, const std::string &text = {},
@@ -165,9 +179,11 @@ namespace
             cpu = std::make_unique<Cpu6502>(machine->bus(), Cpu6502::Model::W65C02S);
             if (ConsoleCard *c = panel())
             {
-                cpu->set_observer(c);
+                observers.add(c);
                 c->set_switches(switches);
             }
+            observers.add(&key_reads);
+            cpu->set_observer(&observers);
             if (!card.empty())
             {
                 media = std::make_shared<MemoryMedia>(std::move(card), "card");
@@ -224,33 +240,86 @@ namespace
         }
         /// The same, for `d` at the machine's clock.
         void run(const Duration &d) { run(cycles(d, *this)); }
+        /// Run `step` cycles at a time (1: an instruction) until `done()`. The waits here end on what the ROM does;
+        /// `limit` is only how long before that counts as never. @return whether `done()` came within it (a held CPU
+        /// stops it: then whether `done()` holds)
+        template <typename F> bool run_until(F done, const Duration &limit, uint64_t step = 1)
+        {
+            const uint64_t end = cpu->cycles() + cycles(limit, *this);
+            for (;;)
+            {
+                if (done())
+                    return true;
+                if (cpu->cycles() >= end)
+                {
+                    std::printf("  run_until: not within the limit (PC $%04X)\n", cpu->regs().pc);
+                    return false;
+                }
+                run(step);
+                if (halted)
+                    return done();
+            }
+        }
+        /// The monitor waits for a key with nothing left to do: the CPU in its key loop (input.s's GETKEY, from
+        /// bios.rom.lbl), no key on COM1 or in the USB card's KEY, and COM1's transmitter empty. It stays there
+        /// until a key comes.
+        bool waiting() const
+        {
+            static const uint16_t getkey = label("GETKEY");
+            const uint8_t lsr = com1().peek(UartChannel::LSR);
+            return getkey && cpu->regs().pc == getkey && !(lsr & UartChannel::LSR_DR) &&
+                   (lsr & UartChannel::LSR_TEMT) && !(machine->find<UsbCard>()->peek(UsbCard::KEY) & UsbCard::STROBE);
+        }
+        /// At the monitor: the BIOS's greeting, the prompt after the last one, and the monitor waiting() for a key.
+        bool at_monitor(const Duration &limit = ms(8000))
+        {
+            if (!until(GREETING_TEXT, limit))
+                return false;
+            const size_t at = out.rfind(GREETING_TEXT);
+            return until("\\\r", limit, at) && run_until([&] { return waiting(); }, limit);
+        }
+        /// One whole poll by the ROM's routine at `entry` (SEEALL's: MOUSE, STICKS), begun from now: the next call
+        /// begun, and returned from (its RTS: the stack back above where it was at the entry). What the host
+        /// changed before now, it has read. (After the change that completes what SEEALL wants there is no call
+        /// after this one, so the end is its return, not the next call.)
+        bool polled(uint16_t entry)
+        {
+            if (!entry || !run_until([&] { return cpu->regs().pc == entry; }, ms(1000)))
+                return false;
+            const uint8_t s0 = cpu->regs().s;
+            return run_until([&] { return cpu->regs().s > s0; }, ms(1000));
+        }
+        const UartChannel &com1() const { return machine->find<SerialCard>()->com(0); }
         bool until(const std::string &text, const Duration &budget, size_t from = 0)
         {
             return until(text, cycles(budget, *this), from);
         }
         /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
         uint32_t cpu_hz() const { return machine->cpu_hz(); }
-        /// A key on the serial line, taken.
-        void key(char k)
+        /// A key on the serial line, offered until taken, then run until the ROM has read it (COM1's receive FIFO
+        /// empty again): what it does about it, the caller's next until() waits for. Unread within `limit` (a
+        /// diagnostics loop reads keys only between its passes): a failure.
+        void key(char k, const Duration &limit = ms(90'000))
         {
             for (int i = 0; i < 2000 && !console->key(static_cast<uint8_t>(k)); ++i)
                 run(1'000);
-            run(30'000);
+            if (!run_until([&] { return !(com1().peek(UartChannel::LSR) & UartChannel::LSR_DR); }, limit, 256))
+                ::ooe::test::fail(__FILE__, __LINE__, std::string("key '") + k + "' never read");
         }
         void type(const std::string &keys)
         {
             for (const char k : keys)
                 key(k);
         }
-        /// A letter on the USB keyboard: down, then up.
+        /// A letter on the USB keyboard: down until the ROM has taken it (KEY's strobe cleared), then up.
         void usb_letter(char ch)
         {
             UsbCard *usb = machine->find<UsbCard>();
             const uint8_t usage = static_cast<uint8_t>(0x04 + ch - 'A');
             usb->key(usage, true);
-            run(30'000);
+            if (!run_until([&] { return !(usb->peek(UsbCard::KEY) & UsbCard::STROBE); }, ms(5000), 256))
+                ::ooe::test::fail(__FILE__, __LINE__, std::string("USB key '") + ch + "' never taken");
             usb->key(usage, false);
-            run(30'000);
         }
         uint8_t io(uint16_t addr) const { return machine->bus().peek(addr); }
         uint8_t phys(uint32_t a) const { return machine->bus().peek_physical(a); }
@@ -283,7 +352,7 @@ namespace
     };
 
     const std::string PROMPT = "DIAGNOSTICS: PRESS CONT OR Y WITHIN 5 S";
-    const std::string GREETING = "BACKPLANE BIOS 0.26\r";
+    const std::string GREETING = GREETING_TEXT;
     const std::string RESULT = "RESULT: ";
 
     /// Switch 19 up, the reset, the prompt, CONT: the core runs. @return whether the prompt came
@@ -425,7 +494,8 @@ TEST(cont_pressed_before_the_reset_doesnt_count)
     r.machine->bus().reset(); // the reset clears KEYS
     r.cpu->reset();
     REQUIRE(r.until(PROMPT, ms(500)));
-    r.run(ms(1000));
+    // To the boot the prompt's own time-out makes: the core never started in all of the prompt's wait.
+    CHECK(r.until(GREETING, ms(8000), r.out.find(PROMPT)));
     CHECK(r.out.find(" 1  FLASH") == std::string::npos);
 }
 
@@ -449,8 +519,7 @@ TEST(switch_19_down_no_prompt)
 TEST(c812r_asks_first)
 {
     Rig r;
-    REQUIRE(r.until(GREETING, ms(8000)));
-    r.run(ms(2500)); // past the splash's wait for a key (AUTOBOOT), at the monitor
+    REQUIRE(r.at_monitor()); // (no card in the slot: AUTOBOOT goes straight to the monitor)
     size_t at = r.out.size();
     r.type("C812R\r");
     REQUIRE(r.until("ALL OF MEMORY WILL BE OVERWRITTEN. Y TO GO ON", ms(500), at));
@@ -467,8 +536,7 @@ TEST(c812r_asks_first)
 /// At the monitor, `C815R`, with A, X and Y set so when the jump arrives at $C815.
 void c815(Rig &r, uint8_t a, uint8_t x, uint8_t y)
 {
-    REQUIRE(r.until(GREETING, ms(8000)));
-    r.run(ms(2500));
+    REQUIRE(r.at_monitor());
     r.watch = [&r, a, x, y, done = false](uint16_t pc) mutable {
         if (pc != 0xC815 || done)
             return;
@@ -489,7 +557,7 @@ TEST(c815r_typed_with_a_a5_but_no_second_byte_still_asks)
     const size_t at = r.out.size();
     c815(r, 0xA5, 0x00, 0x00); // Y is not $5A
     CHECK(r.until("Y TO GO ON", ms(500), at));
-    r.run(ms(500));
+    CHECK(r.run_until([&] { return r.waiting(); }, ms(500))); // asleep in GETKEY for the answer: no core to come
     CHECK(r.out.find(" 1  FLASH") == std::string::npos);
 }
 
@@ -534,7 +602,7 @@ TEST(esc_at_the_end_is_the_monitor_and_return_boots_the_card)
         r.key(0x1B);
         REQUIRE(r.until(GREETING, ms(2000), at));
         CHECK(r.until("\\", ms(500), at));
-        r.run(ms(8000));
+        CHECK(r.run_until([&] { return r.waiting(); }, ms(500))); // the monitor, waiting for a key: nothing boots
         CHECK(r.out.find("A>", at) == std::string::npos);
         CHECK(r.out.find("BOOTING THE SD CARD", at) == std::string::npos);
         const size_t m = r.out.size();
@@ -564,8 +632,7 @@ TEST(the_via_is_put_back)
 {
     Rig r;
     REQUIRE(r.ok());
-    REQUIRE(r.until(GREETING, ms(8000)));
-    r.run(ms(2500));
+    REQUIRE(r.at_monitor());
     // as OODOS leaves it: timer 1 free-running, its interrupt on
     r.machine->bus().write(VIA + 0x0B, 0x40);
     r.machine->bus().write(VIA + 0x04, 0x00);
@@ -576,11 +643,12 @@ TEST(the_via_is_put_back)
     const uint16_t boot = label("BOOT");
     bool reached = false;
     r.watch = [&](uint16_t pc) { reached = reached || pc == boot; };
+    const size_t at = r.out.size();
     r.key('\r');
     for (int i = 0; i < 100 && !reached; ++i)
         r.run(1000);
     REQUIRE(reached);
-    r.run(100'000);
+    REQUIRE(r.until(GREETING, ms(8000), at)); // the boot run through to its greeting, the VIA as it left it
     CHECK_EQ(r.io(VIA + 0x0B), 0x00); // ACR
     CHECK_EQ(r.io(VIA + 0x0E) & 0x7F, 0x00); // IER
     CHECK_EQ(r.io(VIA + 0x0D), 0x00); // IFR: timer 1 ran out once, before the flags were cleared
@@ -727,8 +795,7 @@ TEST(block_23_blanked_no_diagnostics_then_the_boot)
     }
     {
         Rig r(0, rom_blanked(23));
-        REQUIRE(r.until(GREETING, ms(8000)));
-        r.run(ms(2500));
+        REQUIRE(r.at_monitor());
         const size_t at = r.out.size();
         r.type("C812R\r");
         r.key('Y');
@@ -793,7 +860,7 @@ TEST(a_users_breakpoint_on_another_address_the_boot_reads_still_halts_it)
     const uint32_t greeting = 0xFC000 + (label("GREETING") - 0xC000); // its byte in the BIOS's RAM copy
     arm(r, greeting);
     r.panel()->press_start();
-    r.run(ms(8000));
+    CHECK(r.run_until([&] { return r.halted; }, ms(8000), 20'000)); // the boot's read of it holds the CPU
     CHECK(r.halted);
     CHECK((r.panel()->peek(0x0C) & ConsoleCard::HIT) != 0); // STATUS's HIT
     CHECK_EQ(r.panel()->peek(0x0B), ConsoleCard::BP_ENABLE | ConsoleCard::BP_READ);
@@ -929,8 +996,7 @@ TEST(break_in_stage_5_and_in_block_22_boots)
 TEST(c815_with_no_diagnostics_returns_carry_set_and_a_x_y_and_w2_kept)
 {
     Rig r(0, rom_blanked(23));
-    REQUIRE(r.until(GREETING, ms(8000)));
-    r.run(ms(2500));
+    REQUIRE(r.at_monitor());
     // $0300: W2 on block 5; LDA #$A5, LDY #$5A, LDX #$02, JSR $C815; then P, A, X, Y and W2 kept at
     // $0280-$0284, W2 back on block 2, and the monitor (review NN3)
     const uint16_t mon = label("WOZMON");
@@ -949,7 +1015,7 @@ TEST(c815_with_no_diagnostics_returns_carry_set_and_a_x_y_and_w2_kept)
         r.poke(a, 0xEE);
     const size_t at = r.out.size();
     r.type("300R\r");
-    r.run(ms(500));
+    CHECK(r.run_until([&] { return r.cpu->regs().pc == mon; }, ms(500))); // the program's JMP WOZMON: its stores done
     CHECK((r.phys(0x0280) & 0x01) != 0); // carry
     CHECK_EQ(r.phys(0x0281), 0xA5);
     CHECK_EQ(r.phys(0x0282), 0x02);
@@ -973,8 +1039,7 @@ TEST(a_loop_runs_two_passes_and_a_key_ends_it_after_the_second)
 TEST(the_wait_states_and_the_vias_ier_are_put_back)
 {
     Rig r;
-    REQUIRE(r.until(GREETING, ms(8000)));
-    r.run(ms(2500));
+    REQUIRE(r.at_monitor());
     for (uint16_t w = 0; w < 4; ++w)
         r.machine->bus().write(static_cast<uint16_t>(NB + 0x0A + w), 0x55);
     bool armed = false;
@@ -1019,7 +1084,8 @@ TEST(cont_pressed_after_the_reset_before_the_prompt_reads_keys_doesnt_count)
     r.panel()->press_start();
     REQUIRE(r.until(PROMPT, ms(500)));
     CHECK(pressed);
-    r.run(ms(1000));
+    // To the boot the prompt's own time-out makes: the core never started in all of the prompt's wait.
+    CHECK(r.until(GREETING, ms(8000), r.out.find(PROMPT)));
     CHECK(r.out.find(" 1  FLASH") == std::string::npos);
 }
 
@@ -1028,8 +1094,7 @@ TEST(c812r_takes_no_options_left_in_wait3)
     // WAIT3 is the diagnostics' (review MM10): a program's bits left there (full, and "from a program") must not
     // change a run asked for at the monitor.
     Rig r;
-    REQUIRE(r.until(GREETING, ms(8000)));
-    r.run(ms(2500));
+    REQUIRE(r.at_monitor());
     r.machine->bus().write(NB + 0x0D, 0x41);
     const size_t at = r.out.size();
     r.type("C812R\r");
@@ -1113,8 +1178,7 @@ TEST(break_stops_the_sound_cards_sound)
     const uint8_t beep[] = {0x60, 5, 0x42, 0x20, 0x03, 0x60, 0xEA, 0}; // BEEP: 800 Hz for 60,000 ms
     for (const uint8_t b : beep)
         r.machine->bus().write(0xC503, b);
-    r.run(ms(5));
-    REQUIRE(card->firmware().beeping());
+    REQUIRE(r.run_until([&] { return card->firmware().beeping(); }, ms(500), 64));
     const uint16_t boot = label("BOOT");
     bool reached = false, beeping = true;
     r.watch = [&](uint16_t pc) {
@@ -1547,27 +1611,44 @@ TEST(the_interactive_tests_with_switch_16_every_answer_given)
     }, ms(5000));
     CHECK(card);
     at = on(r, "ES5503? (Y OR N) ", at, yes, ms(10'000));
-    at = on(r, "(ESC ON THE TERMINAL: SKIP)", at, [&] { r.run(ms(5)); r.usb_letter('A'); }, ms(5000));
+    at = on(r, "(ESC ON THE TERMINAL: SKIP)", at, [&] {
+        // U3 polling KEY: past its KEYCLR, which drops a key from before its line
+        const uint64_t reads = r.key_reads.n;
+        CHECK(r.run_until([&] { return r.key_reads.n != reads; }, ms(1000)));
+        r.usb_letter('A');
+    }, ms(5000));
     const uint64_t toggles = usb->speaker_toggles(); // (U5 starts as soon as U4 has all it wants)
     at = on(r, "PADDLE BUTTONS 0 AND 1 (ESC: SKIP)", at, [&] {
-        r.run(ms(5)); // past the line: U4 drops what the mouse had summed before it
+        // U4 polling (SEEALL calling MOUSE): past its read of MX, which drops what the mouse summed before its line.
+        // Then each change held until one whole poll has read it (a button change queued by the card first taken).
+        const uint16_t mouse = label("MOUSE");
+        CHECK(r.run_until([&] { return r.cpu->regs().pc == mouse; }, ms(1000)));
         usb->mouse_move(5, 3);
-        r.run(ms(20));
+        CHECK(r.polled(mouse));
         for (const int b : {1, 2, 0})
-            usb->mouse_buttons(static_cast<uint8_t>(b)), r.run(ms(20));
-        for (const int b : {1, 2, 0})
-            usb->set_game_buttons(static_cast<uint8_t>(b)), r.run(ms(20));
+        {
+            usb->mouse_buttons(static_cast<uint8_t>(b));
+            CHECK(r.run_until([&] { return usb->buttons_queued() == 0; }, ms(1000), 64) && r.polled(mouse));
+        }
+        for (const int b : {1, 2})
+        {
+            usb->set_game_buttons(static_cast<uint8_t>(b));
+            CHECK(r.polled(mouse));
+        }
+        usb->set_game_buttons(0); // let go: U4 has seen all it wants by now, and polls no more
     }, ms(5000));
     at = on(r, "DID IT SOUND? (Y OR N) ", at, yes, ms(5000));
     std::printf("  U5 toggled the speaker %llu times\n", static_cast<unsigned long long>(usb->speaker_toggles() - toggles));
     CHECK(usb->speaker_toggles() - toggles >= 2000);
     at = on(r, "EACH WAY AND FIRE (ESC: SKIP)", at, [&] {
-        r.run(ms(5));
+        // SR3 polling (SEEALL calling STICKS), then each way held until one whole poll has read it
+        const uint16_t sticks = label("STICKS");
+        CHECK(r.run_until([&] { return r.cpu->regs().pc == sticks; }, ms(1000)));
         for (unsigned bit = 0; bit < 5; ++bit)
         {
             joy->set(0, static_cast<uint8_t>(1u << bit));
             joy->set(1, static_cast<uint8_t>(1u << bit));
-            r.run(ms(20));
+            CHECK(r.polled(sticks));
         }
         joy->set(0, 0);
         joy->set(1, 0);
@@ -1579,7 +1660,7 @@ TEST(the_interactive_tests_with_switch_16_every_answer_given)
     CHECK(r.halted); // the read of $BD1A5 holds the CPU
     CHECK((r.panel()->peek(0x0C) & ConsoleCard::HIT) != 0);
     r.panel()->press(ConsoleCard::CONT);
-    r.run(1000); // (run() clears `halted`, which until() stops on)
+    r.run(1); // one instruction: CONT lets the CPU go (run() clears `halted`, which until() stops on)
     CHECK(!r.halted);
     REQUIRE(to_result(r));
     for (const char *t : {"P2", "V8", "S10", "U3", "U4", "U5", "SR3", "P3"})
@@ -1675,9 +1756,8 @@ TEST(break_during_s10s_note_leaves_the_card_silent_at_the_boot)
     at = on(r, "DID ONE LIGHT WALK ACROSS? (Y OR N) ", at, [&r] { r.key('y'); }, ms(90'000));
     at = on(r, "GRID? (Y OR N) ", at, [&r] { r.key('y'); }, ms(5000));
     REQUIRE(r.until("S10  A NOTE ON A SID VOICE", ms(5000), at));
-    r.run(ms(150)); // in the note's half second
     const SoundFw &fw = r.machine->find<SoundCard3>()->firmware();
-    REQUIRE(fw.music_state() == SoundFw::M_PLAYING); // the note sounding
+    REQUIRE(r.run_until([&] { return fw.music_state() == SoundFw::M_PLAYING; }, ms(500), 64)); // the note sounding
     r.cpu->nmi();
     uint8_t music = 0xFF;
     unsigned busy = 99;
@@ -1984,12 +2064,11 @@ TEST(break_in_v6_with_win1h_on_0e_boots_with_w1_on_ram_block_1)
         }
     };
     REQUIRE(r.until("V6   THE PORT", ms(90'000)));
-    r.run(ms(200));
+    REQUIRE(r.run_until([&] { return fired; }, ms(1000), 256)); // V6 with W1 on the aperture: the NMI
     r.watch = nullptr;
-    REQUIRE(fired);
     CHECK(r.until("BREAK", ms(500), at));
     REQUIRE(r.until(GREETING, ms(8000), at));
-    r.run(ms(6000)); // the splash, then the monitor (no SD card)
+    REQUIRE(r.at_monitor()); // (no SD card: the monitor)
     CHECK_EQ(bridge_of(r).winh(1), 0x00);
     CHECK_EQ(bridge_of(r).window(1), 0x01);
     CHECK_EQ(bridge_of(r).map(), 0x01); // the card: AP8 set again
@@ -2132,7 +2211,7 @@ TEST(msfw_waits_1_1_ms_of_the_clock_for_msf)
     // Seen failing with the pass count left at 7.16 MHz's 716 (0.96 ms at 8.18 MHz: under a tick).
     Rig r(0, EMU_BIOS_ROM);
     REQUIRE(r.ok());
-    r.run(ms(2500)); // past the splash's wait for a key, at the monitor
+    REQUIRE(r.at_monitor());
     BridgeFault f;
     REQUIRE(bridge_fault(*r.machine, f, BridgeFault::Kind::MsfNeverSet));
     const uint16_t msfw = label("MSFW");
@@ -2151,7 +2230,7 @@ TEST(msfw_waits_1_1_ms_of_the_clock_for_msf)
             c1 = r.cpu->cycles();
     };
     r.type("300R\r");
-    r.run(ms(100));
+    REQUIRE(r.run_until([&] { return c1 != 0; }, ms(100), 64)); // MSFW returned
     r.watch = nullptr;
     REQUIRE(c1 > c0);
     const double took = ms_of(c1 - c0, r);
@@ -2193,6 +2272,13 @@ TEST(nb12_fails_when_the_hole_ignores_ro)
 
 namespace
 {
+    /// The random source's pool drawn: READY, no draw under way (RNGST's BUSY clear).
+    bool pool_ready(const BackplaneBridge &nb)
+    {
+        const uint8_t st = nb.peek(BackplaneBridge::RNGST);
+        return (st & (BackplaneBridge::RNG_READY | BackplaneBridge::RNG_BUSY)) == BackplaneBridge::RNG_READY;
+    }
+
     /// backplane.machine with rng_chip=`chip`.
     std::string with_chip(const std::string &chip)
     {
@@ -2236,7 +2322,7 @@ TEST(nb9_fails_a_constant_chip)
     REQUIRE(nb != nullptr && nb->rng_chip() != nullptr);
     nb->rng_chip()->set_constant(0x5A);
     nb->write(BackplaneBridge::RNGST, BackplaneBridge::RNG_DRAW); // the pool drawn again from the constant chip
-    r.run(ms(40));
+    REQUIRE(r.run_until([&] { return pool_ready(*nb); }, ms(200), 64));
     faulted_run(r);
     CHECK(ends(test_line(r, "NB9"), "FAIL"));
     CHECK(after_test(r, "NB9").find("32 BYTES OF ONE VALUE") != std::string::npos);
@@ -2253,7 +2339,7 @@ TEST(nb9_fails_a_repeated_group)
     REQUIRE(nb != nullptr && nb->rng_chip() != nullptr);
     nb->rng_chip()->set_fixed_pattern(true);
     nb->write(BackplaneBridge::RNGST, BackplaneBridge::RNG_DRAW); // the pool drawn again from the faulty chip
-    r.run(ms(40));
+    REQUIRE(r.run_until([&] { return pool_ready(*nb); }, ms(200), 64));
     faulted_run(r);
     CHECK(ends(test_line(r, "NB9"), "FAIL"));
     CHECK(after_test(r, "NB9").find("ONE 4-BYTE GROUP REPEATED") != std::string::npos);

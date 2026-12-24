@@ -25,9 +25,11 @@
 #include "sd_images.h"
 
 #include "flash.h"
+#include "serial_card.h"
 #include "session.h"
 #include "sound_card3.h"
 #include "sound_fw.h"
+#include "usb_card.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -64,6 +66,62 @@ namespace
         std::printf("  never saw '%s' in '%s'\n", want.c_str(), out.c_str());
         return false;
     }
+
+    /// Run while `going()` holds, `step` cycles at a time (Session::run(), so 1 is an instruction), what the console
+    /// prints added to `out` if given (else left for the next take_output()). Still going after `limit`: a failure,
+    /// said. The waits below end on what the ROM does (an address it reaches, a register it sets); `limit` is only
+    /// how long before that counts as never, and no wait needs it.
+    template <typename F>
+    bool run_while(Session &s, F going, const Duration &limit = ms(10'000), uint64_t step = 1, std::string *out = nullptr)
+    {
+        const uint64_t end = s.cycles() + cycles(limit, s);
+        while (going())
+        {
+            if (s.cycles() >= end)
+            {
+                std::printf("  run_while: still going at the limit (PC $%04X)\n", s.regs().pc);
+                return false;
+            }
+            s.run(step);
+            if (out)
+                *out += s.take_output();
+        }
+        return true;
+    }
+
+    /// The address of the BIOS's label `name` (the kit's bios.rom.lbl, which the Session loads), or 0.
+    uint16_t label(const Session &s, const std::string &name)
+    {
+        uint16_t at = 0;
+        if (!s.resolve(name, at))
+            std::printf("  no label %s in bios.rom.lbl\n", name.c_str());
+        return at;
+    }
+
+    /// The monitor waits for a key with nothing left to do: the CPU in its key loop (input.s's GETKEY), no key
+    /// waiting on COM1 or in the USB card's KEY, and everything it printed sent (COM1's transmitter empty). It stays
+    /// there until a key comes: nothing else (no boot, no write) can follow.
+    bool idle(const Session &s)
+    {
+        static const uint16_t getkey = label(s, "GETKEY");
+        const SerialCard *serial = s.machine().find<SerialCard>();
+        const uint8_t lsr = serial ? serial->com(0).peek(UartChannel::LSR) : uint8_t{UartChannel::LSR_TEMT};
+        return getkey && s.regs().pc == getkey && !(lsr & UartChannel::LSR_DR) && (lsr & UartChannel::LSR_TEMT) &&
+               !(s.usb() && (s.usb()->peek(UsbCard::KEY) & UsbCard::STROBE));
+    }
+
+    /// Pause/Break on the USB keyboard, held until the NMI is taken (the CPU at the BIOS's BREAK), then let go.
+    bool press_break(Session &s)
+    {
+        static const uint16_t brk = label(s, "BREAK");
+        s.usb()->key(UsbCard::PAUSE, true);
+        const bool taken = brk && run_while(s, [&] { return s.regs().pc != brk; });
+        s.usb()->key(UsbCard::PAUSE, false);
+        return taken;
+    }
+
+    /// The splash on (the video card's SPLASH ON, $C489 bit 0), which AUTOBOOT waits out.
+    bool splash_on(const Session &s) { return (s.peek(0xC489) & 0x01) != 0; }
 
     /// fat12's image with BOOT.BIN's size in its directory entry changed to `size`: its one cluster stays.
     std::vector<uint8_t> boot_bin_cut_to(uint16_t size)
@@ -147,9 +205,8 @@ TEST(at_power_on_a_card_with_boot_bin_is_booted_once_the_splash_is_over)
     REQUIRE(s != nullptr);
     REQUIRE(run_until(*s, out, BOOTING));
     CHECK_EQ(s->peek(0xC489) & 0x01, 0x01); // the splash still on: not yet
-    for (int i = 0; i < 60; ++i)
-        run_for(*s, frames(1)), out += s->take_output();
-    CHECK(out.find("BOOTED FROM SD") == std::string::npos); // a second on: still waiting
+    REQUIRE(run_while(*s, [&] { return splash_on(*s); }, frames(SPLASH_FRAMES), 1'000, &out));
+    CHECK(out.find("BOOTED FROM SD") == std::string::npos); // nothing booted while it was on
     REQUIRE(run_until(*s, out, "\rBOOTED FROM SD\r", SPLASH_FRAMES));
     CHECK_EQ(s->peek(0xC489) & 0x01, 0x00); // the splash over first
     REQUIRE(run_until(*s, out, "\\\r"));  // it returned: the monitor
@@ -165,8 +222,9 @@ TEST(a_key_during_the_splash_is_the_monitor_instead)
     REQUIRE(run_until(*s, out, BOOTING));
     s->send("X");                                       // taken: not the monitor's
     REQUIRE(run_until(*s, out, BOOTING + "\\\r"));
-    for (int i = 0; i < SPLASH_FRAMES; ++i)
-        run_for(*s, frames(1)), out += s->take_output();
+    // Past the splash's end, where AUTOBOOT would boot, to the monitor waiting for a key: no boot can come after.
+    REQUIRE(run_while(*s, [&] { return splash_on(*s); }, frames(SPLASH_FRAMES), 1'000, &out));
+    REQUIRE(run_while(*s, [&] { return !idle(*s); }, ms(1'000), 1, &out));
     CHECK(out.find("BOOTED FROM SD") == std::string::npos);
     s->send("C80CR\r");                                // and the card boots as ever from there
     REQUIRE(run_until(*s, out, "\rBOOTED FROM SD\r"));
@@ -212,8 +270,7 @@ TEST(with_no_video_card_a_key_has_two_seconds_before_the_boot)
         REQUIRE(run_until(*s, out, BOOTING));
         s->send("X");
         REQUIRE(run_until(*s, out, BOOTING + "\\\r"));
-        for (int i = 0; i < 240; ++i)
-            run_for(*s, frames(1)), out += s->take_output();
+        REQUIRE(run_while(*s, [&] { return !idle(*s); }, ms(1'000), 1, &out)); // the monitor's: no boot can follow
         CHECK(out.find("BOOTED FROM SD") == std::string::npos);
     }
     std::remove(path.c_str());
@@ -318,8 +375,8 @@ TEST(c80c_puts_the_windows_back_before_it_loads)
     REQUIRE(s != nullptr);
     s->send("C681: 07 09\r");
     std::string out;
-    REQUIRE(run_until(*s, out, "C681: 07 09\r"));
-    run_for(*s, frames(1));
+    REQUIRE(run_until(*s, out, "C681: 07 09\r"));         // the line's echo: every key taken
+    REQUIRE(run_while(*s, [&] { return !idle(*s); }));      // and the stores done, the monitor back at GETKEY
     CHECK_EQ(s->peek(0xC682), 0x09);
     s->send("C80CR\r");
     out.clear();
@@ -389,8 +446,11 @@ TEST(break_during_c80c_stops_the_read_and_its_dma)
     }
     REQUIRE(reading);
     REQUIRE(s->dma()->peek_channel(0, DmaController::CTRL) & 1);     // channel 0 armed
-    s->usb()->key(UsbCard::PAUSE, true);         // Pause/Break
-    s->run(300);                                 // Break's own work, before the card's first byte
+    // Pause/Break, held to the end of Break's own work: QUIET done and the jump to WOZMON. (The read's first bytes
+    // may move before the NMI comes or not, as the card's latency falls: either way Break stops the rest.)
+    const uint16_t wozmon = label(*s, "WOZMON");
+    s->usb()->key(UsbCard::PAUSE, true);
+    REQUIRE(run_while(*s, [&] { return s->regs().pc != wozmon; }));
     s->usb()->key(UsbCard::PAUSE, false);
     CHECK_EQ(s->dma()->peek_channel(0, DmaController::CTRL) & 1, 0); // channel 0 stopped
     CHECK_EQ(s->sd()->peek(SdCard::CTRL), 0);    // and the card's DRQ0 off
@@ -414,9 +474,7 @@ TEST(break_puts_back_a_card_the_monitor_moved_so_c80c_still_boots)
     s->send("C40C: 08\r");                       // channel 0's CARD: no module
     REQUIRE(run_until(*s, out, "\rC40C: 08"));
     REQUIRE(s->dma()->peek_channel(0, DmaController::CARD) == 0x08);
-    s->usb()->key(UsbCard::PAUSE, true);         // Pause/Break
-    run_for(*s, frames(1));
-    s->usb()->key(UsbCard::PAUSE, false);
+    REQUIRE(press_break(*s));                    // Pause/Break
     REQUIRE(run_until(*s, out, "\\\r"));
     CHECK_EQ(s->dma()->peek_channel(0, DmaController::CARD), 0x07);
     CHECK_EQ(s->peek(0xC47E), 0x71);             // CONTROL as the monitor's poke left it
@@ -438,9 +496,7 @@ TEST(a_wide_left_on_channel_0_by_the_monitor_is_cleared_by_break)
     s->send("C40C: 17\r");                       // channel 0's CARD: mass storage, WIDE
     REQUIRE(run_until(*s, out, "\rC40C: 17"));
     REQUIRE(s->dma()->peek_channel(0, DmaController::CARD) == 0x17);
-    s->usb()->key(UsbCard::PAUSE, true);         // Pause/Break
-    run_for(*s, frames(1));
-    s->usb()->key(UsbCard::PAUSE, false);
+    REQUIRE(press_break(*s));                    // Pause/Break
     REQUIRE(run_until(*s, out, "\\\r"));
     CHECK_EQ(s->dma()->peek_channel(0, DmaController::CARD), 0x07); // WIDE cleared
     s->send("C80CR\r");
@@ -526,6 +582,13 @@ namespace
         return s;
     }
 
+    /// In Apple II mode, on to the stand-in's JMP * at $FA67: its mark stored. (Not in Apple II mode: nothing.)
+    void at_stand_in_loop(Session &s)
+    {
+        if (s.apple_mode())
+            CHECK(run_while(s, [&] { return s.regs().pc != 0xFA67; }, ms(1'000)));
+    }
+
     /// C818R, F, the image's digit: up to the question before the writing, which `out` then holds.
     bool ask(Session &s, std::string &out, unsigned image)
     {
@@ -559,7 +622,7 @@ namespace
         const uint64_t frame = cycles(frames(1), s); // the native clock's, kept into Apple II mode
         for (int i = 0; i < 120 && !s.apple_mode(); ++i)
             s.run(frame);
-        s.run(10 * frame);
+        at_stand_in_loop(s);
     }
 
     const Bytes NEW_ROM = fake_rom(5, 0xC1), OLD_ROM = fake_rom(77, 0xD1), NEW_SET = chars(0x2000, 7, 3);
@@ -652,10 +715,9 @@ TEST(the_flash_update_stopped_part_way_leaves_the_image_not_good)
     for (uint32_t i = 0; i < IMAGE; ++i)
         written += i != ID_AT && a->peek(2 * IMAGE + i) == NEW_ROM[i];
     CHECK_EQ(written, size_t{IMAGE - 1});                            // though every other byte is
-    s->usb()->key(UsbCard::PAUSE, true);                             // Break, there
-    run_for(*s, frames(1));
-    s->usb()->key(UsbCard::PAUSE, false);
-    run_for(*s, frames(10));
+    REQUIRE(press_break(*s));                                        // Break, there
+    REQUIRE(run_until(*s, out, "\\\r"));                             // to the monitor, with both chips idle:
+    REQUIRE(run_while(*s, [&] { return !idle(*s) || a->busy(0) || a->busy(1); })); // nothing more is written
     CHECK_EQ(a->peek(2 * IMAGE + ID_AT), 0xFF);
 }
 
@@ -678,7 +740,7 @@ namespace
         const uint64_t frame = cycles(frames(1), s); // the native clock's, kept into Apple II mode
         for (int i = 0; i < 240 && !s.apple_mode(); ++i)
             s.run(frame);
-        s.run(10 * frame);
+        at_stand_in_loop(s);
     }
 } // namespace
 
@@ -706,12 +768,9 @@ TEST(the_flash_update_broken_off_in_its_first_erase_leaves_the_image_not_good)
         erasing = a->busy(0) && a->Rom::peek(1 * IMAGE) == 0xFF && a->Rom::peek(1 * IMAGE + 0x2000) == OLD_ROM[0x2000];
     }
     REQUIRE(erasing);
-    s->usb()->key(UsbCard::PAUSE, true);                             // Break, there
-    run_for(*s, frames(1));
-    s->usb()->key(UsbCard::PAUSE, false);
+    REQUIRE(press_break(*s));                                        // Break, there
     REQUIRE(run_until(*s, out, "\\\r"));
-    run_for(*s, frames(30));                                              // the erase over
-    REQUIRE(!a->busy(0) && !a->busy(1));
+    REQUIRE(run_while(*s, [&] { return a->busy(0) || a->busy(1); }, ms(1'000), 64)); // the erase over
     CHECK_NE(a->peek(1 * IMAGE + ID_AT), 0x06);                      // not good
     a->set_busy_cycles(0, 0, 0);
     c806r(*s);
@@ -733,8 +792,7 @@ TEST(the_flash_update_with_a_chip_that_doesnt_answer_its_first_erase_leaves_the_
     std::string out;
     REQUIRE(update(*s, out, 1));
     CHECK(out.find("Y\rTHE FLASH DOESN'T ANSWER\r\\") != std::string::npos);
-    run_for(*s, frames(60));                                              // the slow erase over
-    REQUIRE(!a->busy(0) && !a->busy(1));
+    REQUIRE(run_while(*s, [&] { return a->busy(0) || a->busy(1); }, ms(2'000), 64)); // the slow erase over
     CHECK_EQ(a->peek(1 * IMAGE + 0x2000), OLD_ROM[0x2000]);         // the second unit never erased
     CHECK_NE(a->peek(1 * IMAGE + ID_AT), 0x06);                      // not good
     a->set_busy_cycles(0, 0, 0);
@@ -773,12 +831,9 @@ TEST(the_flash_update_broken_off_in_its_erase_again_after_the_commit_leaves_the_
     }
     REQUIRE(good);
     REQUIRE(again);
-    s->usb()->key(UsbCard::PAUSE, true);                             // Break, there
-    run_for(*s, frames(1));
-    s->usb()->key(UsbCard::PAUSE, false);
+    REQUIRE(press_break(*s));                                        // Break, there
     REQUIRE(run_until(*s, out, "\\\r"));
-    run_for(*s, frames(30));                                              // the erase over
-    REQUIRE(!a->busy(0) && !a->busy(1));
+    REQUIRE(run_while(*s, [&] { return a->busy(0) || a->busy(1); }, ms(1'000), 64)); // the erase over
     CHECK_NE(a->peek(1 * IMAGE + ID_AT), 0x06);                      // not good
     a->clear_program_fault();
     a->set_busy_cycles(0, 0, 0);
@@ -813,7 +868,7 @@ TEST(the_flash_update_verifies_and_erases_again_a_byte_that_wont_program)
     const uint64_t frame = cycles(frames(1), *s); // the native clock's, kept into Apple II mode
     for (int i = 0; i < 240 && !s->apple_mode(); ++i)
         s->run(frame);
-    s->run(10 * frame);
+    at_stand_in_loop(*s);
     CHECK(s->apple_mode());
     CHECK_EQ(s->peek_physical(0x00300), 0xB3);                       // image 3's
 }
@@ -909,7 +964,8 @@ TEST(the_flash_update_takes_images_0_to_3_alone)
         CHECK(run_until(*s, out, (std::string("0-3? ") + key + "\r\\").c_str()));
         CHECK(out.find("(Y/N)") == std::string::npos);
     }
-    run_for(*s, frames(60));
+    // The monitor waiting for a key, both chips idle: nothing can be erased after this.
+    REQUIRE(run_while(*s, [&] { return !idle(*s) || a->busy(0) || a->busy(1); }));
     CHECK(all_of(*a) == before);
 }
 
@@ -950,8 +1006,7 @@ TEST(the_flash_update_runs_quiet_and_sets_its_windows_however_it_was_entered)
     for (const uint8_t b : {uint8_t{0x60}, uint8_t{5}, uint8_t{1}, uint8_t{0xE8}, uint8_t{0x03}, uint8_t{0x60},
                             uint8_t{0xEA}, uint8_t{0}})
         card->write(SoundCard3::CMD, b); // BEEP: 1,000 Hz for 60,000 ms
-    run_for(*s, frames(1));
-    REQUIRE(card->firmware().beeping());
+    REQUIRE(run_while(*s, [&] { return !card->firmware().beeping(); }, ms(1'000), 64));
     REQUIRE(s->peek(0xC682) == 0xDF);
     REQUIRE(update(*s, out, 0));
     CHECK(out.find("FLASH IMAGE 0 WRITTEN") != std::string::npos);

@@ -18,6 +18,7 @@
 #include "fixture_find.h"
 
 #include "backplane_bridge.h"
+#include "bus_cycle.h"
 #include "session.h"
 #include "usb_card.h"
 #include "video_card.h"
@@ -39,6 +40,7 @@ namespace
     const std::string IIE = fixture::find(ROMS, fixture::IIE_ROM);
     const std::string CHARS = fixture::find(ROMS, fixture::IIE_CHARS);
     constexpr uint64_t FRAME = 17'030; // an Apple frame of cycles
+    constexpr uint8_t L_CTRL_KEY = 0xE0, DEL_KEY = 0x4C;
     const std::string P5 = fixture::find(ROMS, fixture::DISK2_P5);
     const std::string P6 = fixture::find(ROMS, fixture::DISK2_P6);
     const std::string DISKS = EMU_FIXTURE_DIR "/disks";
@@ -52,6 +54,38 @@ namespace
     }
 
     bool have(const std::string &path) { return std::ifstream(path).good(); }
+
+    /// The IIe's keyboard and its two Apple keys as its CPU uses them, from the bus's cycles (the IIe's ROM has no
+    /// label file to stop at). Its key loop is a read of KBD ($C000) by the ROM ($C100-$CFFF, $F800 up: not
+    /// Applesoft's ISCNTC) from the same instruction as the read before it, with nothing written to the text
+    /// screen between (so not the output's own looks at KBD, which come one a character); `key_loop_read` is when
+    /// it last read so. And when KBD was last read from anywhere, when KBDSTRB ($C010) was last touched (a key
+    /// taken), and the reads of Open and Closed Apple ($C061, $C062), which the IIe's reset code makes.
+    struct KeyWatch : CycleObserver
+    {
+        uint64_t key_loop_read{0}, any_read{0}, taken{0}, apple_reads{0};
+        uint16_t fetch{0};      ///< the instruction the cycle belongs to: its opcode fetch's address
+        uint16_t last_read{0};  ///< the instruction of the last read of KBD (0 once the screen is written)
+        void on_cycle(const BusCycle &c) override
+        {
+            if (c.dma)
+                return;
+            if (c.sync)
+                fetch = c.addr;
+            if (c.write && c.addr >= 0x0400 && c.addr < 0x0800)
+                last_read = 0;
+            if (c.addr == 0xC000 && !c.write)
+            {
+                any_read = c.cycle;
+                if (fetch == last_read && (fetch >= 0xF800 || (fetch >= 0xC100 && fetch < 0xD000)))
+                    key_loop_read = c.cycle;
+                last_read = fetch;
+            }
+            if (c.addr == 0xC010)
+                taken = c.cycle;
+            apple_reads += !c.write && (c.addr == 0xC061 || c.addr == 0xC062);
+        }
+    };
 
     struct IIe
     {
@@ -67,6 +101,7 @@ namespace
                 c.disk2_boot = P5;
                 c.disk2_sequencer = P6;
             }
+            c.observer = &watch;
             s = Session::create(c, error);
             if (!s || (!disk.empty() && !s->insert_disk(0, bytes_of(disk), disk, error)))
             {
@@ -74,15 +109,71 @@ namespace
                 s.reset();
                 return;
             }
-            run(1'500'000); // the BIOS's boot, at 7.16 MHz: 0.2 s
-            s->take_output();
+            std::string out;                   // the BIOS's boot to the monitor's prompt
+            if (!until([&] { return (out += s->take_output()).find("BACKPLANE BIOS 0.26\r\\\r") != std::string::npos; },
+                       400 * FRAME))
+                return;
             s->send("C806R\r");
             for (int i = 0; i < 400 && !s->fixed_hz(); ++i)
                 s->run(FRAME);
-            run(60 * FRAME); // a second of the IIe's boot
+            reset_at = s->cycles();
+            if (disk.empty())
+                at_key_wait();                 // the IIe's boot to Applesoft's prompt, waiting for a key
+            else                               // the IIe's boot at the Disk II: its drive started
+                until([&] { return s->disk2()->status().spinning; }, 600 * FRAME);
         }
         bool ok() const { return s && s->fixed_hz() != 0; }
         void run(uint64_t cycles) { s->run(cycles); }
+
+        /// Run 64 cycles at a time until `done()`. The waits here end on what the IIe does; `limit` is only how
+        /// long before that counts as never (a failure, said). @return whether `done()` came
+        template <typename F> bool until(F done, uint64_t limit = 600 * FRAME)
+        {
+            const uint64_t end = s->cycles() + limit;
+            while (!done())
+            {
+                if (s->cycles() >= end)
+                {
+                    ::ooe::test::fail(__FILE__, __LINE__, "IIe: not within the limit (PC $" + hex4(s->regs().pc) + ")");
+                    return false;
+                }
+                s->run(64);
+            }
+            return true;
+        }
+        static std::string hex4(unsigned v)
+        {
+            char b[8];
+            std::snprintf(b, sizeof b, "%04X", v & 0xFFFF);
+            return b;
+        }
+
+        /// The IIe waiting for a key: its key loop has read KBD since the last key was taken and since the last
+        /// reset. What a line typed before printed is on the screen.
+        bool at_key_wait()
+        {
+            return until([&] { return watch.key_loop_read > std::max(watch.taken, reset_at); });
+        }
+        /// Something polling KBD from now on (a program's own key loop, not the ROM's).
+        bool kbd_polled()
+        {
+            const uint64_t from = watch.any_read;
+            return until([&] { return watch.any_read != from; });
+        }
+        /// The video card has drawn `n` frames more: with 2, a vblank latched the screen as it is, and a frame was
+        /// drawn from it.
+        bool frames_drawn(unsigned n = 2)
+        {
+            const uint64_t from = s->video_frames();
+            return until([&] { return s->video_frames() >= from + n; });
+        }
+        /// Every key change queued on the USB card reported (UsbCard::queued()), and the last key, if any, taken
+        /// by the IIe (KEY's strobe clear).
+        bool keys_taken()
+        {
+            UsbCard *usb = s->usb();
+            return until([&] { return usb->queued() == 0 && !(usb->peek(UsbCard::KEY) & UsbCard::STROBE); });
+        }
 
         /// Text page 1, row r, as characters (the IIe's screen codes, high bit set when normal).
         std::string row(unsigned r) const
@@ -114,10 +205,12 @@ namespace
         /// The video card's pixel for Apple dot (x, y) (2x2 each, from 40, 48).
         uint32_t dot(unsigned x, unsigned y) const { return s->video()->frame()[(48 + y * 2) * 640 + 40 + x * 2]; }
 
-        /// Type on the USB keyboard, at a person's pace.
+        /// Type on the USB keyboard, at the IIe's key wait: each key down until the IIe has taken it, up, then the
+        /// next; after the last, until the IIe is waiting for a key again (the line's answer printed).
         void type(const std::string &text)
         {
             UsbCard *usb = s->usb();
+            at_key_wait();
             for (const char ch : text)
             {
                 uint8_t usage = 0;
@@ -145,28 +238,39 @@ namespace
                 if (shift)
                     usb->queue_key(0xE1, true);
                 usb->queue_key(usage, true);
-                run(3 * FRAME);
+                keys_taken();
                 usb->queue_key(usage, false);
                 if (shift)
                     usb->queue_key(0xE1, false);
-                run(3 * FRAME);
+                keys_taken();
             }
-            run(30 * FRAME);
+            at_key_wait();
         }
-        /// A key chord: modifiers held, the key pressed and let go, the modifiers let go.
+        /// A key chord: modifiers held, the key pressed (and taken by the IIe; Ctrl-Delete, Ctrl-Reset, once the
+        /// IIe's reset code has read Open and Closed Apple, still held) and let go, the modifiers let go.
         void chord(std::initializer_list<uint8_t> mods, uint8_t key)
         {
             UsbCard *usb = s->usb();
+            const bool reset = key == DEL_KEY && std::find(mods.begin(), mods.end(), L_CTRL_KEY) != mods.end();
+            const uint64_t read = watch.apple_reads;
             for (uint8_t m : mods)
                 usb->queue_key(m, true);
             usb->queue_key(key, true);
-            run(3 * FRAME);
+            if (reset)
+            {
+                until([&] { return usb->queued() == 0 && watch.apple_reads != read; });
+                reset_at = s->cycles();
+            }
+            else
+                keys_taken();
             usb->queue_key(key, false);
-            run(3 * FRAME); // the IIe's reset code reads Open/Closed Apple: still held here
             for (uint8_t m : mods)
                 usb->queue_key(m, false);
-            run(3 * FRAME);
+            keys_taken();
         }
+
+        KeyWatch watch;
+        uint64_t reset_at{0}; ///< the IIe's last reset (Apple II mode, Ctrl-Reset), as near as the waits see it
 
         std::unique_ptr<Session> s;
     };
@@ -218,7 +322,7 @@ TEST(ctrl_open_apple_reset_reboots)
     e.type("HOME\r");
     REQUIRE(!e.screen_has("Apple //e"));
     e.chord({L_CTRL, L_ALT}, DEL);                  // Open Apple: a cold start of the IIe
-    e.run(60 * FRAME);
+    CHECK(e.at_key_wait());                         // to Applesoft's prompt again
     CHECK(e.screen_has("Apple //e"));
     CHECK_EQ(e.s->fixed_hz(), 1'020'484u); // still the IIe: only a hard reset leaves
     if (!e.screen_has("Apple //e"))
@@ -283,6 +387,7 @@ TEST(the_boot_screen_drawn_from_the_real_character_rom)
 {
     IIe e;
     REQUIRE(e.ok());
+    REQUIRE(e.frames_drawn());                      // the screen as the boot left it, drawn
     std::ifstream in(CHARS, std::ios::binary);
     const std::string rom((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     REQUIRE(rom.size() == 0x1000);
@@ -313,7 +418,7 @@ TEST(gr_and_plot_on_the_lores_screen)
     e.type("PLOT 0,0\r");
     e.type("COLOR=12\r");                            // green
     e.type("PLOT 39,39\r");
-    e.run(4 * FRAME);
+    REQUIRE(e.frames_drawn());
     CHECK_EQ(e.dot(0, 0), VideoCard::rgba(0xE26));
     CHECK_EQ(e.dot(6, 3), VideoCard::rgba(0xE26));    // the whole 7x4 block
     CHECK_EQ(e.dot(7, 0), VideoCard::rgba(0x000));
@@ -328,7 +433,7 @@ TEST(hgr_and_hplot_on_the_hires_screen)
     e.type("HGR\r");
     e.type("HCOLOR=3\r");                            // white
     e.type("HPLOT 0,0 TO 279,0\r");
-    e.run(4 * FRAME);
+    REQUIRE(e.frames_drawn());
     size_t white = 0;
     for (unsigned x = 0; x < 280; ++x)
         white += e.dot(x, 0) == VideoCard::rgba(0xFFF);
@@ -379,7 +484,8 @@ TEST(a_woz_boots_to_its_menu)
     CHECK(furthest > 100);                 // from all over the disk (track 25 and on)
     const AppleSwitches &sw = *e.s->apple_switches();
     CHECK(!sw.text && sw.hires && sw.page2 && !sw.mixed);
-    e.run(30 * FRAME);
+    REQUIRE(e.kbd_polled());                // the menu up, waiting for a key
+    REQUIRE(e.frames_drawn());              // and drawn
     // The menu's title in white across the top: lit dots on hi-res rows 18-28.
     size_t lit = 0;
     for (unsigned y = 18; y < 29; ++y)
@@ -398,7 +504,7 @@ namespace
         for (int i = 0; i < 40 && (i < 8 || e.s->disk2()->status().spinning); ++i)
             e.run(60 * FRAME);
         e.chord({L_CTRL}, DEL);
-        e.run(60 * FRAME);
+        e.at_key_wait(); // DOS's ] prompt
     }
 } // namespace
 
@@ -429,7 +535,7 @@ TEST(dos_saves_a_program_and_the_disk_reads_back_as_sectors)
     e.type("CATALOG\r");                        // DOS reads back what it wrote: a key at each full screen
     for (int page = 0; page < 4 && !e.screen_has(" A 002 OOONE"); ++page)
     {
-        e.run(4 * 60 * FRAME);                     // a screenful, then DOS waits for a key
+        e.at_key_wait();                           // a screenful, then DOS waits for a key
         if (!e.screen_has(" A 002 OOONE"))
             e.type(" ");
     }
