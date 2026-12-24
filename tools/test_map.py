@@ -100,6 +100,26 @@ def ctest_json(build):
     return _into_build(json.loads(out), copies, build)
 
 
+# A test CMake registers, as it writes it into a CTestTestfile.cmake: add_test([=[NAME]=] "COMMAND" "ARG"...).
+_ADD_TEST = re.compile(r'^\s*add_test\(\[(=*)\[(.*?)\]\1\]((?:\s+"(?:[^"\\]|\\.)*")*)\)\s*$')
+
+
+def registered(build):
+    """{test name: [command words]} of the add_test lines in a build's CTestTestfile.cmake files (a line in
+    another form is left out: its entry keeps what ctest says)."""
+    found = {}
+    for root, _, names in os.walk(os.path.abspath(build)):
+        if "CTestTestfile.cmake" not in names:
+            continue
+        with open(os.path.join(root, "CTestTestfile.cmake"), encoding="utf-8") as f:
+            for line in f:
+                m = _ADD_TEST.match(line)
+                if m:
+                    words = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(3))
+                    found[m.group(2)] = [re.sub(r'\\(.)', r'\1', w) for w in words]
+    return found
+
+
 def _into_build(doc, copies, build):
     """doc with every string that is a path in one of the directories `copies` made a path in build instead."""
     if isinstance(doc, dict):
@@ -120,12 +140,16 @@ def suites(build, doc=None):
     if not os.path.isdir(build):
         die(f"{build}: no build there (cmake --preset fast first)")
     found = {}
+    # ctest leaves out the command of an entry whose binary isn't built yet, so which suite such an entry runs
+    # would hang on what was built (test_dormann's entries, named for their images, were no suite at all in a
+    # build only configured): such an entry's command is the one its CTestTestfile.cmake registers.
+    commands = registered(build)
     for t in (doc or ctest_json(build))["tests"]:
         labels = set()
         for prop in t.get("properties", []):
             if prop["name"] == "LABELS":
                 labels = set(prop["value"])
-        found[t["name"]] = (labels, t.get("command", []))
+        found[t["name"]] = (labels, t.get("command") or commands.get(t["name"], []))
     if not found:
         die(f"{build}: ctest lists no tests")
     return found
