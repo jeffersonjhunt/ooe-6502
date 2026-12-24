@@ -34,8 +34,21 @@ namespace
     const std::string MACHINE = EMU_OO2_PROOF;
     using V = DpVideo;
 
-    void run_ms(DpCard &c, uint32_t ms) { c.advance_to(c.now() + DpCard::MS.time_of(ms)); }
-    void up(DpCard &c) { run_ms(c, DpCard::STARTUP_MS + 1); }
+    /// Up: the card run a millisecond at a time until READY, from power-on or a restart (STARTUP_MS on this card).
+    /// The spec's limit for READY, 250 ms, is the bound: a card not up by then is a failure, said.
+    bool up(DpCard &c)
+    {
+        for (unsigned n = 0; !c.ready(); ++n)
+        {
+            if (n == 250)
+            {
+                std::printf("  up: no READY in 250 ms\n");
+                return false;
+            }
+            c.advance_to(c.now() + DpCard::MS.time_of(1));
+        }
+        return true;
+    }
     /// On to the start of the next vertical blank (line 480): the latch, and the frame done.
     void vblank(V &c)
     {
@@ -91,7 +104,11 @@ namespace
     struct Card
     {
         V c;
-        explicit Card(V::Firmware fw = V::FW_1_0) : c(fw) { up(c); }
+        explicit Card(V::Firmware fw = V::FW_1_0) : c(fw)
+        {
+            if (!up(c))
+                fail(__FILE__, __LINE__, "the card never came up");
+        }
         uint8_t px(uint16_t h, unsigned x, unsigned y) const
         {
             const auto *s = c.handle(h);
@@ -120,7 +137,7 @@ TEST(the_identity_and_features)
     CHECK_EQ(V::F_CURSOR, 0x10);
     CHECK_EQ(V::F_POINTER, 0x20);
     CHECK_EQ(c.peek(V::APBASE) | c.peek(V::APBASE + 1), 0);
-    up(c);
+    REQUIRE(up(c));
     const auto id = call(c, dp::IDENTIFY);
     CHECK_EQ(id.status, 0);
     REQUIRE(id.data.size() == dp::IDENT_LEN);
@@ -160,7 +177,7 @@ TEST(apple_chars_takes_a_character_set_into_the_cards_own_memory)
     CHECK_EQ(k.c.apple_chars()[0], 0);
     // FWRESTART empties it, as it does card memory.
     k.c.write(dp::CTRL, dp::CTRL_FWRESTART);
-    up(k.c);
+    REQUIRE(up(k.c));
     CHECK(k.c.apple_chars().empty());
 }
 
@@ -188,8 +205,8 @@ TEST(the_registers_take_16_bits_at_the_high_byte_and_reset_to_0)
     CHECK_EQ(c.peek(V::PAL) | c.peek(V::PAL + 1), 0);
     CHECK_EQ(c.peek(V::LAYER1 + V::HSCROLL), 0);
     CHECK_EQ(c.peek(V::ID_REG), 0x93);
-    // LINE reads the beam: line 0 at power-on, and on through the frame.
-    up(c);
+    // LINE reads the beam: line 0 at power-on, and on through the frame (100 lines on, here).
+    c.advance_to(c.now() + V::DOT.time_of(800 * 100));
     const unsigned line = c.peek(V::LINE) | c.peek(V::LINE + 1) << 8;
     CHECK_EQ(line, c.beam_line());
     CHECK(line < V::LINES);
@@ -1734,7 +1751,7 @@ TEST(the_aperture_on_the_bus_a_read_one_wait_state_a_write_none)
     CHECK_EQ(b.copy(0x020000, 0, 0xF00100, 0, 16), 1u + 1u + 32u);
     CHECK_EQ(b.video->memory()[0x10F], 0xCF);
     // A MEM_HOST address is where the host reads the handle.
-    up(*b.video);
+    REQUIRE(up(*b.video));
     CHECK_EQ(call(*b.video, V::SURF_ALLOC, cat({words({1, 16, 2}), {V::FMT_I8, dp::MA_MAPPABLE}})).status, 0);
     const auto host = call(*b.video, dp::MEM_HOST, le16(1));
     REQUIRE(host.data.size() == 7u);

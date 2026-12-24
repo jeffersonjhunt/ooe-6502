@@ -253,7 +253,7 @@ TEST(a_small_rom_s_counts_are_exact_and_survive_a_power_cycle_and_a_reload)
     // Taken off, it counts nothing more.
     rig.set_observer(nullptr);
     REQUIRE(rig.power_cycle());
-    rig.run(10000);
+    REQUIRE(rig.run(10000).why == Session::Stop::Stopped); // the program run to its STP, unseen
     check_counts(profiler, 3);
 }
 

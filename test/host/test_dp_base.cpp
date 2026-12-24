@@ -73,7 +73,30 @@ namespace
     };
 
     void run_ms(DpCard &c, uint32_t ms) { c.advance_to(DpCard::MS.time_of(c.ms() + ms)); }
-    void up(DpCard &c) { run_ms(c, DpCard::STARTUP_MS + 1); }
+    /// The card run a millisecond at a time until `done()` holds: a wait on the card's state, where its timing isn't
+    /// the subject. Not by `max_ms`: a failure, said, naming `what`.
+    template <typename P>
+    bool run_until(DpCard &c, P done, const char *what, uint32_t max_ms)
+    {
+        for (uint32_t n = 0; !done(); ++n)
+        {
+            if (n == max_ms)
+            {
+                std::printf("  run_until: no %s in %u ms\n", what, max_ms);
+                return false;
+            }
+            run_ms(c, 1);
+        }
+        return true;
+    }
+    /// Up: READY, from power-on or a restart (STARTUP_MS on this card; the spec's limit, 250 ms, is the bound).
+    bool up(DpCard &c) { return run_until(c, [&] { return c.ready(); }, "READY", 250); }
+    /// A firmware write over: FWBUSY clear (FLASH_MS on this card).
+    bool flashed(DpCard &c)
+    {
+        return run_until(c, [&] { return (c.peek(dp::STATUS) & dp::ST_FWBUSY) == 0; }, "end of FWBUSY",
+                         10 * DpCard::FLASH_MS);
+    }
 
     std::vector<uint8_t> le16(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8)}; }
     std::vector<uint8_t> le32(uint32_t v) { return {uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)}; }
@@ -151,7 +174,7 @@ TEST(ready_comes_after_startup_and_a_command_before_it_is_not_ready)
     TestCard c;
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_READY, 0);
     CHECK_EQ(call(c, dp::NOP).status, dp::E_NOTREADY);
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_READY, dp::ST_READY);
     CHECK_EQ(c.read(dp::ISR) & dp::IRQ_READY, dp::IRQ_READY);
     c.write(dp::ISR, dp::IRQ_READY);
@@ -163,7 +186,7 @@ TEST(ready_comes_after_startup_and_a_command_before_it_is_not_ready)
 TEST(every_command_gets_one_reply_in_order_and_quiet_only_on_an_error)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK(c.host_command(dp::NOP, 1, {}));
     CHECK(c.host_command(dp::NOP, 2, {}, dp::CF_QUIET));
     CHECK(c.host_command(dp::MEM_FREE, 3, le16(9), dp::CF_QUIET)); // no such handle: replies
@@ -183,7 +206,7 @@ TEST(every_command_gets_one_reply_in_order_and_quiet_only_on_an_error)
 TEST(identify_gives_its_64_bytes)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     auto e = call(c, dp::IDENTIFY);
     CHECK_EQ(e.data.size(), 64u);
     if (e.data.size() != 64)
@@ -207,7 +230,7 @@ TEST(identify_gives_its_64_bytes)
 TEST(unknown_commands_and_long_arguments_are_refused_and_short_ones_read_zero)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(call(c, 0x07).status, dp::E_UNKNOWN);  // kept for later
     CHECK_EQ(call(c, 0x55).status, dp::E_UNKNOWN);  // a class number the class doesn't have
     CHECK_EQ(call(c, 0xF3).status, dp::E_UNKNOWN);
@@ -219,7 +242,7 @@ TEST(unknown_commands_and_long_arguments_are_refused_and_short_ones_read_zero)
 TEST(a_ring_error_stops_the_ring_until_reset)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     c.write(dp::CMDHEAD, 2); // not 4-aligned
     c.write(dp::CMDHEAD + 1, 0);
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_CMDERR, dp::ST_CMDERR);
@@ -247,7 +270,7 @@ TEST(a_ring_error_stops_the_ring_until_reset)
 TEST(both_rings_wrap_with_a_marker)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     // 200 commands of 16 bytes pass the 1 KB command ring's end three times; each reply of 72 bytes (IDENTIFY's)
     // passes the 2 KB event ring's.
     unsigned replies = 0;
@@ -268,20 +291,19 @@ TEST(both_rings_wrap_with_a_marker)
 TEST(a_full_event_ring_stops_commands_not_replies)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     unsigned sent = 0;
     while (c.host_command(dp::IDENTIFY, uint8_t(sent), {}))
         ++sent;
     CHECK(sent > 28); // the 2 KB ring holds 28 replies of 72 bytes; the rest wait in the command ring
     CHECK(c.read(dp::CMDTAIL) != c.peek(dp::CMDHEAD));
     auto ev = c.host_events(); // room back: the card takes what waited
-    ev = [&] {
-        std::vector<DpCard::Event> all = ev;
-        for (int i = 0; i < 20; ++i)
-            for (auto &e : c.host_events())
-                all.push_back(e);
-        return all;
-    }();
+    for (size_t more = ev.size(); more && ev.size() <= sent;) // until a call brings nothing more
+    {
+        auto next = c.host_events();
+        more = next.size();
+        ev.insert(ev.end(), next.begin(), next.end());
+    }
     CHECK_EQ(ev.size(), sent);
     for (size_t i = 0; i < ev.size(); ++i)
         CHECK_EQ(ev[i].tag, uint8_t(i));
@@ -290,7 +312,7 @@ TEST(a_full_event_ring_stops_commands_not_replies)
 TEST(class_events_dropped_when_full_are_counted_by_a_lost_event)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK(c.host_command(EMIT, 1, {200, 0, 0})); // 200 of 24 bytes: the ring takes 85
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_EVLOST, dp::ST_EVLOST);
     auto ev = c.host_events();
@@ -322,7 +344,7 @@ TEST(class_events_dropped_when_full_are_counted_by_a_lost_event)
 TEST(events_masks_the_class_groups_but_never_the_protocol_kinds)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(call(c, dp::EVENTS, le16(0x0000)).status, 0); // even the protocol's groups off
     CHECK(c.host_command(EMIT, 2, {3, 0, EV_PING}));
     CHECK(c.host_command(EMIT, 3, {2, 0, EV_OTHER}));
@@ -338,7 +360,7 @@ TEST(events_masks_the_class_groups_but_never_the_protocol_kinds)
 TEST(handles_are_allocated_freed_and_counted)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     auto e = call(c, dp::MEM_ALLOC, cat({le16(5), le32(1000), {dp::MA_CLEAR, 0}}));
     CHECK_EQ(e.status, 0);
     CHECK_EQ(u32(e.data, 0), 1024u); // rounded up to the 256-byte unit
@@ -362,7 +384,7 @@ TEST(handles_are_allocated_freed_and_counted)
 TEST(mem_write_and_mem_read_move_bytes_through_data)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(alloc(c, 1, 256), 0);
     CHECK_EQ(call(c, dp::MEM_WRITE, cat({le16(1), le32(10), le32(4)}), 9).status, 0);
     CHECK_EQ(c.read(dp::STATUS) & (dp::ST_XFER | dp::ST_DATA), dp::ST_XFER | dp::ST_DATA);
@@ -399,7 +421,7 @@ TEST(mem_write_and_mem_read_move_bytes_through_data)
 TEST(one_transfer_at_a_time_and_what_names_it_waits)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(alloc(c, 1, 256), 0);
     CHECK_EQ(alloc(c, 2, 256), 0);
     CHECK_EQ(call(c, dp::MEM_WRITE, cat({le16(1), le32(0), le32(2)}), 1).status, 0);
@@ -443,7 +465,7 @@ TEST(one_transfer_at_a_time_and_what_names_it_waits)
 TEST(dma_moves_data_only_while_asked_and_words_with_wide)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(alloc(c, 1, 256), 0);
     CHECK(!c.drq());
     c.write(dp::CTRL, dp::CTRL_DRQ);
@@ -466,7 +488,7 @@ TEST(dma_moves_data_only_while_asked_and_words_with_wide)
 TEST(copy_fill_and_checksum)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(alloc(c, 1, 256), 0);
     CHECK(c.handle_write(1, 0, {'1', '2', '3', '4', '5', '6', '7', '8', '9'}));
     auto e = call(c, dp::CHECKSUM, cat({le16(1), le32(0), le32(9)}));
@@ -486,12 +508,12 @@ TEST(copy_fill_and_checksum)
 TEST(the_aperture_contract_mem_host_and_mem_unmap)
 {
     TestCard none;
-    up(none);
+    REQUIRE(up(none));
     CHECK_EQ(alloc(none, 1, 256), 0);
     CHECK_EQ(call(none, dp::MEM_HOST, le16(1)).status, dp::E_UNKNOWN);
 
     TestCard c(true); // a 64 KB run
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(alloc(c, 1, 0x8000, dp::MA_MAPPABLE), 0);
     CHECK_EQ(alloc(c, 2, 0x8000), 0); // plain: outside the run
     CHECK(c.handle(2)->addr >= 0x10000);
@@ -521,7 +543,7 @@ TEST(the_aperture_contract_mem_host_and_mem_unmap)
 TEST(the_interrupt_follows_isr_and_ien_and_own)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     c.write(dp::ISR, 0x1E);
     CHECK(!c.irq());
     c.write(dp::IEN, dp::IRQ_EVT);
@@ -563,7 +585,7 @@ TEST(time_counts_milliseconds_and_latches)
 TEST(reset_keeps_memory_and_handles_and_fwrestart_empties_them)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(alloc(c, 1, 256), 0);
     CHECK(c.handle_write(1, 0, {0x42}));
     c.write(dp::IEN, 0xFF);
@@ -581,7 +603,7 @@ TEST(reset_keeps_memory_and_handles_and_fwrestart_empties_them)
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_READY, 0);
     CHECK_EQ(c.handles(), 0u);
     CHECK_EQ(c.memory()[0], 0);
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_READY, dp::ST_READY);
     CHECK_EQ(c.read(dp::ISR) & dp::IRQ_READY, dp::IRQ_READY);
 }
@@ -589,7 +611,7 @@ TEST(reset_keeps_memory_and_handles_and_fwrestart_empties_them)
 TEST(selftest_answers_its_bits_and_the_faults_hook)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     auto e = call(c, dp::SELFTEST, le32(0xFF));
     CHECK_EQ(u32(e.data, 0), 7u);
     CHECK_EQ(u32(e.data, 4), 0u);
@@ -601,7 +623,7 @@ TEST(selftest_answers_its_bits_and_the_faults_hook)
 TEST(a_firmware_update_boots_on_trial_and_is_kept)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     const auto img = image(0x0123, 2, 0, 900, 1000);
     CHECK_EQ(call(c, dp::FW_COMMIT).status, dp::E_STATE); // nothing came
     CHECK_EQ(call(c, dp::FW_BEGIN, le32(uint32_t(img.size())), 3).status, 0);
@@ -612,8 +634,7 @@ TEST(a_firmware_update_boots_on_trial_and_is_kept)
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_FWBUSY, dp::ST_FWBUSY);
     CHECK_EQ(call(c, dp::FW_BEGIN, le32(64)).status, dp::E_BUSY);
     CHECK_EQ(call(c, dp::NOP).status, 0); // everything else is served
-    run_ms(c, DpCard::FLASH_MS);
-    CHECK_EQ(c.read(dp::STATUS) & dp::ST_FWBUSY, 0);
+    REQUIRE(flashed(c));
     ev = c.host_events();
     CHECK_EQ(ev.size(), 1u);
     if (!ev.empty())
@@ -630,7 +651,7 @@ TEST(a_firmware_update_boots_on_trial_and_is_kept)
     // The power cycle: a new card, the flash's record carried over.
     TestCard d;
     d.set_firmware(c.firmware());
-    up(d);
+    REQUIRE(up(d));
     CHECK_EQ(d.read(dp::FWSLOT), dp::FW_B);
     CHECK_EQ(d.read(dp::FWVER), 2);
     CHECK_EQ(d.read(dp::FWBUILD) | d.read(dp::FWBUILD + 1) << 8, 900);
@@ -640,19 +661,19 @@ TEST(a_firmware_update_boots_on_trial_and_is_kept)
 TEST(an_image_that_fails_to_come_up_falls_back)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     const auto img = image(0x0123, 3, 1, 5, 64);
     CHECK_EQ(call(c, dp::FW_BEGIN, le32(uint32_t(img.size()))).status, 0);
     put_data(c, img);
     c.host_events();
     CHECK_EQ(call(c, dp::FW_COMMIT).status, 0);
-    run_ms(c, DpCard::FLASH_MS);
+    REQUIRE(flashed(c));
     c.host_events();
     auto f = c.firmware();
     f.slots[1].comes_up = false; // the watchdog's case
     c.set_firmware(f);
     c.write(dp::CTRL, dp::CTRL_FWRESTART);
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_READY, dp::ST_READY);
     CHECK_EQ(c.read(dp::FWSLOT), dp::FW_FELLBACK); // A again
     CHECK_EQ(c.firmware().slots[1].state, DpCard::SLOT_BAD);
@@ -662,7 +683,7 @@ TEST(an_image_that_fails_to_come_up_falls_back)
 TEST(a_bad_image_is_refused_and_a_restart_drops_an_unwritten_one)
 {
     TestCard c;
-    up(c);
+    REQUIRE(up(c));
     for (int bad = 0; bad < 3; ++bad)
     {
         auto img = image(bad == 2 ? 0x0999 : 0x0123, 2, 0, 1, 100);
@@ -691,7 +712,7 @@ TEST(a_bad_image_is_refused_and_a_restart_drops_an_unwritten_one)
     c.host_events();
     CHECK_EQ(call(c, dp::FW_COMMIT).status, 0);
     c.write(dp::CTRL, dp::CTRL_FWRESTART); // before FWRESULT
-    up(c);
+    REQUIRE(up(c));
     CHECK_EQ(c.read(dp::FWSLOT), 0);
     CHECK_EQ(c.firmware().slots[1].state, DpCard::SLOT_NONE);
 }
@@ -700,7 +721,7 @@ TEST(never_ready_hook_keeps_ready_clear)
 {
     TestCard c;
     c.set_never_ready(true);
-    run_ms(c, 300);
+    run_ms(c, 300); // a wait for nothing: past the spec's 250 ms limit for READY, the window a host waits
     CHECK_EQ(c.read(dp::STATUS) & dp::ST_READY, 0);
 }
 

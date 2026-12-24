@@ -68,18 +68,38 @@ namespace
             std::vector<uint8_t> seen;
             const timebase::Tick end = now() + span;
             while (now() < end)
+                serve_turn(seen, read_first);
+            return seen;
+        }
+        /// serve_mouse() until the card has nothing more for the handler: no button change queued and ISR's mouse
+        /// bit clear. Bounded by a second of the card's time: one that never ends so is a failure, said.
+        std::vector<uint8_t> serve_mouse_until_idle(bool read_first = false)
+        {
+            std::vector<uint8_t> seen;
+            const timebase::Tick end = now() + ms(1000);
+            while (buttons_queued() || (peek(ISR) & IRQ_MOUSE))
             {
-                wait(us(10));
-                if (!(peek(ISR) & IRQ_MOUSE))
-                    continue;
-                wait(us(50));
-                if (!read_first)
-                    write(ISR, IRQ_MOUSE);
-                seen.push_back(read(MBTN));
-                if (read_first)
-                    wait(us(5)), write(ISR, IRQ_MOUSE);
+                if (now() >= end)
+                {
+                    fail(__FILE__, __LINE__, "the mouse's changes never all served");
+                    break;
+                }
+                serve_turn(seen, read_first);
             }
             return seen;
+        }
+        /// The handler's poll: 10 us on, and if ISR's mouse bit is set, served (each MBTN read added to `seen`).
+        void serve_turn(std::vector<uint8_t> &seen, bool read_first)
+        {
+            wait(us(10));
+            if (!(peek(ISR) & IRQ_MOUSE))
+                return;
+            wait(us(50));
+            if (!read_first)
+                write(ISR, IRQ_MOUSE);
+            seen.push_back(read(MBTN));
+            if (read_first)
+                wait(us(5)), write(ISR, IRQ_MOUSE);
         }
         void set_limits(uint16_t x, uint16_t y)
         {
@@ -196,7 +216,7 @@ TEST(the_last_key_pressed_repeats_after_the_delay_at_the_rate)
     CHECK_EQ(c.peek(UsbCard::KEY), 0x80 | 'Z');
     c.key(Z, false);
     c.read(UsbCard::KEYCLR);
-    c.wait(UsbCard::ms(2000));
+    c.wait(UsbCard::ms(2000));                    // a wait for nothing: four times the repeat delay
     CHECK_EQ(c.peek(UsbCard::KEY) & 0x80, 0);     // released: no more, though A is still down
     c.key(A, false);
     c.write(UsbCard::REPEAT, 0x3F);               // the slowest: 1 s, then every 528 ms
@@ -284,7 +304,7 @@ TEST(a_paste_stopped_drops_what_is_queued_and_lets_go_of_the_keys)
     CHECK_EQ(c.queued(), 0u);
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 4);        // A down, and up: nothing is left held
     c.read(UsbCard::KEYCLR);
-    c.wait(UsbCard::ms(1000));
+    c.wait(UsbCard::ms(1000));                    // a wait for nothing: past the repeat delay and 250 ms hand-over
     CHECK_EQ(c.peek(UsbCard::KEY), 'A');          // no Z, no C, no repeat
     CHECK_EQ(c.peek(UsbCard::EVCOUNT), 4);
     c.queue_key(C, true);                         // the keyboard as before
@@ -510,7 +530,7 @@ TEST(a_press_and_its_release_sent_together_are_both_seen)
         c.mouse_buttons(0);
         CHECK_EQ(c.peek(UsbCard::MBTN), 1);       // the press at once; the release waits its turn
         CHECK_EQ(c.buttons_queued(), 1u);
-        CHECK_EQ(c.serve_mouse(UsbCard::ms(20), read_first), (std::vector<uint8_t>{1, 0}));
+        CHECK_EQ(c.serve_mouse_until_idle(read_first), (std::vector<uint8_t>{1, 0}));
         CHECK_EQ(c.buttons_queued(), 0u);
     }
     Card c;                                       // the release is made once MBTN is read and 1 ms has passed
@@ -530,16 +550,18 @@ TEST(quick_clicks_and_a_double_click_each_seen_in_order)
     Card c;
     for (const int b : {1, 0, 1, 0})              // a double-click, all in one gap
         c.mouse_buttons(static_cast<uint8_t>(b));
-    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{1, 0, 1, 0}));
+    CHECK_EQ(c.serve_mouse_until_idle(), (std::vector<uint8_t>{1, 0, 1, 0}));
     for (const int b : {2, 0, 1, 0, 2, 0})        // three clicks 30 us apart: quicker than the handler
     {
         c.mouse_buttons(static_cast<uint8_t>(b));
         c.wait(UsbCard::us(30));
     }
-    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{2, 0, 1, 0, 2, 0}));
+    CHECK_EQ(c.serve_mouse_until_idle(), (std::vector<uint8_t>{2, 0, 1, 0, 2, 0}));
+    c.wait(UsbCard::ms(50));                      // a person's pace
     c.mouse_buttons(1);                           // a person's click, the last long seen: at once, both ways
     CHECK_EQ(c.peek(UsbCard::MBTN), 1);
-    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{1}));
+    CHECK_EQ(c.serve_mouse_until_idle(), (std::vector<uint8_t>{1}));
+    c.wait(UsbCard::ms(50));                      // held as a person holds it
     c.mouse_buttons(0);
     CHECK_EQ(c.peek(UsbCard::MBTN), 0);
 }
@@ -548,25 +570,27 @@ TEST(a_held_button_and_a_drag_are_as_the_host_has_them)
 {
     Card c;
     c.mouse_buttons(1);
-    CHECK_EQ(c.serve_mouse(UsbCard::ms(500)), (std::vector<uint8_t>{1})); // held: one change, MBTN stays
+    // Held: one change, MBTN stays. A wait for nothing, 500 ms: far past the 10 ms a held change waits.
+    CHECK_EQ(c.serve_mouse(UsbCard::ms(500)), (std::vector<uint8_t>{1}));
     CHECK_EQ(c.peek(UsbCard::MBTN), 1);
     for (int i = 0; i < 10; ++i)                  // dragged: movement at once, every time, the button held
     {
         c.mouse_move(3, -2);
         CHECK_EQ(c.peek(UsbCard::ISR), UsbCard::IRQ_MOUSE);
         CHECK_EQ(c.latch_mouse(), (std::pair<int, int>{3, -2}));
-        CHECK_EQ(c.serve_mouse(UsbCard::ms(5)), (std::vector<uint8_t>{1}));
+        CHECK_EQ(c.serve_mouse_until_idle(), (std::vector<uint8_t>{1}));
     }
     c.mouse_buttons(0);                           // let go
     CHECK_EQ(c.peek(UsbCard::MBTN), 0);
     CHECK_EQ(c.buttons_queued(), 0u);
-    CHECK_EQ(c.serve_mouse(UsbCard::ms(5)), (std::vector<uint8_t>{0}));
+    CHECK_EQ(c.serve_mouse_until_idle(), (std::vector<uint8_t>{0}));
 
+    c.wait(UsbCard::ms(50));                      // a person's pace
     c.mouse_buttons(1);                           // a press, a move and the release in one gap: the move is
     c.mouse_move(4, 0);                           // summed at once, behind the press; the release waits
     c.mouse_buttons(0);
     CHECK_EQ(c.latch_mouse(), (std::pair<int, int>{4, 0}));
-    CHECK_EQ(c.serve_mouse(UsbCard::ms(20)), (std::vector<uint8_t>{1, 0}));
+    CHECK_EQ(c.serve_mouse_until_idle(), (std::vector<uint8_t>{1, 0}));
 }
 
 TEST(a_program_that_never_reads_mbtn_has_the_buttons_after_10_ms)
@@ -597,7 +621,7 @@ TEST(past_its_bound_the_queue_keeps_the_hosts_last_buttons)
             c.mouse_buttons(b ^= 1);
         c.mouse_buttons(last);
         CHECK(c.buttons_queued() <= UsbCard::BUTTONS_QUEUED);
-        const std::vector<uint8_t> seen = c.serve_mouse(UsbCard::ms(50));
+        const std::vector<uint8_t> seen = c.serve_mouse_until_idle();
         CHECK_EQ(c.buttons_queued(), 0u);
         CHECK(seen.size() <= UsbCard::BUTTONS_QUEUED + 1);
         CHECK_EQ(seen.back(), last);              // ends where the host's buttons are
@@ -981,8 +1005,11 @@ TEST(dma_drains_the_event_fifo_on_its_drq)
     bus.poke(0xC425, 0);
     bus.poke(0xC426, DmaController::DEMAND);
     bus.poke(0xC427, DmaController::ENABLE);
-    for (int i = 0; i < 8; ++i)
-        bus.read(0x0000);                         // CPU cycles: the controller steals what it needs
+    for (int n = 0; !(bus.peek(0xC40D) & 0x04); ++n) // CPU cycles until channel 2's terminal count (STATUS bit 2)
+    {
+        REQUIRE(n < 1000);
+        bus.read(0x0000);                         // the controller steals what it needs
+    }
     CHECK_EQ(bus.peek_physical(0x01000), 0x04);
     CHECK_EQ(bus.peek_physical(0x01001), 0x00);
     CHECK_EQ(bus.peek_physical(0x01002), 0x04);

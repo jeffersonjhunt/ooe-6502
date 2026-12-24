@@ -36,9 +36,32 @@ namespace
     constexpr uint64_t HZ = BARE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
     /// A bare card's time on: `cycles` of that clock, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle).
     void tick(SdCard &card, uint64_t cycles) { card.advance_to(card.now() + cycles * Timeline::DEFAULT_TICKS); }
-    constexpr uint64_t INIT = ms_ceil(SdCard::INIT_MS).at(HZ);
     constexpr uint64_t ACCESS = us_ceil(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us_ceil(SdCard::SECTOR_US).at(HZ);
     constexpr size_t SECTOR = SdCard::SECTOR;
+
+    /// Run the card a cycle at a time until `done` holds: a wait on the card, where its timing isn't the subject.
+    /// The limit, a second, is far past the longest the card takes (INIT_MS); a wait that reaches it says what it
+    /// waited for and fails. @return whether `done` held
+    template <typename F>
+    bool until(SdCard &card, F done, const char *what)
+    {
+        const uint64_t limit = seconds(1).at(HZ);
+        for (uint64_t n = 0; !done(); ++n)
+        {
+            if (n == limit)
+            {
+                std::printf("  until: no %s in a second of the card's time\n", what);
+                return false;
+            }
+            tick(card, 1);
+        }
+        return true;
+    }
+    /// Until the card has started up (READY).
+    bool started(SdCard &card)
+    {
+        return until(card, [&] { return (card.read(SdCard::STATUS) & SdCard::READY) != 0; }, "READY");
+    }
 
     /// The FAT12 image's longest name: 71 characters, in six long-name entries.
     const std::string LONGEST = "This name is longer than the fifty-six bytes a listing keeps of it.txt";
@@ -106,20 +129,38 @@ namespace
         explicit Rig(const std::string &image) : media(card_image(image))
         {
             card.insert(media, false);
-            tick(card, INIT);
+            if (!started(card))
+                fail(__FILE__, __LINE__, "the card never started up");
         }
         uint8_t reg(uint8_t r) { return card.read(r); }
         void set(uint8_t r, uint8_t v) { card.write(r, v); }
         unsigned count() { return unsigned{reg(SdCard::COUNT)} | unsigned{reg(SdCard::COUNT + 1)} << 8; }
         uint8_t status() { return reg(SdCard::STATUS); }
-        /// A command taking one sector: `param` into DATA, then the firmware's time.
+        /// Until STATUS has all of `bits` (DATA_READY: a sector to read, or room for one to write).
+        bool until_has(uint8_t bits)
+        {
+            return until(card, [&] { return (status() & bits) == bits; }, "status bits");
+        }
+        /// Until the command is done (BUSY clear).
+        bool until_done()
+        {
+            return until(card, [&] { return !(status() & SdCard::BUSY); }, "end of the command");
+        }
+        /// Until the command is done or has a sector for DATA: the firmware's part is over.
+        bool until_answered()
+        {
+            return until(card, [&] { return (status() & (SdCard::BUSY | SdCard::DATA_READY)) != SdCard::BUSY; },
+                         "the firmware's answer");
+        }
+        /// A command taking one sector: `param` into DATA, then the firmware's answer: done, or a sector to read.
         void command_with(uint8_t cmd, const std::vector<uint8_t> &param, uint8_t unit = 0)
         {
             set(SdCard::UNIT, unit);
             set(SdCard::CMD, cmd);
             for (size_t i = 0; i < SECTOR; ++i)
                 set(SdCard::DATA, i < param.size() ? param[i] : 0);
-            tick(card, ACCESS);
+            if (!until_answered())
+                fail(__FILE__, __LINE__, "the firmware never answered");
         }
         /// MOUNT `path` as `unit`. @return ERROR (0: mounted)
         uint8_t mount(unsigned unit, const std::string &path, uint8_t flags = 0)
@@ -146,9 +187,8 @@ namespace
             std::vector<uint8_t> out;
             for (uint16_t n = 0; n < count; ++n)
             {
-                tick(card, n ? SECTOR_TIME : ACCESS);
-                if (!(status() & SdCard::DATA_READY))
-                    break;
+                if (!until_answered() || !(status() & SdCard::DATA_READY))
+                    break; // done short: an error
                 for (size_t i = 0; i < SECTOR; ++i)
                     out.push_back(reg(SdCard::DATA));
             }
@@ -346,7 +386,7 @@ TEST(mount_makes_a_file_a_unit)
     CHECK_EQ(bad, size_t{0});
     // IDENTIFY: a FAT volume, and the unit in the table.
     r.set(SdCard::CMD, SdCard::IDENTIFY);
-    tick(r.card, ACCESS);
+    REQUIRE(r.until_has(SdCard::DATA_READY));
     std::vector<uint8_t> id;
     for (size_t i = 0; i < SECTOR; ++i)
         id.push_back(r.reg(SdCard::DATA));
@@ -396,7 +436,7 @@ TEST(mount_errors)
     blank.transfer(SdCard::WRITE, 0, 0, 1);
     for (size_t i = 0; i < SECTOR; ++i)
         blank.set(SdCard::DATA, 0); // boot sector gone
-    tick(blank.card, SECTOR_TIME);
+    REQUIRE(blank.until_done());
     CHECK_EQ(blank.mount(1, "/HELLO.TXT"), SdCard::ERR_NO_FAT);
 }
 
@@ -408,7 +448,7 @@ TEST(a_unit_has_its_own_range_and_read_only_rule)
     CHECK_EQ(r.reg(SdCard::ERROR), SdCard::ERR_RANGE);
     r.transfer(SdCard::READ, 1, 31, 1);
     CHECK(r.status() & SdCard::BUSY);
-    tick(r.card, ACCESS);
+    REQUIRE(r.until_has(SdCard::DATA_READY));
     for (size_t i = 0; i < SECTOR; ++i)
         r.reg(SdCard::DATA);
     REQUIRE(r.mount(3, "/DISKS/README") == 0); // read-only attribute
@@ -432,11 +472,10 @@ TEST(writes_to_a_unit_land_in_the_files_clusters_across_a_fragment)
     r.transfer(SdCard::WRITE, 1, 18, 4); // sectors 18-21: the first run ends at 20
     for (size_t i = 0; i < 4 * SECTOR; ++i)
     {
-        if (!(r.status() & SdCard::DATA_READY))
-            tick(r.card, SECTOR_TIME);
+        REQUIRE(r.until_has(SdCard::DATA_READY)); // room for the next byte
         r.set(SdCard::DATA, 0xEE);
     }
-    tick(r.card, 4 * SECTOR_TIME);
+    REQUIRE(r.until_done());
     CHECK_EQ(r.status(), SdCard::PRESENT | SdCard::READY);
     std::string error;
     auto v = FatVolume::open(*r.media, error);
@@ -467,7 +506,7 @@ TEST(unmount_and_taking_the_card_out_detach_units_and_reset_keeps_them)
     r.set(SdCard::UNIT, 1);
     r.set(SdCard::CMD, SdCard::UNMOUNT);
     CHECK(r.status() & SdCard::BUSY);
-    tick(r.card, ACCESS);
+    REQUIRE(r.until_done());
     CHECK_EQ(r.status(), SdCard::PRESENT | SdCard::READY);
     CHECK(!r.card.unit(1).mounted);
     CHECK(r.card.unit(2).mounted);
@@ -476,7 +515,7 @@ TEST(unmount_and_taking_the_card_out_detach_units_and_reset_keeps_them)
     r.card.eject();
     CHECK(!r.card.unit(2).mounted);
     r.card.insert(r.media);
-    tick(r.card, INIT);
+    REQUIRE(started(r.card));
     r.transfer(SdCard::READ, 2, 0, 1);
     CHECK_EQ(r.reg(SdCard::ERROR), SdCard::ERR_UNIT);
 }
@@ -492,8 +531,7 @@ TEST(list_returns_a_directory_in_64_byte_entries)
     std::vector<uint8_t> list;
     for (int n = 0; n < 6; ++n)
     {
-        tick(r.card, SECTOR_TIME);
-        REQUIRE(r.status() & SdCard::DATA_READY);
+        REQUIRE(r.until_has(SdCard::DATA_READY));
         for (size_t i = 0; i < SECTOR; ++i)
             list.push_back(r.reg(SdCard::DATA));
     }
@@ -718,7 +756,7 @@ TEST(the_card_unmounts_on_a_new_card_and_reports_read_only_units)
     REQUIRE(r.mount(1, "/DISKS/GAME.PO", SdCard::MOUNT_READ_ONLY) == 0);
     r.set(SdCard::COUNT, 7);
     r.set(SdCard::CMD, SdCard::IDENTIFY);
-    tick(r.card, ACCESS);
+    REQUIRE(r.until_has(SdCard::DATA_READY));
     std::vector<uint8_t> id;
     for (size_t i = 0; i < SECTOR; ++i)
         id.push_back(r.reg(SdCard::DATA));
@@ -750,7 +788,7 @@ TEST(a_damaged_directory_fails_mount_with_no_fat_and_list_checks_its_path)
     }
     SdCard &card = r.card;
     card.insert(std::make_shared<MemoryMedia>(b, "LOOPED"));
-    tick(card, INIT);
+    REQUIRE(started(card));
     CHECK_EQ(r.mount(1, "/DISKS/GAME.PO"), SdCard::ERR_NO_FAT);
     std::vector<uint8_t> unterminated(SECTOR, 'A');
     r.command_with(SdCard::LIST, unterminated);

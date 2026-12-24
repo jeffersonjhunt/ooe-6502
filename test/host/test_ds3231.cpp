@@ -54,6 +54,23 @@ namespace
     }
 
     void seconds(Ds3231 &c, unsigned n) { run(c, uint64_t{n} * HZ); }
+
+    /// Run a millisecond at a time (as run() does) until `done()` holds, at most `ms` milliseconds: past that a
+    /// failure, said. @return whether it held
+    template <typename P>
+    bool run_until(Ds3231 &c, P done, uint64_t ms, const char *what)
+    {
+        for (uint64_t n = 0; !done(); ++n)
+        {
+            if (n == ms)
+            {
+                std::printf("  run_until: no %s in %llu ms\n", what, static_cast<unsigned long long>(ms));
+                return false;
+            }
+            run(c, 1);
+        }
+        return true;
+    }
 } // namespace
 
 TEST(from_seconds_is_the_civil_date_and_weekday)
@@ -251,13 +268,13 @@ TEST(alarm_flags_clear_by_writing_0_and_int_follows_them)
     CHECK(!c.pin_low());
     CHECK_EQ(run(c, HZ), 1u); // and the next match pulls it low again
     CHECK(c.pin_low());
-    CHECK_EQ(run(c, 5 * HZ), 0u); // held low: no more edges until it's cleared
+    CHECK_EQ(run(c, 5 * HZ), 0u); // held low: no more edges until it's cleared (a wait for nothing: 5 s)
 }
 
 TEST(the_square_wave_falls_as_each_second_starts)
 {
     Ds3231 c = chip(Time{2026, 10, 26, 13, 45, 7, 2});
-    CHECK_EQ(run(c, 10 * HZ), 0u); // INTCN at power-up: no square wave
+    CHECK_EQ(run(c, 10 * HZ), 0u); // INTCN at power-up: no square wave (a wait for nothing: 10 s)
     c.write(Ds3231::CONTROL, 0x00); // 1 Hz, at :17 exactly
     CHECK(c.take_edge());           // INT was high; the wave starts low
     run(c, 250);
@@ -288,7 +305,9 @@ TEST(control_and_status_bits_conv_and_bsy)
     c.write(Ds3231::CONTROL, Ds3231::CONV);
     CHECK_EQ(c.read(Ds3231::CONTROL), Ds3231::CONV);
     CHECK(c.read(Ds3231::STATUS) & Ds3231::BSY);
-    run(c, HZ * Ds3231::CONVERSION_MS / 1000);
+    // The conversion over (its length is tested on its own): BSY clear, within a second. It ends CONVERSION_MS on,
+    // the 125 the 64th second below counts from.
+    REQUIRE(run_until(c, [&] { return !(c.read(Ds3231::STATUS) & Ds3231::BSY); }, HZ, "end of the conversion"));
     CHECK_EQ(c.read(Ds3231::CONTROL), 0);
     CHECK_EQ(c.read(Ds3231::STATUS) & Ds3231::BSY, 0);
     c.write(Ds3231::STATUS, Ds3231::BSY); // read-only; EN32kHz written off
@@ -435,7 +454,7 @@ TEST(sets_counts_the_times_writes)
     CHECK_EQ(c.sets(), made + 7);
     c.set_time(Time{2030, 6, 15, 8, 0, 0, 7});
     CHECK_EQ(c.sets(), made + 8);
-    seconds(c, 3); // counting isn't setting
+    seconds(c, 3); // counting isn't setting (a wait for nothing: 3 s)
     CHECK_EQ(c.sets(), made + 8);
 }
 

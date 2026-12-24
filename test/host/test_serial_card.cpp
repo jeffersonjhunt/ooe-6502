@@ -61,6 +61,22 @@ namespace
             for (unsigned i = 0; i < n; ++i)
                 bus().read(0x0000);
         }
+        /// CPU cycles until `done()` holds, at most `limit`: past that a failure, said. Each check sees the devices
+        /// caught up to the cycle. @return whether it held
+        template <typename P>
+        bool run_until(P done, unsigned limit, const char *what)
+        {
+            for (unsigned n = 0; bus().sync(), !done(); ++n)
+            {
+                if (n == limit)
+                {
+                    std::printf("  run_until: no %s in %u cycles\n", what, limit);
+                    return false;
+                }
+                bus().read(0x0000);
+            }
+            return true;
+        }
         /// COM `port` (0, 1) at 19,200 8-N-1, the FIFOs on at `fcr`, MCR `mcr`.
         void line(unsigned port, uint8_t fcr, uint8_t mcr)
         {
@@ -141,7 +157,7 @@ TEST(intstat_says_which_part_is_interrupting_the_via_included)
     r.w(CARD + 0x10, 'P');
     r.w(CARD + 0x12, ParallelPort::CTRL_INIT | ParallelPort::CTRL_IRQEN | ParallelPort::CTRL_STROBE);
     r.w(CARD + 0x12, ParallelPort::CTRL_INIT | ParallelPort::CTRL_IRQEN);
-    r.run(100);
+    REQUIRE(r.run_until([&] { return r.bus().peek(intstat) & SerialCard::INT_LPT; }, 10'000, "printer's ACK"));
     CHECK_EQ(r.r(intstat), SerialCard::INT_LPT);
     r.r(CARD + 0x11); // the status read clears the ACK interrupt
     CHECK_EQ(r.r(intstat), 0x00);
@@ -150,8 +166,8 @@ TEST(intstat_says_which_part_is_interrupting_the_via_included)
     r.w(VIA + 0xE, 0x80 | Via6522::IRQ_T2);
     r.w(VIA + 8, 20);
     r.w(VIA + 9, 0);
-    r.run(40);
-    CHECK(r.bus().irq()); // a running CPU's check each instruction, which brings the VIA up to now
+    // a running CPU's check each instruction, which brings the VIA up to now
+    REQUIRE(r.run_until([&] { return r.bus().irq(); }, 10'000, "VIA's timer 2"));
     CHECK_EQ(r.r(intstat), SerialCard::INT_VIA);
     CHECK(!r.card().irq()); // the VIA pulls IRQL bit 6 on its own line
 }
@@ -171,11 +187,11 @@ TEST(dma_moves_the_stream_dmastream_picks_from_com1_s_receive_into_an_auto_ring)
     for (unsigned i = 0; i < 20; ++i)
     {
         CHECK(r.card().com(0).receive(static_cast<uint8_t>('A' + i)));
-        r.run(50);
+        REQUIRE(r.run_until([&] { return r.card().com(0).rx_count() == 0; }, 10'000, "COM1's byte moved"));
     }
     for (unsigned i = 0; i < 3; ++i)
         CHECK(r.card().com(1).receive(static_cast<uint8_t>('a' + i)));
-    r.run(200);
+    r.run(200); // a wait for nothing: stream 1's bytes not moved, with DMASTREAM 0
     std::string ring;
     for (unsigned i = 0; i < 16; ++i)
         ring += static_cast<char>(r.bus().peek_physical(0x5000 + i));
@@ -183,8 +199,7 @@ TEST(dma_moves_the_stream_dmastream_picks_from_com1_s_receive_into_an_auto_ring)
     CHECK_EQ(r.card().com(0).rx_count(), 0u);
     CHECK_EQ(r.card().com(1).rx_count(), 3u); // stream 1's: not moved
     r.w(CARD + SerialCard::DMASTREAM, 1);
-    r.run(200);
-    CHECK_EQ(r.card().com(1).rx_count(), 0u);
+    REQUIRE(r.run_until([&] { return r.card().com(1).rx_count() == 0; }, 10'000, "COM2's bytes moved"));
     CHECK_EQ(r.bus().peek_physical(0x5004), 'a');
     CHECK_EQ(r.bus().peek_physical(0x5006), 'c');
 }
@@ -200,7 +215,11 @@ TEST(dma_from_memory_feeds_com2_s_transmitter_in_loopback)
     r.w(CARD + SerialCard::DMASEL3, SerialCard::SRC_COM2_TX);
     r.w(CARD + SerialCard::DMASTREAM, 1);
     r.channel3(0x6000, static_cast<uint16_t>(text.size()), DmaController::DEMAND | DmaController::TO_CARD);
-    r.run(static_cast<unsigned>(text.size() + 2) * r.cycles_of_units(160ull * 6 * U::UNITS_PER_CLOCK)); // a character
+    // The whole text sent and looped back: COM2's receive holds it, and its transmitter is empty.
+    REQUIRE(r.run_until([&] { return r.card().com(1).rx_count() == text.size() &&
+                                     (r.bus().peek(CARD + 8 + U::LSR) & U::LSR_TEMT); },
+                        static_cast<unsigned>(text.size() + 2) * 10 * r.cycles_of_units(160ull * 6 * U::UNITS_PER_CLOCK),
+                        "the text looped back"));
     std::string got;
     while (r.r(CARD + 8 + U::LSR) & U::LSR_DR)
         got += static_cast<char>(r.r(CARD + 8 + U::RBR));
@@ -219,7 +238,8 @@ TEST(autostrobe_prints_a_buffer_by_dma_waiting_out_busy)
     r.w(CARD + SerialCard::LPTCTL, SerialCard::LPTCTL_AUTOSTROBE);
     r.w(CARD + SerialCard::DMASEL1, SerialCard::SRC_LPT);
     r.channel3(0x7000, static_cast<uint16_t>(text.size()), DmaController::DEMAND | DmaController::TO_CARD);
-    r.run(static_cast<unsigned>(text.size()) * 400);
+    REQUIRE(r.run_until([&] { return printed.size() == text.size(); }, static_cast<unsigned>(text.size()) * 4000,
+                        "the buffer printed"));
     CHECK_EQ(printed, text);
     CHECK_EQ(r.card().lpt().ignored(), 0u);
 }

@@ -484,13 +484,18 @@ TEST(the_proof_machine_says_ok)
     cpu.reset();
     CHECK(cpu.emulation());
     const uint64_t c0 = cpu.cycles(), t0 = m->bus().now_tick();
-    while (cpu.cycles() - c0 < 20000)
-        cpu.step();
-    CHECK_EQ(m->bus().now_tick() - t0, (cpu.cycles() - c0) * 28); // its clock line: 28 master ticks a cycle
+    // Until it has said OK and is counting (bounded: a ROM that never does is a failure).
     std::string out;
-    console->service();
-    for (uint8_t ch = 0; console->output(ch);)
-        out += static_cast<char>(ch);
+    auto counting = [&] { return (m->bus().peek(0x00) | m->bus().peek(0x01) << 8) != 0; };
+    while (out.find("OK\r\n") == std::string::npos || !counting())
+    {
+        REQUIRE(cpu.cycles() - c0 < 1'000'000);
+        cpu.step();
+        console->service();
+        for (uint8_t ch = 0; console->output(ch);)
+            out += static_cast<char>(ch);
+    }
+    CHECK_EQ(m->bus().now_tick() - t0, (cpu.cycles() - c0) * 28); // its clock line: 28 master ticks a cycle
     CHECK(out == "OK\r\n");
     CHECK(!cpu.emulation());
     CHECK(!cpu.m8() && !cpu.x8()); // counting 16 bits at a time
@@ -508,8 +513,14 @@ TEST(the_session_runs_a_65816_machine)
     REQUIRE(s != nullptr);
     CHECK(s->cpu() == "w65c816s");
     CHECK(s->regs816().e);
-    s->run(20000);
-    CHECK(s->take_output() == "OK\r\n");
+    std::string out;
+    for (int n = 0; out.find("OK\r\n") == std::string::npos; ++n) // until it has said OK (bounded)
+    {
+        REQUIRE(n < 1000);
+        s->run(1000);
+        out += s->take_output();
+    }
+    CHECK(out == "OK\r\n");
     CHECK(!s->regs816().e);
     CHECK_EQ(s->peek_long(0x010000), 'O');
 }

@@ -66,20 +66,36 @@ namespace
                 bus().idle();
             bus().sync();
         }
-        /// Idle until BUSY clears. @return the cycles it took
+        /// Idle until BUSY clears, at most a second (HZ cycles): past that a failure, said, not a hang.
+        /// @return the cycles it took
         uint64_t settle()
         {
             uint64_t n = 0;
             for (bus().sync(); bridge->rtcctl() & BackplaneBridge::RTC_BUSY; bus().sync(), ++n)
+            {
+                if (n == HZ)
+                {
+                    fail(__FILE__, __LINE__, "RTCCTL's BUSY never cleared");
+                    break;
+                }
                 bus().idle();
+            }
             return n;
         }
-        /// Run to just after the next second's refresh has finished.
+        /// Run to just after the next second's refresh has finished, at most two seconds on: past that a failure,
+        /// said, not a hang.
         void next_tick()
         {
             const uint64_t was = rtc_seconds();
-            while (rtc_seconds() == was)
+            for (uint64_t n = 0; rtc_seconds() == was; n += 1000)
+            {
+                if (n >= 2 * HZ)
+                {
+                    fail(__FILE__, __LINE__, "the chip's second never changed");
+                    return;
+                }
                 idle(1000);
+            }
             settle();
         }
         uint64_t rtc_seconds() const { return rtc->time().second; }
@@ -253,7 +269,7 @@ TEST(set_reads_0_so_a_read_modify_write_does_not_send_it_again)
     const uint8_t ctl = r.bus().read(RTCCTL);
     CHECK_EQ(ctl, BackplaneBridge::RTC_BUSY); // pending shows as BUSY
     r.bus().write(RTCCTL, ctl);
-    r.idle(BackplaneBridge::SET_BITS);
+    r.settle(); // the one SET sent
     CHECK(r.rtc->time() == (Ds3231::Time{2026, 10, 27, 10, 30, 0, 3}));
     r.rtc->set_time(START); // after the one SET: nothing sends SEC-YEAR again
     r.settle();

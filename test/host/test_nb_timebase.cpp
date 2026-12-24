@@ -107,10 +107,37 @@ namespace
         {
             return (bus().read(IRQH) & 0x20) == 0;
         }
-        void settle()
+        /// Until the second's read has landed (RTCCTL's BUSY clear). Bounded by a second: a read that never lands
+        /// is a failure, said, not a hang. @return whether it landed
+        bool settle()
         {
+            const uint64_t limit = bus().now() + cycles(ooe::test::seconds(1), *this);
             for (bus().sync(); bridge->rtcctl() & BackplaneBridge::RTC_BUSY; bus().sync())
+            {
+                if (bus().now() >= limit)
+                {
+                    std::printf("  settle: the second's read never landed\n");
+                    return false;
+                }
                 bus().idle();
+            }
+            return true;
+        }
+        /// On to the chip's next edge: its second's read under way (RTCCTL's BUSY set). Bounded by two seconds (an
+        /// edge comes each second): none is a failure, said, not a hang. @return whether it came
+        bool next_edge()
+        {
+            const uint64_t limit = bus().now() + cycles(ooe::test::seconds(2), *this);
+            while (!(bridge->rtcctl() & BackplaneBridge::RTC_BUSY))
+            {
+                if (bus().now() >= limit)
+                {
+                    std::printf("  next_edge: no edge in two seconds\n");
+                    return false;
+                }
+                idle(100);
+            }
+            return true;
         }
         /// `n` idle bus cycles, each one caught up after, as the run loop samples /IRQ after each instruction:
         /// the mirror's request is seen at the next. @return the cycles a bus master took.
@@ -124,6 +151,22 @@ namespace
                 bus().sync();
             }
             return stolen;
+        }
+        /// step() a cycle at a time until `done()` holds, up to `max` cycles: a failure, said, past them.
+        /// @return whether it held
+        template <typename P>
+        bool step_until(P done, uint64_t max, const char *what)
+        {
+            for (uint64_t n = 0; !done(); ++n)
+            {
+                if (n == max)
+                {
+                    std::printf("  step_until: no %s in %llu cycles\n", what, static_cast<unsigned long long>(max));
+                    return false;
+                }
+                step(1);
+            }
+            return true;
         }
         /// Step to cycle `c` from the release. @return the cycles a bus master took.
         uint64_t step_to(uint64_t c) { return bus().now() < c ? step(c - bus().now()) : 0; }
@@ -312,7 +355,7 @@ TEST(mss_restarts_with_each_second)
             {
                 // The edge fell; its read is under way: SEC now, MSS once it has landed.
                 const uint8_t sec = r.bus().read(SEC);
-                r.settle();
+                REQUIRE(r.settle());
                 const unsigned ms = r.bus().read(MSSL) | r.bus().read(MSSH) << 8;
                 if (sec == last_sec && ms < 990 && torn++ < 3)
                     std::printf("  SEC %02X with MSS %u across the read\n", sec, ms);
@@ -350,11 +393,10 @@ TEST(the_tick_needs_no_clock_chip)
     // cleared.
     Rig r;
     CHECK_EQ(r.bus().read(TBCTL) & SYNC, 0);
-    while (!(r.bridge->rtcctl() & BackplaneBridge::RTC_BUSY))
-        r.idle(100);
+    REQUIRE(r.next_edge());
     const uint64_t edge = r.bus().now();
     CHECK_EQ(r.bus().read(TBCTL) & SYNC, 0); // the edge, its read not landed yet
-    r.settle();
+    REQUIRE(r.settle());
     CHECK(r.bus().read(TBCTL) & SYNC);
     r.rtc->write(Ds3231::CONTROL, Ds3231::INTCN); // SQW stopped: no more edges
     r.to(edge + cycles(ms(1'100), r) - 200);
@@ -378,9 +420,8 @@ TEST(tie_is_gone)
     Rig r;
     r.bus().write(RTCCTL, BackplaneBridge::RTC_TIE);
     CHECK_EQ(r.bus().read(RTCCTL) & BackplaneBridge::RTC_TIE, 0);
-    while (!(r.bridge->rtcctl() & BackplaneBridge::RTC_BUSY))
-        r.idle(100);
-    r.settle();
+    REQUIRE(r.next_edge());
+    REQUIRE(r.settle());
     CHECK(r.bus().read(RTCCTL) & BackplaneBridge::RTC_TICK);
     CHECK(!r.bus().irq());
     r.bus().write(RTCCTL, BackplaneBridge::RTC_TICK);
@@ -417,7 +458,13 @@ TEST(resets_and_apple_ii_mode)
     // Revision 4's: no mirror request in Apple II mode, MIRE or not; the /RESET pulse and a hard reset put MIRCTL
     // to 0 and TBDIV to 1.
     r.bridge->write(BackplaneBridge::MIRCTL, MIRE);
-    r.idle(10'000);
+    // A wait for nothing, bounded: a request would come with a tick, so on to the next tick's landing.
+    const uint32_t ms_then = r.bridge->ms();
+    for (uint64_t n = 0; r.bridge->ms() == ms_then; ++n)
+    {
+        REQUIRE(n < cycles(ooe::test::ms(2), r));
+        r.idle(1);
+    }
     CHECK(!r.bridge->mirror_request());
     r.bus().pulse_reset();
     CHECK_EQ(r.bridge->mirctl(), 0);
@@ -545,7 +592,7 @@ TEST(the_mirror_writes_ms_each_tick_in_five_cycles)
     CHECK_EQ(r.bus().read(MIRCTL), MIRE); // MLATE clear
     CHECK_EQ(r.bus().read(DMA + DmaController::STATUS) & 0x80, 0x80); // channel 7's terminal count, each time
     r.bus().write(MIRCTL, 0);
-    CHECK_EQ(r.step_to(r.tick_cycle(60)), 0u);
+    CHECK_EQ(r.step_to(r.tick_cycle(60)), 0u); // a wait for nothing: six ticks with MIRE off, none taken
     CHECK_EQ(r.mirrored(), 53u);
 }
 
@@ -578,7 +625,7 @@ TEST(a_4096_cycle_piece_holds_the_mirror_back)
     const uint64_t start = r.bus().now();
     r.step(1); // channel 3's piece
     const uint64_t piece = r.bus().now() - start;
-    r.step(10); // the mirror's take
+    REQUIRE(r.step_until([&] { return !r.bridge->mirror_request(); }, 100, "mirror's take")); // the mirror's take
     std::printf("  the piece: %llu cycles; then %zu writes\n", static_cast<unsigned long long>(piece),
                 writes.addrs.size());
     CHECK(piece >= 4096 && piece < 4100);
@@ -662,7 +709,9 @@ TEST(a_carry_at_00ffffff_is_written_whole)
         r.step_to(static_cast<uint64_t>(static_cast<int64_t>(r.tick_cycle(5)) + d));
         REQUIRE(w.data.empty());
         r.bus().poke(DMA + DmaController::CONTROL, 0x71);
-        r.step(30);
+        // The takes after the release, through tick 5's: tick 5 landed and no request left.
+        REQUIRE(r.step_until([&] { return r.bus().now() > r.tick_cycle(5) && !r.bridge->mirror_request(); }, 100,
+                             "mirror's takes through tick 5"));
         REQUIRE(w.data.size() % 4 == 0);
         std::printf("  released at tick 5 %+d: %zu take(s)\n", d, w.data.size() / 4);
         for (size_t i = 0; i < w.data.size(); i += 4)

@@ -43,6 +43,24 @@ namespace
     constexpr uint64_t FRAME = uint64_t{VideoCard::LINE_CLOCKS} * VideoCard::LINES;
     constexpr uint8_t L0 = VideoCard::LAYER0, L1 = VideoCard::LAYER1;
 
+    /// A card on a machine run a line at a time until its frame counter has moved `n` times: the registers latched
+    /// at a vertical blank, and a frame drawn from them finished at the next (n = 2). Bounded by a frame more than
+    /// that: a card whose frames stop is a failure, said. @return whether they came
+    bool frames_drawn(VideoCard &card, unsigned n = 2)
+    {
+        const uint64_t until = card.frames() + n;
+        for (unsigned line = 0; card.frames() < until; ++line)
+        {
+            if (line == (n + 1) * VideoCard::LINES)
+            {
+                std::printf("  frames_drawn: the card drew no frame in %u lines\n", line);
+                return false;
+            }
+            card.advance_to(card.now() + VideoCard::DOT.time_of(VideoCard::LINE_CLOCKS));
+        }
+        return true;
+    }
+
     struct Rig
     {
         /// `n` dot clocks on: the card brought to the tick they end at (its own clock, counted from power-on).
@@ -74,7 +92,42 @@ namespace
             card.card_poke(pal + 2 * index, static_cast<uint8_t>(rgb12));
             card.card_poke(pal + 2 * index + 1, static_cast<uint8_t>(rgb12 >> 8));
         }
-        void show() { tick(2 * FRAME); }
+        /// On to the next vertical blank (line 480), a line at a time: the frame counter moves there. Bounded by a
+        /// frame and a line; a card that never gets there is a failure, said.
+        void vblank()
+        {
+            const uint64_t f = card.frames();
+            for (unsigned n = 0; card.frames() == f; ++n)
+            {
+                if (n > VideoCard::LINES)
+                {
+                    fail(__FILE__, __LINE__, "no vertical blank in a frame");
+                    return;
+                }
+                tick(VideoCard::LINE_CLOCKS);
+            }
+        }
+        /// On to line `n`, a line at a time (where in its line the beam is stays as it was).
+        void to_line(unsigned n)
+        {
+            for (unsigned i = 0; card.beam_line() != n; ++i)
+            {
+                if (i > VideoCard::LINES)
+                {
+                    fail(__FILE__, __LINE__, "the beam never reached the line");
+                    return;
+                }
+                tick(VideoCard::LINE_CLOCKS);
+            }
+        }
+        /// The registers latched at a vertical blank and a frame drawn from them (finished at the next), then on to
+        /// line 0, where the cases' mid-frame timing starts from.
+        void show()
+        {
+            vblank();
+            vblank();
+            to_line(0);
+        }
         /// A whole frame from wherever the beam is.
         void frames(unsigned n = 1) { tick(n * FRAME); }
         uint32_t px(unsigned x, unsigned y) const { return card.frame()[y * VideoCard::WIDTH + x]; }
@@ -851,6 +904,23 @@ TEST(the_aperture_ignores_cycles_in_apple_ii_mode_and_memory_survives_the_pulse)
 
 namespace
 {
+    /// CPU cycles until DMA channel `ch` has reached its terminal count (STATUS, $C40D, bit `ch`): the controller
+    /// steals what it needs. Bounded by a million cycles: a channel that never ends is a failure, said.
+    /// @return whether it ended
+    bool until_dma_done(Decoder &bus, unsigned ch)
+    {
+        for (unsigned n = 0; !(bus.peek(0xC40D) & (1u << ch)); ++n)
+        {
+            if (n == 1'000'000)
+            {
+                std::printf("  until_dma_done: channel %u never reached its count\n", ch);
+                return false;
+            }
+            bus.read(0x0000);
+        }
+        return true;
+    }
+
     /// DMA channel 1, `count` bytes between system RAM at `addr` and the card, block mode.
     void dma_channel_1(Decoder &bus, uint32_t addr, unsigned count, uint8_t dir)
     {
@@ -862,9 +932,10 @@ namespace
         bus.poke(0xC414, static_cast<uint8_t>(count));
         bus.poke(0xC415, static_cast<uint8_t>(count >> 8));
         bus.poke(0xC416, DmaController::BLOCK | dir);
+        bus.poke(0xC40D, 0x02); // channel 1's terminal count from before cleared (write 1)
         bus.poke(0xC417, DmaController::ENABLE);
-        for (unsigned i = 0; i < count + 100; ++i)
-            bus.read(0x0000);
+        if (!until_dma_done(bus, 1))
+            fail(__FILE__, __LINE__, "channel 1 never reached its count");
     }
 } // namespace
 
@@ -999,7 +1070,7 @@ TEST(revision_2_apple_text_reads_the_character_rom_from_card_1e0000)
     bus.pulse_reset();
     bus.write(0x0400, 0xC1);                                // row 0, column 0
     bus.write(0x0400 + 0x28 * 2 + 0x80 * 7 + 39, 0x2A);     // row 23, column 39 (inverse)
-    card->advance_to(card->now() + ticks(video_frames(2))); // two frames of the card's clock
+    REQUIRE(frames_drawn(*card));
     auto dot = [&](unsigned x, unsigned y) { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; };
     auto lit = [](unsigned code, unsigned r, unsigned b) { return !(((code ^ r) >> b) & 1); };
     const uint32_t white = rgba(0xFFF), black = rgba(0x000);
@@ -1046,7 +1117,11 @@ namespace
         }
         bool ok() const { return card != nullptr; }
         Decoder &bus() { return m->bus(); }
-        void show() { card->advance_to(card->now() + ticks(video_frames(2))); } // two frames of the card's clock
+        void show()
+        {
+            if (!frames_drawn(*card))
+                fail(__FILE__, __LINE__, "the Apple screen was never drawn");
+        }
         /// The screen pixel of Apple dot (x, y): its top left (40-column text and graphics are 2x2).
         uint32_t dot(unsigned x, unsigned y) const { return card->frame()[(48 + y * 2) * 640 + 40 + x * 2]; }
         uint32_t px(unsigned x, unsigned y) const { return card->frame()[y * 640 + x]; }
@@ -1260,9 +1335,10 @@ namespace
         bus.poke(c + 4u, static_cast<uint8_t>(count));
         bus.poke(c + 5u, static_cast<uint8_t>(count >> 8));
         bus.poke(c + 6u, mode);
+        bus.poke(0xC40D, static_cast<uint8_t>(1u << n)); // channel n's terminal count from before cleared (write 1)
         bus.poke(c + 7u, DmaController::ENABLE);
-        for (unsigned i = 0; i < 2 * count + 100; ++i)
-            bus.read(0x0000);
+        if (!until_dma_done(bus, n))
+            fail(__FILE__, __LINE__, "the channel never reached its count");
     }
 } // namespace
 
@@ -1324,8 +1400,7 @@ TEST(a_memory_to_memory_copy_to_80000_lands_in_card_memory_through_the_aperture)
     bus.poke(0xC415, 0x02);
     bus.poke(0xC416, DmaController::BLOCK | DmaController::MEM_TO_MEM);
     bus.poke(0xC417, DmaController::ENABLE | DmaController::REQ);
-    for (int i = 0; i < 100; ++i)
-        bus.read(0x0000);
+    REQUIRE(until_dma_done(bus, 1));
     bool same = true;
     for (unsigned i = 0; i < 256; ++i)
         same = same && card->card_peek(0x3F00 + i) == static_cast<uint8_t>(i ^ 0xA5) &&
@@ -2838,7 +2913,11 @@ TEST(splash_written_0_stops_at_the_next_vertical_blank)
 {
     Rig r;
     r.reg(VideoCard::SPLASH, VideoCard::SPLASH_ON);
-    r.frames(40);
+    for (unsigned n = 0; r.card.splash_frame() <= 0; ++n) // the splash under way
+    {
+        REQUIRE(n < 300);
+        r.frames();
+    }
     CHECK(r.card.splash_frame() > 0);
     r.reg(VideoCard::SPLASH, 0);
     CHECK(r.card.splash_frame() > 0); // latched, as the other registers

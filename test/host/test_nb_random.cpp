@@ -239,7 +239,8 @@ TEST(an_unlocked_chip_is_never_drawn)
         CHECK_EQ(b.bus().read(RNGST), CHIP);
         CHECK_EQ(b.bus().read(RNGCNT), 0);
         b.bus().write(RNGST, BackplaneBridge::RNG_DRAW);
-        b.idle(cycles(us(50'000), b));
+        CHECK_EQ(b.bus().read(RNGST), CHIP); // a draw would be BUSY at once
+        b.idle(cycles(us(50'000), b));       // a wait for nothing: 50 ms, past a Random's 23 ms, still none
         CHECK_EQ(b.bus().read(RNGST), CHIP);
         REQUIRE(b.bridge->rng_chip() != nullptr);
         CHECK_EQ(b.bridge->rng_chip()->randoms(), 0u);
@@ -311,7 +312,7 @@ TEST(refill_after_the_last_byte)
     b.bridge->rng_chip()->corrupt_next(3);
     b.settle();
     REQUIRE((b.bus().read(RNGST) & FAULT) != 0);
-    b.idle(cycles(us(100'000), b));
+    b.idle(cycles(us(100'000), b)); // a wait for nothing: 100 ms, no condition to bound it (it guards a timed retry)
     CHECK_EQ(b.bus().read(RNGST) & (READY | BUSY), 0); // no draw of its own after a FAULT
     b.bus().write(RNGST, BackplaneBridge::RNG_DRAW);
     CHECK_EQ(b.bus().read(RNGST) & (FAULT | BUSY), BUSY);
