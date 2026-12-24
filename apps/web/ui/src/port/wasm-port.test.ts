@@ -4,7 +4,7 @@
  */
 import { existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { STICK, type FrameState } from "./machine-port";
 import { typeText, usageFor } from "../crt/usb-keyboard";
 import { startApple, typeReset } from "../ui/apple-bar";
@@ -15,8 +15,10 @@ import { biosVersion, coreUrl, MAX_BIOS, MAX_FRAME_BUDGET_MS, MAX_SLICE, WasmPor
 const core = fileURLToPath(new URL("../../public/core/oo1.mjs", import.meta.url));
 const GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
 const FRAME_MS = 1000 / 60;
-/** Frames to wait out the boot splash's 5 s (300 frames) and its tune, and a little: test_bios's SPLASH_TIME, 5.1 s. */
-const SPLASH_FRAMES = 306;
+/** A limit, not a wait: the boot splash runs 5 s (300 frames) and its tune with it; twice that and it is stuck. */
+const SPLASH_FRAMES = 600;
+/** A limit, not a wait: frames for a condition the machine reaches in a few (a key taken, a program started). */
+const LIMIT_FRAMES = 120;
 
 class ManualClock implements Scheduler {
   t = 0;
@@ -34,6 +36,14 @@ class ManualClock implements Scheduler {
   }
   cancel(): void {}
 }
+
+// The port sets the DS3231 from this computer's clock as it runs (syncRtc each frame): every test here runs on a set
+// one, the gate's test time, so no real date reaches the machine. A test of the clock sets its own.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 4, 12, 0, 0));
+});
+afterEach(() => vi.useRealTimers());
 
 let load: () => Promise<CoreModule>;
 beforeAll(() => {
@@ -82,6 +92,22 @@ async function open(bios?: Uint8Array) {
     for (let i = 0; i < max && !out.includes(want); ++i) step();
     return out.includes(want);
   };
+  /** Frames until `done` holds of one: that frame. Not reached within `max` frames is a failure naming `what`. */
+  const stepUntil = (done: (f: FrameState) => boolean, what: string, max = LIMIT_FRAMES) => {
+    let f = step();
+    for (let i = 1; i < max && !done(f); ++i) f = step();
+    expect(done(f), `${what}, within ${max} frames`).toBe(true);
+    return f;
+  };
+  /** The same, for what is read from the machine after each frame (its memory, the sound card's state). */
+  const stepUntilRead = async (done: () => Promise<boolean>, what: string, max = LIMIT_FRAMES) => {
+    let ok = false;
+    for (let i = 0; i < max && !ok; ++i) {
+      step();
+      ok = await done();
+    }
+    expect(ok, `${what}, within ${max} frames`).toBe(true);
+  };
   /** The BIOS starts the video card's splash and the sound card's boot sound (splash.s: BOOTSOUND, which the card's
    * firmware plays): wait both out, as test_bios does. */
   const splash = async () => (await port.readMemory(0x489, 1, "io"))[0]; // the video card's SPLASH ($C489)
@@ -89,11 +115,9 @@ async function open(bios?: Uint8Array) {
   const pastSplash = async () => {
     expect(await splash(), "the splash is on").toBe(1);
     expect(await bootSound(), "the boot sound is playing").toBe(true);
-    for (let i = 0; i < SPLASH_FRAMES; ++i) step();
-    expect(await splash(), "the splash is over").toBe(0);
-    expect(await bootSound(), "the boot sound is over").toBe(false);
+    await stepUntilRead(async () => (await splash()) === 0 && (await bootSound()) === false, "the splash and the boot sound over", SPLASH_FRAMES);
   };
-  return { port, clock, step, until, pastSplash, connected, output: () => out, clear: () => (out = "") };
+  return { port, clock, step, until, stepUntil, stepUntilRead, pastSplash, connected, output: () => out, clear: () => (out = "") };
 }
 
 describe("the real-time clock", () => {
@@ -382,8 +406,8 @@ describe("WasmPort", () => {
     const m = await open();
     m.until(GREETING);
     m.port.setPanel({ halt: true, busCycle: false });
-    const a = m.step();
-    const b = m.step();
+    const a = m.stepUntil((f) => f.halted, "the panel's halt taken");
+    const b = m.step(); // a frame halted: no cycles
     expect(b.halted).toBe(true);
     expect(b.cycles).toBe(a.cycles);
     m.port.press("cont");
@@ -459,10 +483,10 @@ describe("WasmPort", () => {
         const shift = ch === ":";
         if (shift) m.port.sendKey(0xe1, true);
         m.port.sendKey(usageFor(code(ch))!, true);
-        m.step(5);
+        m.stepUntil((f) => f.keysQueued === 0, `${JSON.stringify(ch)} down, taken`);
         m.port.sendKey(usageFor(code(ch))!, false);
         if (shift) m.port.sendKey(0xe1, false);
-        m.step(5);
+        m.stepUntil((f) => f.keysQueued === 0, `${JSON.stringify(ch)} up, taken`);
       }
     };
     type("C680.C684\r");
@@ -488,7 +512,7 @@ describe("WasmPort", () => {
     m.port.stopTyping();
     expect(m.step().keysQueued).toBe(0);
     const typed = m.output().split("C680: 00").length;
-    for (let i = 0; i < 60; ++i) m.step();
+    for (let i = 0; i < 60; ++i) m.step(); // a span, not a wait: a second of the machine's time in which nothing may come
     expect(m.output().split("C680: 00").length).toBe(typed); // nothing more comes
   });
 
@@ -512,9 +536,9 @@ describe("WasmPort", () => {
     expect(m.step().irq).toBe(false);
     m.port.cardWrite(0x18, 0x01); // IEN: interrupt on a panel key
     m.port.press("load");
-    expect(m.step().irq).toBe(true);
+    m.stepUntil((f) => f.irq, "the panel key's interrupt");
     m.port.cardWrite(0x19, 0x01); // ISR: write 1 to clear
-    expect(m.step().irq).toBe(false);
+    m.stepUntil((f) => !f.irq, "the interrupt cleared");
     m.port.setPower(false);
     expect(m.step().irq).toBe(false); // nothing is lit with the power off
   });
@@ -631,7 +655,9 @@ describe("WasmPort", () => {
     m.port.sendSerial(ascii("300: AD A6 C5 A0 03 A2 00 CA D0 FD 88 D0 F8 4C 00 03\r"));
     expect(m.until("0300:")).toBe(true);
     m.port.sendSerial(ascii("300R\r"));
-    for (let i = 0; i < 6; ++i) m.step();
+    m.port.watchRegisters(true);
+    m.stepUntil((f) => f.regs!.pc >= 0x0300 && f.regs!.pc < 0x0310, "the program at $0300 running");
+    m.port.watchRegisters(false);
     let sq = 0;
     let n = 0;
     for (let i = 0; i < 20; ++i) {
@@ -655,7 +681,7 @@ describe("WasmPort", () => {
     expect(m.step().soundRunning).toBe(false);
     const t = await m.port.playSid(fakeSid({ songs: 3, name: "Test Tone", flags: 0x24 }));
     expect(t).toEqual({ name: "Test Tone", author: "OO-1 tests", released: "2026", songs: 3, song: 1, rsid: false, clock: "PAL", model: "8580", warnings: [] });
-    expect(m.step().soundRunning).toBe(true);
+    m.stepUntil((f) => f.soundRunning, "the tune running");
     const loud = () => {
       let sq = 0;
       let n = 0;
@@ -668,13 +694,13 @@ describe("WasmPort", () => {
     };
     expect(loud()).toBeGreaterThan(0.05); // a triangle at full envelope, on both sides (a mono tune)
     expect((await m.port.playSong(3)).song).toBe(3);
-    m.step(); // the card runs init again
-    expect((await m.port.readSound())!.sids![1]).toBe(0x18); // SID A's pitch (the card's shadow): song 3's
+    // The card runs init again: SID A's pitch (the card's shadow) is song 3's.
+    await m.stepUntilRead(async () => (await m.port.readSound())!.sids![1] === 0x18, "song 3's init run");
     await expect(m.port.playSong(4)).rejects.toThrow(/has 3 songs/); // the firmware's player says so
     await expect(m.port.playSid(new Uint8Array([1, 2, 3]))).rejects.toThrow(/not a \.sid file/);
     expect(m.step().soundRunning).toBe(true); // the tune plays on
     m.port.stopSid();
-    expect(m.step().soundRunning).toBe(false);
+    m.stepUntil((f) => !f.soundRunning, "the tune stopped");
     loud(); // the DC settling
     expect(loud()).toBeLessThan(0.002);
     const big = await m.port.playSid(fakeSid({ rsid: true, sid3: 0x44 }));
@@ -737,8 +763,7 @@ describe("WasmPort", () => {
     for (let i = 0; i < 120 && !f.apple; ++i) f = m.step();
     expect(f.apple).toBe(true);
     expect(f.fixedHz).toBe(1_020_484);
-    m.step();
-    expect((await m.port.readMemory(0x0400, 2, "physical"))[0]).toBe(0xc1); // the stand-in's "A"
+    await m.stepUntilRead(async () => (await m.port.readMemory(0x0400, 2, "physical"))[0] === 0xc1, "the stand-in's \"A\" on the screen");
     expect((await m.port.readMemory(0x0300, 1, "physical"))[0]).toBe(1); // reset once
     const s = await m.port.readApple();
     expect(s?.mode).toBe(true);
@@ -749,9 +774,8 @@ describe("WasmPort", () => {
     expect((await m.port.readMemory(0xc4ff, 1, "io"))[0]).toBe(0x92); // the video card, though...
     expect((await m.port.readMemory(0xc4ff, 1, "cpu"))[0]).not.toBe(0x92); // ...the CPU sees the Apple's $C4FF
     typeReset(m.port, false); // Ctrl-Delete on the USB keyboard
-    for (let i = 0; i < 10; ++i) f = m.step();
-    expect((await m.port.readMemory(0x0300, 1, "physical"))[0]).toBe(2);
-    expect(f.apple).toBe(true); // Ctrl-Reset stays in Apple II mode
+    await m.stepUntilRead(async () => (await m.port.readMemory(0x0300, 1, "physical"))[0] === 2, "the stand-in reset again");
+    expect(m.step().apple).toBe(true); // Ctrl-Reset stays in Apple II mode
     m.port.setPower(false);
     expect(m.step().apple).toBe(false);
   });
@@ -811,8 +835,7 @@ describe("WasmPort", () => {
     m.port.sendSerial(ascii("1000: 08 78 A9 82 8D 81 C6 A9 AA 8D AA 6A A9 81 8D 81 C6 A9 55 8D 54 55\r"));
     m.port.sendSerial(ascii("1016: A9 82 8D 81 C6 A9 A0 8D AA 6A A9 80 8D 81 C6 A9 5A 8D 00 41\r"));
     m.port.sendSerial(ascii(`102A: A9 01 8D 81 C6 28 4C ${hex2(woz & 0xff)} ${hex2(woz >> 8)}\r1000R\r`));
-    for (let i = 0; i < 10; ++i) m.step();
-    expect(m.output().slice(-120)).toMatch(/\\\r$/); // back at the monitor's prompt
+    m.stepUntil(() => m.output().includes("1000R") && m.output().endsWith("\\\r"), "the program run and back at the monitor's prompt");
     expect(await at(0xf00100)).toBe(0x5a);
     // The row's IIe ROM as it was, and a Disk II PROM: image 0 is not written again.
     await m.port.insertCartridge({ rom, chars: null, diskBoot: new Uint8Array(256).fill(0x60), diskSequencer: null });
@@ -830,7 +853,18 @@ describe("WasmPort", () => {
     expect(m.step().sd).toEqual({ present: false, busy: false, changed: false });
     await expect(m.port.insertSd(new Uint8Array(100), "tiny.img")).rejects.toThrow(/tiny\.img: not an SD card image/);
     expect(await m.port.insertSd(new Uint8Array(64 * 512), "raw.img")).toEqual({ name: "raw.img", sectors: 64, writeProtected: false, changed: false });
-    for (let i = 0; i < 4; ++i) m.step(); // 50 ms to start up
+    // The card starts up (INIT_MS) before it takes a command, and the program below doesn't look: wait for READY
+    // (STATUS, $C381, bit 6), as the BIOS does, read by the CPU through the monitor. (A peek is no good here: the card's
+    // time is caught up when the bus reaches it, so a peek can show the start-up as it was at the last access.)
+    const status = () => /C381: ([0-9A-F]{2})/.exec(m.output());
+    let ready = false;
+    for (let i = 0; i < 20 && !ready; ++i) {
+      m.clear();
+      m.port.sendSerial(ascii("C381\r"));
+      m.stepUntil(() => status() !== null, "the monitor's answer");
+      ready = (parseInt(status()![1], 16) & 0x40) !== 0;
+    }
+    expect(ready, "the SD card started up").toBe(true);
     // WRITE sector 0 of the raw card, $AA throughout, by a CPU loop; JMP back to the monitor.
     const woz = await biosLabel("WOZMON");
     m.clear();
@@ -985,7 +1019,10 @@ describe("the core's own calls", () => {
     expect(m.hasVideo()).toBe(true);
     expect(m.peekIo(0x489) & 1).toBe(1); // SPLASH, on behind the greeting,
     expect(m.soundDevice().boot).toBe(true); //   with its boot sound
-    m.run(Math.floor((m.nativeHz() * 51) / 10)); // the splash's 5 s (300 frames), and 0.1 s
+    // The splash's 5 s (300 frames) and its boot sound, run out a frame at a time; twice that is a failure.
+    for (let i = 0; i < 600 && (m.peekIo(0x489) !== 0 || m.soundDevice().boot); ++i) m.run(frame);
+    const over = m.videoFrames(); // then a frame latched at a vertical blank after it, and drawn whole
+    for (let i = 0; i < 10 && m.videoFrames() < over + 2; ++i) m.run(frame);
     expect(m.peekIo(0x489)).toBe(0);
     expect(m.soundDevice().boot).toBe(false);
     const pixels = m.videoFrame();
@@ -1042,7 +1079,7 @@ describe("the core's own calls", () => {
   test("the trace's newest row is now", async () => {
     const { m } = await open();
     m.setTrace(true, 256);
-    m.run(2000);
+    for (let i = 0; i < 100 && m.trace(100).length < 400; ++i) m.run(100); // until the trace has 100 rows to give
     const rows = m.trace(100);
     expect(rows.length).toBe(400); // 100 rows of 4 words
     const newest = rows[4 * 99] + rows[4 * 99 + 1] * 2 ** 32;

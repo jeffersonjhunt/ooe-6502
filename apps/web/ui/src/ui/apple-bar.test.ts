@@ -3,10 +3,10 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { FakePort } from "../port/fake-port";
 import { fakeIIeRom } from "../port/fake-iie";
 import type { Cartridge } from "../port/machine-port";
+import { until } from "../test-until";
 import { appleBar, bootNeeds } from "./apple-bar";
 import { keepCartridge, keptCartridge } from "./cartridge";
 
-const flush = () => new Promise((r) => setTimeout(r, 0));
 const $ = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
 type Bar = ReturnType<typeof appleBar>;
 const shown = (bar: Bar) =>
@@ -15,11 +15,11 @@ const shown = (bar: Bar) =>
     return !el.hidden && !el.closest("[hidden]");
   });
 
-async function pick(bar: HTMLElement, files: { name: string; bytes: Uint8Array }[]) {
+/** Files picked on the IIe ROM's Load…: the caller waits for what the bar does with them. */
+function pick(bar: HTMLElement, files: { name: string; bytes: Uint8Array }[]) {
   const input = $(bar, "apple-file") as HTMLInputElement;
   Object.defineProperty(input, "files", { configurable: true, value: files.map((f) => new File([new Uint8Array(f.bytes)], f.name)) });
   input.dispatchEvent(new Event("change"));
-  for (let i = 0; i < 5; ++i) await flush();
 }
 
 function make() {
@@ -37,7 +37,8 @@ describe("the Apple bar", () => {
     await bar.restore();
     expect(port.callsTo("insertCartridge")).toEqual([]); // nothing kept: nothing to put back
     expect(shown(bar)).toEqual(["apple-insert"]);
-    await pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    await until(() => expect(shown(bar)).toEqual(["apple-eject", "apple-start"]), "the ROM in");
     const [[c]] = port.callsTo("insertCartridge") as [[Cartridge]];
     expect(c.rom).toEqual(fakeIIeRom());
     expect(keptCartridge()?.rom).toEqual(fakeIIeRom());
@@ -48,34 +49,33 @@ describe("the Apple bar", () => {
 
   test("a wrong file: says why, puts nothing in", async () => {
     const { port, bar } = make();
-    await pick(bar.element, [{ name: "disk.dsk", bytes: new Uint8Array(143360) }]);
+    pick(bar.element, [{ name: "disk.dsk", bytes: new Uint8Array(143360) }]);
+    await until(() => expect($(bar.element, "apple-note").textContent).toMatch(/^disk\.dsk: 143360 bytes is no IIe ROM/), "the note");
     expect(port.callsTo("insertCartridge")).toEqual([]);
-    expect($(bar.element, "apple-note").textContent).toMatch(/^disk\.dsk: 143360 bytes is no IIe ROM/);
     expect(shown(bar)).toEqual(["apple-insert"]);
   });
 
   test("a file too big to be a ROM is not read; one that can't be read says so", async () => {
     const { port, bar } = make();
     const input = $(bar.element, "apple-file") as HTMLInputElement;
-    const choose = async (file: object) => {
+    const choose = (file: object) => {
       Object.defineProperty(input, "files", { configurable: true, value: [file] });
       input.dispatchEvent(new Event("change"));
-      for (let i = 0; i < 5; ++i) await flush();
     };
     let reads = 0;
-    await choose({ name: "movie.mp4", size: 2 ** 31, arrayBuffer: async () => (++reads, new ArrayBuffer(0)) });
+    choose({ name: "movie.mp4", size: 2 ** 31, arrayBuffer: async () => (++reads, new ArrayBuffer(0)) });
+    await until(() => expect($(bar.element, "apple-note").textContent).toMatch(/^movie\.mp4: 2147483648 bytes is no IIe ROM/), "the note");
     expect(reads).toBe(0);
-    expect($(bar.element, "apple-note").textContent).toMatch(/^movie\.mp4: 2147483648 bytes is no IIe ROM/);
-    await choose({ name: "gone.rom", size: 16384, arrayBuffer: async () => Promise.reject(new Error("the file could not be read")) });
-    expect($(bar.element, "apple-note").textContent).toBe("gone.rom: the file could not be read");
+    choose({ name: "gone.rom", size: 16384, arrayBuffer: async () => Promise.reject(new Error("the file could not be read")) });
+    await until(() => expect($(bar.element, "apple-note").textContent).toBe("gone.rom: the file could not be read"), "the note");
     expect(port.callsTo("insertCartridge")).toEqual([]);
   });
 
   test("the machine refuses it: says why, keeps nothing", async () => {
     const { port, bar } = make();
     port.cartridgeError = "Apple IIe ROM: want 16 KB";
-    await pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
-    expect($(bar.element, "apple-note").textContent).toBe("Apple IIe ROM: want 16 KB");
+    pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    await until(() => expect($(bar.element, "apple-note").textContent).toBe("Apple IIe ROM: want 16 KB"), "the note");
     expect(keptCartridge()).toBeNull();
     expect(shown(bar)).toEqual(["apple-insert"]);
   });
@@ -86,10 +86,9 @@ describe("the Apple bar", () => {
     await bar.restore();
     expect((port.callsTo("insertCartridge")[0][0] as Cartridge).rom).toEqual(fakeIIeRom());
     $(bar.element, "apple-eject").click();
-    await flush();
+    await until(() => expect(shown(bar)).toEqual(["apple-insert"]), "the ROM out");
     expect(port.callsTo("insertCartridge")[1]).toEqual([null]);
     expect(keptCartridge()).toBeNull();
-    expect(shown(bar)).toEqual(["apple-insert"]);
   });
 
   test("Start: START, then C806R at the monitor; in Apple II mode, the IIe's resets", async () => {
@@ -120,12 +119,12 @@ describe("the Apple bar", () => {
     const boot = new Uint8Array(256);
     boot.set([0xa2, 0x20, 0xa0, 0x00, 0xa2, 0x03, 0x86, 0x3c]);
     expect(($(bar.element, "apple-boot-load") as HTMLButtonElement).disabled).toBe(true); // nothing to join yet
-    await pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
-    expect(($(bar.element, "apple-boot-load") as HTMLButtonElement).disabled).toBe(false);
+    pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    await until(() => expect(($(bar.element, "apple-boot-load") as HTMLButtonElement).disabled).toBe(false), "the ROM in");
     const input = $(bar.element, "apple-boot-file") as HTMLInputElement;
     Object.defineProperty(input, "files", { configurable: true, value: [new File([boot], "p5.bin")] });
     input.dispatchEvent(new Event("change"));
-    for (let i = 0; i < 5; ++i) await flush();
+    await until(() => expect($(bar.element, "apple-boot-meta").textContent).toBe("256 bytes · yours, kept in this browser"), "the boot ROM in");
     const c = port.callsTo("insertCartridge").at(-1)![0] as Cartridge;
     expect(c.diskBoot).toEqual(boot);
     expect(c.rom).toEqual(fakeIIeRom());
@@ -133,17 +132,16 @@ describe("the Apple bar", () => {
     expect(keptCartridge()?.diskBoot).toEqual(boot);
     expect($(bar.element, "apple-note").textContent).toMatch(/No Disk II sequencer/);
     $(bar.element, "apple-boot-eject").click();
-    await flush();
+    await until(() => expect($(bar.element, "apple-boot-meta").textContent).toBe("none: the IIe won't boot from the drive"), "the boot ROM out");
     expect((port.callsTo("insertCartridge").at(-1)![0] as Cartridge).diskBoot).toBeNull();
     expect(keptCartridge()?.rom).toEqual(fakeIIeRom()); // the rest stays
-    expect($(bar.element, "apple-boot-meta").textContent).toBe("none: the IIe won't boot from the drive");
   });
 
   test("a part in or out restarts the machine: the buttons and the note say so", async () => {
     const { bar } = make();
     expect($(bar.element, "apple-insert").title).toMatch(/Restarts the machine$/);
-    await pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
-    expect($(bar.element, "apple-note").textContent).toMatch(/^The machine restarted\. No character ROM/);
+    pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    await until(() => expect($(bar.element, "apple-note").textContent).toMatch(/^The machine restarted\. No character ROM/), "the note");
     expect($(bar.element, "apple-eject").title).toMatch(/restarts the machine$/);
     expect($(bar.element, "apple-chars-load").title).toMatch(/Restarts the machine$/);
     expect($(bar.element, "apple-chars-eject").title).toMatch(/restarts the machine$/);
@@ -158,18 +156,16 @@ describe("the Apple bar", () => {
     await bar.restore();
     port.onFrame(bar.update);
     port.emit({ apple: true });
-    $(bar.element, "apple-chars-eject").click();
-    await flush();
+    $(bar.element, "apple-chars-eject").click(); // asked at once, before any await: No ends it there
     expect(asked).toEqual(["Eject the IIe character ROM? That restarts the machine: the IIe goes back to the BIOS, and what it runs now is lost."]);
     expect(port.callsTo("insertCartridge").length).toBe(1); // the restore's alone
     expect(keptCartridge()?.chars).not.toBeNull();
     answer.yes = true;
     $(bar.element, "apple-chars-eject").click();
-    await flush();
-    expect(port.callsTo("insertCartridge").length).toBe(2);
+    await until(() => expect(port.callsTo("insertCartridge").length).toBe(2), "the character ROM out");
     port.emit({ apple: false });
     $(bar.element, "apple-eject").click(); // at the BIOS: nothing to lose, no question
-    await flush();
+    await until(() => expect(port.callsTo("insertCartridge").length).toBe(3), "the ROM out");
     expect(asked.length).toBe(2);
   });
 
@@ -179,14 +175,15 @@ describe("the Apple bar", () => {
     const { port, bar } = make();
     await bar.restore();
     $(bar.element, "apple-eject").click();
-    await flush();
+    await until(() => expect($(bar.element, "apple-note").textContent).toBe("The machine restarted. The other parts are kept for the next IIe ROM"), "the ROM out");
     expect(port.callsTo("insertCartridge").at(-1)).toEqual([null]);
     expect(keptCartridge()).toBeNull();
     expect($(bar.element, "apple-chars-meta").textContent).toBe("4 KB · yours, kept for the next IIe ROM");
     expect($(bar.element, "apple-note").textContent).toBe("The machine restarted. The other parts are kept for the next IIe ROM");
     const again = make(); // next time too
     await again.bar.restore();
-    await pick(again.bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    pick(again.bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    await until(() => expect($(again.bar.element, "apple-note").textContent).toMatch(/^The machine restarted/), "the ROM in");
     expect((again.port.callsTo("insertCartridge").at(-1)![0] as Cartridge).chars).toEqual(chars);
     expect(keptCartridge()?.chars).toEqual(chars);
   });
@@ -196,8 +193,7 @@ describe("the Apple bar", () => {
     localStorage.removeItem("oo1.apple-rom");
     const { port, bar } = make();
     await bar.restore();
-    $(bar.element, "apple-chars-eject").click();
-    await flush();
+    $(bar.element, "apple-chars-eject").click(); // no IIe ROM in: forgotten at once, before any await
     expect(port.callsTo("insertCartridge")).toEqual([]);
     expect($(bar.element, "apple-chars-meta").textContent).toBe("none: the built-in font");
     expect(localStorage.getItem("oo1.apple-chars")).toBeNull();
@@ -207,21 +203,18 @@ describe("the Apple bar", () => {
     const { bar } = make();
     document.body.append(bar.element);
     $(bar.element, "apple-insert").focus();
-    await pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
-    expect(document.activeElement).toBe($(bar.element, "apple-eject"));
+    pick(bar.element, [{ name: "iie.rom", bytes: fakeIIeRom() }]);
+    await until(() => expect(document.activeElement).toBe($(bar.element, "apple-eject")), "the focus on Eject");
     const input = $(bar.element, "apple-chars-file") as HTMLInputElement;
     Object.defineProperty(input, "files", { configurable: true, value: [new File([new Uint8Array(4096)], "video.bin")] });
     $(bar.element, "apple-chars-load").focus();
     input.dispatchEvent(new Event("change"));
-    for (let i = 0; i < 5; ++i) await flush();
-    expect(document.activeElement).toBe($(bar.element, "apple-chars-eject"));
+    await until(() => expect(document.activeElement).toBe($(bar.element, "apple-chars-eject")), "the focus on its Eject");
     $(bar.element, "apple-chars-eject").click();
-    for (let i = 0; i < 5; ++i) await flush();
-    expect(document.activeElement).toBe($(bar.element, "apple-chars-load"));
+    await until(() => expect(document.activeElement).toBe($(bar.element, "apple-chars-load")), "the focus on its Load…");
     $(bar.element, "apple-eject").focus();
     $(bar.element, "apple-eject").click();
-    for (let i = 0; i < 5; ++i) await flush();
-    expect(document.activeElement).toBe($(bar.element, "apple-insert"));
+    await until(() => expect(document.activeElement).toBe($(bar.element, "apple-insert")), "the focus on Load…");
     bar.element.remove();
   });
 

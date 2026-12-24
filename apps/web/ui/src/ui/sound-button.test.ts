@@ -3,14 +3,11 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { Speaker, type AudioOut } from "../audio/speaker";
 import { FakePort } from "../port/fake-port";
 import { prefs } from "./dom";
+import { until } from "../test-until";
 import { soundButton } from "./sound-button";
 
 function out(): AudioOut {
   return { rate: 48_000, send() {}, clear() {}, resume: async () => {}, suspend: async () => {}, setVolume() {}, onStats() {} };
-}
-
-async function settle() {
-  for (let i = 0; i < 5; ++i) await Promise.resolve();
 }
 
 function make(available = true) {
@@ -31,11 +28,10 @@ describe("sound button", () => {
     const { port, speaker, el } = make();
     expect(el.getAttribute("aria-pressed")).toBe("false");
     el.click();
-    await settle();
+    await until(() => expect(port.callsTo("listen")).toEqual([[48_000]]), "the speaker open and listening");
     expect(speaker.on).toBe(true);
     expect(el.classList.contains("on")).toBe(true);
     expect(el.getAttribute("aria-pressed")).toBe("true");
-    expect(port.callsTo("listen")).toEqual([[48_000]]);
     expect(prefs.get("sound")).toBe("on");
     el.click();
     expect(speaker.on).toBe(false);
@@ -47,18 +43,19 @@ describe("sound button", () => {
     prefs.set("sound", "on");
     let m = make();
     m.b.restore();
-    await settle();
+    await until(() => expect(m.port.callsTo("listen")).toEqual([[48_000]]), "the speaker open and listening");
     expect(m.speaker.on).toBe(true);
+    // Off: restore decides before any await (turnOn would set on at once), so there is nothing to wait for.
     m = make(false);
     expect(m.el.disabled).toBe(true);
     m.b.restore();
-    await settle();
     expect(m.speaker.on).toBe(false);
+    expect(m.port.callsTo("listen")).toEqual([]);
     prefs.set("sound", "off");
     m = make();
     m.b.restore();
-    await settle();
     expect(m.speaker.on).toBe(false);
+    expect(m.port.callsTo("listen")).toEqual([]);
   });
 
   test("sound that will not start: it says why, and stays off", async () => {
@@ -67,16 +64,15 @@ describe("sound button", () => {
     const b = soundButton(speaker, true);
     const el = b.element as HTMLButtonElement;
     el.click();
-    await settle();
+    await until(() => expect(el.title).toBe("No sound: no worklet"), "the failure shown");
     expect(speaker.on).toBe(false);
-    expect(el.title).toBe("No sound: no worklet");
     expect(el.getAttribute("aria-pressed")).toBe("false");
   });
 
   test("the meter shows the peak while on", async () => {
-    const { speaker, b, el } = make();
+    const { port, speaker, b, el } = make();
     el.click();
-    await settle();
+    await until(() => expect(port.callsTo("listen")).toEqual([[48_000]]), "the speaker open and listening");
     speaker.peak = 0.125;
     b.update();
     expect(el.dataset.peak).toBe("0.1250");

@@ -360,7 +360,11 @@ TEST(busy_times_are_the_parts_at_the_cpu_clock_and_the_change_lands_at_once)
     r.program(0x0102, 0x12);
     CHECK(r.rom_a.busy(0));
     CHECK_EQ(r.array(0x0102), 0x12); // in the array already
-    r.wait(200);
+    for (unsigned n = 0; r.rom_a.busy(0); ++n) // its program over (its length is checked above)
+    {
+        REQUIRE(n < 1'000'000);
+        r.bus.idle();
+    }
     const uint64_t s = lasts([&r] { r.sector_erase(1, 0); }, 1);
     CHECK(s >= us_ceil(18'000).at(HZ) - 4 && s <= us_ceil(18'000).at(HZ));
     const uint64_t c = lasts([&r] { r.chip_erase(0); }, 0);

@@ -169,7 +169,7 @@ TEST(t1_one_shot_times_out_once_after_n_plus_1_cycles)
     CHECK(t1_flag(v));
     v.read(T1CL); // reading T1C-L clears the flag
     CHECK(!t1_flag(v));
-    tick(v, 0x10000); // wraps again, but one-shot means one interrupt
+    tick(v, 0x10000); // a wait for nothing: it wraps again, but one-shot means one interrupt
     CHECK(!t1_flag(v));
     CHECK_EQ(v.t1_counter(), 0xFFFF);
 
@@ -233,14 +233,14 @@ TEST(t2_one_shot_and_pulse_counting)
     CHECK(v.ifr() & Via6522::IRQ_T2);
     v.read(T2CL);
     CHECK(!(v.ifr() & Via6522::IRQ_T2));
-    tick(v, 0x10000);
+    tick(v, 0x10000); // a wait for nothing: a whole wrap
     CHECK(!(v.ifr() & Via6522::IRQ_T2)); // one-shot
 
     Via6522 c;
     c.write(ACR, Via6522::ACR_T2_COUNT_PB6);
     c.write(T2CL, 3);
     c.write(T2CH, 0);
-    tick(c, 100); // cycles do not count in this mode
+    tick(c, 100); // a wait for nothing: cycles do not count in this mode
     CHECK_EQ(c.t2_counter(), 3);
     for (int i = 0; i < 3; ++i)
     {
@@ -257,7 +257,11 @@ TEST(peek_has_no_side_effects)
     v.set_ca1(true);
     v.set_ca1(false);
     load_t1(v, 1);
-    tick(v, 3);
+    for (int n = 0; !t1_flag(v); ++n) // timed out (N+2 cycles)
+    {
+        REQUIRE(n < 100);
+        tick(v, 1);
+    }
     for (uint32_t r = 0; r < 16; ++r)
         v.peek(r);
     CHECK(v.ifr() & Via6522::IRQ_CA1);
@@ -323,7 +327,7 @@ TEST(reset_makes_every_line_an_input_stops_the_timers_and_masks_interrupts)
     CHECK(seen_b.back() == std::make_pair(uint8_t{0x00}, uint8_t{0x00})); // the listeners hear the pins let go
     CHECK_EQ(v.peek(T1LL), 100); // the latches are kept
     // The counters run on, but neither timer is armed: no flag, however long.
-    tick(v, 0x30000);
+    tick(v, 0x30000); // a wait for nothing: three wraps
     CHECK_EQ(v.peek(IFR), 0x00);
     // A program's load starts one again.
     v.write(IER, 0x80 | Via6522::IRQ_T1);

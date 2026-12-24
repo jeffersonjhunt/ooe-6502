@@ -4,22 +4,26 @@ import { FakePort } from "../port/fake-port";
 import type { FrameState, SdStatus } from "../port/machine-port";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
+import { until } from "../test-until";
 import { cardSize, DEMO_NAME, fetchDemoCard, fetchPublishedCard, MAX_CARD, sdBar } from "./sd-bar";
 
-const flush = async () => {
-  for (let i = 0; i < 6; ++i) await new Promise((r) => setTimeout(r, 0));
-};
 const $ = (el: HTMLElement, id: string) => el.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
 const shown = (el: HTMLElement) => ["sd-insert", "sd-protect", "sd-save", "sd-eject"].filter((id) => !$(el, id).hidden);
 const frame = (sd: Partial<SdStatus> | null): Partial<FrameState> => ({ sd: sd ? { present: true, busy: false, changed: false, ...sd } : null });
 
-async function pick(bar: HTMLElement, name: string, bytes: Uint8Array, size?: number) {
+/** A card picked on Insert…: the caller waits for what the bar does with it (put() waits for it to be in). */
+function pick(bar: HTMLElement, name: string, bytes: Uint8Array, size?: number) {
   const input = $(bar, "sd-file") as HTMLInputElement;
   const file = new File([new Uint8Array(bytes)], name);
   if (size !== undefined) Object.defineProperty(file, "size", { value: size }); // a big one, without the bytes
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   input.dispatchEvent(new Event("change"));
-  await flush();
+}
+
+/** A card picked, and in: the row names it. */
+async function put(bar: HTMLElement, name: string, bytes: Uint8Array, size?: number) {
+  pick(bar, name, bytes, size);
+  await until(() => expect($(bar, "sd-name").textContent).toBe(name), `${name} in`);
 }
 
 function make() {
@@ -74,7 +78,7 @@ describe("the SD slot", () => {
     expect(bar.element.hidden).toBe(false);
     port.emit({ ...frame(null), powered: false });
     expect(bar.element.hidden).toBe(false);
-    await pick(bar.element, "card.img", new Uint8Array(1024));
+    await put(bar.element, "card.img", new Uint8Array(1024));
     expect(port.callsTo("insertSd")).toHaveLength(1);
   });
 
@@ -87,7 +91,7 @@ describe("the SD slot", () => {
   test("a card picked goes in, says how to use it, and Eject takes it out", async () => {
     const { port, bar } = make();
     expect(shown(bar.element)).toEqual(["sd-insert"]);
-    await pick(bar.element, "card.img", new Uint8Array(2880 * 512));
+    await put(bar.element, "card.img", new Uint8Array(2880 * 512));
     expect(port.callsTo("insertSd").map(([b, n]) => [(b as Uint8Array).length, n])).toEqual([[2880 * 512, "card.img"]]);
     expect($(bar.element, "sd-name").textContent).toBe("card.img");
     expect($(bar.element, "sd-meta").textContent).toBe("1440 KB");
@@ -102,14 +106,14 @@ describe("the SD slot", () => {
   test("a card the port refuses says why", async () => {
     const { port, bar } = make();
     port.sdError = "card.img: not an SD card image (less than one 512-byte sector)";
-    await pick(bar.element, "card.img", new Uint8Array(10));
-    expect($(bar.element, "sd-note").textContent).toBe(port.sdError);
+    pick(bar.element, "card.img", new Uint8Array(10));
+    await until(() => expect($(bar.element, "sd-note").textContent).toBe(port.sdError), "the refusal");
     expect(shown(bar.element)).toEqual(["sd-insert"]);
   });
 
   test("write-protect is the card's switch", async () => {
     const { port, bar } = make();
-    await pick(bar.element, "card.img", new Uint8Array(512));
+    await put(bar.element, "card.img", new Uint8Array(512));
     $(bar.element, "sd-protect").click();
     expect(port.callsTo("setSdWriteProtect")).toEqual([[true]]);
     expect($(bar.element, "sd-protect").getAttribute("aria-pressed")).toBe("true");
@@ -120,7 +124,7 @@ describe("the SD slot", () => {
 
   test("writes are noted, held against leaving, and saved by Save card", async () => {
     const { port, bar, downloads, leaving } = make();
-    await pick(bar.element, "card.img", new Uint8Array(512));
+    await put(bar.element, "card.img", new Uint8Array(512));
     expect(leaving()).toBe(false);
     port.emit(frame({ changed: true }));
     expect($(bar.element, "sd-note").textContent).toBe("Written to: Save to keep it, as the page forgets it");
@@ -128,8 +132,7 @@ describe("the SD slot", () => {
     expect($(bar.element, "sd-save").classList.contains("on")).toBe(true);
     expect(leaving()).toBe(true);
     $(bar.element, "sd-save").click();
-    await flush();
-    expect(downloads).toEqual([["card.img", port.sdSaved]]);
+    await until(() => expect(downloads).toEqual([["card.img", port.sdSaved]]), "the download");
     expect($(bar.element, "sd-save").classList.contains("on")).toBe(false);
     expect(leaving()).toBe(false);
     port.emit(frame({ changed: false })); // the port agrees: nothing to say
@@ -138,25 +141,25 @@ describe("the SD slot", () => {
 
   test("a card over 1 GB is refused before it is read: the core's memory stops at 2 GB", async () => {
     const { port, bar } = make();
-    await pick(bar.element, "big.img", new Uint8Array(512), MAX_CARD + 512);
+    pick(bar.element, "big.img", new Uint8Array(512), MAX_CARD + 512); // refused before any await
     expect(port.callsTo("insertSd")).toEqual([]);
     expect($(bar.element, "sd-note").textContent).toBe("big.img: over 1 GB, more than this page can hold");
-    await pick(bar.element, "edge.img", new Uint8Array(512), MAX_CARD); // 1 GB itself goes in
+    await put(bar.element, "edge.img", new Uint8Array(512), MAX_CARD); // 1 GB itself goes in
     expect(port.callsTo("insertSd").length).toBe(1);
   });
 
   test("Eject and another card ask first when the writes aren't saved, and No keeps the card", async () => {
     const { port, bar, asked, answer } = make();
-    await pick(bar.element, "card.img", new Uint8Array(512));
+    await put(bar.element, "card.img", new Uint8Array(512));
     $(bar.element, "sd-eject").click(); // nothing written: no question
     expect(asked).toEqual([]);
     expect(port.callsTo("ejectSd").length).toBe(1);
 
-    await pick(bar.element, "card.img", new Uint8Array(512));
+    await put(bar.element, "card.img", new Uint8Array(512));
     port.emit(frame({ changed: true }));
     answer.yes = false;
     $(bar.element, "sd-eject").click();
-    await pick(bar.element, "other.img", new Uint8Array(512));
+    pick(bar.element, "other.img", new Uint8Array(512)); // asked before any await: No ends it there
     expect(asked.length).toBe(2);
     expect(asked[0]).toContain("Eject the card?");
     expect(asked[1]).toContain("Put other.img in?");
@@ -166,9 +169,8 @@ describe("the SD slot", () => {
     expect($(bar.element, "sd-name").textContent).toBe("card.img");
 
     answer.yes = true;
-    await pick(bar.element, "other.img", new Uint8Array(1024));
+    await put(bar.element, "other.img", new Uint8Array(1024));
     expect(asked.length).toBe(3);
-    expect($(bar.element, "sd-name").textContent).toBe("other.img");
     expect($(bar.element, "sd-meta").textContent).toBe("1 KB");
   });
 
@@ -180,7 +182,7 @@ describe("the SD slot", () => {
     port.onFrame(bar.update);
     port.emit(frame({ present: false }));
     expect(bar.pill.hidden).toBe(true);
-    await pick(bar.element, "card.img", new Uint8Array(65536 * 512), 65536 * 512);
+    await put(bar.element, "card.img", new Uint8Array(65536 * 512), 65536 * 512);
     port.emit(frame({ busy: true }));
     expect(bar.pill.hidden).toBe(false);
     expect(bar.pill.textContent).toBe("SD 32 MB");
@@ -194,7 +196,7 @@ describe("the SD slot", () => {
   test("unsaved: the card's name while it has writes; waived, leaving doesn't ask", async () => {
     const { port, bar, leaving } = make();
     port.emit(frame({ present: false }));
-    await pick(bar.element, "card.img", new Uint8Array(1024));
+    await put(bar.element, "card.img", new Uint8Array(1024));
     expect(bar.unsaved()).toBeNull();
     port.emit(frame({ changed: true }));
     expect(bar.unsaved()).toBe("card.img");
@@ -207,7 +209,7 @@ describe("the SD slot", () => {
     const { bar } = make();
     document.body.append(bar.element);
     $(bar.element, "sd-insert").focus();
-    await pick(bar.element, "card.img", new Uint8Array(1024));
+    await put(bar.element, "card.img", new Uint8Array(1024));
     expect(document.activeElement).toBe($(bar.element, "sd-eject"));
     $(bar.element, "sd-eject").click();
     expect(document.activeElement).toBe($(bar.element, "sd-insert"));
@@ -217,7 +219,7 @@ describe("the SD slot", () => {
   test("power off: the row and the pill stay, the light out", async () => {
     const { port, bar } = make();
     port.emit(frame({ present: false }));
-    await pick(bar.element, "card.img", new Uint8Array(1024));
+    await put(bar.element, "card.img", new Uint8Array(1024));
     port.emit(frame({ busy: true }));
     port.emit({ powered: false, sd: null }); // the port has no card to report while off
     expect(bar.element.hidden).toBe(false);
@@ -233,9 +235,8 @@ describe("the SD slot", () => {
     expect($(bar.element, "sd-meta").textContent).toBe("32 MB");
     expect($(bar.element, "sd-note").textContent).toContain("power-on boots OODOS");
     expect(shown(bar.element)).toEqual(["sd-insert", "sd-protect", "sd-save", "sd-eject"]);
-    await pick(bar.element, "mine.img", new Uint8Array(2880 * 512)); // yours takes its place
+    await put(bar.element, "mine.img", new Uint8Array(2880 * 512)); // yours takes its place
     expect(port.callsTo("insertSd").map(([, n]) => n)).toEqual([DEMO_NAME, "mine.img"]);
-    expect($(bar.element, "sd-name").textContent).toBe("mine.img");
     expect($(bar.element, "sd-note").textContent).toContain("C809R");
     expect(shown(bar.element)).toEqual(["sd-protect", "sd-save", "sd-eject"]); // and Insert… goes, as for any card
   });
@@ -251,7 +252,7 @@ describe("the SD slot", () => {
 
   test("the demo card isn't put over a card already in, and one that won't load says why", async () => {
     const { port, bar } = make();
-    await pick(bar.element, "mine.img", new Uint8Array(1024));
+    await put(bar.element, "mine.img", new Uint8Array(1024));
     await bar.demo(async () => new Uint8Array(1024));
     expect(port.callsTo("insertSd").map(([, n]) => n)).toEqual(["mine.img"]);
     const empty = make();

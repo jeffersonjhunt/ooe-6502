@@ -43,6 +43,23 @@ namespace
         c.advance_to(c.now() + n * CYCLE);
     }
 
+    /// A cycle at a time until `done()` holds, at most `limit` cycles: past that a failure, said.
+    /// @return whether it held
+    template <typename Chip, typename P>
+    bool tick_until(Chip &c, P done, uint64_t limit, const char *what)
+    {
+        for (uint64_t n = 0; !done(); ++n)
+        {
+            if (n == limit)
+            {
+                std::printf("  tick_until: no %s in %llu cycles\n", what, static_cast<unsigned long long>(limit));
+                return false;
+            }
+            tick(c, 1);
+        }
+        return true;
+    }
+
     /// 19,200 baud 8-N-1 (divisor 6), the FIFOs on at `fcr`, `mcr` (DTR, RTS, OUT2 by default).
     void setup(U &u, uint8_t fcr = U::FCR_ENABLE, uint8_t mcr = U::MCR_DTR | U::MCR_RTS | U::MCR_OUT2)
     {
@@ -171,7 +188,7 @@ TEST(the_timeout_comes_after_4_character_times_and_an_rbr_read_clears_it)
     tick(u, four + 2);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_TIMEOUT);
     CHECK_EQ(u.read(U::RBR), 'l');
-    tick(u, 4 * four);
+    tick(u, 4 * four); // a wait for nothing: four timeout periods
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_NONE); // empty: no timeout
 }
 
@@ -182,7 +199,7 @@ TEST(iir_reports_line_status_then_data_then_thr_empty_then_modem_status)
     u.write(U::IER, 0x0F);
     u.set_cts(false); // a modem delta
     u.send_paced(std::string(17, 'x'), 100 * CYCLE); // 16 into the FIFO, the 17th an overrun
-    tick(u, 1700);
+    REQUIRE(tick_until(u, [&] { return u.paced_waiting() == 0; }, 17'000, "the 17 bytes sent"));
     CHECK_EQ(u.overruns(), 1u);
     CHECK_EQ(u.read(U::IIR), U::IIR_FIFOS | U::IIR_LINE);
     CHECK(u.read(U::LSR) & U::LSR_OE);
@@ -227,7 +244,7 @@ TEST(an_overrun_keeps_the_fifo_sets_oe_and_an_lsr_read_clears_it)
     for (unsigned i = 0; i < 17; ++i)
         sent += static_cast<char>('A' + i);
     u.send_paced(sent, 50 * CYCLE);
-    tick(u, 50 * 17);
+    REQUIRE(tick_until(u, [&] { return u.paced_waiting() == 0; }, 50 * 17 * 10, "the 17 bytes sent"));
     CHECK_EQ(u.rx_count(), 16u);
     CHECK_EQ(u.overruns(), 1u);
     const uint8_t lsr = u.read(U::LSR);
@@ -301,7 +318,9 @@ TEST(loopback_turns_the_transmitter_back_and_the_modem_lines_with_it_and_the_hos
         u.write(U::THR, static_cast<uint8_t>(c));
     CHECK(!u.receive('h')); // nothing from the host gets in
     u.send_paced("H", 10 * CYCLE);
-    tick(u, 4 * BYTE + 10);
+    // The four looped back (the transmitter empty) and the host's H offered.
+    REQUIRE(tick_until(u, [&] { return (u.peek(U::LSR) & U::LSR_TEMT) && u.paced_waiting() == 0; }, 40 * BYTE,
+                       "LOOP sent and the H offered"));
     CHECK(sent.empty());
     std::string got;
     while (u.peek(U::LSR) & U::LSR_DR)
@@ -345,21 +364,22 @@ TEST(the_waiting_sender_honours_rts_and_so_can_the_paced_one)
     U v;
     setup(v, U::FCR_ENABLE, U::MCR_DTR | U::MCR_OUT2);
     v.send_paced("XY", 1000 * CYCLE, true);
-    tick(v, 5000);
+    tick(v, 5000); // a wait for nothing: five of its paces with RTS low, nothing sent
     CHECK_EQ(v.rx_count(), 0u);
     CHECK_EQ(v.paced_waiting(), 2u);
     v.write(U::MCR, U::MCR_DTR | U::MCR_RTS | U::MCR_OUT2);
     tick(v, 500);
     CHECK_EQ(v.rx_count(), 0u);
     v.write(U::MCR, U::MCR_DTR | U::MCR_OUT2); // X begun, so it comes; Y waits
-    tick(v, 5000);
+    REQUIRE(tick_until(v, [&] { return v.rx_count() >= 1; }, 50'000, "X"));
+    tick(v, 2000); // a wait for nothing: twice Y's pace, and it still waits
     CHECK_EQ(v.rx_count(), 1u);
     CHECK_EQ(v.paced_waiting(), 1u);
     // One that doesn't honour it sends anyway.
     U w;
     setup(w, U::FCR_ENABLE, U::MCR_DTR | U::MCR_OUT2);
     w.send_paced("XY", 1000 * CYCLE);
-    tick(w, 2000);
+    REQUIRE(tick_until(w, [&] { return w.rx_count() >= 2; }, 20'000, "X and Y"));
     CHECK_EQ(w.rx_count(), 2u);
 }
 
@@ -431,7 +451,7 @@ TEST(the_lpt_with_a_bare_cable_or_no_paper_reads_busy_and_prints_nothing)
         p.write(P::DATA, 'H');
         p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_SLIN | P::CTRL_STROBE);
         p.write(P::CONTROL, P::CTRL_INIT | P::CTRL_SLIN);
-        tick(p, 200);
+        tick(p, 200); // a wait for nothing: past BUSY and ACK, and nothing printed
         CHECK(!p.online());
     }
     CHECK(printed.empty());
@@ -451,7 +471,7 @@ TEST(a_printer_honouring_select_in_is_deselected_without_slin)
         p.write(P::DATA, b);
         p.write(P::CONTROL, static_cast<uint8_t>(ctrl | P::CTRL_STROBE));
         p.write(P::CONTROL, ctrl);
-        tick(p, 20);
+        CHECK(tick_until(p, [&] { return (p.peek(P::STATUS) & P::STATUS_NBUSY) != 0; }, 1000, "the printer ready"));
     };
     p.write(P::CONTROL, P::CTRL_INIT);
     CHECK_EQ(p.peek(P::STATUS) & P::STATUS_SLCT, 0);

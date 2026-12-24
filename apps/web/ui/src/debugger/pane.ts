@@ -10,6 +10,9 @@
  *
  * `wide`: the OO-2's (W4): the 65C816's registers, the trace's bank, 24-bit breakpoints and the OO-2's cards in
  * Devices (devices-oo2.ts). The OO-1's is the default, as it was.
+ *
+ * `now`: the clock the running poll's throttle reads, performance.now() by default; a test gives its own, so the
+ * throttle is tested without waiting on real time (as catalog.ts's `now`).
  */
 
 import type { FrameState, MachinePort } from "../port/machine-port";
@@ -40,8 +43,9 @@ export interface DebugTab {
 const TRACE_DEPTH = 1024;
 const POLL_MS = 250;
 
-export function debuggerPane(port: MachinePort, options: { wide?: boolean; debug?: DebugTab } = {}) {
+export function debuggerPane(port: MachinePort, options: { wide?: boolean; debug?: DebugTab; now?: () => number } = {}) {
   const wide = options.wide ?? false;
+  const clock = options.now ?? (() => performance.now());
   const bps = new Breakpoints(port, wide);
   const regs = registersView(wide ? "65816" : "6502");
   const trace = traceView(wide);
@@ -115,27 +119,31 @@ export function debuggerPane(port: MachinePort, options: { wide?: boolean; debug
     }
   };
 
-  const update = (f: FrameState) => {
+  /** @returns the poll this frame started, if it started one, for a test to await; the page ignores it. */
+  const update = (f: FrameState): Promise<void> | undefined => {
     if (f.powered && !wasPowered) bps.write(); // the card forgot at power off: arm it again
     wasPowered = f.powered;
-    if (!open) return;
+    if (!open) return undefined;
     if (tab === "cpu") regs.update(f);
     // Running: a few times a second is plenty. Halted: once per step (the
     // cycle count moved), so the trace and the hit follow CONT exactly.
-    const now = performance.now();
+    const now = clock();
     if (f.powered && f.cycles !== polledAt && (f.halted || now - lastPoll >= POLL_MS || polledAt < 0)) {
       lastPoll = now;
       polledAt = f.cycles;
-      void poll();
+      return poll();
     }
+    return undefined;
   };
 
-  /** After the port connects: start watching, and arm nothing (the card starts clear). */
-  const connect = () => {
+  /** After the port connects: start watching, and arm nothing (the card starts clear).
+   * @returns the bank 8 recheck it starts, for a test to await; the page ignores it. */
+  const connect = (): Promise<void> => {
     connected = true;
     bps.arm(null);
-    void bps.recheck(); // a saved bank 8 breakpoint can't fire while bank 8 is the aperture (AP8 set; VIDEO_ID $92 with no bridge)
+    const rechecked = bps.recheck(); // a saved bank 8 breakpoint can't fire while bank 8 is the aperture (AP8 set; VIDEO_ID $92 with no bridge)
     watch();
+    return rechecked;
   };
 
   select(tab);

@@ -2,6 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { FakePort } from "../port/fake-port";
 import { VIDEO, devicesView } from "./devices";
+import { until } from "../test-until";
 import { parseVram, VRAM_DEFAULT, vramDump, vramView } from "./vram";
 
 const submit = (el: HTMLElement, line: string) => {
@@ -9,7 +10,6 @@ const submit = (el: HTMLElement, line: string) => {
   input.value = line;
   el.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
 };
-const settle = () => new Promise((r) => setTimeout(r, 0));
 
 describe("vram: card memory", () => {
   test("a line is the terminal's: ADDR [N], or ADDR = BYTE...", () => {
@@ -40,12 +40,11 @@ describe("vram: card memory", () => {
     expect(dump.textContent!.split("\n")[0]).toBe("002000  48 49 00 00 00 00 00 00  HI......"); // the console's text, first
     expect(dump.textContent!.split("\n")).toHaveLength(VRAM_DEFAULT / 8);
     submit(v.element, "1FFFFE = 5A A5 77");
-    await settle();
+    await until(() => expect(dump.textContent!.split("\n")[0]).toMatch(/^1FFFFE /), "the dump at the written address");
     expect(port.calls).toContainEqual(["writeCardMemory", 0x1ffffe, [0x5a, 0xa5, 0x77]]);
     expect(dump.textContent!.split("\n")[0]).toBe("1FFFFE  5A A5 FF FF FF FF FF FF  Z......."); // past 2 MB: dropped, reads $FF
     submit(v.element, "10 =");
-    await settle();
-    expect(v.element.querySelector('[data-testid="vram-error"]')!.textContent).toMatch(/^ADDR/);
+    await until(() => expect(v.element.querySelector('[data-testid="vram-error"]')!.textContent).toMatch(/^ADDR/), "the error shown");
     expect(port.calls.filter((c) => c[0] === "writeCardMemory")).toHaveLength(1);
   });
 
