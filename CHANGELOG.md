@@ -92,6 +92,9 @@ version comes before its release and after the version before it (2.13, then 2.1
 labels of the same numbers go run by run, digits as numbers and the rest as text (beta-b90, beta-b100, rc1). The card
 is kept under its own name (oodos2-2.14-beta-b90.img), never its release's. The web page doesn't read the version.
 
+The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
+`wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
+
 ## Mac app 1.5 (2026-12-18, with OODOS 2.12)
 
 The OO-2's video card's screen modes, 640×480 and 800×600, and its text layer's cell size; the OO-2's four gamepads

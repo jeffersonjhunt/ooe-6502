@@ -152,15 +152,19 @@ namespace ooe::test_api
         /// Run `step` at a time, at most `limit`, until the serial output not yet taken holds `text`.
         /// @return whether it does
         bool wait_for(const std::string &text, const Duration &limit, const Duration &step = frames(1));
-        /// (0.15.0) Run `step` at a time, at most `limit`, until `pred` holds (checked before the first step, and
-        /// after each). The limit bounds a failure; it is never the wait. @return whether it holds
+        /// (0.15.0) Run `step` at a time, for the limit, rounded up to whole steps, until `pred` holds (checked before
+        /// the first step, and after each). The limit bounds a failure; it is never the wait. @return whether it
+        /// holds; false, with error() naming the wait and its limit, if the limit ran out (error() is left as it was
+        /// when it holds)
         bool run_until(const std::function<bool(const Rig &)> &pred, const Duration &limit,
                        const Duration &step = frames(1));
-        /// (0.15.0) Run a frame at a time, at most `limit`, until screen_text() holds `text`. @return whether it does
+        /// (0.15.0) Run a frame at a time, at most `limit`, until screen_text() holds `text`. @return whether it does;
+        /// false, with error() naming the text and the limit, if it never did
         bool wait_for_screen(const std::string &text, const Duration &limit);
         /// (0.15.0) Run, at most `limit`, until the video card has shown a whole frame drawn from the machine as it
         /// is now: its frame count up by two (the first vertical blank latches the registers, the second ends the
-        /// frame drawn from them), checked every 0.1 ms. @return whether it has; false with no video card
+        /// frame drawn from them), checked every 0.1 ms. @return whether it has; false, with error(), with no video
+        /// card or when the limit ran out (error() names it)
         bool wait_frame(const Duration &limit);
 
         // ---- the serial line ---------------------------------------------------------------------------------
@@ -208,11 +212,15 @@ namespace ooe::test_api
         /// dp_reply() read and kept (0.15.0); empty with no card.
         std::vector<ooe::emu::DpCard::Event> dp_events(uint8_t module);
         /// (0.15.0) Run, at most `limit`, until the protocol card in `module` is READY (DP_STATUS: its firmware
-        /// up), checked every 0.1 ms. @return whether it is; false with no card
+        /// up), checked every 0.1 ms. @return whether it is; false, with error(), with no card or when the limit ran
+        /// out (error() names the module and the limit)
         bool dp_ready(uint8_t module, const Duration &limit);
         /// (0.15.0) Run, at most `limit`, until the card in `module` has posted the REPLY to the command tagged
         /// `tag`, its event ring read every 0.1 ms. The other events read meanwhile are kept, in order, for the next
-        /// dp_events(), which returns them before the ring's. @return the REPLY, or nothing (none came, or no card)
+        /// dp_events(), which returns them before the ring's. A REPLY read and kept so is found by a later
+        /// dp_reply() for its tag until dp_events() drains the kept events: so don't reuse a tag while its REPLY may
+        /// still be kept, uncollected, or the later wait takes the earlier REPLY. @return the REPLY, or nothing, with
+        /// error() (none came in the limit, or no card)
         std::optional<ooe::emu::DpCard::Event> dp_reply(uint8_t module, uint8_t tag, const Duration &limit);
         /// Bytes of handle `h` from `offset`, no bus cycle: empty if there's no card, no such handle, or they run
         /// past it.
@@ -430,6 +438,9 @@ namespace ooe::test_api
 
     private:
         bool fail(const std::string &why);
+        /// run_until()'s loop, `what` named in error() if the limit runs out.
+        bool until(const std::function<bool(const Rig &)> &pred, const Duration &limit, const Duration &step,
+                   const std::string &what);
         /// fail()'s for a fault: 0, with error().
         FaultId no_fault(const std::string &why);
         /// A fault applied: its overlay (owned here while the machine maps it), if any, and how it comes off.

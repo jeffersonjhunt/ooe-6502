@@ -1267,8 +1267,8 @@ namespace ooe::emu
     {
         if (boot_.active || beeping() || tune_playing() || seq_.state == M_PLAYING || mtone_.on)
             return true;
-        for (const Voice &v : voices_)
-            if (v.use != V_FREE)
+        for (const Voice &v : voices_) // the music's voices sound only while it plays: paused, they are held silent
+            if (v.use != V_FREE && (v.use != V_MUSIC || seq_.state == M_PLAYING))
                 return true;
         for (const Stream &st : streams_)
             if (st.state == S_PLAYING)

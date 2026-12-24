@@ -218,17 +218,26 @@ namespace ooe::test_api
 
     bool Rig::run_until(const std::function<bool(const Rig &)> &pred, const Duration &limit, const Duration &step)
     {
+        return until(pred, limit, step, "run_until");
+    }
+
+    bool Rig::until(const std::function<bool(const Rig &)> &pred, const Duration &limit, const Duration &step,
+                    const std::string &what)
+    {
         // As wait_for(): the limit in steps, so a halted machine's runs, which take no time but still offer the next
         // key, count against it too.
         const uint64_t each = std::max<uint64_t>(step.at(cpu_hz()), 1), steps = (limit.at(cpu_hz()) + each - 1) / each;
         for (uint64_t i = 0; i < steps && !pred(*this); ++i)
             session_->run(each);
-        return pred(*this);
+        if (pred(*this))
+            return true;
+        return fail(what + ": not in its limit, " + std::to_string(steps * each) + " CPU cycles");
     }
 
     bool Rig::wait_for_screen(const std::string &text, const Duration &limit)
     {
-        return run_until([&](const Rig &r) { return r.screen_text().find(text) != std::string::npos; }, limit);
+        return until([&](const Rig &r) { return r.screen_text().find(text) != std::string::npos; }, limit, frames(1),
+                     "wait_for_screen \"" + text + "\"");
     }
 
     bool Rig::wait_frame(const Duration &limit)
@@ -236,14 +245,15 @@ namespace ooe::test_api
         if (!session_->video() && !session_->dp_video())
             return fail("no video card");
         const uint64_t from = session_->video_frames();
-        return run_until([&](const Rig &) { return session_->video_frames() >= from + 2; }, limit, us(100));
+        return until([&](const Rig &) { return session_->video_frames() >= from + 2; }, limit, us(100), "wait_frame");
     }
 
     bool Rig::dp_ready(uint8_t module, const Duration &limit)
     {
         if (!session_->dp_card(module))
             return fail("no protocol card in module " + std::to_string(module));
-        return run_until([module](const Rig &r) { return r.dp_card(module)->ready(); }, limit, us(100));
+        return until([module](const Rig &r) { return r.dp_card(module)->ready(); }, limit, us(100),
+                     "dp_ready of module " + std::to_string(module));
     }
 
     std::optional<ooe::emu::DpCard::Event> Rig::dp_reply(uint8_t module, uint8_t tag, const Duration &limit)
@@ -274,9 +284,8 @@ namespace ooe::test_api
                 kept.erase(it);
                 return reply;
             }
-        run_until([&](const Rig &) { return look(); }, limit, us(100));
-        if (!reply)
-            fail("no REPLY tagged " + std::to_string(tag) + " from module " + std::to_string(module));
+        until([&](const Rig &) { return look(); }, limit, us(100),
+              "dp_reply: no REPLY tagged " + std::to_string(tag) + " from module " + std::to_string(module));
         return reply;
     }
 

@@ -79,6 +79,12 @@ int main(int argc, char **argv)
     check(rig.wait_for("0310: 42", ms(500)), "the monitor answers a line typed on the USB keyboard");
     check(rig.run_until([](const Rig &r) { return r.screen_text().find("0310: 42") != std::string::npos; }, ms(500)),
           "run_until: the answer on the screen too");
+    check(!rig.wait_for_screen("never on the screen", ms(5)) &&
+              rig.error().find("wait_for_screen") != std::string::npos &&
+              rig.error().find("never on the screen") != std::string::npos,
+          "a wait that times out says so in error(), naming the wait");
+    check(!rig.run_until([](const Rig &) { return false; }, ms(1)) && rig.error().find("run_until") != std::string::npos,
+          "run_until's timeout in error()");
 
     // A break at a label of the kit's bios.rom.lbl: the monitor reading its next line.
     check(rig.label("GETLINE").has_value(), "the kit's labels");
