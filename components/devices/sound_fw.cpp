@@ -182,18 +182,6 @@ namespace ooe::emu
             step();
     }
 
-    uint64_t SoundFw::next_action() const
-    {
-        uint64_t n = SAMPLES_PER_MS - now_ % SAMPLES_PER_MS;
-        if (!ready_ && ready_at_ > now_)
-            n = std::min<uint64_t>(n, ready_at_ - now_);
-        if (xfer_.done)
-            n = 1;
-        if (!records_.empty() && records_.front().due > now_)
-            n = std::min<uint64_t>(n, records_.front().due - now_);
-        return std::max<uint64_t>(n, 1);
-    }
-
     void SoundFw::step()
     {
         ++now_;
