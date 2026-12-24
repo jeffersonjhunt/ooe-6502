@@ -48,6 +48,7 @@
 #include "console_card.h"
 #include "machine.h"
 #include "bus_cycle.h"
+#include "serial_card.h"
 #include "sound_card.h"
 #include "usb_card.h"
 #include "sound_card3.h"
@@ -63,6 +64,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -78,7 +80,33 @@ namespace
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     }
 
+    /// A label's address from the ld65 -Ln file ("al 00C862 .WOZMON"), or 0.
+    unsigned label(const std::string &lbl, const std::string &name)
+    {
+        const size_t at = lbl.find(" ." + name + "\n");
+        if (at == std::string::npos || at < 6)
+            return 0;
+        return static_cast<unsigned>(std::stoul(lbl.substr(at - 6, 6), nullptr, 16));
+    }
+
+    /// The kit's labels (bios.rom.lbl, beside the ROM).
+    const std::string &bios_labels()
+    {
+        static const std::string lbl = read_file(EMU_BIOS_ROM ".lbl");
+        return lbl;
+    }
+
+    /// The most any wait here takes before it gives up as a failure: never a time anything needs. A boot to the
+    /// banner is about 2 million cycles; a wait that ends sooner ends when its condition holds.
+    constexpr uint64_t LIMIT = 16'000'000;
+
     /// backplane.machine with the BIOS, its console and CPU, reset and ready.
+    ///
+    /// The waits (run_until(), until(), command(), type(), type_usb()) end on what the ROM does, never on a count
+    /// of cycles: keys are offered one at a time, each once the last has been taken (COM1's receive FIFO, or the
+    /// USB card's KEY strobe, empty again) and echoed (the CPU back in the monitor's key loop, input.s's GETKEY),
+    /// and the monitor is done with a command when it is back in GETKEY with nothing waiting and everything it
+    /// printed read. GETKEY's address is the kit's label (bios.rom.lbl).
     struct Board
     {
         /// `images` and `charsets`: a 16 KB IIe ROM file and a character set for ROM A's image and set n
@@ -131,6 +159,15 @@ namespace
                 std::printf("  %s\n", error.c_str());
                 return;
             }
+            getkey = static_cast<uint16_t>(label(bios_labels(), "GETKEY"));
+            if (!getkey)
+            {
+                std::printf("  no GETKEY in %s.lbl\n", EMU_BIOS_ROM);
+                return;
+            }
+            if (SerialCard *serial = machine->find<SerialCard>())
+                com1 = &serial->com(0);
+            usb = machine->find<UsbCard>();
             cpu = std::make_unique<Cpu6502>(machine->bus(), Cpu6502::Model::W65C02S);
         }
 
@@ -142,61 +179,150 @@ namespace
             cpu->reset();
         }
 
-        /// Run `cycles`, offering `keys` one at a time (each until taken),
-        /// spaced so the monitor has echoed one before the next arrives.
+        /// One instruction as the run loop takes it (Session's): an interrupt taken, Apple II mode's /RESET
+        /// pulsed. Then, once 64 cycles have passed since the last (by elapsed cycles), the console served and
+        /// what it printed added to `out`. @return whether it was served
+        bool step(std::string &out)
+        {
+            if (on_step)
+                on_step();
+            cpu->step();
+            if (machine->bus().irq())
+                cpu->irq();
+            if (machine->bus().take_reset()) // the run loop's job, as Session's: Apple II mode's /RESET
+            {
+                machine->bus().pulse_reset();
+                cpu->reset();
+            }
+            if (cpu->cycles() - last_service < 64)
+                return false;
+            last_service = cpu->cycles();
+            console->service();
+            read(out);
+            return true;
+        }
+
+        /// What the console has printed and not yet given, added to `out`.
+        void read(std::string &out)
+        {
+            uint8_t ch = 0;
+            while (console->output(ch))
+                out += static_cast<char>(ch);
+        }
+
+        /// Run `cycles`, a span of the machine's time (what happens in it is the test's subject).
         /// @return what the console printed
-        std::string run(uint64_t cycles, const std::string &keys = "", uint64_t key_gap = 20'000)
+        std::string run(uint64_t cycles)
         {
             std::string out;
-            size_t next = 0;
-            uint64_t last_key = 0;
             const uint64_t end = cpu->cycles() + cycles;
             while (cpu->cycles() < end)
-            {
-                if (on_step)
-                    on_step();
-                cpu->step();
-                if (machine->bus().irq())
-                    cpu->irq();
-                if (machine->bus().take_reset()) // the run loop's job, as Session's: Apple II mode's /RESET
-                {
-                    machine->bus().pulse_reset();
-                    cpu->reset();
-                }
-                if (cpu->cycles() - last_service < 64)
-                    continue; // service the console about once every 64 cycles, by elapsed cycles
-                last_service = cpu->cycles();
-                console->service();
-                uint8_t ch = 0;
-                while (console->output(ch))
-                    out += static_cast<char>(ch);
-                if (next < keys.size() && cpu->cycles() - last_key > key_gap &&
-                    console->key(static_cast<uint8_t>(keys[next])))
-                {
-                    ++next;
-                    last_key = cpu->cycles();
-                }
-            }
-            if (next < keys.size())
-                std::printf("  only %zu of %zu keys were taken\n", next, keys.size());
+                step(out);
             return out;
         }
         /// Run for `d` at the machine's clock, as run() does.
-        std::string run(const Duration &d, const std::string &keys = "", uint64_t key_gap = 20'000)
-        {
-            return run(cycles(d, *this), keys, key_gap);
-        }
+        std::string run(const Duration &d) { return run(cycles(d, *this)); }
         /// The CPU's clock (Machine::cpu_hz()): what the tests' durations are converted at.
         uint32_t cpu_hz() const { return machine->cpu_hz(); }
 
-        /// Type on the USB keyboard: each character's key down, a gap, up, a gap.
-        /// Letters, digits, space, '.', ':' and CR. @return what the console printed
-        std::string type_usb(const std::string &text, uint64_t gap = 25'000)
+        /// The monitor waits for a key with none to take: the CPU at GETKEY, COM1's receive FIFO empty and the
+        /// USB card's KEY strobe clear.
+        bool waiting() const { return cpu->regs().pc == getkey && !key_unread(); }
+
+        /// A key given to the machine that the CPU hasn't read yet (on COM1, or in the USB card's KEY).
+        bool key_unread() const
         {
-            UsbCard *usb = machine->find<UsbCard>();
-            std::string out;
-            for (const char ch : text)
+            return (com1 && (com1->peek(UartChannel::LSR) & UartChannel::LSR_DR)) ||
+                   (usb && (usb->peek(UsbCard::KEY) & 0x80));
+        }
+
+        /// Run until `done()`, checked before each instruction once every one of `keys` has been given and the
+        /// last taken, offering `keys` on the serial line one at a time: each once the last has been taken and
+        /// echoed (the monitor waiting() again). What the console printed is added to `out`.
+        /// @return whether `done()` came within `limit` cycles
+        template <typename F> bool run_until(F done, uint64_t limit, const std::string &keys, std::string &out)
+        {
+            size_t next = 0;
+            bool unread = false, echoed = true; // the last key given: not yet taken; taken, and the monitor back
+            const uint64_t end = cpu->cycles() + limit;
+            for (;;)
             {
+                if (unread && !key_unread())
+                    unread = false, echoed = false;
+                if (!unread && !echoed && waiting())
+                    echoed = true;
+                if (next == keys.size() && !unread)
+                {
+                    read(out);
+                    if (done())
+                        return true;
+                }
+                if (cpu->cycles() >= end)
+                    break;
+                if (step(out) && next < keys.size() && !unread && echoed &&
+                    console->key(static_cast<uint8_t>(keys[next])))
+                {
+                    ++next;
+                    unread = true;
+                }
+            }
+            if (next < keys.size() || unread)
+                std::printf("  %zu of %zu keys taken\n", next - (unread ? 1 : 0), keys.size());
+            return false;
+        }
+        template <typename F> bool run_until(F done, uint64_t limit = LIMIT, const std::string &keys = "")
+        {
+            std::string out;
+            return run_until(done, limit, keys, out);
+        }
+
+        /// `keys` typed (as run_until() offers them), then run until the console has printed `text` and the monitor
+        /// is waiting() again. Not within `limit` cycles: a failure, said with what came.
+        /// @return what the console printed
+        std::string until(const std::string &text, const std::string &keys = "", uint64_t limit = LIMIT)
+        {
+            std::string out;
+            if (!run_until([&] { return out.find(text) != std::string::npos && waiting(); }, limit, keys, out))
+                ::ooe::test::fail(__FILE__, __LINE__, "until: '" + text + "' and the monitor waiting for a key, " +
+                                                          "not within " + std::to_string(limit) + " cycles; printed '" +
+                                                          out + "'");
+            return out;
+        }
+
+        /// A monitor command: `keys` typed, done when the monitor is waiting() again with what it printed read.
+        /// Not within `limit` cycles: a failure. @return what the console printed
+        std::string command(const std::string &keys, uint64_t limit = LIMIT)
+        {
+            std::string out;
+            if (!run_until([&] { return waiting(); }, limit, keys, out))
+                ::ooe::test::fail(__FILE__, __LINE__, "command '" + keys + "': the monitor not waiting for a key " +
+                                                          "within " + std::to_string(limit) + " cycles; printed '" +
+                                                          out + "'");
+            return out;
+        }
+
+        /// `keys` typed, done once the last is taken (what it starts may never come back to the monitor).
+        /// Not within `limit` cycles: a failure. @return what the console printed
+        std::string type(const std::string &keys, uint64_t limit = LIMIT)
+        {
+            std::string out;
+            if (!run_until([] { return true; }, limit, keys, out))
+                ::ooe::test::fail(__FILE__, __LINE__, "type '" + keys + "': not taken within " +
+                                                          std::to_string(limit) + " cycles");
+            return out;
+        }
+
+        /// Type on the USB keyboard: each character's key down until the BIOS has taken it (KEY's strobe cleared),
+        /// up, and the next once the monitor is waiting() again; after the last, once it is waiting() again too
+        /// (its answer printed), or with `to_monitor` false only until the last is taken (it starts what doesn't
+        /// come back). Letters, digits, space, '.', ':' and CR. Not within LIMIT: a failure.
+        /// @return what the console printed
+        std::string type_usb(const std::string &text, bool to_monitor = true)
+        {
+            std::string out;
+            for (size_t i = 0; i < text.size(); ++i)
+            {
+                const char ch = text[i];
                 uint8_t usage = 0;
                 bool shift = false;
                 if (ch >= 'A' && ch <= 'Z')
@@ -218,13 +344,21 @@ namespace
                 if (shift)
                     usb->key(0xE1, true);
                 usb->key(usage, true);
-                out += run(gap);
+                const bool taken = run_until([&] { return !key_unread(); }, LIMIT, "", out);
                 usb->key(usage, false);
                 if (shift)
                     usb->key(0xE1, false);
-                out += run(gap);
+                const bool back = !taken || (!to_monitor && i + 1 == text.size()) ||
+                                  run_until([&] { return waiting(); }, LIMIT, "", out);
+                if (!taken || !back)
+                {
+                    ::ooe::test::fail(__FILE__, __LINE__, std::string("type_usb: '") + ch + "' " +
+                                                              (taken ? "taken, the monitor not back" : "not taken") +
+                                                              " within " + std::to_string(LIMIT) + " cycles");
+                    break;
+                }
             }
-            return out + run(250'000);            // the answer, at the serial line's pace
+            return out;
         }
 
         const BackplaneBridge &bridge() const { return *machine->find_as<BackplaneBridge>("northbridge"); }
@@ -249,28 +383,21 @@ namespace
 
         static constexpr uint32_t SCREEN = 0x82000;
 
-        /// Called by run() before each instruction, if set.
+        /// Called by step() before each instruction, if set.
         std::function<void()> on_step;
         std::unique_ptr<Machine> machine;
         std::unique_ptr<Console> console;
         std::unique_ptr<Cpu6502> cpu;
-        /// The cycle count at the console's last service: run() serves it once 64 cycles have passed since,
+        UartChannel *com1{nullptr};
+        UsbCard *usb{nullptr};
+        uint16_t getkey{0}; ///< the monitor's key loop (input.s's GETKEY)
+        /// The cycle count at the console's last service: step() serves it once 64 cycles have passed since,
         /// whatever the count's phase. 64 back from 0 (modulo 2^64), so the first instruction serves it.
         uint64_t last_service{~uint64_t{63}};
     };
 
-    constexpr uint64_t BOOT = 2'000'000; // cycles: the copy, the splash, then the banner at ~3,840 a character
     constexpr Duration SPLASH_TIME = ms(5'100); // the boot splash's 5 s (300 frames), and 0.1 s
     const std::string GREETING = "\rBACKPLANE BIOS 0.26\r\\\r";
-
-    /// A label's address from the ld65 -Ln file ("al 00C862 .WOZMON"), or 0.
-    unsigned label(const std::string &lbl, const std::string &name)
-    {
-        const size_t at = lbl.find(" ." + name + "\n");
-        if (at == std::string::npos || at < 6)
-            return 0;
-        return static_cast<unsigned>(std::stoul(lbl.substr(at - 6, 6), nullptr, 16));
-    }
 
     /// The card's two-byte register at `offset`, low byte first.
     unsigned reg16(const VideoCard &card, unsigned offset)
@@ -300,7 +427,7 @@ TEST(boots_from_flash_into_the_monitor)
     REQUIRE(b.ok());
     b.reset();
     CHECK_EQ(b.cpu->regs().pc, 0xC800);
-    CHECK_EQ(b.run(BOOT), GREETING);
+    CHECK_EQ(b.until(GREETING), GREETING);
     CHECK_EQ(b.bridge().window(2), 0x02);  // W2 put back
     CHECK_EQ(b.bridge().window(3), 0x7F);  // RAM block 63, read-only
     CHECK_EQ(b.bridge().vec(), 0x7F);
@@ -320,18 +447,18 @@ TEST(monitor_reads_the_north_bridge_and_runs_programs)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    std::string out = b.run(BOOT, "C680.C684\r");
+    b.until(GREETING);
+    std::string out = b.command("C680.C684\r");
     CHECK(has(out, "C680: 00 01 02 7F 7F"));
-    out = b.run(BOOT, "FFFC.FFFD\r");
+    out = b.command("FFFC.FFFD\r");
     CHECK(has(out, "FFFC: 00 C8"));
     // LDA #'A'; JSR ECHO; JMP WOZMON: the BIOS's own routines, from RAM.
     const std::string lbl = read_file(EMU_BIOS_ROM ".lbl");
     const unsigned echo = label(lbl, "ECHO"), wozmon = label(lbl, "WOZMON");
     REQUIRE(echo >= 0xC800 && wozmon >= 0xC800);
-    b.run(BOOT, "300: A9 41 20 " + hex(echo) + " " + hex(echo >> 8) + " 4C " + hex(wozmon) + " " +
-                    hex(wozmon >> 8) + "\r");
-    out = b.run(BOOT, "300R\r");
+    b.command("300: A9 41 20 " + hex(echo) + " " + hex(echo >> 8) + " 4C " + hex(wozmon) + " " + hex(wozmon >> 8) +
+              "\r");
+    out = b.command("300R\r");
     CHECK(has(out, "0300: A9A\\\r"));
 }
 
@@ -340,11 +467,11 @@ TEST(the_shadow_copy_is_read_only)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     const uint8_t before = b.machine->bus().peek(0xD000);
-    b.run(BOOT, "D000: 55\r");
+    b.command("D000: 55\r");
     CHECK_EQ(b.machine->bus().peek(0xD000), before);
-    b.run(BOOT, "C686: 00\r");             // STATUS is read-only too
+    b.command("C686: 00\r");               // STATUS is read-only too
     CHECK(b.machine->bus().peek(0xC686) & BackplaneBridge::STATUS_POWER_ON);
 }
 
@@ -353,13 +480,13 @@ TEST(nmi_enters_the_monitor)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);                           // keys before DTR is on are dropped, as on a serial line
-    b.run(BOOT, "300: 80 FE\r");           // BRA * : a program that never returns
-    b.run(BOOT, "300R\r");
+    b.until(GREETING);                     // the prompt: DTR is on (keys before it wait, as on a serial line)
+    b.command("300: 80 FE\r");             // BRA * : a program that never returns
+    CHECK(b.run_until([&] { return b.cpu->regs().pc == 0x0300; }, LIMIT, "300R\r"));
     CHECK_EQ(b.cpu->regs().pc & 0xFFF0, 0x0300);
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\\r"));
-    CHECK(has(b.run(BOOT, "C683\r"), "C683: 7F"));
+    b.until("\\\r"); // the prompt
+    CHECK(has(b.command("C683\r"), "C683: 7F"));
 }
 
 TEST(bootsel_boots_the_same_image_from_ram)
@@ -378,9 +505,9 @@ TEST(bootsel_boots_the_same_image_from_ram)
     }
     b.reset();
     CHECK_EQ(b.bridge().window(3), 0x3F);
-    CHECK_EQ(b.run(BOOT), GREETING);
+    CHECK_EQ(b.until(GREETING), GREETING);
     CHECK_EQ(b.bridge().window(3), 0x7F);
-    CHECK(has(b.run(BOOT, "C686\r"), "C686: 43")); // revision 4, power-on, BOOTSEL
+    CHECK(has(b.command("C686\r"), "C686: 43"));   // revision 4, power-on, BOOTSEL
 }
 
 TEST(the_monitor_is_on_the_vga_screen_in_the_vga_font)
@@ -388,7 +515,7 @@ TEST(the_monitor_is_on_the_vga_screen_in_the_vga_font)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    CHECK_EQ(b.run(BOOT), GREETING);       // the serial line is unchanged
+    CHECK_EQ(b.until(GREETING), GREETING); // the serial line is unchanged
     const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     CHECK_EQ(card->peek(VideoCard::CTRL), 0x03);
@@ -433,11 +560,11 @@ TEST(typing_shows_on_the_screen_and_backspace_takes_it_back)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C680.C684\r");
+    b.until(GREETING);
+    b.command("C680.C684\r");
     CHECK(b.find_row("C680.C684") >= 0);
     CHECK(b.find_row("C680: 00 01 02 7F 7F") > b.find_row("C680.C684"));
-    b.run(BOOT, "12\b3");
+    b.command("12\b3");
     CHECK_EQ(b.row(static_cast<unsigned>(b.find_row("C680: 00 01 02 7F 7F") + 1)), std::string("13_"));
 }
 
@@ -446,7 +573,7 @@ TEST(the_screen_scrolls_by_dma_and_keeps_its_colours)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     const std::string full(80, '1');       // a whole row: the scroll must copy row 29's last cell too
     std::string keys;
     for (int i = 0; i < 16; ++i)           // three rows each (the line, a blank, the answer): past 30
@@ -455,7 +582,7 @@ TEST(the_screen_scrolls_by_dma_and_keeps_its_colours)
         if (i == 11)                       // the screen is full: typed on the bottom row, its own wrap
             keys += full + "\r";          // scrolls it, then 4 more commands carry it up 12 rows
     }
-    b.run(keys.size() * 25'000 + BOOT, keys);
+    b.command(keys);
     CHECK(b.find_row(full) >= 0);          // scrolled up many times, still whole
     CHECK_EQ(b.find_row("BACKPLANE BIOS 0.26"), -1); // scrolled off the top
     CHECK_EQ(b.row(29), std::string("_"));
@@ -475,8 +602,8 @@ TEST(without_a_video_card_the_bios_still_runs_the_monitor)
     REQUIRE(b.ok());
     REQUIRE(b.machine->find<VideoCard>() == nullptr);
     b.reset();
-    CHECK_EQ(b.run(BOOT), GREETING);
-    CHECK(has(b.run(BOOT, "C680.C684\r"), "C680: 00 01 02 7F 7F"));
+    CHECK_EQ(b.until(GREETING), GREETING);
+    CHECK(has(b.command("C680.C684\r"), "C680: 00 01 02 7F 7F"));
 }
 
 namespace
@@ -498,12 +625,6 @@ namespace
     constexpr uint32_t DEMO_TILES = 0x043000, DEMO_MAP = 0x044000, DEMO_BALL = 0x045000, DEMO_SPR = 0x045100;
     constexpr uint32_t DEMO_RIPPLE = 0x050000, RIPPLE_SIZE = 0xF000; // 16 bitmaps of 256 x 240
     constexpr uint8_t CONFIG_TILES = 0x22, CONFIG_RIPPLE = 0x03;     // a 64-wide tile map; bitmap 256
-
-    const std::string &bios_labels()
-    {
-        static const std::string lbl = read_file(EMU_BIOS_ROM ".lbl");
-        return lbl;
-    }
 
     /// Flash bytes of the demo's block (29) from CPU address `at` (as W1 shows it), `n` of them.
     std::string demo_flash(unsigned at, size_t n)
@@ -534,13 +655,26 @@ namespace
                     at_entry();
             }
         };
-        auto type = [&](const std::string &keys) { return usb ? b.type_usb(keys) : b.run(video_frames(4), keys); };
-        CHECK(type("C803R\r").find("C803: 4C\\") == std::string::npos); // C803 took the card
+        std::string out = usb ? b.type_usb("C803R\r", false) : b.type("C803R\r");
         const VideoCard &card = *b.machine->find<VideoCard>();
         for (int f = 0; f < 60 && card.peek(VideoCard::CTRL) != 0x0F; ++f)
-            b.run(FRAME);
+            out += b.run(FRAME);
         b.on_step = nullptr;
+        CHECK(out.find("C803: 4C\\") == std::string::npos); // C803 took the card
         CHECK(entered);
+    }
+
+    /// Run the demo on until its fade is done (the palette's entry 15, the caption's white, at $FFF: the fade's
+    /// last level), stopping at the top of its next frame (demo.s's FRAME), between the frame's copies.
+    /// @return whether it came
+    bool past_fade(Board &b)
+    {
+        const unsigned frame = label(bios_labels(), "FRAME");
+        const VideoCard &card = *b.machine->find<VideoCard>();
+        return frame && b.run_until([&] {
+            return card.card_peek(DEMO_PAL + 2 * 15) == 0xFF && card.card_peek(DEMO_PAL + 2 * 15 + 1) == 0x0F &&
+                   b.cpu->regs().pc == frame && b.bridge().window(1) == 0xDD;
+        });
     }
 
     /// The BIOS's text screen's registers, as Break and the demo's end leave them (VSCREEN: the
@@ -600,24 +734,42 @@ namespace
         return tags;
     }
 
-    /// A command's REPLY from the host's side: the record, a moment, then its status and results (every other
+    /// Run until the card has put a record of `kind` for `tag` (a REPLY's tag, an event's object) in EVT, reading
+    /// EVT as records come (every other record read and dropped). Not within `limit` cycles: a failure.
+    /// @return its body after the tag (a REPLY's status and results), or nothing
+    std::optional<std::vector<uint8_t>> evt_for(Board &b, uint8_t kind, uint8_t tag, uint64_t limit = LIMIT)
+    {
+        std::optional<std::vector<uint8_t>> got;
+        b.run_until(
+            [&] {
+                while (!got && dev(b).peek(SoundCard3::EVTLEN))
+                {
+                    const uint8_t k = dev(b).read(SoundCard3::EVT), n = dev(b).read(SoundCard3::EVT);
+                    std::vector<uint8_t> body;
+                    for (unsigned i = 0; i < n; ++i)
+                        body.push_back(dev(b).read(SoundCard3::EVT));
+                    if (k == kind && !body.empty() && body[0] == tag)
+                        got.emplace(body.begin() + 1, body.end());
+                }
+                return got.has_value();
+            },
+            limit);
+        if (!got)
+            ::ooe::test::fail(__FILE__, __LINE__, "no record $" + hex(kind) + " for tag $" + hex(tag) + " within " +
+                                                      std::to_string(limit) + " cycles");
+        return got;
+    }
+
+    /// The card's REPLY for `tag`, waited for as evt_for() does: its status and results, or nothing.
+    std::optional<std::vector<uint8_t>> replied(Board &b, uint8_t tag) { return evt_for(b, SoundFw::EV_REPLY, tag); }
+
+    /// A command's REPLY from the host's side: the record, then its status and results once it comes (every other
     /// record read and dropped); empty with none.
     std::vector<uint8_t> ask(Board &b, uint8_t cmd, uint8_t tag, const std::vector<uint8_t> &params = {})
     {
         drain(b);
         record(b, cmd, tag, params);
-        b.run(cycles(FRAME, b) / 8);
-        std::vector<uint8_t> got;
-        while (dev(b).peek(SoundCard3::EVTLEN))
-        {
-            const uint8_t kind = dev(b).read(SoundCard3::EVT), n = dev(b).read(SoundCard3::EVT);
-            std::vector<uint8_t> body;
-            for (unsigned i = 0; i < n; ++i)
-                body.push_back(dev(b).read(SoundCard3::EVT));
-            if (kind == SoundFw::EV_REPLY && !body.empty() && body[0] == tag)
-                got.assign(body.begin() + 1, body.end());
-        }
-        return got;
+        return replied(b, tag).value_or(std::vector<uint8_t>{});
     }
 
     /// A PSID whose init gates a sawtooth on voice 1 at full volume and whose play does nothing.
@@ -638,18 +790,20 @@ namespace
     {
         const std::vector<uint8_t> tune = saw_psid();
         record(b, SoundFw::TUNE_LOAD, 1, {0, static_cast<uint8_t>(tune.size()), 0, 0});
-        b.run(cycles(FRAME, b) / 8);
+        replied(b, 1);                                         // its transfer open
         for (const uint8_t x : tune)
             dev(b).write(SoundCard3::DATA, x);
-        b.run(cycles(FRAME, b) / 8);
+        evt_for(b, SoundFw::EV_XFERDONE, 1);                   // the tune in
         record(b, SoundFw::TUNE_PLAY, 2, {0, 0, 0, 0, 0, 0, 0, 0, 0});
         record(b, SoundFw::STREAM_OPEN, 3, {0, 0, 0x40, 0x1F, 0, 0, 0, 0, 0, 0}); // 8,000 Hz
         record(b, SoundFw::STREAM_DATA, 4, {0, 0x00, 0x00, 0x01});                 // 65,536 bytes
-        b.run(cycles(FRAME, b) / 8);
+        replied(b, 4);                                         // the chunk's transfer open
         for (unsigned i = 0; i < 0x10000; ++i)
             dev(b).write(SoundCard3::DATA, i & 8 ? 0xFF : 0x00);
         record(b, SoundFw::BEEP, 5, {0xE8, 0x03, 0x60, 0xEA, 0}); // 1,000 Hz, 60,000 ms
-        b.run(FRAME);
+        CHECK(b.run_until([&] { // every record answered: the tune, the stream and the beep under way
+            return fw(b).tune_playing() && fw(b).stream_state(0) == SoundFw::S_PLAYING && fw(b).beeping();
+        }));
         drain(b);
         dev(b).set_tap(true);
         dev(b).take_tap();
@@ -671,15 +825,20 @@ namespace
         return most;
     }
 
-    /// After a QUIET on revision 3 (CTRL's RESET): nothing plays, IEN 0 (the host's /IRQ high), and from a frame
-    /// on the card's output is silent (the last of what was made before it given that frame; the SIDs' DC filter
-    /// settling, under 1e-3 of full scale).
+    /// After a QUIET on revision 3 (CTRL's RESET), called at the monitor's prompt that follows it: nothing plays,
+    /// IEN 0 (the host's /IRQ high), and from two frames on the card's output is silent (under 1e-3 of full scale).
+    ///
+    /// The two frames are a span whose time is the subject (kind 1), not a wait for something: QUIET stops every
+    /// sound at once, and what is left is the SIDs' output settling after the reset, a smooth decay with nothing
+    /// playing. Measured from Break's prompt, the loudest sample of each quarter frame: 176, 116, 76, 50, 33, 22, 14,
+    /// 9, 6, 4, 3, 2, 1, 1, 0, 0, under 33 about 1.25 frames after QUIET. Two frames give it that and some to spare;
+    /// a sound left playing would still be loud after them.
     void check_quiet(Board &b)
     {
         CHECK(!any_sound(b));
         CHECK_EQ(dev(b).peek(SoundCard3::IEN), 0);
         CHECK(!b.machine->bus().irq());
-        b.run(FRAME);
+        b.run(video_frames(2)); // the settling: from the prompt, two frames
         dev(b).take_tap();
         b.run(video_frames(10));
         const int after = loudest_tap(b);
@@ -687,17 +846,26 @@ namespace
         CHECK(after < 33);
     }
 
+    /// Run until the video card's next vertical blank (its frame count up by one), where it latches what was written
+    /// to it (SPLASH off: the layers from the frame after). @return whether it came
+    bool next_vblank(Board &b)
+    {
+        const VideoCard &card = *b.machine->find<VideoCard>();
+        const uint64_t f = card.frames();
+        return b.run_until([&] { return card.frames() > f; });
+    }
+
     /// Boot, then end the splash and its boot sound with a first Break rather than waiting out its 5 s (under ASan
-    /// about 50 s of host time a boot): QUIET takes the splash off and stops the sound, and the monitor is at its
-    /// prompt. The Break a case tests comes after, so it is QUIET's second run.
+    /// about 50 s of host time a boot): QUIET takes the splash off (gone at the card's next vertical blank) and stops
+    /// the sound, and the monitor is at its prompt. The Break a case tests comes after, so it is QUIET's second run.
     bool boot_past_splash(Board &b)
     {
         b.reset();
-        b.run(BOOT);
+        b.until(GREETING);
         b.cpu->nmi();
-        const bool prompt = has(b.run(BOOT), "\\");
+        const bool prompt = has(b.until("\\"), "\\");
         const bool quiet = !b.machine->find<SoundCard3>() || !fw(b).boot_sound_playing();
-        return prompt && b.machine->find<VideoCard>()->splash_frame() == -1 && quiet;
+        return prompt && next_vblank(b) && b.machine->find<VideoCard>()->splash_frame() == -1 && quiet;
     }
 
     /// The first record written to CMD: the splash's frame and the video card's STATUS at its first byte, and the
@@ -742,16 +910,16 @@ TEST(the_splash_sends_bootsound_at_frame_0_s_blank)
     b.reset();
     for (unsigned i = 0; i < 2'000 && card->splash_frame() < 0; ++i)
         b.run(1'000);
-    b.run(1'000);
-    b.cpu->set_observer(nullptr);
-    std::printf("  the first CMD byte $%02X at splash frame %d, %s the blank; %u bytes\n", watch.first, watch.frame,
-                watch.blank ? "in" : "outside", watch.bytes);
+    CHECK(b.run_until([&] { return watch.bytes >= 3 && fw(b).boot_sound_playing(); })); // sent, and the card on it
     CHECK_EQ(watch.first, SoundFw::BOOTSOUND);
-    CHECK_EQ(watch.bytes, 3u); // one record, n 0
     CHECK_EQ(watch.frame, 0);  // frame 0 had begun ...
     CHECK(watch.blank);        // ... on its vertical blank
     CHECK(fw(b).boot_sound_playing());
-    CHECK_EQ(b.run(BOOT), GREETING); // the boot doesn't wait for it
+    CHECK_EQ(b.until(GREETING), GREETING); // the boot doesn't wait for it
+    b.cpu->set_observer(nullptr);
+    std::printf("  the first CMD byte $%02X at splash frame %d, %s the blank; %u bytes\n", watch.first, watch.frame,
+                watch.blank ? "in" : "outside", watch.bytes);
+    CHECK_EQ(watch.bytes, 3u); // one record, n 0, and none after it through the boot
     b.run(video_frames(60));
     CHECK(card->splash_frame() > 60);
     CHECK(fw(b).boot_sound_playing());
@@ -772,9 +940,8 @@ TEST(c800_stops_a_program_s_sound_before_the_splash_plays)
     REQUIRE(b.ok());
     REQUIRE(boot_past_splash(b));
     record(b, SoundFw::BEEP, 1, {0xE8, 0x03, 0x60, 0xEA, 0}); // 1,000 Hz, 60,000 ms
-    b.run(FRAME);
-    REQUIRE(fw(b).beeping());
-    CHECK(has(b.run(BOOT, "C800R\r"), GREETING.c_str()));
+    REQUIRE(b.run_until([&] { return fw(b).beeping(); }));
+    CHECK(has(b.until(GREETING, "C800R\r"), GREETING.c_str()));
     CHECK(!fw(b).beeping());
     CHECK(fw(b).boot_sound_playing()); // and the boot sound plays again
 }
@@ -786,13 +953,14 @@ TEST(break_during_the_boot_splash_stops_it_and_its_sound)
     const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     CHECK(card->splash_frame() >= 0);
     CHECK(fw(b).boot_sound_playing()); // the splash's sound plays
     dev(b).set_tap(true);
     b.cpu->nmi();
-    b.run(video_frames(2));
-    CHECK_EQ(card->splash_frame(), -1);
+    b.until("\\"); // the prompt: QUIET took the splash off on the way...
+    CHECK(next_vblank(b));
+    CHECK_EQ(card->splash_frame(), -1); // ...and the card drops it at its next vertical blank
     check_quiet(b);
 }
 
@@ -812,9 +980,9 @@ TEST(break_stops_every_sound_on_the_card)
     std::printf("    before: the loudest sample %d\n", before);
     CHECK(before > 1'000); // loud: the check after can tell
     b.cpu->nmi();
-    b.run(FRAME);
+    b.until("\\"); // the prompt: QUIET ran on the way
     check_quiet(b);
-    CHECK(has(b.run(BOOT, "C680.C684\r"), "C680: 00 01 02 7F 7F")); // and the monitor works
+    CHECK(has(b.command("C680.C684\r"), "C680: 00 01 02 7F 7F")); // and the monitor works
 }
 
 TEST(the_demos_end_stops_every_sound_on_the_card)
@@ -829,7 +997,7 @@ TEST(the_demos_end_stops_every_sound_on_the_card)
     b.run(video_frames(5));
     CHECK(any_sound(b));
     CHECK(loudest_tap(b) > 1'000);
-    CHECK(has(b.run(video_frames(10), "X"), "\\")); // the monitor's prompt again
+    b.until("\\", "X"); // a key: the monitor's prompt again
     check_quiet(b);
 }
 
@@ -841,23 +1009,22 @@ TEST(break_stops_a_paused_stream_and_drops_a_half_written_record)
     REQUIRE(b.ok());
     REQUIRE(boot_past_splash(b));
     start_everything(b);
-    b.run(video_frames(10));
-    REQUIRE(fw(b).stream_state(0) == SoundFw::S_PLAYING);
+    REQUIRE(b.run_until([&] { return fw(b).stream_state(0) == SoundFw::S_PLAYING; }));
     REQUIRE(ask(b, SoundFw::STREAM_PAUSE, 6, {0}) == std::vector<uint8_t>{0});
-    b.run(FRAME);
+    // (The firmware pauses the stream as it handles the record, before its REPLY: STATUS says so at once.)
     const std::vector<uint8_t> st = ask(b, SoundFw::STREAM_STATUS, 7, {0});
     REQUIRE(st.size() > 1);
     REQUIRE(st[1] == SoundFw::S_PAUSED); // (+0 the status, +1 the state)
     dev(b).write(SoundCard3::CMD, SoundFw::EVENTS); // EVENTS, n 1: its tag and mask never come
     dev(b).write(SoundCard3::CMD, 1);
     b.cpu->nmi();
-    b.run(FRAME);
+    b.until("\\"); // the prompt: QUIET ran on the way
     check_quiet(b);
     const std::vector<uint8_t> after = ask(b, SoundFw::STREAM_STATUS, 8, {0});
     REQUIRE(after.size() > 1);
     CHECK(after[1] != SoundFw::S_PAUSED); // flushed: no longer paused
     record(b, SoundFw::NOP, 7);
-    b.run(FRAME);
+    CHECK(b.run_until([&] { return dev(b).peek(SoundCard3::EVTLEN) != 0; })); // a record answered: the NOP's, alone
     CHECK(replies(b) == std::vector<uint8_t>{7});
     CHECK_EQ(dev(b).peek(SoundCard3::ERROR), 0);
 }
@@ -867,11 +1034,11 @@ TEST(the_demo_runs_from_c803_tiles_sprites_scroll_and_fade)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     start_demo(b);
-    b.run(video_frames(20));                           // past the fade
+    REQUIRE(past_fade(b));                             // past the fade
     using R2 = VideoCard::Rev2;
     const uint8_t l0 = VideoCard::LAYER0, l1 = VideoCard::LAYER1;
     CHECK_EQ(card->peek(VideoCard::CTRL), 0x0F); // display, both layers, sprites
@@ -918,7 +1085,7 @@ TEST(the_demos_ripple_is_sixteen_bitmaps_in_card_memory_flipped_by_mapbase)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     VideoCard *card = b.machine->find<VideoCard>();
     start_demo(b);
     const std::string sine = demo_flash(label(bios_labels(), "SINE"), 256);
@@ -992,8 +1159,8 @@ TEST(a_key_ends_the_demo_with_the_monitors_screen_as_it_was)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C680.C684\r");
+    b.until(GREETING);
+    b.command("C680.C684\r");
     const std::string before = b.row(5);
     VideoCard *card = b.machine->find<VideoCard>();
     const std::vector<std::pair<uint32_t, uint32_t>> kept_regions = {{0x000000, 0x040000}, {0x1C0000, 0x200000}};
@@ -1008,7 +1175,7 @@ TEST(a_key_ends_the_demo_with_the_monitors_screen_as_it_was)
             }
     });
     REQUIRE(card->peek(VideoCard::CTRL) == 0x0F);
-    b.run(video_frames(20));
+    REQUIRE(past_fade(b)); // the demo under way, its fade done
     const unsigned brk = label(bios_labels(), "BREAK");
     unsigned changed = ~0u;
     b.on_step = [&] {
@@ -1023,7 +1190,7 @@ TEST(a_key_ends_the_demo_with_the_monitors_screen_as_it_was)
                 card->card_poke(a, was[i++]);
             }
     };
-    const std::string out = b.run(video_frames(10), "X");
+    const std::string out = b.until("\\", "X");
     b.on_step = nullptr;
     REQUIRE(changed != ~0u);                     // BREAK was reached
     CHECK_EQ(changed, 0u);                       // the BIOS's, OODOS's and Apple II mode's card memory untouched
@@ -1034,7 +1201,7 @@ TEST(a_key_ends_the_demo_with_the_monitors_screen_as_it_was)
     CHECK_EQ(b.bridge().window(1), 0x01);        // the windows back
     CHECK_EQ(b.bridge().window(2), 0x02);
     CHECK_EQ(b.row(5), before);                  // the text screen kept
-    CHECK(has(b.run(BOOT, "C680.C684\r"), "C680: 00 01 02 7F 7F")); // and the monitor works
+    CHECK(has(b.command("C680.C684\r"), "C680: 00 01 02 7F 7F")); // and the monitor works
 }
 
 TEST(without_a_video_card_c803_goes_back_to_the_monitor)
@@ -1042,8 +1209,8 @@ TEST(without_a_video_card_c803_goes_back_to_the_monitor)
     Board b(false, false);
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    const std::string out = b.run(BOOT, "C803R\r");
+    b.until(GREETING);
+    const std::string out = b.command("C803R\r");
     CHECK(has(out, "C803: 4C\\"));             // R shows the byte, then the prompt at once
     CHECK_EQ(b.bridge().window(1), 0x01);
 }
@@ -1074,7 +1241,7 @@ TEST(printing_through_a_scroll_puts_back_slot_0_and_the_ports_settings)
     card->write(R2::PSTEP + 1, 0x00);
     card->write(R2::PCTL, R2::PCTL_DOWN);
     REQUIRE(reg16(*card, R2::SLOT0) == 0x0007);
-    const std::string out = b.run(BOOT, "\r");                // the monitor: its echo and GETLINE's, two CRs
+    const std::string out = b.command("\r");                  // the monitor: its echo and GETLINE's, two CRs
     CHECK(has(out, "\r\r"));
     auto card_row = [&](unsigned r) {
         std::string t;
@@ -1098,7 +1265,7 @@ TEST(the_monitor_takes_keys_from_the_usb_keyboard)
     REQUIRE(b.ok());
     REQUIRE(b.machine->find<UsbCard>() != nullptr);
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     CHECK_EQ(b.machine->find<UsbCard>()->peek(UsbCard::KBCFG), 0x80); // KINIT: Pause/Break breaks in
     CHECK(has(b.type_usb("C680.C684\r"), "C680.C684\r\rC680: 00 01 02 7F 7F"));
     UsbCard *usb = b.machine->find<UsbCard>();
@@ -1106,7 +1273,7 @@ TEST(the_monitor_takes_keys_from_the_usb_keyboard)
     usb->key(0x39, false);
     REQUIRE(!usb->caps_lock());
     CHECK(has(b.type_usb("fffc.fffd\r"), "FFFC: 00 C8"));
-    CHECK(has(b.run(BOOT, "C680\r"), "C680: 00"));     // and the serial line still works
+    CHECK(has(b.command("C680\r"), "C680: 00"));       // and the serial line still works
 }
 
 TEST(pause_break_on_the_usb_keyboard_enters_the_monitor)
@@ -1114,7 +1281,7 @@ TEST(pause_break_on_the_usb_keyboard_enters_the_monitor)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     b.type_usb("C680");                          // half a line...
     UsbCard *usb = b.machine->find<UsbCard>();
     usb->key(UsbCard::PAUSE, true);
@@ -1130,7 +1297,7 @@ TEST(pause_break_on_the_usb_keyboard_enters_the_monitor)
             out += static_cast<char>(ch);
     }
     usb->key(UsbCard::PAUSE, false);
-    out += b.run(BOOT);
+    CHECK(b.run_until([&] { return b.waiting(); }, LIMIT, "", out)); // the rest of Break's output: the monitor's
     CHECK(has(out, "\\"));                     // ...abandoned: a fresh prompt
     CHECK(has(b.type_usb("C680.C680\r"), "C680: 00"));
 }
@@ -1140,9 +1307,9 @@ TEST(a_usb_key_ends_the_demo)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     start_demo(b, true);
-    b.run(video_frames(20));
+    REQUIRE(past_fade(b)); // the demo under way, its fade done
     REQUIRE(b.machine->find<VideoCard>()->peek(VideoCard::CTRL) == 0x0F);
     const std::string out = b.type_usb(" ");
     CHECK(has(out, "\\"));
@@ -1170,6 +1337,13 @@ namespace
         std::ofstream(path, std::ios::binary) << image;
         return path;
     }
+
+    /// `keys` typed (as Board::run_until() offers them), then run until the board is in Apple II mode with the
+    /// stand-in's reset code done: at its JMP * ($FA67). @return whether it came
+    bool to_apple(Board &b, const std::string &keys)
+    {
+        return b.run_until([&] { return b.bridge().apple() && b.cpu->regs().pc == 0xFA67; }, LIMIT, keys);
+    }
 } // namespace
 
 TEST(c806_without_a_iie_rom_says_so_and_goes_back_to_the_monitor)
@@ -1177,18 +1351,18 @@ TEST(c806_without_a_iie_rom_says_so_and_goes_back_to_the_monitor)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    const std::string out = b.run(BOOT, "C806R\r");
+    b.until(GREETING);
+    const std::string out = b.command("C806R\r");
     CHECK(has(out, "NO APPLE IIE ROM IN FLASH IMAGES 0-3\\"));  // then the monitor's prompt
     CHECK_EQ(b.bridge().window(1), 0x01);
-    CHECK(has(b.run(BOOT, "C680\r"), "C680: 00"));          // the monitor carries on
+    CHECK(has(b.command("C680\r"), "C680: 00"));          // the monitor carries on
     const std::string plus = fake_iie_rom("test_ii_plus.rom", 0xEA); // an Apple II Plus's ROM: not a IIe's
     Board p(false, true, {plus});
     std::remove(plus.c_str());
     REQUIRE(p.ok());
     p.reset();
-    p.run(BOOT);
-    CHECK(has(p.run(BOOT, "C806R\r"), "NO APPLE IIE ROM IN FLASH IMAGES 0-3\\"));
+    p.until(GREETING);
+    CHECK(has(p.command("C806R\r"), "NO APPLE IIE ROM IN FLASH IMAGES 0-3\\"));
 }
 
 TEST(c806_without_a_video_card_says_so_and_stays_in_the_native_map)
@@ -1201,17 +1375,17 @@ TEST(c806_without_a_video_card_says_so_and_stays_in_the_native_map)
     REQUIRE(b.ok());
     REQUIRE(b.machine->find<VideoCard>() == nullptr);
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     Decoder &bus = b.machine->bus();
     bus.write_physical(0x2ABCD, 0x5A);                        // what the fills would clear
-    const std::string out = b.run(2 * BOOT, "C806R\r");
+    const std::string out = b.command("C806R\r");
     CHECK(has(out, "APPLE II MODE NEEDS THE VIDEO CARD\\")); // then the monitor's prompt
     CHECK(!b.bridge().apple());                                // still the native map
     CHECK_EQ(bus.peek_physical(0x2ABCD), 0x5A);                // nothing cleared
     CHECK(bus.peek_physical(0xEFFFC) != 0x62 || bus.peek_physical(0xEFFFD) != 0xFA); // no IIe ROM copied to bank E
     CHECK_EQ(b.bridge().window(1), 0x01);
     CHECK_EQ(b.bridge().window(2), 0x02);
-    CHECK(has(b.run(BOOT, "C680.C684\r"), "C680: 00 01 02 7F 7F")); // the monitor carries on
+    CHECK(has(b.command("C680.C684\r"), "C680: 00 01 02 7F 7F")); // the monitor carries on
 }
 
 TEST(c806_copies_the_iie_rom_to_bank_e_clears_the_iies_memory_and_writes_mode)
@@ -1221,13 +1395,13 @@ TEST(c806_copies_the_iie_rom_to_bank_e_clears_the_iies_memory_and_writes_mode)
     std::remove(rom.c_str());
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     Decoder &bus = b.machine->bus();
     for (uint32_t a : {0x10000u, 0x2ABCDu, 0x3FFFFu, 0x0C000u, 0x4D000u, 0x5DFFFu, 0x41234u})
         bus.write_physical(a, 0x5A);                          // something to clear (and one to keep)
     REQUIRE(bus.peek_physical(0x2ABCD) == 0x5A);
     const std::string flash = read_file(EMU_BIOS_ROM);
-    b.run(2 * BOOT, "C806R\r");
+    CHECK(to_apple(b, "C806R\r"));
     size_t differ = 0;
     for (uint32_t i = 0; i < 0x4000; ++i)
         differ += bus.peek_physical(0xEC000 + i) != static_cast<uint8_t>(i * 13 + 5) &&
@@ -1315,8 +1489,8 @@ TEST(c806_puts_the_character_rom_in_card_memory_or_makes_one_from_the_vga_font)
     for (Board *b : {&with, &without})
     {
         b->reset();
-        b->run(BOOT);
-        b->run(2 * BOOT, "C806R\r");
+        b->until(GREETING);
+        CHECK(to_apple(*b, "C806R\r"));
     }
     // In the card's memory at $1E0000 (hw/video-rev2.md's layout), where it draws Apple text from.
     constexpr uint32_t CHARS = VideoCard::APPLE_CHARS;
@@ -1365,8 +1539,8 @@ namespace
     void c806(Board &b)
     {
         b.reset();
-        b.run(BOOT);
-        b.run(2 * BOOT, "C806R\r");
+        b.until(GREETING);
+        CHECK(to_apple(b, "C806R\r"));
     }
 
     /// The card's Apple characters made from the VGA font, checked by A both ways ($C1 normal, $01 inverse).
@@ -1478,11 +1652,11 @@ TEST(c806_with_no_good_image_of_the_four_says_so_with_w1_put_back)
         std::remove(f.c_str());
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    CHECK(has(b.run(BOOT, "C806R\r"), "NO APPLE IIE ROM IN FLASH IMAGES 0-3\\"));
+    b.until(GREETING);
+    CHECK(has(b.command("C806R\r"), "NO APPLE IIE ROM IN FLASH IMAGES 0-3\\"));
     CHECK(!b.bridge().apple());
     CHECK_EQ(b.bridge().window(1), 0x01);
-    CHECK(has(b.run(BOOT, "C680.C681\r"), "C680: 00 01"));    // the monitor carries on
+    CHECK(has(b.command("C680.C681\r"), "C680: 00 01"));    // the monitor carries on
 }
 
 namespace
@@ -1522,7 +1696,7 @@ namespace
             if (b.ok())
             {
                 b.reset();
-                b.run(BOOT);
+                b.until(GREETING);
             }
         }
     };
@@ -1533,7 +1707,7 @@ TEST(c818_with_the_token_and_function_a1_is_apple_ii_mode_with_image_a)
     TwoImages t;
     REQUIRE(t.b.ok());
     put_program(t.b, c818_call(2, 0xA1));
-    t.b.run(2 * BOOT, "300R\r");
+    CHECK(to_apple(t.b, "300R\r"));
     CHECK(t.b.bridge().apple());
     CHECK_EQ(t.b.cpu->regs().pc, 0xFA67);                         // the stand-in's JMP *
     CHECK_EQ(t.b.machine->bus().peek_physical(0x00300), 0xB2);    // image 2's, though image 0 is good too
@@ -1544,10 +1718,10 @@ TEST(c818_with_function_a1_but_y_not_5a_is_the_menu)
     TwoImages t;
     REQUIRE(t.b.ok());
     put_program(t.b, c818_call(2, 0xA1, 0x00));                    // half the token: X but not Y
-    const std::string out = t.b.run(BOOT, "300R\r");
+    const std::string out = t.b.command("300R\r");
     CHECK(has(out, "APPLE II MODE, ANY OTHER KEY MONITOR "));
     CHECK(!t.b.bridge().apple());
-    CHECK(has(t.b.run(BOOT, "X"), "X\r\\"));                      // another key: the monitor
+    CHECK(has(t.b.command("X"), "X\r\\"));                        // another key: the monitor
     CHECK(!t.b.bridge().apple());
 }
 
@@ -1563,7 +1737,7 @@ TEST(c818_with_the_token_refuses_an_unknown_function_the_update_and_an_image_ove
         for (uint32_t i = 0x310; i < 0x316; ++i)
             t.b.machine->bus().write_physical(i, 0xEE);
         put_program(t.b, c818_call(a, x));
-        t.b.run(BOOT, "300R\r");
+        t.b.command("300R\r");
         Decoder &bus = t.b.machine->bus();
         CHECK(!t.b.bridge().apple());
         CHECK_EQ(bus.peek_physical(0x310), a);
@@ -1591,12 +1765,12 @@ namespace
         for (uint32_t i = 0x310; i < 0x316; ++i)
             b.machine->bus().write_physical(i, 0xEE);
         std::vector<uint8_t> code = c818_call(a, x);
+        const unsigned last = 0x300 + static_cast<unsigned>(code.size()) - 1; // the BRK, or the JMP * for it
         if (spin)
         {
-            const unsigned at = 0x300 + static_cast<unsigned>(code.size()) - 1;
             code.back() = 0x4C; // JMP *
-            code.push_back(static_cast<uint8_t>(at));
-            code.push_back(static_cast<uint8_t>(at >> 8));
+            code.push_back(static_cast<uint8_t>(last));
+            code.push_back(static_cast<uint8_t>(last >> 8));
         }
         put_program(b, code);
         uint64_t c0 = 0, c1 = 0;
@@ -1607,10 +1781,11 @@ namespace
             else if (pc == 0x314 && c0 && !c1) // back
                 c1 = b.cpu->cycles();
         };
-        b.run(BOOT / 4, "300R\r");
+        b.run_until([&] { return c0 != 0; }, LIMIT, "300R\r"); // the keys taken, the JSR reached
         for (int i = 0; i < 60 && !c1; ++i)
             b.run(FRAME);
-        b.run(BOOT / 4); // its stores and BRK
+        if (c1) // its stores, then the spin, or the BRK into the monitor, waiting for a key
+            b.run_until([&] { return spin ? b.cpu->regs().pc == last : b.waiting(); });
         b.on_step = nullptr;
         const Decoder &bus = b.machine->bus();
         Timed t;
@@ -1644,7 +1819,7 @@ TEST(swait_s_millisecond_is_the_clock_s)
         else if (pc == 0x307 && c0 && !c1)
             c1 = b.cpu->cycles();
     };
-    b.run(BOOT / 4, "300R\r");
+    b.run_until([&] { return c1 != 0; }, LIMIT, "300R\r"); // SWAIT back
     b.on_step = nullptr;
     REQUIRE(c1 > c0);
     const double took = ms_of(c1 - c0, b);
@@ -1701,9 +1876,8 @@ TEST(c818_beep_and_stopall)
         REQUIRE(b.ok());
         REQUIRE(boot_past_splash(b));
         record(b, SoundFw::BEEP, 1, {0xE8, 0x03, 0x60, 0xEA, 0}); // 1,000 Hz, 60 s
-        b.run(FRAME);
+        REQUIRE(b.run_until([&] { return fw(b).beeping(); }));
         drain(b);
-        REQUIRE(fw(b).beeping());
         const Timed t = c818_timed(b, 0x37, 0xA3, true);
         CHECK(t.returned);
         CHECK_EQ(t.p & 0x01, 0);
@@ -1748,8 +1922,7 @@ TEST(c818_beep_and_stopall)
         REQUIRE(b.ok());
         REQUIRE(boot_past_splash(b));
         record(b, SoundFw::NOP, 0xFE);
-        b.run(FRAME);
-        REQUIRE(dev(b).peek(SoundCard3::EVTLEN) > 0); // the premise: its reply waits
+        REQUIRE(b.run_until([&] { return dev(b).peek(SoundCard3::EVTLEN) > 0; })); // the premise: its reply waits
         fw(b).set_latency_us(10'000'000);
         const Timed t = c818_timed(b, 5, 0xA2);
         std::printf("    $A2: %s in %.3f ms\n", t.returned ? "back" : "NOT back", t.ms);
@@ -1764,22 +1937,22 @@ TEST(c818r_is_the_menu_a_digit_apple_ii_mode_with_that_image_another_key_the_mon
 {
     TwoImages t;
     REQUIRE(t.b.ok());
-    const std::string menu = t.b.run(BOOT, "C818R\r");
+    const std::string menu = t.b.command("C818R\r");
     CHECK(has(menu, "\rROM: "));
     CHECK(has(menu, "0-3 APPLE II MODE, ANY OTHER KEY MONITOR "));
     const size_t line = menu.find("\rROM: ");
     CHECK(line != std::string::npos && menu.find('\r', line + 1) == std::string::npos &&
           menu.size() - line - 1 <= 80);                          // one line of the 80-column screen
-    t.b.run(2 * BOOT, "2");
+    CHECK(to_apple(t.b, "2"));
     CHECK(t.b.bridge().apple());
     CHECK_EQ(t.b.machine->bus().peek_physical(0x00300), 0xB2);    // image 2, not the ASCII code's
 
     TwoImages u;
     REQUIRE(u.b.ok());
-    u.b.run(BOOT, "C818R\r");
-    CHECK(has(u.b.run(BOOT, "Q"), "Q\r\\"));                      // any other key: the monitor
+    u.b.command("C818R\r");
+    CHECK(has(u.b.command("Q"), "Q\r\\"));                        // any other key: the monitor
     CHECK(!u.b.bridge().apple());
-    CHECK(has(u.b.run(BOOT, "C680.C681\r"), "C680: 00 01"));      // and it carries on
+    CHECK(has(u.b.command("C680.C681\r"), "C680: 00 01"));        // and it carries on
 }
 
 TEST(c818_with_image_a_erased_says_so_and_goes_back_to_the_monitor)
@@ -1787,11 +1960,11 @@ TEST(c818_with_image_a_erased_says_so_and_goes_back_to_the_monitor)
     TwoImages t;
     REQUIRE(t.b.ok());
     put_program(t.b, c818_call(1, 0xA1));                          // image 1: erased
-    const std::string out = t.b.run(2 * BOOT, "300R\r");
+    const std::string out = t.b.command("300R\r");
     CHECK(has(out, "\rNO APPLE IIE ROM IN FLASH IMAGE 1\\"));     // then the monitor's prompt
     CHECK(!t.b.bridge().apple());
     CHECK_EQ(t.b.bridge().window(1), 0x01);
-    CHECK(has(t.b.run(BOOT, "C680.C681\r"), "C680: 00 01"));
+    CHECK(has(t.b.command("C680.C681\r"), "C680: 00 01"));
 }
 
 TEST(the_build_splits_rom_a_into_its_even_chip_and_its_odd)
@@ -1812,18 +1985,19 @@ TEST(break_during_the_demo_puts_the_windows_and_the_screen_back)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     start_demo(b);
-    b.run(video_frames(20));
+    REQUIRE(past_fade(b)); // the demo under way, its fade done
     const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card->peek(VideoCard::CTRL) == 0x0F);
+    REQUIRE(b.run_until([&] { return card->beam_line() == VideoCard::HEIGHT / 2; })); // the beam half way down
     b.cpu->nmi();                                // Pause/Break, mid-frame
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     check_text_screen_registers(*card);
     CHECK_EQ(b.bridge().window(0), 0x00);
     CHECK_EQ(b.bridge().window(1), 0x01);
     CHECK_EQ(b.bridge().window(2), 0x02);
-    CHECK(has(b.run(BOOT, "C680.C684\r"), "C680: 00 01 02 7F 7F"));
+    CHECK(has(b.command("C680.C684\r"), "C680: 00 01 02 7F 7F"));
     CHECK(b.find_row("C680: 00 01 02 7F 7F") >= 0); // on the screen too
 }
 
@@ -1832,7 +2006,7 @@ TEST(break_inside_vputc_puts_w2_back)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     bool caught = false;                         // a key's echo, with W2 on video memory
     bool offered = false;
     for (int i = 0; i < 2'000'000 && !caught; ++i)
@@ -1848,10 +2022,10 @@ TEST(break_inside_vputc_puts_w2_back)
     }
     REQUIRE(caught);
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK_EQ(b.bridge().window(2), 0x02);        // the monitor's echo found it put back
     CHECK_EQ(b.bridge().winh(2), 0);             // and WIN2H with it
-    CHECK(has(b.run(BOOT, "C682\r"), "C682: 02"));
+    CHECK(has(b.command("C682\r"), "C682: 02"));
 }
 
 TEST(brk_enters_the_monitor)
@@ -1859,10 +2033,10 @@ TEST(brk_enters_the_monitor)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "300: 00 00\r");
-    CHECK(has(b.run(BOOT, "300R\r"), "0300: 00\\\r"));
-    CHECK(has(b.run(BOOT, "C680.C682\r"), "C680: 00 01 02"));
+    b.until(GREETING);
+    b.command("300: 00 00\r");
+    CHECK(has(b.command("300R\r"), "0300: 00\\\r"));
+    CHECK(has(b.command("C680.C682\r"), "C680: 00 01 02"));
 }
 
 TEST(c800_puts_the_windows_and_the_screen_back_and_copies_the_flash_again)
@@ -1870,16 +2044,16 @@ TEST(c800_puts_the_windows_and_the_screen_back_and_copies_the_flash_again)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     const std::string lbl = read_file(EMU_BIOS_ROM ".lbl");
     const unsigned greeting = label(lbl, "GREETING");
     REQUIRE(greeting >= 0xC800);
     Device *ram_d = b.machine->find("ram_d");
     REQUIRE(ram_d != nullptr);
     ram_d->poke(0x3C000 + greeting + 1 - 0xC000, 'X'); // the RAM copy spoilt: "XACKPLANE"
-    b.run(BOOT, "C681: 05\r");
-    b.run(BOOT, "C483: 07\r");                   // layer 0 scrolled
-    CHECK(has(b.run(BOOT, "C800R\r"), GREETING.c_str()));
+    b.command("C681: 05\r");
+    b.command("C483: 07\r");                     // layer 0 scrolled
+    CHECK(has(b.until(GREETING, "C800R\r"), GREETING.c_str()));
     CHECK_EQ(b.bridge().window(1), 0x01);
     CHECK_EQ(b.bridge().window(3), 0x7F);
     CHECK_EQ(reg16(*b.machine->find<VideoCard>(), VideoCard::LAYER0 + VideoCard::Rev2::HSCROLL), 0);
@@ -1890,10 +2064,10 @@ TEST(the_cursor_stays_on_the_screen_whatever_is_in_its_zero_page)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "E3: 28\r");                     // VROW 40, past the bottom
+    b.until(GREETING);
+    b.command("E3: 28\r");                       // VROW 40, past the bottom
     CHECK(b.machine->bus().peek(0xE3) < 30);
-    b.run(BOOT, "C680\r");
+    b.command("C680\r");
     CHECK(b.find_row("C680: 00") >= 0);
 }
 
@@ -1902,12 +2076,12 @@ TEST(the_screen_scrolls_whole_with_a_burst_limit)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C47E: 11\r");                   // DMA: a cycle back to the CPU every 2 bytes
+    b.until(GREETING);
+    b.command("C47E: 11\r");                     // DMA: a cycle back to the CPU every 2 bytes
     std::string keys;
     for (int i = 0; i < 12; ++i)
         keys += "FFFC.FFFD\r";
-    b.run(keys.size() * 25'000 + BOOT, keys);
+    b.command(keys);
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("FFFC: 00 C8"));
     CHECK_EQ(b.row(27), std::string(""));
@@ -1925,9 +2099,9 @@ TEST(the_demo_balls_bounce_off_the_bottom)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     start_demo(b);
-    b.run(video_frames(20));
+    REQUIRE(past_fade(b)); // the demo under way, its fade done
     REQUIRE(b.machine->find<VideoCard>()->peek(VideoCard::CTRL) == 0x0F);
     const VideoCard *card = b.machine->find<VideoCard>();
     auto y = [&](unsigned n) { return int{card->card_peek(DEMO_SPR + n * 8 + 4)}; };
@@ -1949,28 +2123,6 @@ TEST(the_demo_balls_bounce_off_the_bottom)
     CHECK(jump <= 2);                            // ...and none jumped to the top
 }
 
-namespace
-{
-    /// Step `b` until `done`, the console serviced and `key` offered until taken. @return whether it came
-    template <typename F> bool step_until(Board &b, F done, uint64_t cycles, char key = 0)
-    {
-        const uint64_t end = b.cpu->cycles() + cycles;
-        while (b.cpu->cycles() < end)
-        {
-            if (done())
-                return true;
-            b.cpu->step();
-            b.console->service();
-            uint8_t ch = 0;
-            while (b.console->output(ch))
-                ;
-            if (key && b.console->key(static_cast<uint8_t>(key)))
-                key = 0;
-        }
-        return done();
-    }
-} // namespace
-
 TEST(c800_after_a_bootsel_boot_starts_the_image_in_ram_again)
 {
     Board b(true);
@@ -1985,10 +2137,10 @@ TEST(c800_after_a_bootsel_boot_starts_the_image_in_ram_again)
         rom_a->poke(0x7C000 + a, 0xFF);        // no flash to go back to
     }
     b.reset();
-    CHECK_EQ(b.run(BOOT), GREETING);
-    CHECK(has(b.run(BOOT, "C800R\r"), GREETING.c_str()));
+    CHECK_EQ(b.until(GREETING), GREETING);
+    CHECK(has(b.until(GREETING, "C800R\r"), GREETING.c_str()));
     CHECK_EQ(b.bridge().window(3), 0x7F);
-    CHECK(has(b.run(BOOT, "C680.C684\r"), "C680: 00 01 02 7F 7F"));
+    CHECK(has(b.command("C680.C684\r"), "C680: 00 01 02 7F 7F"));
 }
 
 TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
@@ -1996,7 +2148,7 @@ TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     Decoder &bus = b.machine->bus();
     b.machine->find<UsbCard>()->key(0xE1, true);      // Shift: a USB key event, but no character
     b.machine->find<UsbCard>()->key(0xE1, false);
@@ -2006,15 +2158,14 @@ TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
                              "C410: 00 00 00 00 01 00 0A 03\r" // ...memory to memory, at once
                              "C406: 01 01\r"     // channel 0's block: armed, as for the SD card
                              "C5B0: 01\r";       // USB: the key event interrupts
-    b.run(keys.size() * 25'000 + BOOT / 2, keys);
+    b.command(keys);
     record(b, SoundFw::NOP, 1);                  // the sound card: a REPLY waiting, its event interrupt on
     dev(b).write(SoundCard3::IEN, SoundCard3::INT_EVT);
-    b.run(FRAME);
-    REQUIRE(dev(b).irq());
+    REQUIRE(b.run_until([&] { return dev(b).irq(); }));
     REQUIRE(bus.irq());
     REQUIRE(b.machine->find<DmaController>()->peek_channel(0, DmaController::CTRL) & 1);
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK(!bus.irq());
     CHECK_EQ(bus.peek(0xC40D), 0);               // no terminal count left (STATUS)
     CHECK_EQ(b.machine->find<DmaController>()->peek_channel(0, DmaController::CTRL) & 1, 0);    // channel 0 stopped
@@ -2025,9 +2176,9 @@ TEST(break_stops_the_dma_and_quiets_what_would_interrupt)
     const std::string lbl = read_file(EMU_BIOS_ROM ".lbl");
     const unsigned echo = label(lbl, "ECHO"), wozmon = label(lbl, "WOZMON");
     REQUIRE(echo >= 0xC800 && wozmon >= 0xC800);
-    b.run(BOOT, "300: 58 A9 5A 20 " + hex(echo) + " " + hex(echo >> 8) + " 78 4C " + hex(wozmon) + " " +
-                    hex(wozmon >> 8) + "\r");
-    CHECK(has(b.run(BOOT, "300R\r"), "0300: 58Z"));
+    b.command("300: 58 A9 5A 20 " + hex(echo) + " " + hex(echo >> 8) + " 78 4C " + hex(wozmon) + " " +
+              hex(wozmon >> 8) + "\r");
+    CHECK(has(b.command("300R\r"), "0300: 58Z"));
 }
 
 namespace
@@ -2040,9 +2191,9 @@ namespace
         const unsigned echo = label(lbl, "ECHO"), wozmon = label(lbl, "WOZMON");
         if (echo < 0xC800 || wozmon < 0xC800)
             return false;
-        b.run(BOOT, "300: 58 A9 5A 20 " + hex(echo) + " " + hex(echo >> 8) + " 78 4C " + hex(wozmon) + " " +
-                        hex(wozmon >> 8) + "\r");
-        return has(b.run(BOOT, "300R\r"), "0300: 58Z");
+        b.command("300: 58 A9 5A 20 " + hex(echo) + " " + hex(echo >> 8) + " 78 4C " + hex(wozmon) + " " +
+                  hex(wozmon >> 8) + "\r");
+        return has(b.command("300R\r"), "0300: 58Z");
     }
 } // namespace
 
@@ -2052,16 +2203,16 @@ TEST(break_turns_the_vias_interrupts_off)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     Decoder &bus = b.machine->bus();
     const std::string keys = "C34B: 40\r"     // ACR: timer 1 free-running
                              "C34E: C0\r"     // IER: set timer 1's
                              "C344: 00 10\r"; // T1 $1000: writing the high byte starts it
-    b.run(keys.size() * 25'000 + BOOT / 2, keys);
-    REQUIRE(bus.irq());
+    b.command(keys);
+    REQUIRE(b.run_until([&] { return bus.irq(); })); // the timer's first time-out
     REQUIRE(bus.peek(0xC34E) == 0xC0);
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK(!bus.irq());
     CHECK_EQ(bus.peek(0xC34E), 0x80); // IER: none enabled (bit 7 reads 1)
     CHECK(bus.peek(0xC34D) & 0x40);   // the timer runs on: its flag is set, but can't interrupt
@@ -2074,16 +2225,16 @@ TEST(break_clears_a_front_panel_key_already_pending)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     Decoder &bus = b.machine->bus();
     ConsoleCard *panel = b.machine->find<ConsoleCard>();
     REQUIRE(panel != nullptr);
-    b.run(BOOT, "C718: 01\r");          // IEN: a key interrupts
+    b.command("C718: 01\r");            // IEN: a key interrupts
     panel->press(ConsoleCard::LOAD_ADRS);
     REQUIRE(bus.irq());
     REQUIRE(bus.peek(0xC719) == 1);
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK(!bus.irq());
     CHECK_EQ(bus.peek(0xC719), 0);
     CHECK_EQ(bus.peek(0xC718), 0);
@@ -2099,16 +2250,17 @@ TEST(break_clears_the_clocks_tick_and_the_time_runs_on)
     REQUIRE(bridge != nullptr);
     b.machine->bus().set_cpu_rate(1'000'000); // a second in a million cycles
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     Decoder &bus = b.machine->bus();
     b.run(1'100'000);                 // a second: TICK
     REQUIRE((bus.peek(0xC687) & 0x80) == 0x80);
     const uint8_t sec = bus.peek(0xC690);
     b.cpu->nmi();
-    std::string out = b.run(20'000);
+    const unsigned wozmon = label(bios_labels(), "WOZMON");
+    REQUIRE(b.run_until([&] { return b.cpu->regs().pc == wozmon; })); // Break's QUIET done, on its way to the prompt
     CHECK(!bus.irq());
     CHECK_EQ(bus.peek(0xC687) & 0x80, 0); // TICK cleared
-    CHECK(has(out + b.run(BOOT), "\\"));
+    b.until("\\");                       // the prompt
     b.run(1'100'000);
     CHECK_NE(bus.peek(0xC690), sec);      // still counting
 }
@@ -2121,15 +2273,14 @@ TEST(break_turns_the_bridge_s_tick_off)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     put_program(b, {0x78,                         // SEI
                     0xA9, 0x20, 0x8D, 0xA8, 0xC6, // LDA #MSIE; STA NB_TBCTL
                     0x4C, 0x06, 0x03});           // JMP *
-    b.run(BOOT, "300R\r");
-    REQUIRE((b.bridge().tbctl() & BackplaneBridge::TB_MSIE) != 0);
-    REQUIRE(b.machine->bus().irq());
+    REQUIRE(b.run_until([&] { return b.cpu->regs().pc == 0x0306 && b.machine->bus().irq(); }, LIMIT, "300R\r"));
+    REQUIRE((b.bridge().tbctl() & BackplaneBridge::TB_MSIE) != 0); // spinning, the tick interrupting
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK_EQ(b.bridge().tbctl() & BackplaneBridge::TB_MSIE, 0); // (MSF and OVR come back with the ticks: nothing acknowledges)
     CHECK(!b.machine->bus().irq());
     CHECK(cli_runs(b));
@@ -2144,17 +2295,17 @@ TEST(break_turns_the_mirror_off_and_the_divider_to_1)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     put_program(b, {0x78,                         // SEI
                     0xA9, 0x80, 0x8D, 0xAF, 0xC6, // LDA #MIRE; STA NB_MIRCTL
                     0xA9, 0x05, 0x8D, 0xB0, 0xC6, // LDA #5; STA NB_TBDIVL
                     0x9C, 0xB1, 0xC6,             // STZ NB_TBDIVH
                     0x4C, 0x0E, 0x03});           // JMP *
-    b.run(BOOT, "300R\r");
+    REQUIRE(b.run_until([&] { return b.cpu->regs().pc == 0x030E; }, LIMIT, "300R\r"));
     REQUIRE(b.bridge().mirctl() & BackplaneBridge::MIR_MIRE); // (MLATE too: no channel takes the request)
     REQUIRE(b.bridge().tbdiv() == 5);
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK_EQ(b.bridge().mirctl(), 0);
     CHECK_EQ(b.bridge().tbdiv(), 1);
     CHECK(!b.bridge().mirror_request());
@@ -2168,14 +2319,14 @@ TEST(break_turns_the_window_shadow_off)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     put_program(b, {0x78,                         // SEI
                     0xA9, 0x80, 0x8D, 0xB2, 0xC6, // LDA #SHE; STA NB_SHCTL
                     0x4C, 0x06, 0x03});           // JMP *
-    b.run(BOOT, "300R\r");
+    REQUIRE(b.run_until([&] { return b.cpu->regs().pc == 0x0306; }, LIMIT, "300R\r"));
     REQUIRE(b.bridge().shctl() & BackplaneBridge::SH_SHE);
     b.cpu->nmi();
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK_EQ(b.bridge().shctl() & BackplaneBridge::SH_SHE, 0);
     CHECK(cli_runs(b));
 }
@@ -2185,12 +2336,12 @@ TEST(break_finds_the_screen_whatever_its_zero_page_says)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "E4: 00\r");                     // VOK: a program said there's no screen
+    b.until(GREETING);
+    b.command("E4: 00\r");                       // VOK: a program said there's no screen
     b.cpu->nmi();
-    b.run(BOOT);
+    b.until("\\"); // the prompt
     CHECK_EQ(b.machine->bus().peek(0xE4), 0xFF);
-    b.run(BOOT, "C680\r");
+    b.command("C680\r");
     CHECK(b.find_row("C680: 00") >= 0);
 }
 
@@ -2199,9 +2350,9 @@ TEST(a_scroll_with_no_dma_controller_gives_up_rather_than_hangs)
     Board b(false, true, {}, "", {"dma"});
     REQUIRE(b.ok());
     b.reset();
-    CHECK_EQ(b.run(BOOT), GREETING);
-    b.run(BOOT, "E3: 1D FF\r");                  // the bottom row, and VOK set by a program
-    CHECK(has(b.run(8 * BOOT, "C680\r"), "C680: 00"));
+    CHECK_EQ(b.until(GREETING), GREETING);
+    b.command("E3: 1D FF\r");                    // the bottom row, and VOK set by a program
+    CHECK(has(b.command("C680\r"), "C680: 00")); // a scroll that hung would never come back
 }
 
 TEST(break_during_a_burst_limited_scroll_stops_it)
@@ -2209,19 +2360,20 @@ TEST(break_during_a_burst_limited_scroll_stops_it)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C47E: 01\r");                   // a cycle back to the CPU every byte
-    b.run(BOOT, "E3: 1D\r");                     // the cursor on the bottom row
+    b.until(GREETING);
+    b.command("C47E: 01\r");                     // a cycle back to the CPU every byte
+    b.command("E3: 1D\r");                       // the cursor on the bottom row
     Decoder &bus = b.machine->bus();
     const DmaController &dma = *b.machine->find<DmaController>();
-    REQUIRE(step_until(b, [&] { return (dma.peek_channel(1, DmaController::CTRL) & 1) != 0; }, BOOT, '\r')); // a scroll under way (the port's channel 1)
+    REQUIRE(b.run_until([&] { return (dma.peek_channel(1, DmaController::CTRL) & 1) != 0; }, LIMIT,
+                        "\r")); // a scroll under way (the port's channel 1)
     b.cpu->nmi();
     const unsigned wozmon = label(read_file(EMU_BIOS_ROM ".lbl"), "WOZMON");
-    REQUIRE(step_until(b, [&] { return b.cpu->regs().pc == wozmon; }, BOOT));
+    REQUIRE(b.run_until([&] { return b.cpu->regs().pc == wozmon; }));
     CHECK_EQ(dma.peek_channel(1, DmaController::CTRL) & 1, 0); // stopped by Break, not left to run
     CHECK_EQ(bus.peek(0xC4BE), 0);               // and the port's DRQ off
-    b.run(BOOT);                                 // the monitor's prompt: SERSET empties COM1's FIFO on the way
-    CHECK(has(b.run(BOOT, "C680\r"), "C680: 00"));
+    b.until("\\"); // the monitor's prompt: SERSET, WOZMON's first, empties COM1's FIFO, so no key before it
+    CHECK(has(b.command("C680\r"), "C680: 00"));
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("C680: 00"));
 }
@@ -2231,10 +2383,10 @@ TEST(a_scroll_leaves_the_dma_master_enable_as_it_was)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C47E: 70\r");                   // DMA off, as a program may leave it
-    b.run(BOOT, "E3: 1D\r");
-    b.run(BOOT, "C680\r");
+    b.until(GREETING);
+    b.command("C47E: 70\r");                     // DMA off, as a program may leave it
+    b.command("E3: 1D\r");
+    b.command("C680\r");
     CHECK_EQ(b.machine->bus().peek(0xC47E), 0x70);
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("C680: 00"));
@@ -2245,14 +2397,14 @@ TEST(the_demo_runs_with_the_dma_master_enable_off)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C47E: 70\r");
+    b.until(GREETING);
+    b.command("C47E: 70\r");
     start_demo(b);
-    b.run(video_frames(20));
+    REQUIRE(past_fade(b)); // the demo under way, its fade done
     REQUIRE(b.machine->find<VideoCard>()->peek(VideoCard::CTRL) == 0x0F);
     CHECK_EQ(b.machine->find<VideoCard>()->card_peek(DEMO_SPR + 11 * 8 + 6), 0x18); // the sprite table, by port DMA
     CHECK_EQ(b.machine->find<VideoCard>()->card_peek(DEMO_RIPPLE + 239 * 256 + 255) & 0xF0, 0x50); // the ripple, too
-    CHECK(has(b.run(video_frames(10), "X"), "\\"));
+    b.until("\\", "X"); // a key: the monitor's prompt
     CHECK_EQ(b.machine->bus().peek(0xC47E), 0x70);
 }
 
@@ -2263,11 +2415,11 @@ TEST(c806_stops_a_programs_dma_before_its_fills)
     std::remove(rom.c_str());
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C47E: 01\r");                   // a burst limit, so the monitor still runs...
-    b.run(BOOT, "C420: 00 00 02 00 00 00 45 01\r"); // ...beside channel 2 feeding the sound card for ever
+    b.until(GREETING);
+    b.command("C47E: 01\r");                     // a burst limit, so the monitor still runs...
+    b.command("C420: 00 00 02 00 00 00 45 01\r");   // ...beside channel 2 feeding the sound card for ever
     REQUIRE(b.machine->find<DmaController>()->peek_channel(2, DmaController::CTRL) & 1);
-    b.run(4 * BOOT, "C806R\r");
+    CHECK(to_apple(b, "C806R\r"));
     CHECK(b.bridge().apple());
     CHECK_EQ(b.cpu->regs().pc, 0xFA67);          // the IIe ROM's reset code ran
 }
@@ -2284,13 +2436,13 @@ TEST(c806_stops_a_programs_channel_5_copy_before_its_fills)
     std::remove(rom.c_str());
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     Decoder &bus = b.machine->bus();
     for (uint32_t i = 0; i < 16; ++i)
         bus.write_physical(0x60000 + i, 0xA5);  // the program's data, in bank 6 (the clear leaves it)
-    b.run(BOOT, "C47E: 00\r");                   // BURST 0, the master off
-    b.run(BOOT, "C458: F0 BF 0E\r");             // channel 5's DEST $0EBFF0: 16 bytes up to the fill's zero byte
-    b.run(BOOT, "C450: 00 00 06 00 10 00 48 03\r"); // ADDR $060000, COUNT 16, AUTO memory to memory, REQ
+    b.command("C47E: 00\r");                     // BURST 0, the master off
+    b.command("C458: F0 BF 0E\r");               // channel 5's DEST $0EBFF0: 16 bytes up to the fill's zero byte
+    b.command("C450: 00 00 06 00 10 00 48 03\r");   // ADDR $060000, COUNT 16, AUTO memory to memory, REQ
     DmaController &dma = *b.machine->find<DmaController>();
     REQUIRE(dma.peek_channel(5, DmaController::CTRL) == (DmaController::ENABLE | DmaController::REQ));
     const unsigned apple = label(bios_labels(), "APPLE");
@@ -2303,7 +2455,7 @@ TEST(c806_stops_a_programs_channel_5_copy_before_its_fills)
                     bus.peek_physical(0xEBFF0) != 0xA5;
         }
     };
-    b.run(4 * BOOT, "C806R\r");
+    CHECK(to_apple(b, "C806R\r"));
     b.on_step = nullptr;
     REQUIRE(entered && armed);                   // the premise: still armed, nothing copied, as C806 starts
     REQUIRE(b.bridge().apple());
@@ -2321,15 +2473,15 @@ TEST(a_scroll_and_break_leave_a_programs_control_as_they_found_it)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C47E: 50\r");                   // BURST 5, the master off: a program's
-    b.run(BOOT, "E3: 1D\r");                     // the cursor on the bottom row
-    b.run(BOOT, "C680\r");                       // so this scrolls the screen
+    b.until(GREETING);
+    b.command("C47E: 50\r");                     // BURST 5, the master off: a program's
+    b.command("E3: 1D\r");                       // the cursor on the bottom row
+    b.command("C680\r");                         // so this scrolls the screen
     CHECK_EQ(b.row(29), std::string("_"));
     CHECK_EQ(b.row(28), std::string("C680: 00"));
     CHECK_EQ(b.machine->bus().peek(0xC47E), 0x50);
     b.cpu->nmi();                                // Break
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK_EQ(b.machine->bus().peek(0xC47E), 0x50);
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
         CHECK_EQ(b.machine->find<DmaController>()->peek_channel(n, DmaController::CARD), DmaController::CARD_RESET[n]);
@@ -2344,23 +2496,23 @@ TEST(break_stops_and_clears_channels_4_to_7)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     DmaController &dma = *b.machine->find<DmaController>();
-    b.run(BOOT, "C47E: 01\r");                   // BURST 0, the master on
-    b.run(BOOT, "C468: 00 30 00\r");             // channel 6's DEST $003000
-    b.run(BOOT, "C460: 00 31 00 00 01 00 08 03\r"); // ADDR $003100, COUNT 1, memory to memory, REQ: it runs
+    b.command("C47E: 01\r");                     // BURST 0, the master on
+    b.command("C468: 00 30 00\r");               // channel 6's DEST $003000
+    b.command("C460: 00 31 00 00 01 00 08 03\r");   // ADDR $003100, COUNT 1, memory to memory, REQ: it runs
     REQUIRE(dma.peek(DmaController::STATUS) & 0x40); // (bit 1 too, by now: the scroll's port DMA, channel 1)
     REQUIRE(dma.peek_channel(6, DmaController::MODE) == DmaController::MEM_TO_MEM);
-    b.run(BOOT, "C45C: 05\r");                   // channel 5's CARD: module 5, which no card answers
-    b.run(BOOT, "C41D: 20\r");                   // IEN: channel 5's terminal count interrupts
-    b.run(BOOT, "C450: 00 40 00 00 10 00 00 01\r"); // ADDR $4000, COUNT 16, single, card to memory; armed
+    b.command("C45C: 05\r");                     // channel 5's CARD: module 5, which no card answers
+    b.command("C41D: 20\r");                     // IEN: channel 5's terminal count interrupts
+    b.command("C450: 00 40 00 00 10 00 00 01\r");   // ADDR $4000, COUNT 16, single, card to memory; armed
     REQUIRE(dma.peek_channel(5, DmaController::CTRL) == DmaController::ENABLE);
     REQUIRE(dma.peek(DmaController::IEN) == 0x20);
     REQUIRE(dma.peek_channel(5, DmaController::CARD) == 0x05);
     REQUIRE(dma.peek(DmaController::STATUS) & 0x40);
     const uint8_t control = dma.peek(DmaController::CONTROL);
     b.cpu->nmi();                                // Break
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK_EQ(dma.peek_channel(5, DmaController::CTRL), 0x00);
     CHECK_EQ(dma.peek(DmaController::IEN), 0x00);
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
@@ -2378,7 +2530,7 @@ TEST(break_leaves_the_controller_idle)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     DmaController &dma = *b.machine->find<DmaController>();
     Decoder &bus = b.machine->bus();
     // Between instructions, as a program would (the monitor's own scrolls use channel 1): the master off, so nothing
@@ -2397,7 +2549,7 @@ TEST(break_leaves_the_controller_idle)
     REQUIRE(dma.peek(DmaController::IEN) == 0xFF);
     REQUIRE(bus.peek(0xC6AF) & 0x80);
     b.cpu->nmi();                                // Break
-    CHECK(has(b.run(BOOT), "\\"));
+    b.until("\\"); // the prompt
     CHECK_EQ(dma.peek(DmaController::ACTIVE), 0x00);
     CHECK_EQ(dma.peek(DmaController::IEN), 0x00);
     for (unsigned n = 0; n < DmaController::CHANNELS; ++n)
@@ -2434,15 +2586,15 @@ TEST(apple_ii_mode_starts_with_the_dma_controller_as_reset_and_losing_no_cycle_t
     std::remove(rom.c_str());
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     DmaController &dma = *b.machine->find<DmaController>();
-    b.run(BOOT, "C47E: 01\r");                   // a burst limit, so the monitor still runs:
-    b.run(BOOT, "C40C: 05\r");                   // channel 0's CARD moved to module 5, which no card answers
-    b.run(BOOT, "C420: 00 00 02 00 00 00 45 01\r"); // channel 2 feeding the sound card for ever
+    b.command("C47E: 01\r");                     // a burst limit, so the monitor still runs:
+    b.command("C40C: 05\r");                     // channel 0's CARD moved to module 5, which no card answers
+    b.command("C420: 00 00 02 00 00 00 45 01\r");   // channel 2 feeding the sound card for ever
 
     REQUIRE(dma.peek_channel(2, DmaController::CTRL) & 1);
     REQUIRE(dma.peek_channel(0, DmaController::CARD) == 0x05);
-    b.run(4 * BOOT, "C806R\r");
+    CHECK(to_apple(b, "C806R\r"));
     REQUIRE(b.bridge().apple());
     REQUIRE(b.cpu->regs().pc == 0xFA67);
     CHECK_EQ(dma.peek(DmaController::CONTROL), 0x70);
@@ -2457,7 +2609,9 @@ TEST(apple_ii_mode_starts_with_the_dma_controller_as_reset_and_losing_no_cycle_t
     CountingMaster counted(dma);
     bus.set_master(&counted);
     const uint64_t c0 = b.cpu->cycles();
-    b.run(17'030);                               // an Apple II frame (65 x 262 cycles)
+    // A span, not a wait: the observation window, an Apple II frame (65 x 262 cycles) with the stand-in already at
+    // its JMP *. Nothing is to happen in it (no cycle taken by DMA), so no condition can end it sooner.
+    b.run(17'030);
     bus.set_master(&dma);
     std::printf("  Apple II mode: %llu cycles run, %llu taken by DMA\n",
                 static_cast<unsigned long long>(b.cpu->cycles() - c0), static_cast<unsigned long long>(counted.stolen));
@@ -2531,11 +2685,10 @@ TEST(golden_frame_the_monitors_text_screen)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    CHECK_EQ(b.run(BOOT), GREETING);
+    CHECK_EQ(b.until(GREETING), GREETING);
     const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
-    b.run(SPLASH_TIME);
-    REQUIRE(card->splash_frame() == -1);
+    REQUIRE(b.run_until([&] { return card->splash_frame() == -1; }, cycles(SPLASH_TIME, b))); // the splash's 5 s over
     REQUIRE(card->frames() < MONITOR_FRAME);
     run_to_frame(b, MONITOR_FRAME);
     CHECK_EQ(b.row(1), std::string("BACKPLANE BIOS 0.26"));
@@ -2547,7 +2700,7 @@ TEST(the_demos_screen_starts_in_a_blank_whole_and_in_colour)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     const VideoCard *card = b.machine->find<VideoCard>();
     REQUIRE(card != nullptr);
     // CTRL turning $0F (display, both layers, sprites) starts the demo's screen. The demo writes it in a vertical
@@ -2566,10 +2719,11 @@ TEST(the_demos_screen_starts_in_a_blank_whole_and_in_colour)
             before.assign(card->frame(), card->frame() + VideoCard::WIDTH * VideoCard::HEIGHT);
         }
     };
-    CHECK(b.run(video_frames(4), "C803R\r").find("C803: 4C\\") == std::string::npos); // C803 took the card
+    std::string out = b.type("C803R\r");
     for (int f = 0; f < 60 && !on; ++f)
-        b.run(FRAME);
+        out += b.run(FRAME);
     b.on_step = nullptr;
+    CHECK(out.find("C803: 4C\\") == std::string::npos); // C803 took the card
     REQUIRE(on);
     std::printf("  CTRL $0F at line %u, after frame %llu\n", line, static_cast<unsigned long long>(at));
     CHECK(line >= VideoCard::HEIGHT);            // in the vertical blank
@@ -2648,20 +2802,20 @@ TEST(the_boot_clears_ap8_with_no_video_card_and_keeps_it_with_one)
         b.reset();
         CHECK_EQ(b.bridge().id(), 0xD4);
         CHECK_EQ(b.bridge().map(), 0x01);
-        CHECK_EQ(b.run(BOOT), GREETING);
+        CHECK_EQ(b.until(GREETING), GREETING);
         CHECK_EQ(b.bridge().map(), 0x00);
         CHECK(winh_clear(b.bridge()));
         // A W1 block 32 write lands in bank 8's RAM (as the backplane carries it) and reads back.
         b.machine->bus().write_bus(0x80123, 0x00);
-        CHECK(has(b.run(BOOT, "C681: 20\r4123: 5A\r4123\r"), "4123: 5A"));
+        CHECK(has(b.command("C681: 20\r4123: 5A\r4123\r"), "4123: 5A"));
         CHECK_EQ(b.machine->bus().peek_bus(0x80123), 0x5A); // W1 block 32, +$0123
-        CHECK(has(b.run(BOOT, "C6A5\r"), "C6A5: 00"));
+        CHECK(has(b.command("C6A5\r"), "C6A5: 00"));
     }
     {
         Board b;
         REQUIRE(b.ok());
         b.reset();
-        b.run(BOOT);
+        b.until(GREETING);
         CHECK_EQ(b.bridge().map(), 0x01);
         CHECK(winh_clear(b.bridge()));
         CHECK(b.find_row("BACKPLANE BIOS 0.26") >= 0); // the screen through the aperture's old address, as before
@@ -2683,16 +2837,16 @@ TEST(break_clears_winnh_and_vech_and_sets_map_by_the_card)
             Board b(false, video);
             REQUIRE(b.ok());
             b.reset();
-            b.run(BOOT);
+            b.until(GREETING);
             put_program(b, {0xA9, APER_H, 0x8D, 0xA1, 0xC6,  // LDA #$0E; STA NB_WIN1H
                             0x8D, 0xA2, 0xC6,                // STA NB_WIN2H
                             0x9C, 0xA5, 0xC6,                // STZ NB_MAP
                             0x4C, 0x0B, 0x03});              // JMP *
-            b.run(BOOT, "300R\r");
+            REQUIRE(b.run_until([&] { return b.cpu->regs().pc == 0x030B; }, LIMIT, "300R\r"));
             REQUIRE(b.bridge().winh(1) == APER_H);
             REQUIRE(b.bridge().map() == 0x00);
             b.cpu->nmi();
-            CHECK(has(b.run(BOOT), "\\"));
+            b.until("\\"); // the prompt
             CHECK(winh_clear(b.bridge()));
             CHECK_EQ(b.bridge().map(), video ? 0x01 : 0x00);
             CHECK_EQ(b.bridge().window(1), 0x01);
@@ -2701,15 +2855,15 @@ TEST(break_clears_winnh_and_vech_and_sets_map_by_the_card)
             Board b(false, video);
             REQUIRE(b.ok());
             b.reset();
-            b.run(BOOT);
+            b.until(GREETING);
             put_program(b, {0xA9, APER_H, 0x8D, 0xA1, 0xC6,  // LDA #$0E; STA NB_WIN1H
                             0xA9, 0x05, 0x8D, 0xA4, 0xC6,    // LDA #5; STA NB_VECH
                             0x9C, 0xA5, 0xC6,                // STZ NB_MAP
                             0x4C, static_cast<uint8_t>(brk), static_cast<uint8_t>(brk >> 8)}); // JMP BREAK
-            CHECK(has(b.run(BOOT, "300R\r"), "\\"));
+            CHECK(has(b.command("300R\r"), "\\"));
             CHECK(winh_clear(b.bridge()));
             CHECK_EQ(b.bridge().map(), video ? 0x01 : 0x00);
-            CHECK(has(b.run(BOOT, "C681\r"), "C681: 01"));
+            CHECK(has(b.command("C681\r"), "C681: 01"));
         }
     }
 }
@@ -2730,7 +2884,7 @@ TEST(vputc_draws_through_e00000_with_ap8_clear_and_puts_win2h_back)
         card->card_poke(CELL, ' ');
         fill_bank8(b);
         put_program(b, print_q(win2h, true));
-        CHECK(has(b.run(BOOT, "300R\r"), "Q"));
+        CHECK(has(b.command("300R\r"), "Q"));
         CHECK_EQ(card->card_peek(CELL), 'Q');
         CHECK_EQ(b.machine->bus().peek_physical(0x0310), win2h); // WIN2H, W2 and MAP as the program left them
         CHECK_EQ(b.machine->bus().peek_physical(0x0311), 0x03);
@@ -2748,16 +2902,16 @@ TEST(c800r_with_winnh_and_vech_left_set_boots_with_w1_on_ram_block_1)
     Board b;
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
-    b.run(BOOT, "C6A1: 0E 0E 00 05\r");
+    b.until(GREETING);
+    b.command("C6A1: 0E 0E 00 05\r");
     REQUIRE(b.bridge().winh(1) == APER_H);
     REQUIRE(b.bridge().vech() == 0x05);
-    CHECK(has(b.run(SPLASH_TIME, "C800R\r"), GREETING.c_str()));
+    CHECK(has(b.until(GREETING, "C800R\r"), GREETING.c_str()));
     CHECK(winh_clear(b.bridge()));
     CHECK_EQ(b.bridge().window(1), 0x01);
     CHECK_EQ(b.bridge().map(), 0x01);
     b.machine->bus().write_bus(0x04123, 0x5C); // RAM block 1
-    CHECK(has(b.run(BOOT, "4123\r"), "4123: 5C"));
+    CHECK(has(b.command("4123\r"), "4123: 5C"));
 }
 
 TEST(c800r_with_win0h_left_set_runs_its_stub_in_ram_block_0)
@@ -2771,7 +2925,7 @@ TEST(c800r_with_win0h_left_set_runs_its_stub_in_ram_block_0)
         Board b;
         REQUIRE(b.ok());
         b.reset();
-        b.run(BOOT);
+        b.until(GREETING);
         const std::vector<uint8_t> p = {0xA9, h, 0x8D, 0xA0, 0xC6, 0x4C, 0x00, 0xC8}; // STA NB_WIN0H; JMP $C800
         for (size_t i = 0; i < p.size(); ++i)
             b.machine->bus().write_bus(static_cast<uint32_t>(0x04000 + i), p[i]);
@@ -2789,7 +2943,7 @@ TEST(c800r_with_win0h_left_set_runs_its_stub_in_ram_block_0)
         } fetch;
         fetch.nb = &b.bridge();
         b.cpu->set_observer(&fetch);
-        const bool greeted = has(b.run(SPLASH_TIME, "4000R\r"), GREETING.c_str());
+        const bool greeted = has(b.until(GREETING, "4000R\r"), GREETING.c_str());
         b.cpu->set_observer(nullptr);
         if (!greeted || fetch.moved != 0)
             std::printf("  WIN0H %02X: greeting %d, stub fetches %d, through WIN0H %d\n", h, greeted, fetch.seen,
@@ -2812,12 +2966,12 @@ TEST(c818_apple_ii_mode_with_win2h_left_on_0e_starts_the_image)
     std::remove(zero.c_str());
     REQUIRE(b.ok());
     b.reset();
-    b.run(BOOT);
+    b.until(GREETING);
     std::vector<uint8_t> p = {0xA9, APER_H, 0x8D, 0xA2, 0xC6}; // LDA #$0E; STA NB_WIN2H
     const std::vector<uint8_t> call = c818_call(0, 0xA1);
     p.insert(p.end(), call.begin(), call.end());
     put_program(b, p);
-    b.run(2 * BOOT, "300R\r");
+    CHECK(to_apple(b, "300R\r"));
     CHECK(b.bridge().apple());
     CHECK_EQ(b.cpu->regs().pc, 0xFA67);                      // the stand-in's JMP *
     CHECK_EQ(b.machine->bus().peek_physical(0x00300), 0xB0); // image 0's mark
@@ -2837,7 +2991,7 @@ TEST(c818_apple_ii_mode_with_win0h_left_set_starts_the_image)
         std::remove(zero.c_str());
         REQUIRE(b.ok());
         b.reset();
-        b.run(BOOT);
+        b.until(GREETING);
         const std::vector<uint8_t> p = {0xA9, h,    0x8D, 0xA0, 0xC6, // LDA #h; STA NB_WIN0H
                                         0xA9, 0x00, 0xA2, 0xA1, 0xA0, 0x5A, // LDA #0; LDX #$A1; LDY #$5A
                                         0x4C, 0x18, 0xC8};                  // JMP $C818
@@ -2846,7 +3000,7 @@ TEST(c818_apple_ii_mode_with_win0h_left_set_starts_the_image)
         VideoCard *card = b.machine->find<VideoCard>();
         for (uint32_t a = 0; a < 0x200; ++a)
             card->card_poke(a, 0x77);
-        b.run(2 * BOOT, "4000R\r");
+        CHECK(to_apple(b, "4000R\r"));
         int written = 0; // card bytes $000-$1FF (W0's zero page and stack through WIN0H $0E) changed
         for (uint32_t a = 0; a < 0x200; ++a)
             written += card->card_peek(a) != 0x77;
