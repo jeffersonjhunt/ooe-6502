@@ -11,9 +11,11 @@
 
 #include "harness.h"
 
+#include "bus_cycle.h"
 #include "sid_file.h"
 #include "sound_card.h"
 
+#include <cstdio>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -103,20 +105,65 @@ namespace
                 return;
             start_sid(card, *plan);
             for (uint64_t t = 0; t < clocks; t += 64)
-            {
-                card.advance_clocks(64);
-                if (card.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST)
-                {
-                    CHECK_EQ(card.read(SoundCard::MBIN), static_cast<uint8_t>(frames + 1));
-                    ++frames;
-                }
-            }
+                step();
             CHECK(card.cpu().state() == Cpu6502::State::Running);
+        }
+        /// 64 SID clocks on, a play call's sync point counted.
+        void step()
+        {
+            card.advance_clocks(64);
+            if (card.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST)
+            {
+                CHECK_EQ(card.read(SoundCard::MBIN), static_cast<uint8_t>(frames + 1));
+                ++frames;
+            }
+        }
+        /// On until `done()` holds, 64 clocks at a time; `limit` clocks at most (only how long before it counts as
+        /// never). Not by then: said, and false.
+        template <typename F>
+        bool until(F done, const char *what, uint64_t limit = 10 * 19656) // ten PAL frames
+        {
+            for (uint64_t t = 0; !done(); t += 64)
+            {
+                if (t >= limit)
+                {
+                    std::printf("  until: no %s in %llu clocks\n", what, static_cast<unsigned long long>(limit));
+                    return false;
+                }
+                step();
+            }
+            return true;
         }
         uint8_t reg(unsigned r) const { return card.sid(0)[r]; }
     };
 
     constexpr uint64_t PAL_FRAME = 19656, NTSC_FRAME = 17095, SLACK = 2000; // reset, init: under a frame
+
+    /// On a bare card until `done()` holds, 64 clocks at a time; ten frames at most (only how long before it counts
+    /// as never). Not by then: said, and false.
+    template <typename F>
+    bool until(SoundCard &card, F done, const char *what)
+    {
+        for (uint64_t t = 0; !done(); t += 64)
+        {
+            if (t >= 10 * PAL_FRAME)
+            {
+                std::printf("  until: no %s in ten frames\n", what);
+                return false;
+            }
+            card.advance_clocks(64);
+        }
+        return true;
+    }
+
+    /// The 6510 fetching the instruction at `at` (an opcode fetch there), once seen.
+    struct Returned : CycleObserver
+    {
+        const uint16_t at;
+        bool seen{false};
+        explicit Returned(uint16_t a) : at(a) {}
+        void on_cycle(const BusCycle &c) override { seen = seen || (c.sync && c.addr == at); }
+    };
 } // namespace
 
 // --- the header -------------------------------------------------------------
@@ -336,9 +383,11 @@ TEST(init_gets_the_song_less_one)
     Header h;
     h.play = 0x1009, h.songs = 5, h.start = 4;
     const SidFile f = parsed(h, COUNTER);
-    Played start(f, PAL_FRAME);
+    Played start(f, 0);
+    CHECK(start.until([&] { return start.frames >= 1; }, "the first play call")); // init has run
     CHECK_EQ(start.card.ram()[0xC000], 3);
-    Played second(f, PAL_FRAME, 2);
+    Played second(f, 0, 2);
+    CHECK(second.until([&] { return second.frames >= 1; }, "the first play call"));
     CHECK_EQ(second.card.ram()[0xC000], 1);
 }
 
@@ -447,13 +496,16 @@ TEST(an_rsid_reads_ff_at_d011_and_d012_and_a_psid_the_raster_line)
                                        0xAD, 0x12, 0xD0, 0xC9, 0xC8, 0xD0, 0xF9, 0x8D, 0x03, 0xC0, 0x60};
     Header h; // play 0
     h.rsid = true;
+    // A named span: two frames, in which a PSID's raster reaches line 200 (below); an RSID's $D012 reads $FF, so its
+    // wait never ends, and nothing marks that it never will.
     Played r(parsed(h, code), 2 * PAL_FRAME);
     CHECK_EQ(r.card.ram()[0xC001], 0xFF);
     CHECK_EQ(r.card.ram()[0xC002], 0xFF);
     CHECK_EQ(r.card.ram()[0xC003], 0x00); // still waiting
     CHECK(!r.card.raster_shown());
     h.rsid = false;
-    Played p(parsed(h, code), 2 * PAL_FRAME);
+    Played p(parsed(h, code), 0);
+    CHECK(p.until([&] { return p.card.ram()[0xC003] == 200; }, "line 200 stored")); // init's wait over, its RTS next
     CHECK(p.card.ram()[0xC001] < 2); // line 0 or 1, at once
     CHECK_EQ(p.card.ram()[0xC002], 0x7F);
     CHECK_EQ(p.card.ram()[0xC003], 200);
@@ -472,13 +524,22 @@ TEST(an_rsid_after_a_psid_on_the_same_card_reads_ff_and_gets_no_frames)
     std::string error;
     SoundCard card;
     start_sid(card, *plan_sid(parsed(h, code), 0, error));
-    card.advance_clocks(3 * PAL_FRAME);
+    // Until the PSID's first play call: the stub's frame interrupt on, init done.
+    CHECK(until(card, [&] { return card.frame_enabled() && (card.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST); },
+                "the PSID's first play call"));
     CHECK(card.frame_enabled());
     CHECK(card.raster_shown());
     CHECK(card.ram()[0xC002] != 0xFF);
     h.rsid = true, h.play = 0;
-    start_sid(card, *plan_sid(parsed(h, code), 0, error));
-    card.advance_clocks(3 * PAL_FRAME);
+    const auto rsid = plan_sid(parsed(h, code), 0, error);
+    REQUIRE(rsid);
+    // Until init has returned to the stub (the 6510 fetching the address it returns to): the stub sets FRAMEEN up
+    // before it calls init, so what it left for the RSID is all there by then.
+    Returned back(rsid->returned);
+    card.set_cpu_observer(&back);
+    start_sid(card, *rsid);
+    CHECK(until(card, [&] { return back.seen; }, "the RSID's init returned"));
+    card.set_cpu_observer(nullptr);
     CHECK_EQ(card.ram()[0xC001], 0xFF);
     CHECK_EQ(card.ram()[0xC002], 0xFF);
     CHECK(!card.frame_enabled());
@@ -661,7 +722,8 @@ TEST(a_second_tune_starts_clean)
     Header h;
     h.play = 0x1009;
     const SidFile f = parsed(h, COUNTER);
-    Played p(f, 10 * PAL_FRAME);
+    Played p(f, 0);
+    CHECK(p.until([&] { return p.frames >= 1; }, "the first play call")); // the first tune going
     std::string error;
     const auto plan = plan_sid(f, 0, error);
     REQUIRE(plan);

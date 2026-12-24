@@ -14,14 +14,12 @@
  */
 
 #include "harness.h"
-#include "perf_ledger.h"
 #include "test_support.h"
 
 #include "minimp3.h"
 #include "sound_card3.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -82,16 +80,34 @@ namespace
         std::vector<std::pair<uint32_t, uint8_t>> urgency;  ///< each NEED's ms buffered and its urgent flag
         unsigned need_waiting[2]{0, 0}; ///< NEEDs not yet answered: a chunk each, as a host answers them
         uint32_t room[2]{0, 0};
+        size_t mark{0}; ///< where in `seen` the events since the last command begin
 
         explicit Card(uint32_t audio_rate = 0)
         {
             card.set_adc_rate(0); // no tune here: the SIDs needn't be made
             card.set_audio_rate(audio_rate);
-            run_ms(SoundFw::STARTUP_MS + 1);
+            until_ready();
             card.firmware().set_stream_tap(true);
         }
+        /// Until the card says READY (STATUS), cycle by cycle; not by a second of the card's time: a failure, said.
+        void until_ready()
+        {
+            for (uint64_t i = 0; !(card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_READY); ++i)
+            {
+                if (i >= HZ)
+                {
+                    ::ooe::test::fail(__FILE__, __LINE__, "the card not READY in a second");
+                    return;
+                }
+                run(1);
+            }
+            drain();
+        }
+        /// A command record. The events so far are read first, so a reply found after it (until_reply) is its own.
         void send(uint8_t cmd, uint8_t tag, const std::vector<uint8_t> &p = {})
         {
+            drain();
+            mark = seen.size();
             card.write(SoundCard3::CMD, cmd);
             card.write(SoundCard3::CMD, static_cast<uint8_t>(p.size()));
             card.write(SoundCard3::CMD, tag);
@@ -146,17 +162,81 @@ namespace
             }
         }
         void run(uint64_t cycles) { bare.run(card, cycles); }
-        /// Until the card has an event (a command's REPLY, say), a millisecond at most.
-        void wait_event()
+        /// The reply to the last command sent with `tag` (its body: tag, status, results), waited for cycle by cycle;
+        /// the other events kept in `seen`. None in `limit_ms` of the card's time: said, and empty.
+        std::vector<uint8_t> until_reply(uint8_t tag, unsigned limit_ms = 100)
         {
-            for (uint64_t i = 0; i < HZ / 1000 && !card.peek(SoundCard3::EVTLEN); ++i)
+            const uint64_t end = bare.cycles() + uint64_t{HZ} / 1000 * limit_ms;
+            for (;;)
+            {
+                drain();
+                for (size_t i = std::min(mark, seen.size()); i < seen.size(); ++i)
+                    if (seen[i].kind == SoundFw::EV_REPLY && seen[i].body.at(0) == tag)
+                        return seen[i].body;
+                if (bare.cycles() >= end)
+                {
+                    std::printf("  until_reply: no reply with tag $%02X in %u ms\n", tag, limit_ms);
+                    return {};
+                }
                 run(1);
+            }
         }
-        /// Until the transfer a command opens is open (as a host waits for it before DATA), a millisecond at most.
+        /// Until the transfer a command opens is open (as a host waits for it before DATA). Not open in 100 ms of the
+        /// card's time: a failure, said, rather than DATA bytes the card would drop.
         void wait_xfer()
         {
-            for (int i = 0; i < 7200 && !(card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_XFER); ++i)
+            for (uint64_t i = 0; !(card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_XFER); ++i)
+            {
+                if (i >= HZ / 10)
+                {
+                    ::ooe::test::fail(__FILE__, __LINE__, "the transfer not open in 100 ms");
+                    return;
+                }
                 run(1);
+            }
+        }
+        /// Until the last transfer is done: STATUS's XFER clear and its XFERDONE read. Not in 100 ms: said, false.
+        bool until_xferdone()
+        {
+            for (uint64_t i = 0;; ++i)
+            {
+                drain();
+                if (!(card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_XFER))
+                    for (size_t k = std::min(mark, seen.size()); k < seen.size(); ++k)
+                        if (seen[k].kind == SoundFw::EV_XFERDONE)
+                            return true;
+                if (i >= HZ / 10)
+                {
+                    std::printf("  until_xferdone: the transfer not done in 100 ms\n");
+                    return false;
+                }
+                run(1);
+            }
+        }
+        /// run_ms(1) (the feeder answering NEEDs) until `done()`; not in `limit_ms`: said (`what`), false.
+        template <typename F>
+        bool until(F done, const char *what, unsigned limit_ms = 120'000)
+        {
+            for (unsigned i = 0; !done(); ++i)
+            {
+                if (i >= limit_ms)
+                {
+                    std::printf("  until: %s not in %u ms\n", what, limit_ms);
+                    return false;
+                }
+                run_ms(1);
+            }
+            return true;
+        }
+        /// Until stream `s` has ended (S_ENDED: its STREAM_ENDED sent).
+        bool until_ended(unsigned s)
+        {
+            return until([&] { return card.firmware().stream_state(s) == SoundFw::S_ENDED; }, "the stream's end");
+        }
+        /// Until the card has said EV_UNDERRUN more than `n` times in all.
+        bool until_underruns(size_t n)
+        {
+            return until([&] { return of(SoundFw::EV_UNDERRUN).size() > n; }, "an underrun");
         }
         void run_ms(unsigned ms)
         {
@@ -170,8 +250,8 @@ namespace
         void open(uint8_t s, uint8_t codec, uint32_t rate, uint8_t fmt)
         {
             send(SoundFw::STREAM_OPEN, 0x40, {s, codec, static_cast<uint8_t>(rate), static_cast<uint8_t>(rate >> 8), fmt, 0, 0, 0, 0, 0});
-            run(200);
-            drain();
+            if (until_reply(0x40).empty())
+                ::ooe::test::fail(__FILE__, __LINE__, "no reply to STREAM_OPEN");
         }
         std::vector<Event> of(uint8_t kind) const
         {
@@ -257,7 +337,7 @@ TEST(a_stream_bigger_than_the_store_plays_with_no_underrun)
     c.open(0, 0, 44100, 3);
     std::printf("  a ring of %zu bytes\n", c.card.firmware().stream_ring(0));
     CHECK(c.card.firmware().stream_ring(0) >= (1u << 20));
-    c.run_ms(61000);
+    CHECK(c.until_ended(0)); // 60 s of it, played out
     const std::vector<uint8_t> played = c.tap_bytes();
     std::printf("  %zu bytes sent, %zu played, %u NEEDs, %zu underruns\n", c.sent[0], played.size(), c.needs[0],
                 c.of(SoundFw::EV_UNDERRUN).size());
@@ -293,7 +373,7 @@ TEST(two_streams_queued_are_one_stream_at_the_tap)
     c.open(0, 0, 22050, 3);
     c.open(1, 0, 22050, 3);
     c.send(SoundFw::STREAM_NEXT, 0x41, {0, 1});
-    c.run_ms(2600);
+    CHECK(c.until_ended(1)); // both played out
     std::vector<uint8_t> want = c.data[0];
     want.insert(want.end(), c.data[1].begin(), c.data[1].end());
     const std::vector<uint8_t> played = c.tap_bytes();
@@ -322,7 +402,7 @@ TEST(an_mp3_pair_with_gapless_headers_is_trimmed)
     c.open(0, 1, 0, 0);
     c.open(1, 1, 0, 0);
     c.send(SoundFw::STREAM_NEXT, 0x41, {0, 1});
-    c.run_ms(2000);
+    CHECK(c.until_ended(1)); // both played out
     std::vector<int16_t> want = trimmed(c.data[0]);
     const std::vector<int16_t> second = trimmed(c.data[1]);
     CHECK_EQ(want.size(), 2 * 26460u);
@@ -358,7 +438,7 @@ TEST(underruns_counted_as_status_says_and_sound_back_at_the_next_frame_due)
         return false;
     };
     c.open(0, 0, 44100, 3);
-    c.run_ms(3500);
+    CHECK(c.until_ended(0)); // played out after the held feed
     const auto under = c.of(SoundFw::EV_UNDERRUN), back = c.of(SoundFw::EV_UNDERRUN_END);
     std::printf("  %zu underruns, %zu back\n", under.size(), back.size());
     REQUIRE(under.size() == 1 && back.size() == 1);
@@ -369,11 +449,9 @@ TEST(underruns_counted_as_status_says_and_sound_back_at_the_next_frame_due)
     CHECK(gone_at < released);
     CHECK(back_at >= released && back_at <= released + 3); // a prebuffer would make it 500 ms
     c.send(SoundFw::STREAM_STATUS, 0x52, {0});
-    c.wait_event(); // its REPLY (a fixed 200 cycles was short of it at 8.18 MHz: a test-method change)
-    c.drain();
-    const Event &st = c.seen.back();
-    REQUIRE(st.kind == SoundFw::EV_REPLY && st.body.size() == 2 + 21u);
-    CHECK_EQ(le16(st.body, 2 + 19), 1u); // the underruns STATUS counts
+    const std::vector<uint8_t> st = c.until_reply(0x52);
+    REQUIRE(st.size() == 2 + 21u);
+    CHECK_EQ(le16(st, 2 + 19), 1u); // the underruns STATUS counts
     CHECK_EQ(le32(back[0].body, 5), le32(under[0].body, 5)); // the frame position held through the silence
     const std::vector<uint8_t> played = c.tap_bytes();
     CHECK(played == c.data[0]); // every byte played once, none skipped
@@ -395,7 +473,7 @@ TEST(the_same_at_rate_0_and_48000)
             const size_t n = c.data[s].size();
             c.send(SoundFw::STREAM_DATA, 0x50, {static_cast<uint8_t>(s), static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8),
                                                 static_cast<uint8_t>(n >> 16)});
-            c.run(200);
+            c.wait_xfer();
             for (const uint8_t b : c.data[s])
                 c.card.write(SoundCard3::DATA, b);
             c.send(SoundFw::STREAM_END, 0x51, {static_cast<uint8_t>(s)});
@@ -429,19 +507,8 @@ namespace
         for (size_t i = 0; i < n; ++i)
             c.card.write(SoundCard3::DATA, bytes[i]);
     }
-    /// The reply with `tag`'s body (tag, status, results), waited for (a millisecond at most).
-    std::vector<uint8_t> reply_for(Card &c, uint8_t tag)
-    {
-        for (int i = 0; i < 720; ++i)
-        {
-            c.drain();
-            for (auto it = c.seen.rbegin(); it != c.seen.rend(); ++it)
-                if (it->kind == SoundFw::EV_REPLY && it->body.at(0) == tag)
-                    return it->body;
-            c.run(10);
-        }
-        return {};
-    }
+    /// The reply to the last command with `tag` (its body: tag, status, results), waited for; empty, said, if none.
+    std::vector<uint8_t> reply_for(Card &c, uint8_t tag) { return c.until_reply(tag); }
     std::vector<int16_t> mp3_pcm(const std::vector<uint8_t> &mp3, size_t from)
     {
         std::vector<int16_t> out;
@@ -483,7 +550,7 @@ TEST(an_aborted_chunk_drops_what_hasn_t_played_and_says_what_it_kept)
         CHECK_EQ(r[2] | r[3] << 8 | r[4] << 16, 0);
         chunk(c, 0, 32768, data.data(), data.size());
         c.send(SoundFw::STREAM_END, 0x62, {0});
-        c.run_ms(400);
+        CHECK(c.until_ended(0));
         CHECK(c.tap_bytes() == data);
     }
     // (b) Playing into the chunk (48 kHz 8-bit mono, run dry): 100 of 1,000 bytes come and play, then XFERABORT:
@@ -494,11 +561,11 @@ TEST(an_aborted_chunk_drops_what_hasn_t_played_and_says_what_it_kept)
         c.auto_end = false; // fed by hand
         const std::vector<uint8_t> first = noise(4800, 42), second = noise(1000, 43);
         c.send(SoundFw::STREAM_OPEN, 0x40, {0, 0, 0x80, 0xBB, 0, 0, 0x10, 0, 10, 0}); // 4 KB chunks, a 10 ms prebuffer
-        c.run(300);
+        REQUIRE(!reply_for(c, 0x40).empty());
         chunk(c, 0, 4800, first.data(), first.size());
-        c.run_ms(150); // its 100 ms played: dry
+        REQUIRE(c.until_underruns(0)); // its 100 ms played: dry
         chunk(c, 0, 1000, second.data(), 100);
-        c.run_ms(3);
+        REQUIRE(c.until([&] { return c.card.firmware().stream_buffered(0) == 0; }, "the 100 bytes played"));
         c.send(SoundFw::XFERABORT, 0x61);
         const auto r = reply_for(c, 0x61);
         REQUIRE(r.size() == 5u);
@@ -512,7 +579,7 @@ TEST(an_aborted_chunk_drops_what_hasn_t_played_and_says_what_it_kept)
         CHECK(le32(st, 2 + 9) < 10);
         chunk(c, 0, 1000 - kept, second.data() + kept, 1000 - kept);
         c.send(SoundFw::STREAM_END, 0x62, {0});
-        c.run_ms(100);
+        CHECK(c.until_ended(0));
         std::vector<uint8_t> want = first;
         want.insert(want.end(), second.begin(), second.end());
         std::vector<uint8_t> got; // the tap's left channel, high bytes: the 8-bit samples back (unsigned)
@@ -532,14 +599,16 @@ TEST(stream_end_waits_for_the_chunk_coming)
     c.auto_end = false; // fed by hand
     const std::vector<uint8_t> data = noise(32768, 44);
     c.send(SoundFw::STREAM_OPEN, 0x40, {0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0, 0}); // 48 kHz 8-bit mono
-    c.run(300);
+    REQUIRE(!reply_for(c, 0x40).empty());
     chunk(c, 0, 32768, data.data(), 300);
     c.send(SoundFw::STREAM_END, 0x62, {0});
+    // A span with nothing to wait on: an END taken as the data's end would have played the 300 bytes (6.25 ms) and
+    // sent STREAM_ENDED; 50 ms is eight times that.
     c.run_ms(50);
     CHECK(c.of(SoundFw::EV_STREAM_ENDED).empty());
     for (size_t i = 300; i < data.size(); ++i)
         c.card.write(SoundCard3::DATA, data[i]);
-    c.run_ms(800);
+    CHECK(c.until_ended(0));
     CHECK_EQ(c.of(SoundFw::EV_STREAM_ENDED).size(), 1u);
     std::vector<uint8_t> got;
     const auto tap = c.card.firmware().take_stream_tap();
@@ -555,7 +624,7 @@ TEST(each_underrun_end_counts_its_own_frames)
     Card c;
     c.auto_end = false; // fed by hand
     c.send(SoundFw::STREAM_OPEN, 0x40, {0, 0, 0x80, 0xBB, 0, 0, 0x10, 0, 10, 0});
-    c.run(300);
+    REQUIRE(!reply_for(c, 0x40).empty());
     const std::vector<uint8_t> d = noise(4800, 45);
     for (const unsigned dry : {100u, 50u, 0u})
     {
@@ -588,9 +657,9 @@ TEST(a_seek_keeps_the_mp3_s_gapless_trim)
     c.open(1, 1, 0, 0);
     c.send(SoundFw::STREAM_NEXT, 0x41, {0, 1});
     chunk(c, 0, 12288, a.data(), 12288); // 768 ms: past the prebuffer, so it plays and its header is read
-    c.run_ms(700);
+    REQUIRE(c.until([&] { return c.card.firmware().stream_state(0) == SoundFw::S_PLAYING; }, "the stream playing"));
     c.send(SoundFw::STREAM_FLUSH, 0x64, {0});
-    c.run(300);
+    REQUIRE(!reply_for(c, 0x64).empty());
     c.card.firmware().take_stream_tap(); // before the seek
     // The second frame's place: the Info frame's length, as minimp3 finds it.
     size_t second = 0;
@@ -607,7 +676,7 @@ TEST(a_seek_keeps_the_mp3_s_gapless_trim)
     c.send(SoundFw::STREAM_END, 0x62, {0});
     chunk(c, 1, static_cast<uint32_t>(b.size()), b.data(), b.size());
     c.send(SoundFw::STREAM_END, 0x62, {1});
-    c.run_ms(2000);
+    CHECK(c.until_ended(1));
     std::vector<int16_t> want = mp3_pcm(a, second);
     want.resize(want.size() - 2 * (612 - 529)); // the padding less the decoder's 529 (the header's: 612)
     const std::vector<int16_t> rest = trimmed(b);
@@ -674,7 +743,12 @@ namespace
     {
         c.send(SoundFw::STREAM_STATUS, 0x65, {0});
         const auto r = reply_for(c, 0x65);
-        return r.size() == 2 + 21u ? le32(r, 2 + 13) : 0;
+        if (r.size() != 2 + 21u)
+        {
+            ::ooe::test::fail(__FILE__, __LINE__, "no STREAM_STATUS reply for the frames played");
+            return 0xFFFFFFFFu; // the case has failed: never a count a caller wants
+        }
+        return le32(r, 2 + 13);
     }
 } // namespace
 
@@ -689,7 +763,7 @@ TEST(an_mp3_fed_as_it_plays_decodes_as_the_whole_data_would)
         c.auto_end = false;
         const std::vector<uint8_t> data = mp3_frames(120);
         c.send(SoundFw::STREAM_OPEN, 0x40, {0, 1, 0, 0, 1, 0x00, 0x10, 0x00, 100, 0}); // MP3, 4 KB chunks, 100 ms
-        c.run(300);
+        REQUIRE(!reply_for(c, 0x40).empty());
         size_t at = 0;
         auto piece = [&](size_t len) {
             c.send(SoundFw::STREAM_DATA, 0x60, {0, static_cast<uint8_t>(len), static_cast<uint8_t>(len >> 8), static_cast<uint8_t>(len >> 16)});
@@ -702,14 +776,15 @@ TEST(an_mp3_fed_as_it_plays_decodes_as_the_whole_data_would)
             }
         };
         piece(8192);
-        c.run_ms(1000);
+        REQUIRE(c.until_underruns(0)); // played out to an underrun
         while (at < data.size())
         {
+            const size_t dry = c.of(SoundFw::EV_UNDERRUN).size();
             piece(std::min<size_t>(4096, data.size() - at));
-            c.run_ms(400);
+            REQUIRE(c.until_underruns(dry)); // and the host late again: played to an underrun
         }
         c.send(SoundFw::STREAM_END, 0x62, {0});
-        c.run_ms(3000);
+        CHECK(c.until_ended(0));
         const uint32_t played = frames_played(c);
         std::printf("  %s: %u frames played of %u; %zu underruns\n", paced ? "at DMA's pace" : "pieces at once", played,
                     120u * 1152u, c.of(SoundFw::EV_UNDERRUN).size());
@@ -733,13 +808,13 @@ TEST(an_id3v2_tag_is_skipped_by_its_size)
     Card c;
     c.auto_end = false;
     c.send(SoundFw::STREAM_OPEN, 0x40, {0, 1, 0, 0, 1, 0, 0, 0, 0, 0});
-    c.run(300);
+    REQUIRE(!reply_for(c, 0x40).empty());
     c.send(SoundFw::STREAM_DATA, 0x60, {0, static_cast<uint8_t>(data.size()), static_cast<uint8_t>(data.size() >> 8), 0});
     c.wait_xfer();
     for (const uint8_t x : data)
         c.card.write(SoundCard3::DATA, x);
     c.send(SoundFw::STREAM_END, 0x62, {0});
-    c.run_ms(2000);
+    CHECK(c.until_ended(0));
     const uint32_t played = frames_played(c);
     std::printf("  %u frames played (40 x 1,152 = %u)\n", played, 40u * 1152u);
     CHECK_EQ(played, 40u * 1152u);
@@ -815,21 +890,20 @@ namespace
         return out;
     }
 
-    double host_seconds(const std::function<void()> &f)
-    {
-        const auto t0 = std::chrono::steady_clock::now();
-        f();
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    }
-
-    /// STREAM_STATUS's results for stream 0 (state, codec, rate, ...), the reply waited for; empty if none came.
+    /// STREAM_STATUS's results for stream 0 (state, codec, rate, ...), the reply waited for; none: a failure, said,
+    /// and empty.
     std::vector<uint8_t> status0(Card &c)
     {
         c.drain();
         c.seen.clear(); // so the reply found is this one
         c.send(SoundFw::STREAM_STATUS, 0x66, {0});
         std::vector<uint8_t> r = reply_for(c, 0x66);
-        return r.size() == 2 + 21u ? std::vector<uint8_t>(r.begin() + 2, r.end()) : std::vector<uint8_t>{};
+        if (r.size() != 2 + 21u)
+        {
+            ::ooe::test::fail(__FILE__, __LINE__, "no STREAM_STATUS reply");
+            return {};
+        }
+        return std::vector<uint8_t>(r.begin() + 2, r.end());
     }
 
     /// A card with stream 0 open for an MP3 (the default chunk and prebuffer), fed by hand: no NEED answered.
@@ -840,11 +914,17 @@ namespace
             auto_end = false;
             open(0, 1, 0, 0);
         }
-        /// `bytes` into the ring in one STREAM_DATA.
+        /// `bytes` into the ring in one STREAM_DATA, its transfer done.
         void give(const std::vector<uint8_t> &bytes)
         {
             chunk(*this, 0, static_cast<uint32_t>(bytes.size()), bytes.data(), bytes.size());
-            run(200);
+            if (!until_xferdone())
+                ::ooe::test::fail(__FILE__, __LINE__, "the STREAM_DATA not done");
+        }
+        /// Until the stream has stopped on an error ($80 or over).
+        bool until_error()
+        {
+            return until([&] { return state() >= 0x80; }, "the stream's error");
         }
         void end() { send(SoundFw::STREAM_END, 0x62, {0}); }
         uint8_t state() const { return card.firmware().stream_state(0); }
@@ -909,21 +989,21 @@ TEST(sixty_four_kb_with_no_frame_is_error_81)
     const std::vector<uint8_t> text(tagged.begin() + 10, tagged.end()); // loose text: not a tag
     Mp3Card c;
     c.give(text);
-    c.run_ms(100);
+    CHECK(c.until_error());
     CHECK_EQ(c.state(), SoundFw::S_NO_SYNC);
     CHECK(frames_played(c) == 0u);
     CHECK(c.card.firmware().stream_buffered(0) < text.size() - 65'536 + 1);
-    c.give({0x00});
-    c.run_ms(100);
+    c.give({0x00}); // taken (its XFERDONE read)
+    c.run_ms(1);    // a span with nothing to wait on: the stream's samples have had the byte
     CHECK_EQ(c.state(), SoundFw::S_NO_SYNC);
     c.send(SoundFw::STREAM_CLOSE, 0x67, {0});
-    c.run_ms(1);
+    REQUIRE(!reply_for(c, 0x67).empty());
     CHECK_EQ(c.state(), SoundFw::S_IDLE);
     // Under 64 KB of it with the end is only the end, not the error.
     Mp3Card d;
     d.give(std::vector<uint8_t>(text.begin(), text.begin() + 10'000));
     d.end();
-    d.run_ms(100);
+    CHECK(d.until_ended(0));
     CHECK_EQ(d.state(), SoundFw::S_ENDED);
     CHECK(c.all_ok() && d.all_ok());
 }
@@ -931,7 +1011,7 @@ TEST(sixty_four_kb_with_no_frame_is_error_81)
 TEST(hostile_frames_cost_little_and_end_in_81)
 {
     // 128 KB of 4-byte free-format "frames" (FF F2 00 00), and of layer I frames: refused, they are junk, passed
-    // over cheaply (given, then 10 ms of the card in 4-cycle ticks; the host's time reported), and 64 KB is $81.
+    // over (given, then 10 ms of the card in 4-cycle ticks), and 64 KB is $81.
     constexpr size_t BYTES = 0x20000;
     std::vector<uint8_t> fake;
     for (size_t i = 0; i < BYTES / 4; ++i)
@@ -939,15 +1019,11 @@ TEST(hostile_frames_cost_little_and_end_in_81)
     for (const auto &bytes : {fake, layer_one(BYTES / 136)})
     {
         Mp3Card c;
-        const double secs = host_seconds([&] { // the data's arrival too: the search starts as it comes
-            c.give(bytes);
-            for (uint64_t t = 0; t < HZ / 100; t += 4)
-                c.run(4);
-        });
+        c.give(bytes);
+        for (uint64_t t = 0; t < HZ / 100; t += 4)
+            c.run(4);
         std::printf("  %s: 10 ms emulated, state $%02X\n",
                     bytes[1] == 0xF2 ? "free-format 4-byte frames" : "layer I frames", c.state());
-        perf_record(bytes[1] == 0xF2 ? "stream3.hostile_free_format_host" : "stream3.hostile_layer_i_host",
-                    static_cast<uint64_t>(secs * 1e6), "host-us"); // the host's time reported, not held
         CHECK_EQ(c.state(), SoundFw::S_NO_SYNC);
         CHECK(frames_played(c) == 0u);
     }
@@ -956,7 +1032,7 @@ TEST(hostile_frames_cost_little_and_end_in_81)
 TEST(layer_iii_frames_that_make_nothing_end_in_81)
 {
     // Proper layer III headers, MPEG-1 128 kbps at 44.1 kHz, 417 bytes apart, but each frame's main data begins
-    // where no reservoir is (all ones): every frame decodes to nothing. They count as junk: $81, cheaply.
+    // where no reservoir is (all ones): every frame decodes to nothing. They count as junk: $81.
     std::vector<uint8_t> bytes;
     while (bytes.size() + 417 <= 0x20000)
     {
@@ -964,13 +1040,10 @@ TEST(layer_iii_frames_that_make_nothing_end_in_81)
         bytes.insert(bytes.end(), 417 - 4, uint8_t{0xFF});
     }
     Mp3Card c;
-    const double secs = host_seconds([&] {
-        c.give(bytes);
-        for (uint64_t t = 0; t < HZ / 10; t += 4)
-            c.run(4);
-    });
+    c.give(bytes);
+    for (uint64_t t = 0; t < HZ / 10; t += 4)
+        c.run(4);
     std::printf("  100 ms emulated: state $%02X\n", c.state());
-    perf_record("stream3.empty_layer_iii_host", static_cast<uint64_t>(secs * 1e6), "host-us"); // reported, not held
     CHECK_EQ(c.state(), SoundFw::S_NO_SYNC);
     CHECK(frames_played(c) == 0u);
 }
@@ -988,7 +1061,7 @@ TEST(free_format_is_refused)
     for (unsigned k = 0; k < 7; ++k)
         seven.insert(seven.end(), once.begin(), once.end());
     d.give(seven);
-    d.run_ms(100);
+    CHECK(d.until_error());
     CHECK_EQ(d.state(), SoundFw::S_NO_SYNC);
     CHECK(frames_played(d) == 0u);
 }
@@ -1016,7 +1089,7 @@ TEST(a_tag_of_100_kb_is_skipped_and_doesnt_count_toward_81)
     hostile[6] = 0x04, hostile[7] = 0x40, hostile[8] = 0x00, hostile[9] = 0x00; // 9 MB, syncsafe
     Mp3Card e;
     e.give(hostile);
-    e.run_ms(100);
+    CHECK(e.until_error());
     CHECK_EQ(e.state(), SoundFw::S_NO_SYNC);
 }
 

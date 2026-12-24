@@ -35,7 +35,48 @@ namespace
         std::vector<Event> seen;
         Dev()
         {
-            ms(SoundFw::STARTUP_MS + 1);
+            CHECK(until_ready());
+        }
+        /// Until `done()` holds, `step` host cycles at a time (each read out of EVT into `seen`), `limit_ms` of card
+        /// time at most. Not by then: said, and false. The limit is only how long before it counts as never.
+        template <typename F>
+        bool until(F done, const char *what, unsigned limit_ms = 5000, uint64_t step = 1)
+        {
+            const uint64_t end = host.cycles() + uint64_t{limit_ms} * (SoundCard::PAL_HZ / 1000);
+            while (!done())
+            {
+                if (host.cycles() >= end)
+                {
+                    std::printf("  until: no %s in %u ms\n", what, limit_ms);
+                    return false;
+                }
+                host.run(card, step);
+                drain();
+            }
+            return true;
+        }
+        /// Until the card is up (STATUS's READY).
+        bool until_ready()
+        {
+            return until([&] { return (card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_READY) != 0; }, "READY");
+        }
+        /// The first event of `kind` (a reply: with `tag`) at or after seen[from], or seen.size() if none.
+        size_t find(uint8_t kind, size_t from, int tag = -1) const
+        {
+            for (size_t i = from; i < seen.size(); ++i)
+                if (seen[i].kind == kind && (tag < 0 || (!seen[i].body.empty() && seen[i].body[0] == tag)))
+                    return i;
+            return seen.size();
+        }
+        /// Until an event of `kind` comes after seen[from]; the other events kept in `seen`.
+        bool until_event(uint8_t kind, size_t from, const char *what, unsigned limit_ms = 5000, uint64_t step = 1)
+        {
+            return until([&] { return find(kind, from) < seen.size(); }, what, limit_ms, step);
+        }
+        /// The reply with `tag` after seen[from], waited for; the other events kept in `seen`.
+        bool until_reply(uint8_t tag, size_t from)
+        {
+            return until([&] { return find(SoundFw::EV_REPLY, from, tag) < seen.size(); }, "reply");
         }
         void ms(unsigned n)
         {
@@ -70,20 +111,20 @@ namespace
         {
             const size_t from = seen.size();
             send(cmd, 0x42, p);
-            host.run(card, 300);
-            drain();
-            for (size_t i = from; i < seen.size(); ++i)
-                if (seen[i].kind == SoundFw::EV_REPLY && seen[i].body[0] == 0x42)
-                    return seen[i].body;
-            return {};
+            if (until_reply(0x42, from))
+                return seen[find(SoundFw::EV_REPLY, from, 0x42)].body;
+            ::ooe::test::fail(__FILE__, __LINE__, "no reply to command $" + std::to_string(cmd));
+            return std::vector<uint8_t>(4 + 104, 0xFF); // the case has failed: the filler only keeps callers' indexing in range
         }
-        /// Bytes into an open transfer, then its check.
+        /// Bytes into the transfer open (none dropped), then its XFERDONE (the check) waited for.
         void data(const std::vector<uint8_t> &b)
         {
+            const size_t from = seen.size();
+            const uint64_t dropped = card.data_dropped();
             for (const uint8_t x : b)
                 card.write(SoundCard3::DATA, x);
-            host.run(card, 300);
-            drain();
+            CHECK_EQ(card.data_dropped(), dropped); // the transfer was open for every byte
+            CHECK(until_event(SoundFw::EV_XFERDONE, from, "XFERDONE"));
         }
         std::vector<Event> of(uint8_t kind) const
         {
@@ -246,11 +287,11 @@ TEST(a_bank_bigger_than_wave_ram_plays_each_sample)
     for (uint8_t s = 0; s < 20; ++s)
     {
         d.card.set_tap(true, SoundFw::SRC_EFFECTS);
-        const size_t before = d.of(SoundFw::EV_VOICE_DONE).size();
+        const size_t before = d.seen.size();
         const auto r = d.play(s);
         REQUIRE(r.size() == 3u && r[1] == 0);
-        d.ms(700); // 15,000 at 26 kHz: 0.58 s
-        done += d.of(SoundFw::EV_VOICE_DONE).size() > before;
+        // 15,000 at 26 kHz: 0.58 s, to its end
+        done += d.until_event(SoundFw::EV_VOICE_DONE, before, "VOICE_DONE", 2000, SoundCard::PAL_HZ / SoundFw::RATE);
         const auto tap = d.card.take_tap();
         double sq = 0;
         for (size_t i = 0; i < tap.size(); i += 2)
@@ -290,6 +331,30 @@ namespace
                 b.push_back(static_cast<uint8_t>(x >> (8 * i)));
         return b;
     }
+    /// Until a voice is music's: its note started.
+    bool music_voice(Dev &d)
+    {
+        return d.until(
+            [&] {
+                for (unsigned v = 0; v < SoundFw::VOICES; ++v)
+                    if (d.card.firmware().voice_use(v) == SoundFw::V_MUSIC)
+                        return true;
+                return false;
+            },
+            "a voice music's");
+    }
+    /// Until an ES5503 oscillator runs (its halt bit, $A0+o bit 0, clear).
+    bool doc_running(Dev &d)
+    {
+        return d.until(
+            [&] {
+                for (unsigned o = 0; o < 32; ++o)
+                    if (!(d.card.doc().peek(static_cast<uint8_t>(0xA0 + o)) & 1))
+                        return true;
+                return false;
+            },
+            "an ES5503 oscillator running");
+    }
     void music(Dev &d, const std::vector<uint8_t> &blk)
     {
         CHECK_EQ(d.ask(SoundFw::MUSIC_LOAD, {0, static_cast<uint8_t>(blk.size()), 0, 0})[1], 0);
@@ -310,8 +375,9 @@ TEST(mix_0_mutes_the_tune_and_leaves_sid_b_s_effect_heard)
     CHECK_EQ(d.ask(SoundFw::TUNE_LOAD, {0, static_cast<uint8_t>(file.size()), static_cast<uint8_t>(file.size() >> 8), 0})[1], 0);
     d.data(file);
     CHECK_EQ(d.ask(SoundFw::EFFECT_DEF, sid_effect(1, 1000, 440 * 16))[1], 0);
+    const size_t played = d.seen.size();
     CHECK_EQ(d.ask(SoundFw::TUNE_PLAY, {0, 0, 0, 0, 0, 0, 0, 0, 0})[1], 0);
-    d.ms(50);
+    CHECK(d.until_event(SoundFw::EV_TUNE_STARTED, played, "TUNE_STARTED")); // its init has set voice 1 going
     const double tune_on = out_rms(d, 100);
     CHECK_EQ(d.card.firmware().mix_level(SoundFw::SRC_TUNES), 255);
     CHECK_EQ(d.ask(SoundFw::MIX, {0, 0})[1], 0);
@@ -320,7 +386,7 @@ TEST(mix_0_mutes_the_tune_and_leaves_sid_b_s_effect_heard)
     const double tune_off = out_rms(d, 100);
     CHECK_EQ(d.play(1)[1], 0);
     REQUIRE(d.card.firmware().voice_use(3) == SoundFw::V_EFFECT); // SID B's first voice
-    d.ms(20);
+    CHECK(d.until([&] { return (d.card.chips().sid(1)[4] & Sid::GATE) != 0; }, "SID B voice 1 gated"));
     const double effect = out_rms(d, 100);
     CHECK_EQ(d.ask(SoundFw::MIX, {2, 0})[1], 0);
     const double none = out_rms(d, 100);
@@ -341,7 +407,7 @@ TEST(mix_1_mutes_music_on_the_sids_and_the_es5503)
         if (sample)
             d.sample(3, sine(8000, 40), 22050);
         music(d, one_note(sample ? SAMPLE_3 : SID_SAW, 69, 2000));
-        d.ms(50);
+        CHECK(music_voice(d)); // its note started
         const double on = out_rms(d, 100);
         CHECK_EQ(d.ask(SoundFw::MIX, {1, 0})[1], 0);
         const double off = out_rms(d, 100);
@@ -361,7 +427,7 @@ TEST(mix_2_leaves_music_heard)
         if (sample)
             d.sample(3, sine(8000, 40), 22050);
         music(d, one_note(sample ? SAMPLE_3 : SID_SAW, 69, 2000));
-        d.ms(50);
+        CHECK(music_voice(d)); // its note started
         const double on = out_rms(d, 100);
         CHECK_EQ(d.ask(SoundFw::MIX, {2, 0})[1], 0);
         const double still = out_rms(d, 100);
@@ -444,7 +510,7 @@ TEST(a_paused_sample_note_sounds_again_on_resume)
     d.card.set_tap(true);
     d.sample(3, sine(8000, 40), 22050);
     music(d, one_note(SAMPLE_3, 69, 2000));
-    d.ms(30);
+    CHECK(music_voice(d)); // its note started
     const double on = out_rms(d, 50);
     CHECK(d.card.firmware().sounding());
     CHECK_EQ(d.ask(SoundFw::MUSIC_PAUSE)[1], 0);
@@ -452,7 +518,7 @@ TEST(a_paused_sample_note_sounds_again_on_resume)
     const double paused = out_rms(d, 50);
     CHECK_EQ(d.ask(SoundFw::MUSIC_RESUME)[1], 0);
     CHECK(d.card.firmware().sounding());
-    d.ms(5);
+    CHECK(doc_running(d)); // the note's oscillators going again
     const double again = out_rms(d, 100);
     std::printf("  RMS: playing %.0f, paused %.0f, resumed %.0f\n", on, paused, again);
     CHECK(on > 300);
@@ -515,9 +581,24 @@ TEST(wave_ram_puts_out_only_a_sample_no_voice_plays)
         d.sample(s, bytes.back(), s == 3 ? 32000 : 8000);
         CHECK_EQ(d.ask(SoundFw::EFFECT_DEF, sample_effect(static_cast<uint8_t>(10 + s), s))[1], 0);
     }
+    uint8_t fourth = 0;
+    const size_t from = d.seen.size();
     for (uint8_t s = 0; s < 4; ++s)
-        CHECK_EQ(d.play(static_cast<uint8_t>(10 + s))[1], 0);
-    d.ms(1300); // the fourth (1 s) ended
+    {
+        const auto r = d.play(static_cast<uint8_t>(10 + s));
+        REQUIRE(r.size() == 3u);
+        CHECK_EQ(r[1], 0);
+        fourth = r[2];
+    }
+    // the fourth (1 s) to its end, its VOICE_DONE
+    CHECK(d.until(
+        [&] {
+            for (size_t i = from; i < d.seen.size(); ++i)
+                if (d.seen[i].kind == SoundFw::EV_VOICE_DONE && d.seen[i].body.at(0) == fourth)
+                    return true;
+            return false;
+        },
+        "the fourth's VOICE_DONE", 3000, SoundCard::PAL_HZ / SoundFw::RATE));
     const auto before = tables(d);
     CHECK_EQ(before.size(), 6u); // three voices, two oscillators each
     CHECK_EQ(d.play(14)[1], 0);

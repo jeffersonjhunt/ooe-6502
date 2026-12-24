@@ -45,7 +45,53 @@ namespace
         Dev()
         {
             card.set_adc_rate(0);
-            ms(SoundFw::STARTUP_MS + 1);
+            CHECK(until_ready());
+        }
+        /// Until `done()` holds, `step` host cycles at a time (each read out of EVT into `seen`), `limit_ms` of card
+        /// time at most. Not by then: said, and false. The limit is only how long before it counts as never.
+        template <typename F>
+        bool until(F done, const char *what, unsigned limit_ms = 5000, uint64_t step = 1)
+        {
+            const uint64_t end = host.cycles() + uint64_t{limit_ms} * (SoundCard::PAL_HZ / 1000);
+            while (!done())
+            {
+                if (host.cycles() >= end)
+                {
+                    std::printf("  until: no %s in %u ms\n", what, limit_ms);
+                    return false;
+                }
+                host.run(card, step);
+                drain();
+            }
+            return true;
+        }
+        /// Until the card is up (STATUS's READY).
+        bool until_ready()
+        {
+            return until([&] { return (card.peek(SoundCard3::STATUS) & SoundCard3::STATUS_READY) != 0; }, "READY");
+        }
+        /// The first event of `kind` (a reply: with `tag`) at or after seen[from], or seen.size() if none.
+        size_t find(uint8_t kind, size_t from, int tag = -1) const
+        {
+            for (size_t i = from; i < seen.size(); ++i)
+                if (seen[i].kind == kind && (tag < 0 || (!seen[i].body.empty() && seen[i].body[0] == tag)))
+                    return i;
+            return seen.size();
+        }
+        /// Until an event of `kind` comes after seen[from]; the other events kept in `seen`.
+        bool until_event(uint8_t kind, size_t from, const char *what, unsigned limit_ms = 5000, uint64_t step = 1)
+        {
+            return until([&] { return find(kind, from) < seen.size(); }, what, limit_ms, step);
+        }
+        /// Bytes into the transfer open (none dropped), then its XFERDONE waited for.
+        bool data(const std::vector<uint8_t> &b)
+        {
+            const size_t from = seen.size();
+            const uint64_t dropped = card.data_dropped();
+            for (const uint8_t x : b)
+                card.write(SoundCard3::DATA, x);
+            CHECK_EQ(card.data_dropped(), dropped); // the transfer was open for every byte
+            return until_event(SoundFw::EV_XFERDONE, from, "XFERDONE");
         }
         void ms(unsigned n)
         {
@@ -79,12 +125,10 @@ namespace
         {
             const size_t from = seen.size();
             send(cmd, 0x42, p);
-            host.run(card, 100);
-            drain();
-            for (size_t i = from; i < seen.size(); ++i)
-                if (seen[i].kind == SoundFw::EV_REPLY && seen[i].body[0] == 0x42)
-                    return seen[i].body;
-            return {};
+            if (until([&] { return find(SoundFw::EV_REPLY, from, 0x42) < seen.size(); }, "reply"))
+                return seen[find(SoundFw::EV_REPLY, from, 0x42)].body;
+            ::ooe::test::fail(__FILE__, __LINE__, "no reply to command $" + std::to_string(cmd));
+            return std::vector<uint8_t>(4 + 104, 0xFF); // the case has failed: the filler only keeps callers' indexing in range
         }
         std::vector<Event> of(uint8_t kind) const
         {
@@ -101,13 +145,12 @@ namespace
             const auto r = ask(SoundFw::MUSIC_LOAD, {slot, static_cast<uint8_t>(n), static_cast<uint8_t>(n >> 8), static_cast<uint8_t>(n >> 16)});
             if (r.size() < 2 || r[1])
                 return r.size() < 2 ? 0xFF : r[1];
-            for (const uint8_t b : block)
-                card.write(SoundCard3::DATA, b);
-            host.run(card, 100);
-            drain();
-            const auto done = of(SoundFw::EV_XFERDONE);
-            if (done.empty() || done.back().body[6])
-                return done.empty() ? 0xFE : done.back().body[6];
+            const size_t from = seen.size();
+            if (!data(block))
+                return 0xFE;
+            const uint8_t done = seen[find(SoundFw::EV_XFERDONE, from)].body.at(6);
+            if (done)
+                return done;
             return ask(SoundFw::MUSIC_PLAY, {slot, flags})[1];
         }
         std::vector<uint8_t> status() { return ask(SoundFw::MUSIC_STATUS); }
@@ -195,7 +238,7 @@ TEST(notes_waiting_are_exact_and_the_threshold_fires_once_below_n)
     REQUIRE(count.size() == 1);
     CHECK_EQ(le16(count[0].body, 5), 9u);
     CHECK_EQ(count[0].body[7], 10);
-    d.ms(200);
+    CHECK(d.until_event(SoundFw::EV_MUSIC_DONE, 0, "MUSIC_DONE", 1000)); // the block's end
     CHECK_EQ(d.of(SoundFw::EV_MUSIC_COUNT).size(), 1u);
     CHECK_EQ(le16(d.status(), 24), 0u);
     CHECK_EQ(d.of(SoundFw::EV_MUSIC_DONE).size(), 1u);
@@ -248,9 +291,7 @@ TEST(music_is_refused_e_busy_when_a_tune_holds_its_chips)
         Dev d;
         const auto f = tune(two);
         CHECK_EQ(d.ask(SoundFw::TUNE_LOAD, {0, static_cast<uint8_t>(f.size()), 0, 0})[1], 0);
-        for (const uint8_t b : f)
-            d.card.write(SoundCard3::DATA, b);
-        d.ms(1);
+        CHECK(d.data(f));
         CHECK_EQ(d.ask(SoundFw::TUNE_PLAY, {0, 0, 0, 0, 0, 0, 0, 0, 0})[1], 0);
         const uint8_t sid = d.music(0, block(SAW, e, 1));
         std::printf("  a %s tune: music on a SID voice %u\n", two ? "two-SID" : "one-SID", sid);
@@ -260,9 +301,7 @@ TEST(music_is_refused_e_busy_when_a_tune_holds_its_chips)
             CHECK_EQ(d.card.firmware().voice_use(3), SoundFw::V_MUSIC); // SID B's first
             const auto f2 = tune(true);
             CHECK_EQ(d.ask(SoundFw::TUNE_LOAD, {1, static_cast<uint8_t>(f2.size()), 0, 0})[1], 0);
-            for (const uint8_t b : f2)
-                d.card.write(SoundCard3::DATA, b);
-            d.ms(1);
+            CHECK(d.data(f2));
             CHECK_EQ(d.ask(SoundFw::TUNE_PLAY, {1, 0, 0, 0, 0, 0, 0, 0, 0})[1], SoundFw::E_BUSY);
         }
         CHECK_EQ(d.music(1, block(TONE, e, 1)), 0); // the tone generator is no chip's

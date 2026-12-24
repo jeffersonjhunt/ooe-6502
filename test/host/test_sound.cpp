@@ -19,6 +19,7 @@
 #include "sound_card.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -53,6 +54,30 @@ namespace
         for (; t >= step; t -= step)
             c.advance_to(c.time() + step);
         c.advance_to(c.time() + t);
+    }
+
+    /// The host's time in the decoder's steps (as host()) until `done()` holds. Not by `limit` (a host second):
+    /// a failure, said, naming `what`. The waits end on the card's state; `limit` is only how long before that
+    /// counts as never.
+    template <typename P>
+    bool host_until(SoundCard &c, P done, const char *what, timebase::Tick limit = HOST_SECOND)
+    {
+        const timebase::Tick step = host_cycles(7), end = c.time() + limit;
+        while (!done())
+        {
+            if (c.time() >= end)
+            {
+                std::printf("  host_until: no %s by the limit (6510 PC $%04X)\n", what, c.cpu().regs().pc);
+                return false;
+            }
+            c.advance_to(c.time() + step);
+        }
+        return true;
+    }
+    /// The 6510 at its program's JAM.
+    bool until_jam(SoundCard &c)
+    {
+        return host_until(c, [&] { return c.cpu().state() == Cpu6502::State::Stopped; }, "JAM");
     }
 
     constexpr std::initializer_list<uint8_t> SPIN = {0xE6, 0x10, 0x4C, 0x00, 0x10}; // INC $10; JMP $1000
@@ -240,13 +265,13 @@ TEST(run_off_holds_the_6510_where_it_is)
 {
     SoundCard c;
     start(c, 0x1000, SPIN);
-    host(c, host_cycles(10'000));
+    REQUIRE(host_until(c, [&] { return c.ram()[0x10] != 0; }, "the program running"));
     c.write(SoundCard::CTRL, 0);
     const uint64_t at = c.cpu().cycles();
-    host(c, HOST_SECOND);
+    host(c, HOST_SECOND); // a span with nothing to wait for: RUN off, a host second, and no 6510 cycle in it
     CHECK_EQ(c.cpu().cycles(), at);
     c.write(SoundCard::CTRL, SoundCard::CTRL_RUN); // on again, without a reset: it carries on
-    host(c, host_cycles(1000));
+    CHECK(host_until(c, [&] { return c.cpu().cycles() > at; }, "a 6510 cycle"));
     CHECK(c.cpu().cycles() > at);
     CHECK(c.cpu().regs().pc >= 0x1000 && c.cpu().regs().pc < 0x1005);
     CHECK_EQ(c.cpu_resets(), 1u);
@@ -281,7 +306,7 @@ TEST(the_6510s_map_port_sids_mailbox_and_the_rest_of_io)
               0x85, 0x32,       // STA $32
               0x02,             // JAM
           });
-    host(c, ticks(ms(10)));
+    CHECK(until_jam(c));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     CHECK_EQ(c.ram()[0xD400], 0x5A);
     CHECK_EQ(c.sid(0)[0x00], 0x00); // not the SID
@@ -307,7 +332,7 @@ TEST(the_6510s_map_port_sids_mailbox_and_the_rest_of_io)
               0x02,             // JAM
           },
           SoundCard::CTRL_SID_B_D500);
-    host(d, ticks(ms(10)));
+    CHECK(until_jam(d));
     CHECK_EQ(d.sid(1)[MODE_VOL], 0x0C);
     CHECK_EQ(d.sid(0)[MODE_VOL], 0x03);
 }
@@ -445,7 +470,7 @@ TEST(cia_one_shot_stops_and_reading_icr_acknowledges)
               0x85, 0x41,       // STA $41
               0x02,             // JAM
           });
-    host(c, ticks(ms(10)));
+    CHECK(until_jam(c));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     CHECK_EQ(c.ram()[0x40], 0x01);
     CHECK_EQ(c.ram()[0x41], 0x00);
@@ -509,7 +534,7 @@ TEST(the_frame_latch_is_de03_bit_0_and_neither_cias_icr_nor_the_vic_reach_it)
               0x85, 0x43,       // STA $43
               0x02,             // JAM
           });
-    host(c, ticks(ms(100)));
+    CHECK(until_jam(c));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     CHECK(c.cpu().regs().pc != 0x1101); // not by an interrupt
     CHECK_EQ(c.ram()[0x40], 0x00);
@@ -545,7 +570,7 @@ TEST(d012_and_d011_bit_7_read_the_raster_line_with_frameen_bit_1)
                   0x02,             // JAM
               },
               ntsc ? SoundCard::CTRL_NTSC : 0);
-        host(c, ticks(ms(100)));
+        CHECK(until_jam(c));
         CHECK(c.cpu().state() == Cpu6502::State::Stopped);
         CHECK(c.ram()[0x40] <= 1);  // line 256 or 257, as the 4-cycle BIT lands
         CHECK(c.ram()[0x41] <= 1);  // line 0 or 1
@@ -571,7 +596,7 @@ TEST(without_frameen_bit_1_d011_and_d012_read_ff)
               0xD0, 0xEF,       // BNE to the LDA
               0x02,             // JAM
           });
-    host(c, ticks(ms(100)));
+    CHECK(until_jam(c));
     CHECK(c.cpu().state() == Cpu6502::State::Stopped);
     unsigned ff = 0;
     for (unsigned i = 0; i < 256; ++i)
@@ -603,7 +628,7 @@ TEST(ctrl_reset_restarts_the_6510_and_the_cia)
 {
     SoundCard c;
     start(c, 0x1000, {0xA9, 0x01, 0x8D, 0x0E, 0xDC, 0x4C, 0x05, 0x10}); // start timer A; JMP *
-    host(c, host_cycles(10'000));
+    CHECK(host_until(c, [&] { return c.timer_running(); }, "timer A started"));
     CHECK(c.timer_running());
     c.write(SoundCard::CTRL, SoundCard::CTRL_RESET); // stopped, and reset
     CHECK(!c.timer_running());
@@ -615,7 +640,7 @@ TEST(ctrl_reset_clears_frameen_and_the_frame_latch)
 {
     SoundCard c;
     start(c, 0x1000, {0xA9, 0x03, 0x8D, 0x04, 0xDE, 0x4C, 0x05, 0x10}); // FRAMEEN = 3 (I set: no interrupt); JMP *
-    host(c, ticks_of(30'000, SoundCard::PAL_HZ));         // past a frame
+    CHECK(host_until(c, [&] { return (c.frame_flags() & 0x01) != 0; }, "the frame latch")); // past a frame
     CHECK(c.frame_enabled());
     CHECK(c.raster_shown());
     CHECK_EQ(c.frame_flags(), 0x01);
@@ -672,7 +697,7 @@ TEST(a_test_fault_in_the_cards_ram_reads_wrong_for_every_reader)
     CHECK_EQ(c.ram()[0x5678], 0x00); // what is stored is as written
     // The 6510: LDA $5678; STA $DE00 (to the host); JMP *.
     start(c, 0x1000, {0xAD, 0x78, 0x56, 0x8D, 0x00, 0xDE, 0x4C, 0x06, 0x10});
-    host(c, ticks(ms(1)));
+    CHECK(host_until(c, [&] { return (c.peek(SoundCard::STATUS) & SoundCard::STATUS_TO_HOST) != 0; }, "the 6510's byte in MBIN"));
     CHECK_EQ(c.read(SoundCard::MBIN), 0x04);
     c.set_ram_fault(0x5678, 0xFE, 0x00); // bit 0 stuck at 0
     c.ram()[0x5678] = 0xFF;
@@ -700,7 +725,7 @@ TEST(a_write_to_de02_stops_the_6510_itself)
     start(c, 0x1000, {0xE6, 0x10, 0xA5, 0x10, 0xC9, 0x05, 0xD0, 0xF8, // INC $10; LDA $10; CMP #5; BNE
                       0x8D, 0x02, 0xDE,                                  // STA $DE02
                       0xE6, 0x11, 0x4C, 0x0B, 0x10});                    // INC $11; JMP (back to INC)
-    host(c, ticks(ms(10)));
+    CHECK(host_until(c, [&] { return !(c.ctrl() & SoundCard::CTRL_RUN); }, "RUN off by $DE02"));
     CHECK_EQ(c.ctrl() & SoundCard::CTRL_RUN, 0);
     CHECK_EQ(c.ram()[0x10], 5);
     CHECK_EQ(c.ram()[0x11], 0); // nothing after the write ran

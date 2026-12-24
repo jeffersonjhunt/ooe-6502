@@ -362,19 +362,71 @@ namespace
         dev.set_adc_rate(RATE); // the chips' samples at the recorder's rate, as play()'s card makes them
         dev.set_audio_rate(RATE);
         dev.set_adc_copy(rec != nullptr);
-        host.run(dev, static_cast<uint64_t>(SoundFw::STARTUP_MS + 1) * hz / 1000);
+        // Waits on the card, a SID clock at a time; a second of them at most (only how long before it counts as never).
+        auto until = [&](auto done) {
+            for (uint64_t i = 0; i < hz && !done(); ++i)
+                host.run(dev, 1);
+            return done();
+        };
+        // The events as they come: each one's kind and body; a reply's tag first in its body, XFERDONE's status at 6.
+        std::vector<std::pair<uint8_t, std::vector<uint8_t>>> events;
+        auto drain = [&] {
+            while (dev.peek(SoundCard3::EVTLEN))
+            {
+                const uint8_t kind = dev.read(SoundCard3::EVT), n = dev.read(SoundCard3::EVT);
+                std::vector<uint8_t> body(n);
+                for (uint8_t &b : body)
+                    b = dev.read(SoundCard3::EVT);
+                events.emplace_back(kind, std::move(body));
+            }
+        };
+        auto event = [&](uint8_t kind) -> const std::vector<uint8_t> * {
+            drain();
+            for (const auto &[k, body] : events)
+                if (k == kind && body.size() >= 2)
+                    return &body;
+            return nullptr;
+        };
+        if (!until([&] { return (dev.peek(SoundCard3::STATUS) & SoundCard3::STATUS_READY) != 0; }))
+        {
+            r.error = "the card not up";
+            return r;
+        }
         auto put = [&](std::initializer_list<uint8_t> rec_bytes) {
             for (const uint8_t b : rec_bytes)
                 dev.write(SoundCard3::CMD, b);
         };
         const uint32_t len = static_cast<uint32_t>(file.size());
         put({SoundFw::TUNE_LOAD, 4, 1, 0, static_cast<uint8_t>(len), static_cast<uint8_t>(len >> 8), static_cast<uint8_t>(len >> 16)});
-        host.run(dev, hz / 1000);
+        // TUNE_LOAD's reply (tag 1): its transfer open with it, or the load refused.
+        if (!until([&] { return event(SoundFw::EV_REPLY) != nullptr; }))
+        {
+            r.error = "no reply to TUNE_LOAD";
+            return r;
+        }
+        if (const uint8_t st = (*event(SoundFw::EV_REPLY))[1]; st != 0 || !(dev.peek(SoundCard3::STATUS) & SoundCard3::STATUS_XFER))
+        {
+            r.error = "TUNE_LOAD refused, status " + std::to_string(st);
+            return r;
+        }
         for (const uint8_t b : file)
             dev.write(SoundCard3::DATA, b);
-        host.run(dev, hz / 1000);
-        while (dev.read(SoundCard3::EVTLEN))
-            dev.read(SoundCard3::EVT);
+        if (dev.data_dropped())
+        {
+            r.error = "DATA dropped";
+            return r;
+        }
+        // XFERDONE: the file checked and taken, or refused (its status).
+        if (!until([&] { return event(SoundFw::EV_XFERDONE) != nullptr; }))
+        {
+            r.error = "no XFERDONE";
+            return r;
+        }
+        if (const std::vector<uint8_t> &done = *event(SoundFw::EV_XFERDONE); done.size() < 7 || done[6] != 0)
+        {
+            r.error = "the load refused at XFERDONE, status " + std::to_string(done.size() < 7 ? 0xFF : done[6]);
+            return r;
+        }
         SoundCard &card = dev.chips();
         Watch watch(card, plan->returned);
         watch.rec = rec, watch.file = &f;

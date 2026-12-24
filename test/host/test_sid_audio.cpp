@@ -15,14 +15,13 @@
  */
 
 #include "harness.h"
-#include "perf_ledger.h"
 
 #include "sid.h"
 #include "sound_card.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace ooe::test;
@@ -48,6 +47,23 @@ namespace
         s.write(FC_HI, static_cast<uint8_t>(fc >> 3));
     }
 
+    /// Clocks through the output stage until `voice`'s envelope has settled at the sustain level `sustain` sets
+    /// (its high nibble, $11 a step): past the ADSR delay, the attack, and decay to it. 1,000,000 clocks at most (only
+    /// how long before it counts as never); not by then: said, and false.
+    bool settle_envelope(Sid &s, unsigned voice, uint8_t sustain)
+    {
+        const uint8_t level = static_cast<uint8_t>((sustain >> 4) * 0x11);
+        for (unsigned i = 0; i < 1'000'000; ++i)
+        {
+            const Sid::Voice &v = s.voice(voice);
+            if (v.phase == Sid::Phase::DecaySustain && v.envelope == level)
+                return true;
+            s.clock_audio(1);
+        }
+        std::printf("  settle_envelope: voice %u not at its sustain level $%02X\n", voice, level);
+        return false;
+    }
+
     /// A voice playing `wave` at full envelope (attack 0, sustain F), settled.
     Sid playing(Sid::Model model, uint8_t wave, double hz, unsigned voice = 0, uint8_t sustain = 0xF0)
     {
@@ -58,7 +74,7 @@ namespace
         s.write(voice * 7 + 6, sustain);
         s.write(MODE_VOL, 0x0F);
         s.write(voice * 7 + 4, static_cast<uint8_t>(wave | Sid::GATE));
-        s.clock_audio(40'000); // past the ADSR delay, the attack, and decay to the sustain level
+        CHECK(settle_envelope(s, voice, sustain));
         return s;
     }
 
@@ -460,15 +476,12 @@ TEST(a_full_buffer_costs_a_sid_write_little)
     SoundCard card;
     card.set_audio_rate(48'000);
     card.advance_clocks(SECOND);
-    const auto t0 = std::chrono::steady_clock::now();
+    // What the writes cost is the host's time alone, which no test reads: what is checked is the buffer they leave.
     for (unsigned i = 0; i < 50'000; ++i)
     {
         card.write(SoundCard::SID_A + MODE_VOL, i & 1 ? 0x00 : 0x0F);
         card.advance_clocks(21);
     }
-    const auto us =
-        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
-    perf_record("sid_audio.full_buffer_writes_host", static_cast<uint64_t>(us), "host-us"); // reported, not held
     CHECK_EQ(card.audio_frames(), 24'000u);
 }
 

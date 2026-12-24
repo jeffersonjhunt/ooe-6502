@@ -13,13 +13,12 @@
  */
 
 #include "harness.h"
-#include "perf_ledger.h"
 #include "test_support.h"
 
 #include "sid.h"
 #include "sound_card.h"
 
-#include <chrono>
+#include <cstdio>
 #include <initializer_list>
 #include <set>
 
@@ -38,6 +37,23 @@ namespace
     }
     unsigned osc3(const Sid &s) { return s.read(Sid::OSC3); }
     unsigned env3(const Sid &s) { return s.read(Sid::ENV3); }
+
+    /// The card on until `done()` holds, 7 host cycles at a time, as a bus would run it; a host second at most (only
+    /// how long before it counts as never). Not by then: said, and false.
+    template <typename F>
+    bool host_until(SoundCard &c, F done, const char *what)
+    {
+        for (uint64_t i = 0; !done(); i += 7)
+        {
+            if (i >= BARE_HZ)
+            {
+                std::printf("  host_until: no %s in a host second\n", what);
+                return false;
+            }
+            c.advance_to(c.time() + 7 * Timeline::DEFAULT_TICKS);
+        }
+        return true;
+    }
 } // namespace
 
 TEST(reads_pots_and_the_written_registers)
@@ -347,8 +363,7 @@ TEST(the_6510_reads_osc3_on_the_cycle_of_its_lda)
     c.ram()[0xFFFC] = 0x00;
     c.ram()[0xFFFD] = 0x10;
     c.write(SoundCard::CTRL, SoundCard::CTRL_RUN | SoundCard::CTRL_RESET);
-    for (int i = 0; i < 1000; ++i)
-        c.advance_to(c.time() + 7 * Timeline::DEFAULT_TICKS); // 7 host cycles at a time, as a bus would
+    REQUIRE(host_until(c, [&] { return c.cpu().state() == Cpu6502::State::Stopped; }, "JAM")); // the program run
     // From the first instruction's start: the frequency's low byte lands on
     // clock 6 and its high byte on 10, and the LDAs read on clocks 20 and
     // 27 (their 4th). So OSC3 is 255 x 4 + 65,535 x 10 = 656,370 >> 16 = 10,
@@ -415,13 +430,9 @@ TEST(touching_the_chips_after_idle_minutes_is_quick)
         c.write(SoundCard::SID_A + CTRL3, Sid::NOISE);
         for (int i = 0; i < 600; ++i)
             c.advance_clocks(SoundCard::PAL_HZ); // a second of its own clocks
-        const auto t0 = std::chrono::steady_clock::now();
+        // The read catches the chips up in bulk (clock by clock it took seconds to minutes in a debug build). What
+        // that costs is the host's time alone, which no test reads: what is checked is the state it catches up to.
         c.read(SoundCard::SID_A + Sid::OSC3);
-        const auto us =
-            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
-        // Clock by clock it took seconds to minutes in a debug build: the host's time reported, never held to a bound.
-        perf_record(audio ? "sid.osc3_catch_up_host_audio" : "sid.osc3_catch_up_host", static_cast<uint64_t>(us),
-                    "host-us");
         CHECK_EQ(c.chip(0).voice(0).envelope, 0xFF);
         if (audio)
             CHECK_EQ(c.audio_frames(), 24'000u); // half a second, as ever
