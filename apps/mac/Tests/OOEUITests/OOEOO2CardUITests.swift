@@ -39,9 +39,9 @@
 //  14. from OODOS 2.14, the COM1 Terminal (ooe-6502 issue 64): at COM1's shell, MODE asks the window's size, which
 //      is the size in its title (the window answers ESC [ 18 t) and UTF-8 (its cursor report after a box character);
 //      the status bar says UTF-8, 16 colours, the mouse off; EDIT on COM1 takes the second screen (the status bar:
-//      a full-screen program has COM1, the mouse on) and draws its menu bar there; Send Break (⌘.) ends it, the
-//      shell saying so, the first screen back with the mouse off; and ⌘. at the prompt gives a new prompt. A card
-//      before 2.14 (MODE says no size) skips it.
+//      EDIT, by the name OODOS gives it, or a full-screen program, has COM1, the mouse on) and draws its menu bar
+//      there; Send Break (⌘.) ends it, the shell saying so, the first screen back with the mouse off; and ⌘. at the
+//      prompt gives a new prompt. A card before 2.14 (MODE says no size) skips it.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -801,7 +801,9 @@ final class OOEOO2CardUITests: XCTestCase {
         terminal.click()
         terminal.typeText("edit c1break.txt")
         terminal.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(eventually(30) { said().contains("A full-screen program has COM1") }, "[14] no second screen: \(said())")
+        // What has COM1: the program's name when OODOS sends it as the title (OODOS 2.14 on, oodos issue 189: "edit has
+        // COM1"), else "A full-screen program has COM1" (TerminalView's status bar).
+        XCTAssertTrue(eventually(30) { said().hasSuffix("has COM1") }, "[14] no program has COM1: \(said())")
         XCTAssertTrue(eventually(10) { self.terminalText(app).contains("File") }, "[14] no menu bar: \(terminalText(app).prefix(400))")
         XCTAssertTrue(said().contains("Mouse: on"), "[14] EDIT didn't take the mouse: \(said())")
         com1Quiet(app) // EDIT's whole screen drawn at the line's speed, for the picture
