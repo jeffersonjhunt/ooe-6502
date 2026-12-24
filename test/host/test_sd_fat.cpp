@@ -36,7 +36,7 @@ namespace
     constexpr uint64_t HZ = BARE_HZ; ///< a bare card's CPU clock: 35 master ticks a cycle
     /// A bare card's time on: `cycles` of that clock, as a bus would bring it (Timeline::DEFAULT_TICKS a cycle).
     void tick(SdCard &card, uint64_t cycles) { card.advance_to(card.now() + cycles * Timeline::DEFAULT_TICKS); }
-    constexpr uint64_t ACCESS = us_ceil(SdCard::ACCESS_US).at(HZ), SECTOR_TIME = us_ceil(SdCard::SECTOR_US).at(HZ);
+    constexpr uint64_t ACCESS = us_ceil(SdCard::ACCESS_US).at(HZ);
     constexpr size_t SECTOR = SdCard::SECTOR;
 
     /// Run the card a cycle at a time until `done` holds: a wait on the card, where its timing isn't the subject.
