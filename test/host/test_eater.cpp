@@ -22,9 +22,11 @@
 #include "harness.h"
 #include "test_support.h"
 
+#include "acia6551.h"
 #include "console.h"
 #include "hd44780.h"
 #include "machine.h"
+#include "ps2_keyboard.h"
 #include "via6522.h"
 
 #include <cstdio>
@@ -39,6 +41,9 @@ using namespace ooe::emu;
 namespace
 {
     std::string rom(const char *name) { return std::string(EMU_TEST_ROMS "/") + name + ".rom"; }
+
+    /// The most a wait here runs before it gives up as a failure (4 s at 1 MHz): never a time anything needs.
+    constexpr uint64_t LIMIT = 4'000'000;
 
     /// A machine, its console and CPU, reset and ready.
     struct Board
@@ -70,37 +75,79 @@ namespace
 
         bool ok() const { return cpu != nullptr; }
 
-        /// Run `cycles`, offering `keys` one at a time (each until taken),
-        /// spaced so the program has handled one before the next arrives.
-        /// @return what the console printed
-        std::string run(uint64_t cycles, const std::string &keys = "", uint64_t key_gap = 20'000)
+        /// One instruction, an interrupt taken; then, once 64 cycles have passed since the last (by elapsed
+        /// cycles), the console served and what it printed added to `out`. @return whether it was served
+        bool step(std::string &out)
+        {
+            cpu->step();
+            if (machine->bus().irq())
+                cpu->irq();
+            if (cpu->cycles() - last_service < 64)
+                return false;
+            last_service = cpu->cycles();
+            console->service();
+            uint8_t ch = 0;
+            while (console->output(ch))
+                out += static_cast<char>(ch);
+            return true;
+        }
+
+        /// The PS/2 keyboard on the 6522, if the machine has one.
+        Ps2Keyboard *keyboard() const { return machine->find_peripheral<Ps2Keyboard>(KEYBOARD); }
+
+        /// A key given and not yet taken: the 6551's byte unread, or the keyboard's scan codes not all presented.
+        bool key_waiting() const
+        {
+            const Acia6551 *acia = machine->find<Acia6551>();
+            const Ps2Keyboard *kbd = keyboard();
+            return (acia && (acia->peek(1) & Acia6551::STATUS_RDRF)) || (kbd && !kbd->idle());
+        }
+
+        /// Run until `done()`, offering `keys` one at a time, each once the last has been taken (key_waiting()),
+        /// and checking `done()` once the last has been. What the console printed is added to `out`.
+        /// @return whether `done()` came within `limit` cycles (a failure if not, said with what came)
+        template <typename F> bool run_until(F done, const std::string &keys, std::string &out, uint64_t limit = LIMIT)
+        {
+            size_t next = 0;
+            const uint64_t end = cpu->cycles() + limit;
+            for (;;)
+            {
+                if (next == keys.size() && !key_waiting() && done())
+                    return true;
+                if (cpu->cycles() >= end)
+                    break;
+                if (step(out) && next < keys.size() && !key_waiting() &&
+                    console->key(static_cast<uint8_t>(keys[next])))
+                    ++next;
+            }
+            ::ooe::test::fail(__FILE__, __LINE__, "not within " + std::to_string(limit) + " cycles, " +
+                                                      std::to_string(next) + " of " + std::to_string(keys.size()) +
+                                                      " keys given; printed '" + out + "'");
+            return false;
+        }
+        template <typename F> bool run_until(F done, const std::string &keys = "")
         {
             std::string out;
-            size_t next = 0;
-            uint64_t last_key = 0;
-            const uint64_t end = cpu->cycles() + cycles;
-            while (cpu->cycles() < end)
-            {
-                cpu->step();
-                if (machine->bus().irq())
-                    cpu->irq();
-                if (cpu->cycles() - last_service < 64)
-                    continue; // service the console about once every 64 cycles, by elapsed cycles
-                last_service = cpu->cycles();
-                console->service();
-                uint8_t ch = 0;
-                while (console->output(ch))
-                    out += static_cast<char>(ch);
-                if (next < keys.size() && cpu->cycles() - last_key > key_gap &&
-                    console->key(static_cast<uint8_t>(keys[next])))
-                {
-                    ++next;
-                    last_key = cpu->cycles();
-                }
-            }
-            if (next < keys.size())
-                std::printf("  only %zu of %zu keys were taken\n", next, keys.size());
+            return run_until(done, keys, out);
+        }
+
+        /// `keys` typed (as run_until() offers them), then run until what the console printed ends with `text` (a
+        /// monitor's prompt after its answer). @return what the console printed
+        std::string until(const std::string &text, const std::string &keys = "")
+        {
+            std::string out;
+            run_until(
+                [&] {
+                    return out.size() >= text.size() && out.compare(out.size() - text.size(), text.size(), text) == 0;
+                },
+                keys, out);
             return out;
+        }
+
+        /// `keys` typed (as run_until() offers them), then run until the LCD's row `row` begins with `text`.
+        bool lcd_until(unsigned row, const std::string &text, const std::string &keys = "")
+        {
+            return run_until([&] { return lcd(row).compare(0, text.size(), text) == 0; }, keys);
         }
 
         std::string lcd(unsigned row) const { return machine->find_peripheral<ViaLcd>(LCD)->lcd().line(row); }
@@ -113,14 +160,13 @@ namespace
         uint64_t last_service{~uint64_t{63}};
     };
 
-    constexpr uint64_t SECOND = 1'000'000; // at 1 MHz
 } // namespace
 
 TEST(lcd_8_bit_busy_polling)
 {
     Board b = Board::from_file("eater-lcd8.machine", "lcd8");
-    CHECK(b.ok());
-    b.run(SECOND / 10);
+    REQUIRE(b.ok());
+    b.lcd_until(1, "8-bit, busy read"); // both lines written
     CHECK_EQ(b.lcd(0), std::string("OOE TEST ROM    "));
     CHECK_EQ(b.lcd(1), std::string("8-bit, busy read"));
 }
@@ -133,8 +179,8 @@ TEST(lcd_4_bit_wiring_inline)
                                 "rom 8000-FFFF x.rom\n"
                                 "hd44780 name=lcd via=via data=PB0-3 rs=PB5 rw=PB6 e=PB7\n";
     Board b(machine, "4pin.machine", rom("lcd4"));
-    CHECK(b.ok());
-    b.run(SECOND / 10);
+    REQUIRE(b.ok());
+    b.lcd_until(1, "4-bit, busy read"); // both lines written
     CHECK_EQ(b.lcd(0), std::string("OOE TEST ROM    "));
     CHECK_EQ(b.lcd(1), std::string("4-bit, busy read"));
 }
@@ -142,9 +188,9 @@ TEST(lcd_4_bit_wiring_inline)
 TEST(keyboard_types_every_printable_character)
 {
     Board b = Board::from_file("eater.machine", "kbd");
-    CHECK(b.ok());
-    b.run(SECOND / 10); // LCD set up, CA1 interrupt enabled
-    b.run(SECOND, "Hi\nthere");
+    REQUIRE(b.ok());
+    b.run_until([&] { return b.keyboard()->listening(); }); // LCD set up, CA1 interrupt enabled
+    b.lcd_until(1, "there", "Hi\nthere");
     CHECK_EQ(b.lcd(0), std::string("Hi              "));
     CHECK_EQ(b.lcd(1), std::string("there           ")); // Enter: the second line
 
@@ -156,7 +202,7 @@ TEST(keyboard_types_every_printable_character)
     for (size_t at = 0; at < all.size(); at += 16)
     {
         const std::string chunk = all.substr(at, 16);
-        b.run(SECOND, "\x1b" + chunk);
+        b.lcd_until(0, chunk, "\x1b" + chunk);
         const std::string shown = b.lcd(0).substr(0, chunk.size());
         if (shown != chunk)
             std::printf("  typed '%s', LCD shows '%s'\n", chunk.c_str(), shown.c_str());
@@ -167,12 +213,12 @@ TEST(keyboard_types_every_printable_character)
 TEST(monitor_over_the_serial_port)
 {
     Board b = Board::from_file("eater.machine", "sermon");
-    CHECK(b.ok());
-    std::string out = b.run(SECOND / 10);
+    REQUIRE(b.ok());
+    std::string out = b.until("#"); // the prompt
     CHECK_EQ(out, std::string("OOE TEST ROM (6551)\r#"));
-    out = b.run(SECOND, "M FF00\r");
+    out = b.until("#", "M FF00\r");
     CHECK_EQ(out, std::string("M FF00\rFF00=D8\r#")); // the keys echoed, then the byte: CLD
-    out = b.run(SECOND, "w 300 12 34\rm 301\r");
+    out = b.until("#", "w 300 12 34\rm 301\r");
     CHECK(out.find("0301=34") != std::string::npos);
     CHECK_EQ(b.machine->bus().peek(0x0300), 0x12);
     CHECK_EQ(b.machine->bus().peek(0x0301), 0x34);
@@ -181,13 +227,13 @@ TEST(monitor_over_the_serial_port)
 TEST(blink_walks_port_b)
 {
     Board b = Board::from_file("eater-lcd8.machine", "blink");
-    CHECK(b.ok());
+    REQUIRE(b.ok());
     std::vector<uint8_t> seen;
     b.machine->find_as<Via6522>("via")->listen([&](Via6522::Port port, uint8_t out, uint8_t) {
         if (port == Via6522::Port::B && seen.size() < 10)
             seen.push_back(out);
     });
-    b.run(1000);
+    b.run_until([&] { return seen.size() == 10; });
     // DDRB first (ORB still 0), then one bit walking up, and round again.
     CHECK(seen == (std::vector<uint8_t>{0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x01}));
 }
