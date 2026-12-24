@@ -90,7 +90,12 @@ namespace ooe::emu::ooap
             return (n % d != 0 && n < 0) ? q - 1 : q;
         }
         int64_t mul_shift(int64_t a, int64_t b) { return static_cast<int64_t>((Int128{a} * b) >> F); }
-        int64_t over(int64_t py, int64_t px) { return static_cast<int64_t>(floor_div(Int128{py} << F, px)); }
+        /// py / px at 2^-61, floored. py times 2^F, not py << F: py may be negative, and a left shift of a
+        /// negative value is undefined before C++20 (the product is the same bits, and fits: 64 + 61 < 127).
+        int64_t over(int64_t py, int64_t px)
+        {
+            return static_cast<int64_t>(floor_div(Int128{py} * (Int128{1} << F), px));
+        }
 
         const Q &small()
         {
