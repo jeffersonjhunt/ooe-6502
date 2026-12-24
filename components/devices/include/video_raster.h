@@ -56,6 +56,9 @@ namespace ooe::emu::raster
     constexpr uint8_t TEXT80 = 0, TEXT40 = 1, TILE = 2, BITMAP256 = 3, BITMAP512 = 4, MONO = 5, BITMAP640 = 6,
                       DIRECT640 = 7;
     constexpr uint8_t BLINK = 0x80, TILE16 = 0x08, TILE8BPP = 0x10, MAP_W64 = 0x20, MAP_H64 = 0x40; ///< CONFIG
+    /// CONFIG bit 3 on bitmap 256 with the OO-2's video firmware 1.1 (oo-2 issue 36): WIDE, 320 across. The bit is
+    /// TILE16's; the card that has it says so in LayerView::wide, so this file never reads it from CONFIG.
+    constexpr uint8_t WIDE = 0x08;
     constexpr uint8_t DISPLAY = 0x01, LAYER0_ON = 0x02, LAYER1_ON = 0x04, SPRITES_ON = 0x08;     ///< CTRL
     constexpr uint8_t SPRX_FULL = 0x80; ///< a sprite entry's byte 3 (X high) bit 7
 
@@ -103,6 +106,9 @@ namespace ooe::emu::raster
         unsigned screen_w{WIDTH}, screen_h{HEIGHT};
         /// A text layer's cursor, drawn into the layer's pixels (the OO-1's card leaves it off).
         TextCursor cursor{};
+        /// Bitmap 256's WIDE (the OO-2's video firmware 1.1, oo-2 issue 36): 320 x 240 doubled to 640 x 480, centred
+        /// as bitmap 256 is, in place of 256 x 240 doubled to 512 x 480. The OO-1's card leaves it false.
+        bool wide{false};
     };
 
     /// A text layer's shape, its settings resolved (oo-2's hw/design.md, "The text layer's cells").

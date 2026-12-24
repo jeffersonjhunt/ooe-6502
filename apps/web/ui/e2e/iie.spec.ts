@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { openDebugger, openSettings, phosphor, powerOn } from "./ui";
+import { machineTime, openDebugger, openSettings, phosphor, powerOn } from "./ui";
 
 // The real enhanced IIe in the browser, when the owner's ROMs are in the
 // gitignored fixtures (test/host/fixtures/apple2e): picked as files, as a
@@ -75,18 +75,21 @@ test("the owner's enhanced IIe: boots to Applesoft, answers, Ctrl-Reset keeps th
   await page.getByTestId("apple-start").click();
   await expect.poll(() => row(page, 0), { timeout: 10_000 }).toBeGreaterThan(50); // "Apple //e"
   await phosphor(page, "Colour");
-  await page.waitForTimeout(1500);
-  let prompt = -1; // the last lit row: the "]" and its cursor
-  for (let r = 0; r < 24; ++r) if ((await row(page, r)) > 0) prompt = r;
-  expect(prompt).toBeGreaterThan(0);
+  let prompt = -1; // the last lit row: the "]" and its cursor, under the banner
+  await expect
+    .poll(async () => {
+      prompt = -1;
+      for (let r = 0; r < 24; ++r) if ((await row(page, r)) > 0) prompt = r;
+      return prompt;
+    }, { timeout: 10_000 })
+    .toBeGreaterThan(0);
   await page.getByTestId("crt").click(); // the keyboard back on the screen, from the Colour button
   await page.keyboard.type("PRINT 2");
   await page.keyboard.press("Shift+Equal"); // "+" as a person types it (type() leaves Shift up)
   await page.keyboard.type("2");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(1000);
-  await page.screenshot({ path: `test-results/iie-${test.info().project.name}.png` });
   await expect.poll(() => row(page, prompt + 1)).toBeGreaterThan(20); // "4"
+  await page.screenshot({ path: `test-results/iie-${test.info().project.name}.png` });
   // Ctrl-Reset in Applesoft: a fresh "]" on the bottom line (scrolling the
   // banner off), and the screen as it was above it: no reboot.
   await page.getByTestId("apple-reset").click();
@@ -209,7 +212,9 @@ test("a disk put in at BASIC's prompt boots on Reboot, and the drive says so", a
   await expect(page.getByTestId("disk-light")).not.toHaveClass(/on/, { timeout: 10_000 });
   await page.getByTestId("disk-file").setInputFiles(file("menu.woz", WOZ));
   await expect(page.getByTestId("disk-note")).toHaveText("Reboot boots it (or PR#6 in BASIC)");
-  await page.waitForTimeout(1000);
+  // Nothing to wait for when nothing reads the disk: a second of the IIe's own time, in which the drive would have lit
+  // had BASIC's prompt gone to it.
+  await machineTime(page, 1);
   await expect(page.getByTestId("disk-light")).not.toHaveClass(/on/); // in, and nothing reads it: a real IIe's way
   await page.getByTestId("apple-reboot").click();
   await expect(page.getByTestId("disk-light")).toHaveClass(/on/, { timeout: 10_000 });

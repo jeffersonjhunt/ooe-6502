@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import { powerOn } from "../ui";
+import { BOOT_BOUND, powerOn } from "../ui";
 
 // The OO-2 page's helpers for its ROM's monitor (docs/plans/oo2-web.md, W6): the slot left empty (?sd=empty), so
 // the BIOS says "SD: no card" and goes to its monitor on COM1, the Terminal. OODOS's are in oodos.ts.
@@ -14,8 +14,8 @@ export const said = (page: Page) => page.getByTestId("crt-text");
 
 /** The monitor's prompt, `*`, at the end of the Terminal, after the banner. */
 export async function atPrompt(page: Page): Promise<void> {
-  await expect(said(page)).toContainText(BANNER, { timeout: 20_000 });
-  await expect(said(page)).toHaveText(/\*$/, { timeout: 20_000 });
+  await expect(said(page)).toContainText(BANNER, { timeout: BOOT_BOUND });
+  await expect(said(page)).toHaveText(/\*$/, { timeout: BOOT_BOUND });
 }
 
 /** A first visit with the slot empty, the key turned to RUN, and the monitor's `*`. */

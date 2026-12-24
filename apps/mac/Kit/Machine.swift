@@ -337,7 +337,9 @@ public final class Machine {
         return (mode.maxX, mode.maxY)
     }
     /// The mouse at a point on the 640 x 480 picture, clamped to it: in absolute mode scaled to the card's limits.
-    public func usbMouseAt(pictureX x: Int, y: Int) {
+    /// @return the point given the card, in its units
+    @discardableResult
+    public func usbMouseAt(pictureX x: Int, y: Int) -> (x: Int, y: Int) {
         var px = max(0, min(639, x)), py = max(0, min(479, y))
         let mode = usbMouseMode
         if mode.absolute {
@@ -345,6 +347,7 @@ public final class Machine {
             py = py * (mode.maxY + 1) / 480
         }
         usbMouseTo(x: Int32(px), y: Int32(py))
+        return (px, py)
     }
     /// The program draws its own pointer (the USB card's absolute mode, outside Apple II mode): the host's is hidden
     /// over the picture.

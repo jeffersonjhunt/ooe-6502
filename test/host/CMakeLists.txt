@@ -259,29 +259,30 @@ target_link_libraries(test_oo2_proof PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_proof PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
 # Apple IIe mode on the OO-2 (stage A1): the bridge's IIe map and clock, the $C000 page, $C019, the Disk II, the
-# controller held idle, on the proof machine's bus by hand. The IIe booted by the ROM's launcher is test_oo2_kit_14's.
+# controller held idle, on the proof machine's bus by hand. The IIe booted by the ROM's launcher is test_oo2_kit_15's.
 emu_add_test(test_oo2_apple)
 target_compile_definitions(test_oo2_apple PRIVATE
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine")
-# The OO-2's kit (oo2/0.14, the latest): what each ROM BIOS added, every case still true of BIOS 0.14, run on it. The
-# earlier kits (oo2/0.1 to oo2/0.13) are frozen, held to their MANIFESTs by tools/check_kit.py alone: their own runs
+# The OO-2's kit (oo2/0.15, the latest): what each ROM BIOS added, every case still true of BIOS 0.15, run on it. The
+# earlier kits (oo2/0.1 to oo2/0.14) are frozen, held to their MANIFESTs by tools/check_kit.py alone: their own runs
 # only repeated these (the owner, 2026-12-18). BIOS 0.13 is 0.12's code, its kit's machine file with the OO-AP's line
 # (fitted only with the switch on: test_ooap_monitor); BIOS 0.14 is 0.13's with the USB card's firmware 1.2, which
-# keeps no Caps Lock (ooe-6502 issue 73). test_oo2_kit_14 has BIOS 0.5's to 0.12's: Apple IIe mode's launcher
+# keeps no Caps Lock (ooe-6502 issue 73); BIOS 0.15 is 0.14's with the video card's firmware 1.1, bitmap 256's WIDE
+# (ooe-6502 issue 79). test_oo2_kit_15 has BIOS 0.5's to 0.12's: Apple IIe mode's launcher
 # with the owner's IIe ROMs (fixtures/apple2e; those cases say SKIP without them), the flash kept through a power
 # cycle, EMUCTL gone, the OS boot (BOOT.BIN from a FAT card made in the test), BIOS_MONITOR and BIOS_APPLE after a
 # booted system took bank 0, the IRQ handlers keeping Y, the USB card's firmware 1.2 with no Caps Lock, and the monitor's dump stopping at
-# FFFFFF. test_oo2_kit_14_carried has BIOS 0.1's, 0.2's and 0.4's: the banner and card table, the monitor on the USB
+# FFFFFF. test_oo2_kit_15_carried has BIOS 0.1's, 0.2's and 0.4's: the banner and card table, the monitor on the USB
 # keyboard, the splash and the flash update, the splash's sound, the bell, BEEP and STOP. Its diagnostics are
 # test_oo2_diag's.
-emu_add_test(test_oo2_kit_14)
-target_link_libraries(test_oo2_kit_14 PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_14 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.14"
+emu_add_test(test_oo2_kit_15)
+target_link_libraries(test_oo2_kit_15 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_15 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15"
         EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
-set_tests_properties(test_oo2_kit_14 PROPERTIES TIMEOUT 600)
-emu_add_test(test_oo2_kit_14_carried)
-target_link_libraries(test_oo2_kit_14_carried PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_kit_14_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.14")
+set_tests_properties(test_oo2_kit_15 PROPERTIES TIMEOUT 600)
+emu_add_test(test_oo2_kit_15_carried)
+target_link_libraries(test_oo2_kit_15_carried PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_15_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -341,7 +342,7 @@ emu_add_test(test_oo2_irq)
 target_link_libraries(test_oo2_irq PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_irq PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1"
         EMU_W65C816_PROOF="${PROJECT_SOURCE_DIR}/machines/w65c816-proof/w65c816-proof.machine")
-# The OO-2's ROM diagnostics (kit oo2/0.14, BIOS 0.14, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
+# The OO-2's ROM diagnostics (kit oo2/0.15, BIOS 0.15, the latest: oo-2's hw/diag.md; on oo2/0.3 until BIOS 0.6 retired NB4, with
 # the sound card's stage 10 from the retired test_oo2_diag_04 and _05), a clean machine and each fault the test API
 # applies, named by the stage that should. Each case is a whole quick run (about 45 s of the machine's, 12 s of the
 # host's) unless the fault stops it at the memory stages. Its slow share (test_bios_diag's form): the cases of a whole
@@ -384,7 +385,7 @@ set(EMU_SLOW_test_oo2_diag
         stage_13_an_id_byte_read_twice_disagreeing_is_no_card)
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
-target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.14")
+target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
 # The OO-AP (ooap.h): ooap's vectors (ooap/0.5, vendored) through its registers, its registers, its time, and, on the
 # latest kit with the OO-AP switch on, the ROM's stage 11 and the card driven from the ROM's monitor (ooap's plan,
 # section 10).
@@ -395,10 +396,10 @@ endforeach()
 target_link_libraries(test_ooap_timing PRIVATE emu_test_api)
 emu_add_test(test_ooap_diag)
 target_link_libraries(test_ooap_diag PRIVATE emu_test_api)
-target_compile_definitions(test_ooap_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.14")
+target_compile_definitions(test_ooap_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
 emu_add_test(test_ooap_monitor)
 target_link_libraries(test_ooap_monitor PRIVATE emu_test_api)
-target_compile_definitions(test_ooap_monitor PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.14")
+target_compile_definitions(test_ooap_monitor PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
 emu_add_test(test_video_rev2) # the video card (hw/video-rev2.md): card memory, the aperture, the port, the splash
 target_compile_definitions(test_video_rev2 PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
 emu_add_test(test_usb)
@@ -537,13 +538,17 @@ set_tests_properties(test_test_api PROPERTIES TIMEOUT 300) # two builds of a sma
 # ooe_c.h as the Mac app (apps/mac) drives it: the kit's machine file opened by itself, through C calls only; the
 # OO-2's kit oo2/0.11 too, for 0.5.0's lamps, keyboard lights and trace bank.
 # On the testhooks set, as every suite here is; the app links the plain ooe_capi, the same source.
+# Split (ooe-6502#89): over its 120 s under the sanitizers on an x86 host (dev, case by case, alone, 2026-12-23:
+# 164 s, 82 of them the mouse mode case's, which has an entry of its own; the rest in two halves).
+set(EMU_SPLIT_test_capi 2)
+set(EMU_SPLIT_ALONE_test_capi ooe_usb_mouse_mode_is_the_cards_on_the_oo1_and_the_oo2)
 emu_add_test(test_capi)
 target_link_libraries(test_capi PRIVATE ooe_capi_testhooks)
 target_compile_definitions(test_capi PRIVATE EMU_OO1_KIT="${EMU_OO1_KIT}"
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine"
         EMU_OO2_PROOF_LBL="${EMU_TEST_ROMS}/oo2proof.lbl"
         EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11/oo-2.machine"
-        EMU_OO2_LATEST="${PROJECT_SOURCE_DIR}/oo2/0.14/oo-2.machine")
+        EMU_OO2_LATEST="${PROJECT_SOURCE_DIR}/oo2/0.15/oo-2.machine")
 # tools/check_mac_sources.py: the Mac's Package.swift compiles exactly the sources CMake builds for ooe_capi
 # and the libraries it links, and its copies of the generated files are this build's.
 add_test(NAME test_mac_sources
@@ -573,7 +578,7 @@ if(Python3_FOUND)
     set_tests_properties(test_app_eater PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
     add_test(NAME test_app_headless # the OO-2 kit's machine run by a program: --until, the limits, the screen
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_app_headless.py"
-                     $<TARGET_FILE:emulator> "${PROJECT_SOURCE_DIR}/oo2/0.14/oo-2.machine" "${EMU_TEST_ROMS}/a1mon.rom")
+                     $<TARGET_FILE:emulator> "${PROJECT_SOURCE_DIR}/oo2/0.15/oo-2.machine" "${EMU_TEST_ROMS}/a1mon.rom")
     set_tests_properties(test_app_headless PROPERTIES TIMEOUT 120)
     add_test(NAME test_fetch_fixtures # a fake download into a scratch directory: never fixtures/
              COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_fetch_fixtures.py"
@@ -629,8 +634,8 @@ set(EMU_TEST_LABELS
     test_cpu65816               "emu cpu65816"
     test_oo2_proof              "emu oo2 cpu65816 machine serial flash dma sd"
     test_oo2_apple              "oo2 cpu65816 machine iie disk2 dma dp video usb"
-    test_oo2_kit_14             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
-    test_oo2_kit_14_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
+    test_oo2_kit_15             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
+    test_oo2_kit_15_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"

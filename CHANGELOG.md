@@ -3,6 +3,25 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
+## Unreleased
+
+Bitmap 256's WIDE, for a 320-wide picture across the whole screen, and BANK surfaces (ooe-6502 issue 79, oo-2 issue
+36). Kit
+`oo2/0.15` (BIOS 0.15, 0.14's code) has the video card's firmware 1.1 (`fw=1.1` on its `dpvideo` line). On it, CONFIG
+bit 3 on a bitmap 256 layer (TYPE 3) shows its I8 surface 320 pixels across, doubled to the full 640, from a surface of
+at least 320 x 240, and centred at 800 x 600 (x 80-719, y 60-539). Scrolling, the wrap at the surface's size, the
+palette, transparency and sprites work as on bitmap 256. The card reports DP_FWVER 1.1 and DP_FEATURES's byte 2
+bit 6, WIDE256. Without the bit, or on firmware 1.0 (every earlier kit, no `fw=`), bitmap 256 shows 256 across as
+before. Firmware 1.1 also takes MEM_ALLOC's and SURF_ALLOC's flags bit 2, BANK, which implies MAPPABLE: when the
+host holds the surface, its aperture address starts on a 64 KB bank boundary, so a surface of up to 64 KB lies in
+one 65816 bank. MEM_HOST keeps it at a bank's start or moves it to one. If no bank's start has room, MEM_HOST fails
+with E_APERTURE and never places the surface elsewhere. The card reports this as DP_FEATURES's byte 2 bit 7, BANK.
+Surfaces without BANK, and every surface on firmware 1.0, are placed as before. The latest-kit suites move to `oo2/0.15`. The web page and the Mac app stay on kit `oo2/0.14` until they move
+to a later kit.
+
+The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
+`wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
+
 ## Mac app 1.6 (2026-12-23, with OODOS 2.14)
 
 The COM1 Terminal, an xterm on the OO-2, with Send Break (⌘.) and a status bar; a Debug window for OODOS's debug

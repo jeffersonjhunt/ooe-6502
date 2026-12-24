@@ -18,7 +18,7 @@ namespace ooe::emu
         uint8_t lo(uint32_t v) { return static_cast<uint8_t>(v); }
         uint8_t hi(uint32_t v) { return static_cast<uint8_t>(v >> 8); }
 
-        DpCard::Identity video_identity()
+        DpCard::Identity video_identity(DpVideo::Firmware fw)
         {
             DpCard::Identity i;
             i.id = DpVideo::ID;
@@ -29,6 +29,12 @@ namespace ooe::emu
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_APERTURE | dp::F_SELFTEST; // $1F
             i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE | DpVideo::F_MODES | DpVideo::F_CURSOR |
                             DpVideo::F_POINTER; // SNES reserved
+            if (fw == DpVideo::FW_1_1) // bitmap 256's WIDE (oo-2 issue 36)
+            {
+                i.fw_minor = 1;
+                i.features[2] |= DpVideo::F_WIDE256 | DpVideo::F_BANK; // and BANK surfaces
+                i.bank = true;
+            }
             i.name = "OO-2 video";
             i.run_base = 0;
             i.run_size = DpVideo::APERTURE_SIZE;
@@ -108,8 +114,8 @@ namespace ooe::emu
         return b;
     }
 
-    DpVideo::DpVideo()
-        : DpCard(video_identity()), front_(size_t{WIDTH} * HEIGHT, raster::BLACK), back_(size_t{WIDTH} * HEIGHT, raster::BLACK)
+    DpVideo::DpVideo(Firmware fw)
+        : DpCard(video_identity(fw)), wide_fw_(fw == FW_1_1), front_(size_t{WIDTH} * HEIGHT, raster::BLACK), back_(size_t{WIDTH} * HEIGHT, raster::BLACK)
     {
         plan();
     }
@@ -482,7 +488,10 @@ namespace ooe::emu
         {
             const uint8_t type = l.config & 0x07;
             if (type == BITMAP256)
-                s = surface(m, FMT_I8, 256, 240);
+            {
+                v.wide = wide_fw_ && (l.config & raster::WIDE); // firmware 1.1's WIDE: 320 across
+                s = surface(m, FMT_I8, v.wide ? 320 : 256, 240);
+            }
             else if (type == BITMAP512)
                 s = surface(m, FMT_I4, 512, HEIGHT);
             else if (type == MONO) // these three cover the screen: a surface at least its size

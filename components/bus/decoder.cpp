@@ -483,10 +483,15 @@ namespace ooe::emu
 
     const Mapping *Decoder::find(uint32_t where) const
     {
-        for (auto it = mappings_.rbegin(); it != mappings_.rend(); ++it)
+        // The last mapping added that holds `where` wins. A plain pointer walk, not reverse iterators: this runs
+        // on every bus access, and unoptimised (the sanitizer build, `dev`) each iterator operation is a call with
+        // a frame of its own (ooe-6502#91).
+        const Mapping *const first = mappings_.data();
+        for (const Mapping *m = first + mappings_.size(); m != first;)
         {
-            if (where >= it->first && where <= it->last)
-                return &*it;
+            --m;
+            if (where >= m->first && where <= m->last)
+                return m;
         }
         return nullptr;
     }

@@ -42,7 +42,7 @@ TEST(a_command_is_busy_for_its_microcycles_at_either_clock)
     {
         const auto clock = *timebase::ClockDomain::rational({hz, 1});
         Ooap c(clock);
-        c.advance_to(Ooap::MS.time_of(Ooap::STARTUP_MS + 1));
+        REQUIRE(up(c));
         busy_for(c, clock, FLD, 12);
         busy_for(c, clock, FADD, 16);
         busy_for(c, clock, FMUL, 30);
@@ -72,7 +72,7 @@ TEST(run_clear_halts_a_command_and_step_moves_it)
     c.write(Ooap::CONTROL, 0);
     CHECK(c.peek(Ooap::STATUS) & Ooap::ST_HALTED);
     c.write(Ooap::CMD, FADD);
-    c.advance_to(c.now() + 1000000);
+    CHECK(c.next_event() == Device::NO_EVENT); // halted: nothing scheduled that could finish it
     CHECK(c.peek(Ooap::STATUS) & Ooap::ST_BUSY);
     for (unsigned i = 0; i < 15; ++i)
         c.write(Ooap::CONTROL, Ooap::CT_STEP);
@@ -109,7 +109,7 @@ TEST(the_machine_files_line)
         REQUIRE(card != nullptr);
         Ooap *ap = dynamic_cast<Ooap *>(card);
         REQUIRE(ap != nullptr);
-        ap->advance_to(Ooap::MS.time_of(Ooap::STARTUP_MS + 1));
+        REQUIRE(up(*ap));
         busy_for(*ap, *timebase::ClockDomain::rational({hz, 1}), FADD, 16);
     }
     for (const char *bad : {"engine=rtl", "hz=0", "hz=fast", "hz=999999999"})

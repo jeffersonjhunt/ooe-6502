@@ -16,7 +16,7 @@
  * the OO-1 ($C580) and the OO-2 ($F8B000) alike, with the machine's own monitor setting and reading the card. And
  * 0.8.0's ooe_video_width() and ooe_video_height(): the frame's size, 640 x 480 on both until a program chooses
  * another screen mode (test_dpvideo shows 800 x 600's frame), 0 with no machine. And 0.9.0's ooe_set_ooap() and
- * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.14's) `ooap` line at the next open.
+ * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.15's) `ooap` line at the next open.
  * And 0.10.0's ooe_usb_caps_lock(): the card's own Caps Lock, on from power-up on the OO-1 and firmware 1.1, none on
  * firmware 1.2. 0.11.0's ooe_send_break() is a Session's send_break() (test_session holds the break's order and its
  * bit); here, only that a machine not open takes it quietly.
@@ -297,7 +297,8 @@ TEST(the_oo2_proof_machine_runs_and_its_65816_shows_in_the_debugger)
     std::string out;
     REQUIRE(until(m.get(), out, "OO-2 proof ROM", 30));
     const uint64_t frames = ooe_video_frames(m.get());
-    for (int i = 0; i < 60; ++i) // a second: the ROM's checks, then its banner drawn on the card
+    REQUIRE(until(m.get(), out, "ready\r\n")); // the ROM's checks done, its banner drawn on the card,
+    for (int i = 0; i < 10 && ooe_video_frames(m.get()) < frames + 2; ++i) // and a whole frame shown since
         out += frame(m.get());
     CHECK(ooe_video_frames(m.get()) > frames);
     const uint8_t *f = ooe_video_frame(m.get());
@@ -418,12 +419,11 @@ namespace
     constexpr uint8_t CONSOLE_CTRL = 0x06, CTRL_TOPRAM = 0x10; // console_card.h: revision 2's EXAM drives /TOPRAM
     constexpr uint8_t HID_CAPS_LOCK = 0x39;
 
-    /// Keys typed until the USB card has taken them all.
+    /// Keys typed until the USB card has reported them all (its Caps Lock and light change as it reports the key).
     void typed(ooe_machine *m)
     {
         for (int i = 0; i < 30 && ooe_usb_queued(m) > 0; ++i)
             frame(m);
-        frame(m);
     }
 } // namespace
 
@@ -513,7 +513,9 @@ TEST(the_oo1_answers_the_0_5_calls)
 
     ooe_set_panel(m.get(), false, false);
     ooe_press(m.get(), OOE_KEY_CONT);
-    frame(m.get());
+    for (int i = 0; i < 10 && ooe_halted(m.get()); ++i) // the BIOS running again
+        frame(m.get());
+    CHECK(!ooe_halted(m.get()));
     CHECK_EQ(ooe_usb_leds(m.get()), 0); // LEDS as the program wrote it: the BIOS doesn't
     ooe_usb_key(m.get(), HID_CAPS_LOCK, true);
     ooe_usb_key(m.get(), HID_CAPS_LOCK, false);
@@ -589,14 +591,28 @@ TEST(ooe_speeds_gives_the_kits_default_and_a_files_own_list)
 // card through the bus, and the call says what the card holds; a point sent then is where the program reads it.
 namespace
 {
-    /// A monitor line typed on the serial line; @return what the monitor said
+    /// A monitor line typed on the serial line, run until it is answered: on the OO-2 the monitor's prompt after
+    /// the line's echo; on the OO-1 (the Woz Monitor) its answer after the echo ("\rADDR: ...") and the next line
+    /// begun (its CR). @return what the monitor said
     std::string monitor(ooe_machine *m, const std::string &line)
     {
         const std::string text = line + "\r";
         ooe_send(m, text.c_str(), text.size());
+        const bool oo2 = std::string(ooe_cpu(m)) == "w65c816s";
         std::string out;
-        for (int i = 0; i < 30; ++i)
+        const auto answered = [&] {
+            const size_t echo = out.find(line);
+            if (echo == std::string::npos)
+                return false;
+            if (oo2)
+                return out.find("\r\n*", echo + line.size()) != std::string::npos;
+            const size_t answer = out.find(':', echo + line.size());
+            return answer != std::string::npos && out.find('\r', answer) != std::string::npos;
+        };
+        for (int i = 0; i < 120 && !answered(); ++i)
             out += frame(m);
+        if (!answered())
+            std::printf("  no answer to '%s' in '%s'\n", line.c_str(), out.c_str());
         return out;
     }
 
@@ -696,7 +712,7 @@ TEST(ooe_set_ooap_fits_the_oo_ap_at_the_next_open)
 TEST(ooe_usb_caps_lock_is_the_cards_own_on_each_kit)
 {
     // 0.10.0: the card's own Caps Lock, which the apps type letters by (ooe-6502 issue 73). On from power-up on the
-    // OO-1's card and on firmware 1.1 (oo2/0.11); none on firmware 1.2 (the latest kit, oo2/0.14).
+    // OO-1's card and on firmware 1.1 (oo2/0.11); none on firmware 1.2 (the latest kit, oo2/0.15, as 0.14).
     Machine oo1 = opened(), old(ooe_new()), latest(ooe_new()), none(ooe_new());
     REQUIRE(oo1 && old && latest && none);
     REQUIRE(ooe_open(old.get(), EMU_OO2_KIT, nullptr, nullptr));

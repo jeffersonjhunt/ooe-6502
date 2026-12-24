@@ -68,7 +68,7 @@
  *   each byte it takes appended to FILE as it comes; without it the port
  *   has none (SLCT low).
  * - --ooap fits the OO-2's OO-AP, the optional math card: a machine file's
- *   `ooap` line (kit oo2/0.14's at module 5). Without it the line is read
+ *   `ooap` line (kit oo2/0.15's at module 5). Without it the line is read
  *   and its module left empty (the owner, 2026-12-06: off by default).
  */
 

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { onTerminal, openDebugger, pastSplash, phosphor, powerOn } from "./ui";
+import { framesPass, machineTime, keysTaken, onTerminal, openDebugger, pastSplash, phosphor, powerOn } from "./ui";
+import { inKeyLoop, loadBiosLabels } from "./bios-labels";
 
 // Display: the video card's frames (the VGA scene), as the BIOS draws its screen.
 
@@ -328,10 +329,20 @@ test("a long paste on the USB keyboard can be stopped: Stop typing drops the res
   await stop.click();
   await expect(stop).toBeHidden();
   await expect(page.getByTestId("crt")).toBeFocused();
-  await page.waitForTimeout(2000); // what the machine had taken already, answered (WebKit runs it slowly here)
+  // What the machine had taken already, answered: the card's queue dropped, the last character taken, and the monitor
+  // back in its key loop with nothing more to read; then frames to bring its output to the page.
+  await keysTaken(page);
+  await loadBiosLabels(page);
+  await openDebugger(page);
+  await page.locator('[data-tab="cpu"]').click();
+  await expect.poll(async () => inKeyLoop(parseInt((await page.getByTestId("reg-pc").textContent()) ?? "", 16))).toBe(true);
+  await framesPass(page, 2);
   const count = async () => ((await page.getByTestId("crt-text").textContent()) ?? "").split("C680: 00").length;
   const typed = await count();
-  await page.waitForTimeout(1500);
+  // Nothing to wait for when nothing more is typed: a second of the machine's time, in which a key still held back
+  // would have come (the card types one every 8 ms).
+  await machineTime(page, 1);
+  await keysTaken(page);
   expect(await count()).toBe(typed);
   expect(typed).toBeLessThan(100);
 });

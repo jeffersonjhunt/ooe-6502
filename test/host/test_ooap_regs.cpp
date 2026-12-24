@@ -179,7 +179,7 @@ TEST(a_reset_puts_control_back_and_keeps_vector_memory)
 
     c.write(OOAP_CMD, OOAP_C_FADD); // one under way is dropped
     c.write(OOAP_CONTROL, OOAP_CT_RESET | OOAP_CT_RUN);
-    c.advance_to(c.now() + 100000);
+    CHECK(c.next_event() == Device::NO_EVENT); // nothing scheduled: the dropped command never completes
     clear();
 
     c.write(dp::CTRL, dp::CTRL_FWRESTART); // the firmware down: no microcode until READY

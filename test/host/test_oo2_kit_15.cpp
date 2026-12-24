@@ -1,12 +1,13 @@
 /**
- * @file test_oo2_kit_14.cpp
- * @brief The OO-2's kit oo2/0.14, the latest: what each ROM BIOS from 0.5 to 0.14 added, on BIOS 0.14.
+ * @file test_oo2_kit_15.cpp
+ * @brief The OO-2's kit oo2/0.15, the latest: what each ROM BIOS from 0.5 to 0.15 added, on BIOS 0.15.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * oo2/0.14 is oo-2's machine file (oo2/0.13's: the sound card, the Disk II, the OO-AP's line, fitted only with the
- * emulator's OO-AP switch on, off here as by default; with the USB card at $B2 with firmware 1.2) and ROM BIOS 0.14, as
+ * oo2/0.15 is oo-2's machine file (oo2/0.13's: the sound card, the Disk II, the OO-AP's line, fitted only with the
+ * emulator's OO-AP switch on, off here as by default; with the USB card at $B2 with firmware 1.2, and the video card
+ * with firmware 1.1) and ROM BIOS 0.15, as
  * oo-2's tools/make_kit.py wrote them (its MANIFEST, held by tools/check_kit.py). The earlier kits are frozen and held
- * to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.14,
+ * to their MANIFESTs by tools/check_kit.py alone; their cases, each still true of BIOS 0.15,
  * run here on the latest one (the owner, 2026-12-18: the superseded kits' runs repeated these). In the order the BIOS
  * gained them:
  *
@@ -44,15 +45,17 @@
  * - BIOS 0.13 is 0.12's code, for the kit whose machine file has the OO-AP's line (oo-2's hw/bios.md, decision 43):
  *   with the switch on, the card at the ROM's monitor is test_ooap_monitor's.
  * - BIOS 0.14 is 0.13's code, for the kit whose USB card has firmware 1.2 (oo-2's hw/bios.md, decision 44).
+ * - BIOS 0.15 is 0.14's code, for the kit whose video card has firmware 1.1 (decision 45): the card reports 1.1 and
+ *   WIDE256 and BANK, bitmap 256's WIDE and BANK surfaces (oo-2 issue 36; the drawing and placing are test_dpvideo's).
  *
- * test_oo2_kit_14_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
+ * test_oo2_kit_15_carried runs BIOS 0.1's, 0.2's and 0.4's cases on this kit. The diagnostics are test_oo2_diag's.
  */
 
 #ifndef EMU_OO2_BANNER
-#define EMU_OO2_BANNER "OO-2 BIOS 0.14"
+#define EMU_OO2_BANNER "OO-2 BIOS 0.15"
 #endif
 #ifndef EMU_OO2_MINOR
-#define EMU_OO2_MINOR 14 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
+#define EMU_OO2_MINOR 15 // the BIOS's minor version, as BIOS_VERSION and the boot record give it
 #endif
 
 #include "harness.h"
@@ -135,7 +138,9 @@ namespace
                 rig.session().machine().find<ConsoleCard>()->set_switches(switches);
             if (!ok)
                 std::printf("  %s%s\n", rig.error().c_str(), error.c_str());
+            disk_ = !disk.empty();
         }
+        bool disk_{false}; ///< a disk in drive 1: the IIe boots it, not to Applesoft's prompt
 
         bool apple() const { return rig.session().apple_mode(); }
 
@@ -152,8 +157,15 @@ namespace
             return got ? said : "";
         }
 
-        /// I typed and Y answered: the mode entered, then `seconds` of the IIe's own. @return whether it was
-        bool enter(const std::string &line = "I\r", unsigned seconds = 1)
+        /// Run until `pred` holds, at most `limit` (a failure's bound, not the wait). @return whether it holds
+        bool run_until(const std::function<bool()> &pred, const Duration &limit = ms(3000))
+        {
+            return rig.run_until([&](const Rig &) { return pred(); }, limit);
+        }
+
+        /// I typed and Y answered: the mode entered, then the IIe up: its banner, and with no disk to boot,
+        /// Applesoft's prompt. @return whether it was
+        bool enter(const std::string &line = "I\r")
         {
             if (command(line, ASK).empty())
                 return false;
@@ -163,8 +175,7 @@ namespace
             out += rig.take_output();
             if (!apple())
                 return false;
-            rig.run_for(ms(1000 * seconds));
-            return true;
+            return run_until([&] { return screen_has("Apple //e") && (disk_ || prompts() > 0); });
         }
 
         /// Text page 1, row r, as characters (the IIe's screen codes: inverse capitals made capitals).
@@ -181,6 +192,14 @@ namespace
             }
             return t.substr(0, t.find_last_not_of(' ') + 1);
         }
+        /// Applesoft's prompts on the screen: rows that are "]" alone.
+        unsigned prompts() const
+        {
+            unsigned n = 0;
+            for (unsigned r = 0; r < 24; ++r)
+                n += row(r) == "]";
+            return n;
+        }
         bool screen_has(const std::string &text) const
         {
             for (unsigned r = 0; r < 24; ++r)
@@ -190,14 +209,15 @@ namespace
         }
         /// The video card's pixel for Apple dot (x, y) (2x2 each, from 40, 48).
         uint32_t dot(unsigned x, unsigned y) { return rig.session().dp_video()->frame()[(48 + y * 2) * 640 + 40 + x * 2]; }
-        /// A key chord on the USB keyboard: the modifier held, the key pressed and let go, the modifier let go.
-        void chord(uint8_t mod, uint8_t key)
+        /// A key chord on the USB keyboard: the modifier held, the key pressed and let go, the modifier let go, run
+        /// until the card has reported each change. @return whether it has
+        bool chord(uint8_t mod, uint8_t key)
         {
             rig.usb_key(mod, true);
             rig.usb_key(key, true);
             rig.usb_key(key, false);
             rig.usb_key(mod, false);
-            rig.run_for(ms(100));
+            return run_until([&] { return rig.session().usb()->queued() == 0; }, ms(500));
         }
         void dump() const
         {
@@ -246,7 +266,7 @@ TEST(a_key_on_the_usb_keyboard_reaches_applesoft)
     REQUIRE(k.ok);
     REQUIRE(k.enter());
     REQUIRE(k.rig.type_usb("PRINT 2+2\r")); // typed text is exact, whatever Caps Lock is (issue 66)
-    k.rig.run_for(ms(500));
+    CHECK(k.run_until([&] { return k.screen_has("]PRINT 2+2") && !k.row(3).empty(); })); // the line and its answer
     CHECK(k.screen_has("]PRINT 2+2"));
     CHECK_EQ(k.row(3), std::string("4"));
     if (k.row(3) != "4" || !k.screen_has("]PRINT 2+2"))
@@ -260,6 +280,7 @@ TEST(the_banner_is_drawn_on_the_video_card_from_the_character_set)
     Kit k(true);
     REQUIRE(k.ok);
     REQUIRE(k.enter());
+    REQUIRE(k.rig.wait_frame(ms(100))); // a frame shown with the banner drawn
     const std::vector<uint8_t> rom = bytes_of(CHARS);
     REQUIRE(rom.size() >= 0x800);
     const uint32_t white = raster::rgba(0xFFF), black = raster::rgba(0x000);
@@ -292,8 +313,9 @@ TEST(the_speaker_clicks_for_the_bell)
     const uint64_t booted = usb->speaker_toggles();
     CHECK(booted > 0); // the IIe's beep at its reset
     k.rig.session().set_audio_rate(48'000);
-    k.chord(L_CTRL, KEY_G); // Ctrl-G at the prompt
-    CHECK(usb->speaker_toggles() > booted);
+    REQUIRE(k.chord(L_CTRL, KEY_G)); // Ctrl-G at the prompt
+    CHECK(k.run_until([&] { return usb->speaker_toggles() > booted; }, ms(500))); // the bell begun
+    k.rig.run_for(ms(100)); // the bell's first tenth of a second, heard: audio over a span (time is the subject)
     std::vector<float> block(2 * 24'000);
     const size_t n = k.rig.session().take_audio(block.data(), 24'000);
     float peak = 0;
@@ -325,17 +347,18 @@ TEST(ctrl_reset_keeps_the_mode_and_start_comes_back_to_the_bios)
     REQUIRE(k.ok);
     REQUIRE(k.enter());
     REQUIRE(k.rig.type_usb("10 print 1\r"));
-    k.chord(L_CTRL, DEL); // Ctrl-Reset: the USB card's /RESET pulse, APPLE kept, the program too
+    REQUIRE(k.run_until([&] { return k.prompts() == 1 && k.screen_has("]10 print 1"); })); // the line taken
+    REQUIRE(k.chord(L_CTRL, DEL)); // Ctrl-Reset: the USB card's /RESET pulse, APPLE kept, the program too
     CHECK(k.apple());
-    k.rig.run_for(ms(500));
+    REQUIRE(k.run_until([&] { return k.prompts() == 2; })); // Applesoft's prompt again, after the reset
     REQUIRE(k.rig.type_usb("list\r"));
-    k.rig.run_for(ms(500));
+    CHECK(k.run_until([&] { return k.screen_has("10  PRINT 1"); }));
     CHECK(k.screen_has("10  PRINT 1"));
     if (!k.screen_has("10  PRINT 1"))
         k.dump();
     k.rig.take_output();
-    k.rig.session().start(); // START on the console card: the hard reset
-    k.rig.run(100);
+    k.rig.session().start(); // START on the console card: the hard reset, taken by the next run
+    CHECK(k.rig.run_until([&](const Rig &) { return !k.apple(); }, ms(10), cpu_cycles(1)));
     CHECK(!k.apple());
     REQUIRE(k.rig.wait_for(READY, ms(3000)));
     CHECK(k.rig.take_output().find(BANNER) != std::string::npos);
@@ -357,7 +380,7 @@ TEST(switch_20_at_a_reset_enters_the_mode_at_once)
     const std::string said = k.rig.take_output();
     CHECK(said.find("switch 20") != std::string::npos);
     CHECK(said.find("OO-2 BIOS") == std::string::npos); // before the banner: nothing native started
-    k.rig.run_for(ms(1000));
+    CHECK(k.run_until([&] { return k.screen_has("Apple //e"); }));
     CHECK(k.screen_has("Apple //e"));
 }
 
@@ -429,7 +452,7 @@ namespace
             f->write(Flash::COMMAND_2 * 2u + odd, 0x55);
             f->write(Flash::COMMAND_1 * 2u + odd, 0xA0);
             f->write(offset, data);
-            k.rig.run_for(ms(1)); // 14 us, well within it
+            k.rig.run_until([&](const Rig &) { return !f->busy(odd); }, ms(10), us(1)); // its 14 us
             return !f->busy(odd) && at(offset) == data;
         }
         /// A power cycle, booted to the monitor again. @return whether it came up
@@ -825,7 +848,12 @@ TEST(the_monitors_s_boots_a_card_put_in_after_the_reset)
     REQUIRE(m.until(MONITOR));
     CHECK(m.said("boot: SD: no card\r\n"));
     REQUIRE(m.rig.insert_sd(card_with(PROBE)));
-    m.rig.run_for(ms(100));
+    REQUIRE(m.rig.run_until( // the card started up: READY, not BUSY (the timed cards brought up to now to read it)
+        [&m](const Rig &) {
+            m.rig.session().machine().bus().sync();
+            return (m.rig.sd()->peek(SdCard::STATUS) & (SdCard::READY | SdCard::BUSY)) == SdCard::READY;
+        },
+        ms(500), ms(1)));
     m.rig.type("S\r");
     REQUIRE(m.until(MONITOR));
     CHECK(m.said("called"));
@@ -953,8 +981,7 @@ namespace
             const bool usb = m.rig.type_usb("1001: a5\r") && answered("*1001: A5\r\n") &&
                              m.rig.peek_physical(0x001001) == 0xA5;
             const bool dump = m.rig.type_usb("1000.1001\r") && answered("001000: 5A A5");
-            m.rig.run_for(ms(20)); // a vertical blank since the last write
-            const bool screen = m.rig.screen_text().find("\n001000: 5A A5") != std::string::npos;
+            const bool screen = m.rig.wait_for_screen("\n001000: 5A A5", ms(100)); // the dump's line on the screen
             if (!(com1 && usb && dump && screen))
                 std::printf("  COM1 %d, USB %d, dump %d, screen %d; the screen:\n%s\n", com1, usb, dump, screen,
                             m.rig.screen_text().c_str());
@@ -1026,7 +1053,7 @@ TEST(bios_apple_with_an_image_after_bank_0_is_taken_enters_the_mode)
     const std::string out = rig.take_output();
     REQUIRE(rig.session().apple_mode());
     CHECK(out.find("Apple IIe mode, image 0:") != std::string::npos);
-    rig.run_for(ms(100));
+    CHECK(rig.run_until([](const Rig &r) { return r.peek_physical(0x000300) == 0xA5; }, ms(100), us(100))); // its STA
     CHECK(rig.regs816().e);                       // the IIe's 65C02: emulation mode
     CHECK_EQ(rig.peek_physical(0x000300), 0xA5); // the stand-in ran (bank 0 was cleared before the /RESET)
 }
@@ -1101,7 +1128,11 @@ namespace
         /// few cycles at a time. @return whether the CPU was seen in a handler in bank 0 while the copy was unfinished
         bool copy_interrupted(Monitor &p, const std::function<bool(Rig &)> &interrupt)
         {
-            p.m.rig.run(2000); // a few hundred bytes copied
+            // The MVN under way: a few hundred bytes copied, not all.
+            if (!p.m.rig.run_until([](const Rig &r) { return r.peek_physical(DST + 0x100) != 0; }, ms(10),
+                                   cpu_cycles(16)) ||
+                p.m.rig.peek_physical(COPY_DONE) != 0)
+                return false;
             if (!interrupt(p.m.rig))
                 return false;
             bool in_handler = false;
@@ -1343,6 +1374,23 @@ TEST(a_dump_in_the_middle_of_memory_prints_its_rows_1000_101f)
         CHECK_EQ(r[0], row_of(m.rig, 0x001000, 16));
         CHECK_EQ(r[1], row_of(m.rig, 0x001010, 16));
     }
+}
+
+// ==== BIOS 0.15: the video card's firmware 1.1, bitmap 256's WIDE ===================================================
+
+TEST(the_kits_video_card_reports_firmware_1_1_wide256_and_bank)
+{
+    // oo-2's hw/bios.md, decision 45, and hw/design.md, "The card's firmware versions": the kit's dpvideo line is
+    // fw=1.1, so the CPU reads DP_FWVER 1.1 and DP_FEATURES's byte 2 with WIDE256 and BANK at the card's block, $F89000.
+    boot::BootKit m{{}};
+    REQUIRE(m.ok);
+    REQUIRE(m.until(boot::MONITOR));
+    constexpr uint32_t VIDEO = 0xF89000;
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + 0x7F), DpVideo::ID);
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FWVER), 1);
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FWVER + 1), 1);
+    const uint8_t both = DpVideo::F_WIDE256 | DpVideo::F_BANK;
+    CHECK_EQ(m.rig.peek_cpu(VIDEO + dp::FEATURES + 2) & both, both);
 }
 
 int main()

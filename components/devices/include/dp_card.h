@@ -123,7 +123,8 @@ namespace ooe::emu
                           CHECKSUM = 0x06, FW_BEGIN = 0x08, FW_COMMIT = 0x09, MEM_ALLOC = 0x10, MEM_FREE = 0x11,
                           MEM_INFO = 0x12, MEM_WRITE = 0x13, MEM_READ = 0x14, MEM_COPY = 0x15, MEM_FILL = 0x16,
                           MEM_HOST = 0x17, MEM_UNMAP = 0x18;
-        constexpr uint8_t MA_CLEAR = 0x01, MA_MAPPABLE = 0x02;
+        /// MEM_ALLOC's flags. MA_BANK (oo-2 issue 36) only where the class's Identity::bank says so; else ignored.
+        constexpr uint8_t MA_CLEAR = 0x01, MA_MAPPABLE = 0x02, MA_BANK = 0x04;
         constexpr unsigned IDENT_LEN = 64;
         constexpr uint8_t EV_REPLY = 0x01, EV_XFERDONE = 0x10, EV_FWRESULT = 0x11, EV_LOST = 0x12;
         constexpr uint8_t E_UNKNOWN = 1, E_PARAM = 2, E_HANDLE = 3, E_MEMORY = 4, E_BUSY = 5, E_DATA = 6, E_XFER = 7,
@@ -139,6 +140,7 @@ namespace ooe::emu
         static constexpr uint32_t STARTUP_MS = 20; ///< power-on or FWRESTART to READY (the spec's limit: 250)
         static constexpr uint32_t FLASH_MS = 50;   ///< an image checked and written into its slot (FWBUSY)
         static constexpr uint32_t FW_MAX = 0x400000; ///< the longest image FW_BEGIN takes (4 MB)
+        static constexpr uint32_t BANK_SIZE = 0x10000; ///< BANK's boundary: a 65816 bank of the aperture's run
         /// The card's millisecond clock: DP_TIME and the events' stamps.
         static constexpr timebase::ClockDomain MS = *timebase::ClockDomain::rational({1000, 1});
 
@@ -160,6 +162,9 @@ namespace ooe::emu
             uint32_t aperture_at{0};       ///< the aperture's host address (MEM_HOST's reply: this + the offset)
             uint32_t unit{0x100};          ///< the handles' allocation unit and alignment, a power of 2
             uint32_t reserved{0};          ///< bytes at the top of card memory that are the card's own
+            /// MEM_ALLOC's (and a class's allocation's) flags bit 2, BANK, taken (the video card's firmware 1.1, oo-2
+            /// issue 36): the handle, mappable, is held at a 64 KB boundary of the run, or MEM_HOST fails E_APERTURE.
+            bool bank{false};
         };
 
         /// A firmware slot in the card's flash.
@@ -195,6 +200,7 @@ namespace ooe::emu
             uint8_t format{0};  ///< a surface's format (the class's), 0 a plain handle
             uint32_t pitch{0};  ///< a surface's row, in bytes
             bool mappable{false};
+            bool bank{false};   ///< BANK: held only at a 64 KB boundary of the aperture's run
             bool held{false};   ///< MEM_HOST gave it to the host, and no command has named it since
         };
 
@@ -232,6 +238,9 @@ namespace ooe::emu
         Tick now() const { return now_; }
         /// DP_STATUS's READY: the firmware is up.
         bool ready() const { return ready_; }
+        /// The firmware's start-up (power-on's, or a FWRESTART's) is over: READY, or with a fault never, stays as it is
+        /// until the next restart. Read-only, for a test that waits on it (ooe-6502 issue 85).
+        bool started() const { return booted_; }
         /// The card's milliseconds since power-on (DP_TIME).
         uint32_t ms() const { return static_cast<uint32_t>(MS.cycles_at(now_)); }
 
@@ -527,7 +536,8 @@ namespace ooe::emu
         void close_transfer(uint8_t status);
         void abandon_transfer();
         // memory
-        bool find_hole(uint32_t lo, uint32_t hi, uint32_t size, uint32_t &at) const;
+        /// A free run of `size` bytes in [lo, hi) starting on a multiple of `align` (a power of 2) from lo.
+        bool find_hole(uint32_t lo, uint32_t hi, uint32_t size, uint32_t &at, uint32_t align = 1) const;
         void free_extent(uint32_t addr, uint32_t size);
         void free_handle(uint16_t h);
         void free_all();

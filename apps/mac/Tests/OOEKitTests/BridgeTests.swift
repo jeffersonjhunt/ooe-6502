@@ -80,7 +80,13 @@ func booted() throws -> Machine {
 
 @Test func theVideoCardsFrameIsThere() throws {
     let m = try booted()
-    for _ in 0..<60 { m.run(cycles: UInt64(m.nativeHz / 60)) }
-    let lit = m.withVideoFrame { px in stride(from: 0, to: px.count, by: 4).contains { px[$0] | px[$0 + 1] | px[$0 + 2] != 0 } }
+    // Until a frame the card finished since the greeting is lit (a second of the machine's time at most).
+    let from = m.videoFrames
+    var lit: Bool? = false
+    for _ in 0..<60 where lit != true {
+        m.run(cycles: UInt64(m.nativeHz / 60))
+        guard m.videoFrames > from else { continue }
+        lit = m.withVideoFrame { px in stride(from: 0, to: px.count, by: 4).contains { px[$0] | px[$0 + 1] | px[$0 + 2] != 0 } }
+    }
     #expect(lit == true)
 }

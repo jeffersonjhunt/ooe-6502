@@ -32,7 +32,7 @@ final class OOEStage3UITests: XCTestCase {
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         // The OO-1: the app opens the OO-2 at launch (the owner, 2026-12-09), so these name the machine they drive.
         app.launchEnvironment = ["OOE_MACHINE": "oo1", "OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_DISK_AUTOSAVE": "0"]
-            .merging(environment) { $1 }
+            .merging(testStateOn) { $1 }.merging(environment) { $1 }
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
@@ -42,7 +42,7 @@ final class OOEStage3UITests: XCTestCase {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if condition() { return true }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25)) // the poll's interval
         }
         return condition()
     }
@@ -97,12 +97,27 @@ final class OOEStage3UITests: XCTestCase {
         return terminal
     }
 
-    /// Drive 1's motor on, its head on a half track or left on track 0, Q7 on for `seconds`, then all off.
-    private func writeZeros(_ app: XCUIApplication, _ terminal: XCUIElement, onHalfTrack: Bool, seconds: Double) {
+    /// How long Q7 stays on in writeZeros().
+    private enum Writing {
+        /// Until the drive has written to the disk: some bits, so it has changed.
+        case someBits
+        /// For `seconds` of the machine's time (the video card's frames, as the drive turns in it): the time is the
+        /// subject.
+        case machineTime(Double)
+    }
+
+    /// Drive 1's motor on, its head on a half track or left on track 0, Q7 on for `writing`, then all off.
+    private func writeZeros(_ app: XCUIApplication, _ terminal: XCUIElement, onHalfTrack: Bool, _ writing: Writing) {
         examine(app, terminal, "C609")
         if onHalfTrack { examine(app, terminal, "C603") }
+        let writes = machineState(app).int("disk1") ?? 0
         examine(app, terminal, "C60F")
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        switch writing {
+        case .someBits:
+            until("the drive's writes: \(machineState(app))") { (self.machineState(app).int("disk1") ?? 0) > writes }
+        case .machineTime(let seconds):
+            machineTime(app, seconds)
+        }
         examine(app, terminal, "C60E")
         if onHalfTrack { examine(app, terminal, "C602") }
         examine(app, terminal, "C608")
@@ -115,25 +130,22 @@ final class OOEStage3UITests: XCTestCase {
         return d
     }
 
-    private func modified(_ url: URL) -> Date {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
-    }
-
     func testAChangedDiskIsWrittenBackToItsOwnFileWhenThePowerGoesOff() throws {
         let image = sectorImage()
         let disk = support.appendingPathComponent("data.dsk")
         try image.write(to: disk)
-        let long = Date(timeIntervalSince1970: 1_000_000_000)
-        try FileManager.default.setAttributes([.modificationDate: long], ofItemAtPath: disk.path)
 
         let app = launch(["OOE_DISK1": disk.path])
         let terminal = atTheMonitor(app)
-        writeZeros(app, terminal, onHalfTrack: true, seconds: 0.3)
-        XCTAssertEqual(modified(disk), long, "written before the power went off (no automatic saves in this run)")
+        // The disk is in (read from the file at launch): the file is now made other than what the drive holds, so
+        // what is in it after the power goes off says whether it was written (its content, never its date).
+        let other = Data(repeating: 0xE5, count: image.count)
+        try other.write(to: disk)
+        writeZeros(app, terminal, onHalfTrack: true, .someBits)
+        XCTAssertEqual(try Data(contentsOf: disk), other, "written before the power went off (no automatic saves in this run)")
         menu(app, "Machine", "Power Off") // one of the moments a disk goes back to its file, as eject and quit are
-        XCTAssertTrue(eventually(10) { self.modified(disk) > long }, "the disk's file wasn't written")
         // Its own format: a sector image, its sectors as they were (the machine wrote only a half track).
-        XCTAssertEqual(try Data(contentsOf: disk), image)
+        XCTAssertTrue(eventually(10) { (try? Data(contentsOf: disk)) == image }, "the disk's file wasn't written back as its sectors")
         XCTAssertFalse(app.buttons["OK"].exists, "the power-off save reported a failure")
     }
 
@@ -145,7 +157,7 @@ final class OOEStage3UITests: XCTestCase {
         let app = launch(["OOE_DISK1": disk.path])
         let terminal = atTheMonitor(app)
         // A whole turn of track 0 written over: the disk no longer reads as sectors, so it can't go back as a .dsk.
-        writeZeros(app, terminal, onHalfTrack: false, seconds: 1)
+        writeZeros(app, terminal, onHalfTrack: false, .machineTime(1))
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
         XCTAssertTrue(main.exists)
 

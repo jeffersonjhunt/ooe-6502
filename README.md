@@ -65,7 +65,9 @@ and writes physical memory, puts a card image in the SD slot (`insert_sd`), and 
 (`add_labels`, `break_at`; a 65816's 24-bit labels and breaks, `label_long` and `break_at_long`), and the OO-2's RAM under
 the top megabyte with a /TOPRAM flag (`peek_physical(addr, true)`, `write_physical(addr, bytes, true)`), the OO-2's protocol cards
 (`dp_card`, `dp_command`, `dp_events`), its gamepads (`pad`) and its Console card's EXAM and DEP by the external grant
-(`exam`, `dep`), and applies and clears the faults the OO-2's ROM diagnostics are tested against (`fault_bits`,
+(`exam`, `dep`), waits on a condition, never a guessed time, with a limit in the machine's time that only bounds
+a failure (`run_until`, `wait_for_screen`, `wait_frame`, and a protocol card's `dp_ready` and `dp_reply`, which keeps
+the other events it reads for `dp_events`), and applies and clears the faults the OO-2's ROM diagnostics are tested against (`fault_bits`,
 `fault_address`, `fault_word_lane`, `fault_floating`, the north bridge's, DMA's, the protocol cards' and the SD card's,
 `clear_fault`: [ooe/fault_devices.h](components/test_api/include/ooe/fault_devices.h) holds the overlays). It is built
 on the libraries' testhooks variant, so a test can use the devices' fault hooks too; take it as a package, never by listing libraries or passing `-DEMU_FAULT_HOOKS`:
@@ -188,13 +190,13 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   `tools/trace_diff.py` finds the first cycle where two traces differ.
 - `--screen FILE` writes the video card's last frame, 640x480, as a PPM when
   the emulator exits (a machine with a `video` line, the OO-1's, or a `dpvideo` line, the OO-2's; see below).
-- `--ooap` fits the OO-AP, the OO-2's optional math card: a machine file's `ooap` line (kit `oo2/0.14`'s, at
+- `--ooap` fits the OO-AP, the OO-2's optional math card: a machine file's `ooap` line (kit `oo2/0.15`'s, at
   module 5, `$F85000`). It is off by default, and then the line is read and its module left empty, so a machine is
   as it was without the card (the owner, 2026-12-06). The C API's `ooe_set_ooap()` and the test API's `set_ooap()`
   are the same switch. With it on, the card answers at the ROM's monitor (ooap's plan, section 10):
 
   ```
-  emulator --machine oo2/0.14/oo-2.machine --ooap
+  emulator --machine oo2/0.15/oo-2.machine --ooap
   *F85006: 06                 (FMT = 6, MBF32)
   *F85008: 00 00 20 82        (OPBUF = 2.5)
   *F85005: 10                 (REGSEL: R1)
@@ -216,7 +218,7 @@ output on stdout, and an exit status that says how the run ended. Every option h
 without them a run behaves as it always has.
 
 ```
-emulator --machine oo2/0.14/oo-2.machine --clock 0 --sd card.img --until 'PASS' --exit-on 'FAIL' \
+emulator --machine oo2/0.15/oo-2.machine --clock 0 --sd card.img --until 'PASS' --exit-on 'FAIL' \
          --timeout 60 --screen end.ppm --screen-text end.txt < keys.txt
 ```
 
@@ -276,7 +278,7 @@ stopped. This is what a program reading OODOS's input events (`IN_READ`) sees; C
 ```
 printf '%s\n' 'until monitor: ? for its commands\r\n*' 'type 1000.100F\r' 'until 001000:' \
     'key ctrl+c' 'mouse click' 'wait 100' 'text screen.txt' 'screen screen.ppm' 'q' |
-  emulator --machine oo2/0.14/oo-2.machine --clock 0 --halt
+  emulator --machine oo2/0.15/oo-2.machine --clock 0 --halt
 ```
 
 ## Ben Eater's board
@@ -400,7 +402,7 @@ components/
 machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/;
                w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1-M5 with its test ROM, test/host/roms/oo2proof.s)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
-oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.14 the newest), each with its MANIFEST
+oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.15 the newest), each with its MANIFEST
 ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's header, test vectors and GW-BASIC's data
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player

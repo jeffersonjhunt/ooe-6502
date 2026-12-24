@@ -280,6 +280,11 @@ namespace ooe::emu
         {
             return cpu_ ? cpu_->state() == Cpu6502::State::Stopped : cpu816_->state() == Cpu65816::State::Stopped;
         }
+        /// WAI: the CPU waits for an interrupt. Read-only, for a test that waits on it (ooe-6502 issue 85).
+        bool waiting() const
+        {
+            return cpu_ ? cpu_->state() == Cpu6502::State::Waiting : cpu816_->state() == Cpu65816::State::Waiting;
+        }
         /// A 24-bit address as the CPU would read it now (Decoder::peek_long(): the north bridge's map, the OO-2's
         /// boot shadow included), no bus cycle taken.
         uint8_t peek_long(uint32_t addr) const { return machine_->bus().peek_long(addr); }

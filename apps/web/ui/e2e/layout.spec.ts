@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openDebugger, openSettings, pastSplash, powerOn } from "./ui";
+import { framesPass, openDebugger, openSettings, pastSplash, powerOn } from "./ui";
 
 // The page's layout (the approved redesign): one toolbar row, one drawer
 // for Settings and the debugger, the status strip, the monitor following
@@ -126,7 +126,7 @@ test("Terminal picked by hand holds: through the splash's end and the monitor's 
   await page.keyboard.type("C680.C684");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("crt-text")).toContainText("C680: 00 01 02 7F 7F");
-  await page.waitForTimeout(1000);
+  await framesPass(page, 2); // frames after the monitor's answer: a switch the machine made would have been followed
   await expect(crt).toHaveAttribute("data-scene", "text");
   await expect(page.getByRole("button", { name: "Terminal" })).toHaveAttribute("aria-pressed", "true");
 });
@@ -192,7 +192,8 @@ test("a BIOS that runs nothing useful: Settings still takes you back to the page
   await page.getByTestId("bios-file").setInputFiles({ name: "blank.rom", mimeType: "application/octet-stream", buffer: Buffer.alloc(4096, 0xff) });
   await powerOn(page, { splash: false }); // the page started again, the machine off; a blank BIOS shows no splash
   await expect(page.getByTestId("status")).toContainText(/RUNNING|HALTED|STOPPED/, { timeout: 15_000 }); // on it
-  await page.waitForTimeout(500);
+  // Nothing to wait for when nothing is printed: ten frames of the machine running, in which a BIOS greets in its first.
+  await framesPass(page, 10);
   await expect(page.getByTestId("crt-text")).not.toContainText("BACKPLANE BIOS");
   // Silent: the strip points the way back.
   await expect(page.getByTestId("bios-quiet")).toHaveText("Your BIOS, blank.rom, has printed nothing: Settings › ROMs › Use built-in", { timeout: 10_000 });

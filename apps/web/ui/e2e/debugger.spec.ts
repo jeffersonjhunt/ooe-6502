@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { onTerminal, openDebugger, powerOn } from "./ui";
+import { framesPass, onTerminal, openDebugger, powerOn } from "./ui";
 import { bios, hex4, inKeyLoop, loadBiosLabels } from "./bios-labels";
 
 async function booted(page: Page) {
@@ -29,7 +29,7 @@ test("CPU tab: live registers; halted, Step moves PC one instruction", { tag: "@
   await page.getByTestId("tb-halt").click();
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
   const at = await pc(page);
-  await page.waitForTimeout(200);
+  await framesPass(page, 2); // the CPU tab refreshed since
   expect(await pc(page)).toBe(at); // halted: still
   await page.getByTestId("tb-step").click();
   await expect.poll(() => pc(page)).not.toBe(at);

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { onTerminal, powerOn } from "./ui";
+import { framesPass, onTerminal, powerOn } from "./ui";
 
 async function booted(page: Page) {
   await page.goto("./?sd=empty");
@@ -55,7 +55,7 @@ test("HALT on the panel stops the CPU, freezes the lamps, and CONT steps", async
   const seen = new Set<string>();
   for (let i = 0; i < 6; i++) {
     await ctl(page, "cont").click();
-    await page.waitForTimeout(60);
+    await framesPass(page, 2); // the readout drawn since, with the cycle CONT latched
     seen.add((await page.getByTestId("readout-addr").textContent())!);
   }
   expect(seen.size).toBeGreaterThan(1); // the latched address moves as it steps
@@ -93,7 +93,7 @@ test("keyswitch: LOCK ignores the panel, OFF powers down, RUN is a cold start", 
   const key = page.getByTestId("keyswitch");
   await key.click(); // LOCK
   await ctl(page, "halt").click();
-  await page.waitForTimeout(200);
+  await framesPass(page, 2); // the click handled, and the strip drawn since
   await expect(page.getByTestId("status")).toContainText("RUNNING"); // ignored
   await expect(page.getByTestId("tb-halt")).toBeDisabled();
   await key.click(); // OFF

@@ -1,10 +1,10 @@
 /**
- * @file test_oo2_kit_14_carried.cpp
- * @brief The OO-2's kit oo2/0.14: what ROM BIOS 0.1, 0.2 and 0.4 added, on BIOS 0.14.
+ * @file test_oo2_kit_15_carried.cpp
+ * @brief The OO-2's kit oo2/0.15: what ROM BIOS 0.1, 0.2 and 0.4 added, on BIOS 0.15.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The earliest BIOSes' behaviour, each case still true of BIOS 0.14, run on the latest kit (EMU_OO2_KIT, CMake;
- * test_oo2_kit_14 has what BIOS 0.5 to 0.12 added). The earlier kits are frozen and held to their MANIFESTs by
+ * The earliest BIOSes' behaviour, each case still true of BIOS 0.15, run on the latest kit (EMU_OO2_KIT, CMake;
+ * test_oo2_kit_15 has what BIOS 0.5 to 0.12 added). The earlier kits are frozen and held to their MANIFESTs by
  * tools/check_kit.py alone (the owner, 2026-12-18). Each case boots the kit on the test API's Rig:
  *
  * - BIOS 0.4, the sound card (oo-2's hw/design.md, "The splash's sound", and the ROM's side of "The beep, the bell
@@ -21,13 +21,13 @@
  * - BIOS 0.1, the kickoff's "done" (oo-2's hw/design.md, "The order of work", item 6): the banner on COM1 and on the
  *   screen with the card table naming the machine file's cards; a monitor command typed on the USB keyboard answered
  *   on the screen; B with no card saying so; and load_kit() refusing a folder with two .machine files and no MANIFEST
- *   naming one. (B on a card is test_oo2_kit_14's, BIOS 0.7's.)
+ *   naming one. (B on a card is test_oo2_kit_15's, BIOS 0.7's.)
  *
  * The diagnostics' stage 10 (the sound card) is test_oo2_diag's.
  */
 
 #ifndef EMU_OO2_BANNER
-#define EMU_OO2_BANNER "OO-2 BIOS 0.14"
+#define EMU_OO2_BANNER "OO-2 BIOS 0.15"
 #endif
 
 #include "harness.h"
@@ -61,7 +61,7 @@ namespace
     const std::string KIT = EMU_OO2_KIT;
     const std::string BANNER = "\r\n" EMU_OO2_BANNER "\r\n"; // the BIOS's banner, on a line of its own
     const std::string READY = "? for its commands\r\n*"; // the monitor's first prompt
-    ScratchDir scratch("test_oo2_kit_14_carried");
+    ScratchDir scratch("test_oo2_kit_15_carried");
 
     constexpr uint16_t H_BOOTSND = 1;          // the BIOS's handle for the boot sound (bios.inc)
     constexpr uint32_t SPLASH = 0xF89009;      // the video card's SPLASH: bit 0 while the splash plays
@@ -115,6 +115,19 @@ namespace
         while (rig.session().take_audio(out.data(), 48'000) == 48'000)
         {
         }
+    }
+
+    /// Run until the sound card has nothing sounding (SoundFw::sounding()), its time brought up to now each frame
+    /// to read it, at most `limit`. @return whether it is quiet
+    bool quiet(Rig &rig, DpSound *snd, const Duration &limit = ms(5000))
+    {
+        return rig.run_until(
+            [&](const Rig &) {
+                drop_audio(rig); // taken as it comes, as a frontend takes it
+                rig.session().machine().bus().sync();
+                return !snd->firmware().sounding();
+            },
+            limit);
     }
 
     /// Bytes deposited at `addr` by the monitor, then called there (C): the program's RTL comes back to it.
@@ -197,7 +210,8 @@ TEST(the_splash_plays_its_sound_from_the_blank_its_first_frame_begins_at)
         over = (rig.peek_cpu(SPLASH) & 1) == 0;
     }
     REQUIRE(over);
-    rig.run_for(ms(50));
+    CHECK(rig.run_until([&](const Rig &) { return snd->firmware().dp_kind(H_BOOTSND) == SoundFw::K_NONE; }, ms(500),
+                        ms(1)));
     CHECK_EQ(snd->firmware().dp_kind(H_BOOTSND), SoundFw::K_NONE);
     CHECK(!snd->firmware().boot_sound_playing());
 }
@@ -216,9 +230,9 @@ TEST(break_stops_the_splashs_sound)
     REQUIRE(rig.usb_key(HID_PAUSE, false));
     REQUIRE(rig.wait_for("Break at", ms(1000)));
     CHECK(!snd->firmware().boot_sound_playing());
-    rig.run_for(ms(20));
+    REQUIRE(quiet(rig, snd, ms(500))); // the stop taken by the card
     drop_audio(rig);
-    CHECK(loudest_for(rig, 300) < 0.01f); // in the bikes' loudest stretch, had it gone on
+    CHECK(loudest_for(rig, 300) < 0.01f); // in the bikes' loudest stretch, had it gone on: where, not a wait
     REQUIRE(rig.wait_for("\r\n*", ms(2000)));
     rig.take_output();
     rig.type("1000: A5\r"); // the monitor again, and the sound card still answering the BIOS
@@ -255,8 +269,9 @@ TEST(bel_rings_the_sound_cards_bell)
     rig.session().set_audio_rate(48'000);
     REQUIRE(rig.wait_for(READY, ms(3000)));
     REQUIRE(rig.dp_card(0xA) != nullptr);
-    loudest_for(rig, 3000); // the splash's sound over
-    CHECK(loudest_for(rig, 200) < 0.01f);
+    REQUIRE(quiet(rig, sound(rig))); // the splash's sound over, nothing else playing
+    drop_audio(rig);
+    CHECK(loudest_for(rig, 200) < 0.01f); // and heard so: 200 ms of its output (the span heard is the subject)
     const std::string out = call(rig, 0x2000, jsl_then_p(0x07, BIOS_PUTC));
     REQUIRE(!out.empty());
     CHECK(out.find('\x07') != std::string::npos); // the terminal's bell too
@@ -269,8 +284,9 @@ TEST(beep_is_heard_and_stop_ends_it)
     REQUIRE(rig.load_kit(KIT));
     rig.session().set_audio_rate(48'000);
     REQUIRE(rig.wait_for(READY, ms(3000)));
-    loudest_for(rig, 3000);
-    CHECK(loudest_for(rig, 200) < 0.01f);
+    REQUIRE(quiet(rig, sound(rig))); // the splash's sound over, nothing else playing
+    drop_audio(rig);
+    CHECK(loudest_for(rig, 200) < 0.01f); // and heard so: 200 ms of its output (the span heard is the subject)
     // BEEP, A = 200: 2 s at 800 Hz; carry clear.
     rig.poke_physical(RESULT, 0xFF);
     REQUIRE(!call(rig, 0x2000, jsl_then_p(200, BIOS_BEEP)).empty());
@@ -280,9 +296,9 @@ TEST(beep_is_heard_and_stop_ends_it)
     rig.poke_physical(RESULT, 0xFF);
     REQUIRE(!call(rig, 0x2000, jsl_then_p(0, BIOS_STOP)).empty());
     CHECK_EQ(rig.peek_physical(RESULT) & 1, 0);
-    rig.run_for(ms(20));
+    REQUIRE(quiet(rig, sound(rig), ms(500))); // the STOP taken by the card
     drop_audio(rig);
-    CHECK(loudest_for(rig, 300) < 0.01f);
+    CHECK(loudest_for(rig, 300) < 0.01f); // the beep's next 300 ms, had it gone on: where, not a wait
 }
 
 // ==== BIOS 0.2: the splash and the flash update ======================================================================
@@ -361,13 +377,12 @@ TEST(the_splash_plays_behind_the_boot_and_ends_by_itself)
         over = (rig.peek_cpu(SPLASH) & 1) == 0;
     }
     REQUIRE(over);
-    rig.run_for(ms(50));
+    CHECK(rig.run_until([&](const Rig &) { return video->handle(h) == nullptr; }, ms(500), ms(1)));
     CHECK(video->handle(h) == nullptr);
     // The layers again: the console's text, and the monitor still answering.
     rig.type("1000\r");
     CHECK(has(answer(rig), "001000: 5A"));
-    rig.run_for(ms(20));
-    CHECK(has(rig.screen_text(), OLD));
+    CHECK(rig.wait_for_screen(OLD, ms(100)));
 }
 
 TEST(w_writes_ram_into_a_free_page_and_it_reads_back_through_a_slot)
@@ -483,7 +498,7 @@ TEST(the_bios_boots_to_its_banner_and_names_the_cards)
         CHECK(has(out, row));
     CHECK(!has(out, "unknown"));
     // The screen: the banner on its top row, the table under it.
-    rig.run_for(ms(20)); // a vertical blank since the last write
+    CHECK(rig.wait_for_screen("0E  E2  console", ms(100))); // the table's last row on the screen
     const std::string screen = rig.screen_text();
     CHECK_EQ(screen.substr(0, screen.find('\n')), std::string(EMU_OO2_BANNER));
     CHECK(has(screen, "0E  E2  console"));
@@ -502,8 +517,7 @@ TEST(the_monitor_answers_the_usb_keyboard_on_the_screen)
     CHECK_EQ(rig.peek_physical(0x001001), 0x5A);
     REQUIRE(rig.type_usb("1000.1001\r"));
     CHECK(has(answer(rig), "001000: A5 5A"));
-    rig.run_for(ms(20));
-    CHECK(has(rig.screen_text(), "\n001000: A5 5A"));
+    CHECK(rig.wait_for_screen("\n001000: A5 5A", ms(100)));
 }
 
 TEST(b_without_a_card_says_so)

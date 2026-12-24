@@ -66,8 +66,13 @@ func blankCard() throws -> URL {
     #expect(!(try card.tick(m, now: 10))) // unchanged: nothing to write
     _ = atTheMonitor(m)
     m.send(writeSector0.joined(separator: "\r") + "\r")
-    _ = run(m, until: "never", frames: 120)
-    #expect(card.changed(m))
+    // The program run: the monitor's prompt after "800R", and its write in the card.
+    var out = run(m, until: "800R", frames: 240)
+    for _ in 0..<120 where !(out.components(separatedBy: "800R").last ?? "").contains("\\") || !card.changed(m) {
+        m.run(cycles: UInt64(m.nativeHz / 60))
+        out += m.takeOutputText()
+    }
+    #expect(card.changed(m), "\(out)")
     #expect(!(try card.tick(m, now: 20))) // commands since the last look: busy, wait
     #expect(!(try card.tick(m, now: 21)))
     #expect(try card.tick(m, now: 22.5)) // quiet two seconds: written

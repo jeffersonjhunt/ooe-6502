@@ -1,4 +1,5 @@
 import { expect } from "@playwright/test";
+import { mouseButtons } from "../ui";
 import { bootOodos, litRows, test } from "./oodos";
 
 // The OO-2's mouse on Display, in a program that reads it: EDIT, OODOS 2.x's D-Flat editor. EDIT puts the USB card's
@@ -41,7 +42,9 @@ test("in EDIT the host's pointer is the program's: its pointer follows, and a cl
   const before = await litRows(page);
   await moveTo(5, 1);
   await page.mouse.down();
-  await page.waitForTimeout(100); // held as long as a person's click
+  // Held until the press is in the USB card's MBTN, where D-Flat's poll reads it: the card then holds the release back
+  // until the machine has read MBTN since the press (usb_card.h), so the click is the program's however late it looks.
+  await expect.poll(() => mouseButtons(page)).toBe(1);
   await page.mouse.up();
   await expect.poll(async () => (await litRows(page))[4] - before[4], { timeout: 10_000 }).toBeGreaterThan(0);
   await page.keyboard.press("Escape");

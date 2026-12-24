@@ -645,3 +645,25 @@ const port = new WasmPort({
 // only, and nothing a visitor sees: on OODOS 2.13 and later the screen's shell no longer echoes to COM1, the Terminal.
 Object.defineProperty(window, "ooeScreenText", { value: () => port.screenText() });
 start(document.getElementById("app")!, port);
+// For the page's e2e tests too (e2e/ui.ts): what the machine has done, so a test waits on the machine, never on the
+// clock (ooe-6502 issue 85). Read only, and nothing a visitor sees. frame(): the frames the page has drawn since it
+// opened (this listener runs after the page's own), the last one's figures, the machine's own clock (Apple II mode's,
+// else native mode's), and how many of the port's speed windows have ended; io(): I/O registers as peekIo reads them, with no bus cycle, so a read changes nothing; cpu(): memory as
+// the CPU would read it now, the same way; cells(): the OO-2's text screen as screenCells() reads it from the video
+// card, each cell's character and attribute; usbIo: where the USB card's registers are in I/O space.
+const seen = { frames: 0, cycles: 0, powered: false, halted: false, apple: false, keysQueued: 0, hz: 0, clockHz: 0, speedWindows: 0 };
+port.onFrame((f) => {
+  Object.assign(seen, { cycles: f.cycles, powered: f.powered, halted: f.halted, apple: f.apple, keysQueued: f.keysQueued, hz: f.hz });
+  seen.clockHz = f.fixedHz || port.nativeHz(); // the machine's own clock: Apple II mode's, else native mode's
+  seen.speedWindows = port.speedWindows;
+  ++seen.frames;
+});
+Object.defineProperty(window, "ooeTest", {
+  value: Object.freeze({
+    frame: () => ({ ...seen }),
+    io: async (offset: number, length = 1) => Array.from(await port.readMemory(offset, length, "io")),
+    cpu: async (addr: number, length = 1) => Array.from(await port.readMemory(addr, length, "cpu")),
+    cells: () => Array.from(port.screenCells()),
+    usbIo: MACHINE.usbIo,
+  }),
+});

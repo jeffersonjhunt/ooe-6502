@@ -183,6 +183,11 @@ final class Emulator: ObservableObject {
     private var last = 0.0, ranUntil = 0.0, page = 0.0
     var videoSeen: UInt64 = .max
     private var sdCommands: UInt64 = 0
+    /// The frame loop's turns that ran the machine (the UI tests' state, testState()): a turn after the panel's halt
+    /// has latched its stop cycle.
+    private(set) var turnsRun: UInt64 = 0
+    /// Where the mouse was last put on the USB card, in the card's own units (the UI tests' state); nil for none.
+    var mouseSent: (x: Int, y: Int)?
     private var speedCycles: UInt64 = 0, speedTime = 0.0
 
     init() {
@@ -297,6 +302,7 @@ final class Emulator: ObservableObject {
             // The DS3231 counts the CPU's time, so a slow frame leaves it behind: it catches up as the machine
             // runs. Max is meant to run ahead of it.
             if ran > 0 && clock != nil { machine.syncRtc() }
+            turnsRun &+= 1
             fromCom1(machine.takeOutput())
             speaker.feed(machine.takeAudio())
             showVideo()
@@ -717,6 +723,64 @@ final class Emulator: ObservableObject {
     }
 
     func dismissFailure() { failure = nil }
+}
+
+// MARK: the UI tests' state
+
+extension Emulator {
+    /// OOE_TEST_STATE=1 in the launch environment (the UI tests'): the screen's accessibility title is testState()
+    /// (ScreenView.swift). Otherwise nothing changes.
+    nonisolated static let testStateOn = ProcessInfo.processInfo.environment["OOE_TEST_STATE"] == "1"
+
+    /// A card's register by its offset in I/O space, with no bus cycle: the OO-1's I/O page ($C000-$CFFF), the OO-2's
+    /// I/O bank ($F80000), as the two kits' machine files place their cards.
+    private func ioPeek(_ offset: UInt32) -> UInt8 {
+        is65816 ? machine.peekLong(0xF8_0000 + offset) : machine.peekIo(UInt16(offset & 0xFFF))
+    }
+
+    /// What the machine has done, for the UI tests, so a test waits on the machine and never on the clock (ooe-6502
+    /// issue 85), as the web page's test hook does (apps/web/ui/src/main.ts, `ooeTest`). Read only, when asked: nothing
+    /// is read or moved on the bus. `name=value` pairs, space-separated:
+    ///
+    /// - `frames`: the video card's finished frames (the machine's time, 60 a second); `turns`: the frame loop's turns
+    ///   that ran the machine; `cycles` and `hz`, the machine's cycles and its own clock (Apple II mode's, else its
+    ///   file's native one); `halted`; `pc`, as the debugger shows it (PBR:PC on a 65816);
+    /// - the USB card: `keys`, key changes it holds back, not yet reported; `key`, KEY's strobe (a character not yet
+    ///   taken); `events`, EVCOUNT (raw events not yet taken); `abs`, the mouse in absolute mode; `mouse`, where the
+    ///   app last put it ("x,y" in the card's units, "-" for nowhere); `read`, MX and MY as the program last latched
+    ///   them;
+    /// - `sd`, the card changed since its file last had it; `sdbusy`, commands started since the last frame;
+    ///   `sdcmds`, the commands the card has started; `disk1`, drive 1's writes;
+    /// - `tx`, COM1's transmitter empty (LSR's TEMT); `splash`, the video card's SPLASH (the boot splash playing);
+    ///   `cursor`, the OO-2's text cursor's cell (CURX and CURY, "col,row" of its layer's map; "-" on the OO-1),
+    ///   whose blink is the card's, and `curshow`, CURCTL's SHOW;
+    /// - and the view's own: `focus`, the screen has the keys (its window key, the view its first responder); `over`,
+    ///   the Mac's pointer over the picture.
+    func testState(focus: Bool, over: Bool) -> String {
+        let usb: UInt32 = is65816 ? 0xB000 : 0x580, com1: UInt32 = is65816 ? 0x6000 : 0x300
+        let video: UInt32 = is65816 ? 0x9000 : 0x480
+        let word = { (at: UInt32) in Int(self.ioPeek(at)) | Int(self.ioPeek(at + 1)) << 8 }
+        let pc: String
+        if is65816 {
+            let r = machine.registers816
+            pc = String(format: "%02X:%04X", r.pbr, r.pc & 0xFFFF)
+        } else {
+            pc = String(format: "%04X", machine.registers.pc)
+        }
+        let fixed = machine.fixedHz
+        let mouse = mouseSent.map { "\($0.x),\($0.y)" } ?? "-"
+        let cursor = is65816 ? "\(word(video + 0x74)),\(word(video + 0x76))" : "-"
+        let b = { (on: Bool) in on ? "1" : "0" }
+        return [
+            "frames=\(machine.videoFrames)", "turns=\(turnsRun)", "cycles=\(machine.cycles)",
+            "hz=\(fixed != 0 ? fixed : machine.nativeHz)", "halted=\(b(machine.halted || paused))", "pc=\(pc)",
+            "keys=\(machine.usbQueued)", "key=\(ioPeek(usb) >> 7)", "events=\(ioPeek(usb + 0x03))",
+            "abs=\(b(ioPeek(usb + 0x10) & 1 != 0))", "mouse=\(mouse)", "read=\(word(usb + 0x12)),\(word(usb + 0x14))",
+            "sd=\(b(machine.sdInfo?.changed ?? false))", "sdbusy=\(b(sdBusy))", "sdcmds=\(machine.sdCommands)",
+            "disk1=\(machine.diskWrites(0))", "tx=\(b(ioPeek(com1 + 5) & 0x40 != 0))", "splash=\(ioPeek(video + 0x09) & 1)", "cursor=\(cursor)", "curshow=\(b(is65816 && ioPeek(video + 0x70) & 1 != 0))",
+            "focus=\(b(focus))", "over=\(b(over))",
+        ].joined(separator: " ")
+    }
 }
 
 /// The COM1 window's title and status bar: the terminal's size and modes, and what OODOS said of COM1.
