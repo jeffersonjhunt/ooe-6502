@@ -311,9 +311,13 @@ namespace
             const size_t ldr = b.out.find("\rOOLDR ");
             if (ldr != std::string::npos && b.out.find("\r\\\r", ldr) != std::string::npos)
             {
-                // The monitor's whole prompt, and a frame more: the screen's copy of it drawn (VPUTC has W2 on
-                // video memory while it draws), so the windows read are the ones the monitor waits with.
-                run_for(*b.s, frames(1));
+                // The monitor's whole prompt, then the CPU in its key wait (GETKEY's poll, before TAKE): the
+                // screen's copy of the prompt drawn (VPUTC has W2 on video memory while it draws), so the windows
+                // read are the ones the monitor waits with.
+                const uint16_t wait = b.s->label("GETKEY").value_or(0), take = b.s->label("TAKE").value_or(0);
+                if (!b.s->run_until([&](const Rig &r) { return r.regs().pc >= wait && r.regs().pc < take; }, frames(60),
+                                    cpu_cycles(1)))
+                    std::printf("  the monitor never got to its key wait\n");
                 b.out += b.s->take_output();
                 break;
             }
@@ -623,7 +627,8 @@ TEST(drive_a_gone_or_changed_before_oodos_sys_is_read)
         sd.write(SdCard::CMD, cmd);
         for (size_t i = 0; !param.empty() && i < SECTOR; ++i)
             sd.write(SdCard::DATA, i < param.size() ? static_cast<uint8_t>(param[i]) : 0);
-        s.run(cycles(frames(1), s) / 10);
+        s.run_until([](const Rig &r) { return !(r.sd()->peek(SdCard::STATUS) & SdCard::BUSY); }, frames(1),
+                    cpu_cycles(100)); // the command done
     };
     const Bytes card = with_drives("A: /OODOS/A.IMG\n");
     refused(card, "DRIVES.TXT LINE 1: /OODOS/A.IMG IS NOT MOUNTED",

@@ -78,14 +78,16 @@ namespace
     uint32_t video_first_block(Rig &rig)
     {
         rig.session().machine().find<ConsoleCard>()->set_switches(SWITCH19); // the question waits meanwhile
-        rig.run_for(ms(30));
-        if (!rig.dp_command(VIDEO_MODULE, dp::MEM_ALLOC, 0x77, {0x01, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00}))
+        if (!rig.wait_for(ASK, ms(3000))) // asked once the cards are up (the output kept for run_by_switch())
             return 0;
-        rig.run_for(ms(2));
+        if (!rig.dp_command(VIDEO_MODULE, dp::MEM_ALLOC, 0x77, {0x01, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00}) ||
+            !rig.dp_reply(VIDEO_MODULE, 0x77, ms(100)))
+            return 0;
         const DpCard::Handle *h = rig.dp_card(VIDEO_MODULE)->handle(1);
         const uint32_t addr = h ? h->addr : 0;
         rig.dp_command(VIDEO_MODULE, dp::FREEALL, 0x78, {});
-        rig.run_for(ms(2));
+        if (!rig.dp_reply(VIDEO_MODULE, 0x78, ms(100)))
+            return 0;
         rig.dp_events(VIDEO_MODULE);
         return addr;
     }
@@ -129,7 +131,17 @@ TEST(the_monitors_t_asks_then_runs_and_a_key_starts_the_bios_afresh)
     CHECK(d.line("RESULT: ").find("ALL PASSED") != std::string::npos);
     if (d.line("RESULT: ").find("ALL PASSED") == std::string::npos)
         std::printf("%s\n", d.out.c_str());
-    d.rig.run_for(ms(50)); // the line's end, then the wait for a key (a key before it is dropped, as at the question)
+    // The line's end, then the wait for a key: the ROM first drops a key that came before (dg_key until none), so
+    // the key is typed once that loop has found none and the wait's own dg_key is called.
+    REQUIRE(d.rig.run_until(
+        [&d](const Rig &) {
+            d.out += d.rig.take_output();
+            return d.out.find("THE BIOS AFRESH\r\n") != std::string::npos;
+        },
+        ms(1000)));
+    REQUIRE(d.rig.break_at_long("dg_key", ms(100))); // the drop's call (or already the wait's)
+    d.rig.session().run(1);
+    REQUIRE(d.rig.break_at_long("dg_key", ms(100))); // the wait's
     d.rig.take_output();
     d.rig.type(" ");
     const bool back = d.rig.wait_for(READY, ms(5000));
@@ -167,7 +179,7 @@ TEST(asked_for_the_interactive_tests_take_a_key_the_sound_cards_tones_and_cont_a
     REQUIRE(d.done(d.rig.wait_for("Y OR N? ", ms(5000))));
     d.rig.type("Y");
     REQUIRE(d.done(d.rig.wait_for("WHEN THE CPU HALTS", ms(5000))));
-    d.rig.run_for(ms(100)); // halted at the breakpoint's read by now
+    REQUIRE(d.rig.run_until([](const Rig &r) { return r.session().halted(); }, ms(1000))); // at the breakpoint's read
     d.rig.session().machine().find<ConsoleCard>()->press(ConsoleCard::CONT);
     REQUIRE(d.done(d.rig.wait_for(END, ms(10000))));
     CHECK(d.ends("I1 A KEY ON THE USB KEYBOARD", "PASS"));

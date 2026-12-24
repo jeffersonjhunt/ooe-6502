@@ -547,6 +547,11 @@ namespace ooe::emu
         uint8_t volume_left() const { return vol_l_; }
         uint8_t volume_right() const { return vol_r_; }
         bool boot_sound_playing() const { return boot_.active; }
+        /// Anything sounding: a voice in use (an effect's, or the music's while it plays), a stream playing, BEEP or
+        /// BELL, a tune, the music playing or its tone, the boot sound. Paused music is quiet, as a paused stream is:
+        /// its voices are held silent until MUSIC_RESUME. Read-only, for a test that waits until the card is quiet
+        /// (ooe-6502 issue 85).
+        bool sounding() const;
         size_t store_free() const;
         uint32_t events_lost() const { return lost_; }
         /// Tests: MIX's level for `source` (below MIX_SOURCES; 255 at power-on), and the EVENTS mask (0xFF at

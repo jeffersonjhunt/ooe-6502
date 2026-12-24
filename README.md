@@ -65,7 +65,9 @@ and writes physical memory, puts a card image in the SD slot (`insert_sd`), and 
 (`add_labels`, `break_at`; a 65816's 24-bit labels and breaks, `label_long` and `break_at_long`), and the OO-2's RAM under
 the top megabyte with a /TOPRAM flag (`peek_physical(addr, true)`, `write_physical(addr, bytes, true)`), the OO-2's protocol cards
 (`dp_card`, `dp_command`, `dp_events`), its gamepads (`pad`) and its Console card's EXAM and DEP by the external grant
-(`exam`, `dep`), and applies and clears the faults the OO-2's ROM diagnostics are tested against (`fault_bits`,
+(`exam`, `dep`), waits on a condition, never a guessed time, with a limit in the machine's time that only bounds
+a failure (`run_until`, `wait_for_screen`, `wait_frame`, and a protocol card's `dp_ready` and `dp_reply`, which keeps
+the other events it reads for `dp_events`), and applies and clears the faults the OO-2's ROM diagnostics are tested against (`fault_bits`,
 `fault_address`, `fault_word_lane`, `fault_floating`, the north bridge's, DMA's, the protocol cards' and the SD card's,
 `clear_fault`: [ooe/fault_devices.h](components/test_api/include/ooe/fault_devices.h) holds the overlays). It is built
 on the libraries' testhooks variant, so a test can use the devices' fault hooks too; take it as a package, never by listing libraries or passing `-DEMU_FAULT_HOOKS`:

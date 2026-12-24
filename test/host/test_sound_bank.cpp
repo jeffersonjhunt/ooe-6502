@@ -446,9 +446,12 @@ TEST(a_paused_sample_note_sounds_again_on_resume)
     music(d, one_note(SAMPLE_3, 69, 2000));
     d.ms(30);
     const double on = out_rms(d, 50);
+    CHECK(d.card.firmware().sounding());
     CHECK_EQ(d.ask(SoundFw::MUSIC_PAUSE)[1], 0);
+    CHECK(!d.card.firmware().sounding()); // paused music is quiet, its voices still its notes'
     const double paused = out_rms(d, 50);
     CHECK_EQ(d.ask(SoundFw::MUSIC_RESUME)[1], 0);
+    CHECK(d.card.firmware().sounding());
     d.ms(5);
     const double again = out_rms(d, 100);
     std::printf("  RMS: playing %.0f, paused %.0f, resumed %.0f\n", on, paused, again);

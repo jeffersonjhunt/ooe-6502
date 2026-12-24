@@ -116,6 +116,45 @@ namespace
             }
         }
         void idle_ms(unsigned n) { idle(uint64_t{n} * rig.cpu_hz() / 1000); }
+        /// Idle cycles, as idle() runs them, until `pred` holds, checked every 32: at most `limit`, which only bounds
+        /// a failure. @return whether it holds
+        bool idle_until(const std::function<bool()> &pred, const Duration &limit)
+        {
+            const uint64_t n = limit.at(rig.cpu_hz());
+            for (uint64_t i = 0; i < n && !pred(); i += 32)
+                idle(32);
+            return pred();
+        }
+        /// The SD card started up: READY, not BUSY, read as the driver reads STATUS.
+        bool sd_up(const Duration &limit = ms(250))
+        {
+            return idle_until(
+                [&] {
+                    const uint8_t st = rd(SD + SdCard::STATUS);
+                    return (st & SdCard::READY) && !(st & SdCard::BUSY);
+                },
+                limit);
+        }
+        /// The protocol card in `module` READY (its firmware up), as far as `limit`.
+        bool dp_up(uint8_t module, const Duration &limit = ms(250))
+        {
+            return idle_until([&] { return rig.dp_card(module)->ready(); }, limit);
+        }
+        /// Idle until the card in `module` posts the REPLY tagged `tag` (its events read as they come). @return
+        /// the REPLY (kind 0 if none came in `limit`)
+        DpCard::Event reply(uint8_t module, uint8_t tag, const Duration &limit = ms(100))
+        {
+            DpCard::Event got;
+            idle_until(
+                [&] {
+                    for (auto &e : rig.dp_events(module))
+                        if (e.kind == dp::EV_REPLY && e.tag == tag)
+                            got = std::move(e);
+                    return got.kind == dp::EV_REPLY;
+                },
+                limit);
+            return got;
+        }
         /// Bank 0 is RAM for the CPU: BOOTCTL's SHADOW written 0.
         void shadow_off() { wr(NB + Oo2Bridge::BOOTCTL, 0); }
 
@@ -129,6 +168,12 @@ namespace
         /// @return whether STATUS's bit 3 came
         bool copy(uint32_t from, uint32_t to, uint8_t dspace, uint16_t count, bool wide, uint64_t limit = 200000)
         {
+            start_copy(from, to, dspace, count, wide);
+            return tc(3, limit);
+        }
+        /// The same, started only.
+        void start_copy(uint32_t from, uint32_t to, uint8_t dspace, uint16_t count, bool wide)
+        {
             const uint32_t c = 3 * DmaController::BLOCK_SIZE;
             dma_reg(DmaController::STATUS, 0x08, 1); // its TC from before cleared
             dma_reg(c + DmaController::ADDR, from, 3);
@@ -141,7 +186,6 @@ namespace
                     static_cast<uint8_t>(DmaController::CARD_NONE | (wide ? DmaController::WIDE : 0)), 1);
             dma_reg(DmaController::CONTROL, 0x71, 1);
             dma_reg(c + DmaController::CTRL, DmaController::ENABLE | DmaController::REQ, 1);
-            return tc(3, limit);
         }
         bool tc(unsigned channel, uint64_t limit)
         {
@@ -174,11 +218,7 @@ namespace
             ++tag;
             if (!rig.dp_command(VIDEO_MODULE, op, tag, args))
                 return {};
-            idle_ms(2);
-            for (const auto &e : rig.dp_events(VIDEO_MODULE))
-                if (e.kind == dp::EV_REPLY && e.tag == tag)
-                    return e;
-            return {};
+            return reply(VIDEO_MODULE, tag);
         }
     };
 
@@ -605,8 +645,14 @@ TEST(a_transfer_that_never_reaches_its_count)
     o.rig.write_physical(0x100000, std::vector<uint8_t>(32, 0x6B));
     const auto id = o.rig.fault_dma_stall(3, 1);
     REQUIRE(id != 0);
-    CHECK(!o.copy(0x100000, 0x100100, 0, 32, false, 20000)); // no TC
     const uint32_t c = 3 * DmaController::BLOCK_SIZE;
+    DmaController *dma = o.machine().find<DmaController>();
+    const uint64_t from = o.rig.cycles();
+    o.start_copy(0x100000, 0x100100, 0, 32, false);
+    // To the stall (one byte left), then as long again: the last byte would have moved in a 31st of that.
+    REQUIRE(o.idle_until([&] { return dma->peek(c + DmaController::COUNT) == 1; }, ms(10)));
+    const uint64_t took = o.rig.cycles() - from;
+    CHECK(!o.tc(3, took)); // no TC
     CHECK_EQ(o.rd(DMA + c + DmaController::COUNT), 1);             // one byte left
     CHECK(o.rd(DMA + DmaController::ACTIVE) & 0x08);              // still enabled
     CHECK_EQ(o.rig.peek_physical(0x10011E), 0x6B);
@@ -622,24 +668,26 @@ TEST(a_protocol_card_never_ready_and_fellback)
 {
     Oo2 o;
     REQUIRE(o.ok);
-    o.idle_ms(30);
+    REQUIRE(o.dp_up(VIDEO_MODULE));
     REQUIRE(o.rd(VIDEO + dp::STATUS) & dp::ST_READY);
     const auto never = o.rig.fault_dp_never_ready(VIDEO_MODULE);
     REQUIRE(never != 0);
-    o.idle_ms(300); // P2's limit is 1 s; the card's own is 20 ms
+    // Its start-up over (P2's limit is 1 s; the card's own 20 ms): no READY to come.
+    DpCard *video = o.rig.dp_card(VIDEO_MODULE);
+    REQUIRE(o.idle_until([&] { return video->started(); }, ms(250)));
     CHECK(!(o.rd(VIDEO + dp::STATUS) & dp::ST_READY));
     CHECK(o.rig.clear_fault(never));
-    o.idle_ms(30);
+    CHECK(o.dp_up(VIDEO_MODULE));
     CHECK(o.rd(VIDEO + dp::STATUS) & dp::ST_READY);
 
     CHECK(!(o.rd(VIDEO + dp::FWSLOT) & dp::FW_FELLBACK));
     const auto fell = o.rig.fault_dp_fellback(VIDEO_MODULE);
     REQUIRE(fell != 0);
-    o.idle_ms(30);
+    CHECK(o.dp_up(VIDEO_MODULE));
     CHECK(o.rd(VIDEO + dp::FWSLOT) & dp::FW_FELLBACK); // P2's warning
     CHECK(o.rd(VIDEO + dp::STATUS) & dp::ST_READY);    // up, on the image it ran
     CHECK(o.rig.clear_fault(fell));
-    o.idle_ms(30);
+    CHECK(o.dp_up(VIDEO_MODULE));
     CHECK(!(o.rd(VIDEO + dp::FWSLOT) & dp::FW_FELLBACK));
     CHECK_EQ(o.rig.fault_dp_never_ready(0xA), 0u); // no sound card fitted
 }
@@ -668,7 +716,7 @@ TEST(identify_disagreeing_and_selftest_failing)
 {
     Oo2 o;
     REQUIRE(o.ok);
-    o.idle_ms(30);
+    REQUIRE(o.dp_up(VIDEO_MODULE));
     const uint8_t cls = o.rd(VIDEO + dp::CLASS);
     const auto ident = o.rig.fault_dp_identify(VIDEO_MODULE, 4, 0xFF); // the class byte
     REQUIRE(ident != 0);
@@ -696,7 +744,7 @@ TEST(a_bad_card_memory_cell_fails_checksum)
 {
     Oo2 o;
     REQUIRE(o.ok);
-    o.idle_ms(30);
+    REQUIRE(o.dp_up(VIDEO_MODULE));
     auto e = o.command(dp::MEM_ALLOC, {0x01, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00}); // handle 1, 4 KB
     REQUIRE(e.kind == dp::EV_REPLY);
     REQUIRE(e.status == 0);
@@ -721,7 +769,7 @@ TEST(the_cards_line_dead)
 {
     Oo2 o;
     REQUIRE(o.ok);
-    o.idle_ms(30); // READY's edge in DP_ISR
+    REQUIRE(o.dp_up(VIDEO_MODULE)); // READY's edge in DP_ISR
     o.wr(VIDEO + dp::IEN, dp::IRQ_READY);
     CHECK(!(o.rd(NB + Oo2Bridge::IRQH) & 0x02)); // ID 9 in the poll
     const auto id = o.rig.fault_dp_irq_dead(VIDEO_MODULE);
@@ -749,11 +797,8 @@ namespace
     {
         if (!o.rig.dp_command(SOUND_MODULE, op, tag, args))
             return 0xFF;
-        o.idle_ms(2);
-        for (const auto &e : o.rig.dp_events(SOUND_MODULE))
-            if (e.kind == dp::EV_REPLY && e.tag == tag)
-                return e.status;
-        return 0xFF;
+        const DpCard::Event e = o.reply(SOUND_MODULE, tag);
+        return e.kind == dp::EV_REPLY ? e.status : 0xFF;
     }
 
     /// Stage 10's "a short stream's rate": 4,800 frames of 48 kHz (100 ms) through the stream's commands, its
@@ -769,7 +814,8 @@ namespace
             return 0;
         for (unsigned i = 0; i < FRAMES * 4; ++i)
             snd->write(dp::DATA, static_cast<uint8_t>((i & 0x100) ? 0x30 : 0xD0));
-        o.idle_ms(1);
+        if (!o.idle_until([&] { return !(snd->peek(dp::STATUS) & dp::ST_XFER); }, ms(10))) // the bytes taken
+            return 0;
         if (sound_command(o, SoundFw::DP_STREAM_END, 3, {30, 0}) != 0)
             return 0;
         for (unsigned ms = 0; ms < 400; ++ms)
@@ -787,19 +833,16 @@ TEST(the_sound_cards_protocol_faults_and_its_codec_clock)
 {
     Oo2 o(sound_machine());
     REQUIRE(o.ok);
-    o.idle_ms(30);
     REQUIRE(o.rig.dp_card(SOUND_MODULE) != nullptr);
+    REQUIRE(o.dp_up(SOUND_MODULE));
     CHECK_EQ(o.rd(0xF8A000 + dp::CLASS), dp::CLASS_SOUND);
     // The base's faults reach it by its module, as the video card's.
     const auto self = o.rig.fault_dp_selftest(SOUND_MODULE, 0x4);
     REQUIRE(self != 0);
     CHECK(o.rig.dp_command(SOUND_MODULE, dp::SELFTEST, 0x60, {0xFF, 0xFF, 0xFF, 0xFF}));
-    o.idle_ms(5);
-    uint32_t failed = 0xDEAD;
-    for (const auto &e : o.rig.dp_events(SOUND_MODULE))
-        if (e.kind == dp::EV_REPLY && e.tag == 0x60)
-            failed = u32_of(e.data, 4);
-    CHECK_EQ(failed, 0x4u);
+    const DpCard::Event selftest = o.reply(SOUND_MODULE, 0x60);
+    CHECK(selftest.kind == dp::EV_REPLY);
+    CHECK_EQ(selftest.kind == dp::EV_REPLY ? u32_of(selftest.data, 4) : 0xDEADu, 0x4u);
     CHECK(o.rig.clear_fault(self));
     const auto magic = o.rig.fault_dp_register(SOUND_MODULE, dp::MAGIC, 0xFF, 0x01);
     REQUIRE(magic != 0);
@@ -890,7 +933,7 @@ TEST(an_sd_read_error_and_dataw_swapped)
     REQUIRE(o.ok);
     const auto card = card_image();
     REQUIRE(o.rig.insert_sd(card));
-    o.idle_ms(60); // started up
+    REQUIRE(o.sd_up()); // started up
     const auto err = o.rig.fault_sd_read(1);
     REQUIRE(err != 0);
     uint8_t s = sd_read(o, 1);
@@ -931,7 +974,7 @@ TEST(an_sd_read_error_on_an_image_unit)
     for (size_t i = 0; i < image.size(); ++i)
         image[i] = static_cast<uint8_t>(i / 512 * 37 + i * 3);
     REQUIRE(o.rig.insert_sd(fat_card::make_card({{"/DISK.IMG", image}})));
-    o.idle_ms(60); // started up
+    REQUIRE(o.sd_up()); // started up
     REQUIRE(sd_mount(o, 1, "/DISK.IMG") == 0);
     CHECK_EQ(o.rig.fault_sd_read(8, 2), 0u); // no unit 8
     CHECK(!o.rig.error().empty());
@@ -979,7 +1022,7 @@ TEST(com2s_loopback_broken)
     o.wr(com2 + UartChannel::MCR, UartChannel::MCR_LOOP);
     const auto echo = [&o, com2](uint8_t v) {
         o.wr(com2 + UartChannel::THR, v);
-        o.idle_ms(1);
+        o.idle_until([&] { return (o.rd(com2 + UartChannel::LSR) & UartChannel::LSR_DR) != 0; }, ms(10)); // back
         return o.rd(com2 + UartChannel::RBR);
     };
     CHECK_EQ(echo(0x5F), 0x5F);

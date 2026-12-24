@@ -33,10 +33,24 @@ namespace ooapvec
     constexpr uint8_t MBF40 = 0;
     constexpr size_t TEXT_AT = 48, TEXT_SIZE = 32;
 
+    /// A card's time run on to its next events until its firmware is up (READY, and with it UCODE): no time named,
+    /// the start-up the card's own. @return whether it is
+    inline bool up(DpCard &c)
+    {
+        for (int i = 0; i < 1000 && !c.ready(); ++i)
+        {
+            const timebase::Tick next = c.next_event();
+            if (next == Device::NO_EVENT)
+                break;
+            c.advance_to(next);
+        }
+        return c.ready();
+    }
+
     /// The card up, its firmware ready.
     struct Card : Ooap
     {
-        Card() { advance_to(MS.time_of(STARTUP_MS + 1)); }
+        Card() { up(*this); }
         void operand(const uint8_t *b)
         {
             for (uint32_t i = 0; i < 8; ++i)

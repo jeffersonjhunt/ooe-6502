@@ -57,8 +57,10 @@ int main(int argc, char **argv)
     // Power-on to the BIOS's greeting and the monitor's prompt, on the serial line and the screen.
     const std::string GREETING = "BACKPLANE BIOS 0.26";
     check(rig.wait_for(GREETING + "\r\\\r", seconds(2)), "the greeting and the monitor's prompt on the serial line");
-    rig.run_for(frames(2)); // the screen's copy drawn
-    check(rig.screen_text().find(GREETING) != std::string::npos, "the greeting on the video card's text");
+    check(rig.wait_for_screen(GREETING, ms(100)), "the greeting on the video card's text (wait_for_screen)");
+    const uint64_t frames_before = rig.session().video_frames();
+    check(rig.wait_frame(ms(100)) && rig.session().video_frames() >= frames_before + 2,
+          "wait_frame: a whole frame shown since");
 
     // Memory: bytes put in by the API, read by the monitor; a byte the monitor stores, read by the API.
     std::string out;
@@ -73,7 +75,16 @@ int main(int argc, char **argv)
     // The USB keyboard: a line typed there, answered on the serial line.
     rig.take_output();
     check(rig.type_usb("0310\r"), "type_usb");
+
     check(rig.wait_for("0310: 42", ms(500)), "the monitor answers a line typed on the USB keyboard");
+    check(rig.run_until([](const Rig &r) { return r.screen_text().find("0310: 42") != std::string::npos; }, ms(500)),
+          "run_until: the answer on the screen too");
+    check(!rig.wait_for_screen("never on the screen", ms(5)) &&
+              rig.error().find("wait_for_screen") != std::string::npos &&
+              rig.error().find("never on the screen") != std::string::npos,
+          "a wait that times out says so in error(), naming the wait");
+    check(!rig.run_until([](const Rig &) { return false; }, ms(1)) && rig.error().find("run_until") != std::string::npos,
+          "run_until's timeout in error()");
 
     // A break at a label of the kit's bios.rom.lbl: the monitor reading its next line.
     check(rig.label("GETLINE").has_value(), "the kit's labels");
