@@ -23,6 +23,7 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
   setup.roles: coordinated
   setup.hub: oocs
   setup.model: none
+  setup.accepted: 2026-12-25
   <!-- sdlc:end -->
 
   `setup.hub: oocs`: what OOCS is, how its work reaches the owner and what it uses of the machine are in the
