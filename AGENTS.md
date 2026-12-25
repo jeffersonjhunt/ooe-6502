@@ -12,14 +12,22 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
 ## How work is run
 
 - This repository follows the rules across the OOCS repositories in the oocs repository's `AGENTS.md`, and the
-  **sdlc skill** (code-monkeys, 1.4.1 or later) with these settings:
+  **sdlc skill** (code-monkeys, 1.6.0 or later) with these settings:
 
   <!-- sdlc:begin -->
   tracker: gitea
   release.model: train
   roles.coordinator: claude-coord
   roles.builder: claude-builder
+  skill.min_version: 1.6.0
+  setup.roles: coordinated
+  setup.hub: oocs
+  setup.model: none
+  setup.accepted: 2026-12-25
   <!-- sdlc:end -->
+
+  `setup.hub: oocs`: what OOCS is, how its work reaches the owner and what it uses of the machine are in the
+  oocs repository's `AGENTS.md`, and are not repeated here.
 
 - **Work is tracked on the OOCS project board in Gitea:** each piece of work is an issue in the repository whose
   code it changes, a long design is a page in the oocs wiki, and the owner's decisions are quoted on the issue.
@@ -61,6 +69,9 @@ The owner's rule: test in proportion to the change. The testing effort is what l
 - **Per branch:** `tools/check.sh changed` once, at the branch's end, before asking the owner to merge. It compares
   with Gitea's main (origin/main, fetched first), not the local `main`, which is often far behind; `--list` shows
   the paths and the base without building or running anything.
+- **What the gate takes today:** `tools/check.sh changed` took 10 minutes at the median of its 8 recent passing runs
+  in the gate logs on 2026-12-25 (under 1 to 51, lock waits included). Reported, not pinned. `quick` and `full` have
+  not been measured.
 - **Main after merges:** no gate if the branch's gate ran against the main it merged into. Only when two or more
   branches landed since the last gated main: `tools/check.sh changed <that main>`.
 - **Before staging:** `tools/check.sh quick`. **`tools/check.sh full`** (the `emu` suites under ASan/UBSan) only for
