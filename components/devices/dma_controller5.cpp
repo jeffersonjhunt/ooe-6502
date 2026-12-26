@@ -311,7 +311,7 @@ namespace ooe::emu
             bus.own_clock(start);
             bus.bring_up(*bridge);
             const uint8_t lo = bridge->dack_read(tc && !word);
-            const uint16_t v = word ? static_cast<uint16_t>(bridge->dack_read(tc) << 8 | lo) : lo;
+            const uint16_t v = word ? static_cast<uint16_t>(bridge->dack_read(tc) << 8 | lo) : uint16_t{lo};
             bus.reschedule(*bridge);
             if (on_bp)
             {
