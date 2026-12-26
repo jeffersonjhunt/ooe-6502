@@ -74,7 +74,8 @@ namespace ooe::emu
             rtc_->take_edge();
             read_time();
             read_status();
-            latch_ = time_;
+            for (CpuCopy &c : copies_)
+                c.latch = time_;
             // The timebase from 0, R at the release (the power-on read's end), not in step until an edge's read.
             osc_ = 0;
             osc_zero_ = now_;
@@ -96,8 +97,9 @@ namespace ooe::emu
         ticks_ = 0;
         // TBSUB from the release, which is tick 0: seen, as every tick is, once OSC has counted past it.
         seen_tick_ = cycle_start(osc_zero_ + (tick_at(0) + 1) * osc_ticks_);
-        ms_ = ms_latch_ = 0;
-        tbsub_latch_ = 0;
+        ms_ = 0;
+        for (CpuCopy &c : copies_)
+            c.ms_latch = c.tbsub_latch = 0;
         rtc_reset();
         reschedule();
         apple_io_.clock_changed(false); // native mode again (the card caught up at the old clock in its reset)
@@ -107,7 +109,8 @@ namespace ooe::emu
     {
         tick_ = false;
         rtc_reg_ = 0;
-        msf_ = ovr_ = msie_ = false; // any reset: no tick interrupts until software turns MSIE on
+        for (CpuCopy &c : copies_)
+            c.msf = c.ovr = c.msie = false; // any reset: no tick interrupts until software turns MSIE on
     }
 
     void BackplaneBridge::reset_pulse()
@@ -185,13 +188,13 @@ namespace ooe::emu
             decoder_->sync(); // the poll sees every card as of this cycle
         if (offset == SEC)
         {
-            latch_ = time_;
-            mss_latch_ = static_cast<uint16_t>(mss());
+            mine().latch = time_;
+            mine().mss_latch = static_cast<uint16_t>(mss());
         }
         if (offset == MS0)
         {
-            ms_latch_ = ms_;
-            tbsub_latch_ = static_cast<uint16_t>(native_since_tick());
+            mine().ms_latch = ms_;
+            mine().tbsub_latch = static_cast<uint16_t>(native_since_tick());
         }
         if (offset == RNGDATA)
         {
@@ -241,7 +244,7 @@ namespace ooe::emu
         case SEC + 4:
         case SEC + 5:
         case SEC + 6:
-            return latch_[offset - SEC];
+            return mine().latch[offset - SEC];
         case RTCREG:
             return rtc_reg_;
         case RTCDATA:
@@ -264,9 +267,9 @@ namespace ooe::emu
         case RNGDATA:
             return pool_.empty() ? uint8_t{0x00} : pool_.front();
         case MSSL:
-            return static_cast<uint8_t>(mss_latch_);
+            return static_cast<uint8_t>(mine().mss_latch);
         case MSSH:
-            return static_cast<uint8_t>(mss_latch_ >> 8);
+            return static_cast<uint8_t>(mine().mss_latch >> 8);
         case TBCTL:
             return tbctl();
         case MS0:
@@ -274,11 +277,11 @@ namespace ooe::emu
         case MS0 + 1:
         case MS0 + 2:
         case MS0 + 3:
-            return static_cast<uint8_t>(ms_latch_ >> 8 * (offset - MS0));
+            return static_cast<uint8_t>(mine().ms_latch >> 8 * (offset - MS0));
         case TBSUBL:
-            return static_cast<uint8_t>(tbsub_latch_);
+            return static_cast<uint8_t>(mine().tbsub_latch);
         case TBSUBH:
-            return static_cast<uint8_t>(tbsub_latch_ >> 8);
+            return static_cast<uint8_t>(mine().tbsub_latch >> 8);
         case MIRCTL:
             return mirctl();
         case TBDIVL:
@@ -384,10 +387,10 @@ namespace ooe::emu
             break;
         case TBCTL:
             if (data & TB_MSF)
-                msf_ = false;
+                mine().msf = false;
             if (data & TB_OVR)
-                ovr_ = false;
-            msie_ = (data & TB_MSIE) != 0;
+                mine().ovr = false;
+            mine().msie = (data & TB_MSIE) != 0;
             break;
         case MIRCTL:
             mire_ = (data & MIR_MIRE) != 0;
@@ -438,10 +441,13 @@ namespace ooe::emu
         ++ms_;
         if (tbdiv_ && --tbcnt_ == 0)
         {
-            tbcnt_ = tbdiv_; // the hook due: MSF, every n-th tick
-            if (msf_)
-                ovr_ = true; // one interrupt for two: the counter has both
-            msf_ = true;
+            tbcnt_ = tbdiv_; // the hook due: MSF, every n-th tick, in each CPU's copy
+            for (CpuCopy &c : copies_)
+            {
+                if (c.msf)
+                    c.ovr = true; // one interrupt for two: the counter has both
+                c.msf = true;
+            }
         }
         if (mire_ && !apple())
         {
@@ -482,7 +488,8 @@ namespace ooe::emu
     uint8_t BackplaneBridge::tbctl() const
     {
         const bool sync = synced_ && osc_ - edge_osc_ < SYNC_OSC;
-        return static_cast<uint8_t>((msf_ ? TB_MSF : 0) | (ovr_ ? TB_OVR : 0) | (msie_ ? TB_MSIE : 0) |
+        const CpuCopy &c = mine();
+        return static_cast<uint8_t>((c.msf ? TB_MSF : 0) | (c.ovr ? TB_OVR : 0) | (c.msie ? TB_MSIE : 0) |
                                     (sync ? TB_SYNC : 0));
     }
 

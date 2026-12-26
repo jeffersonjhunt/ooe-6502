@@ -184,9 +184,10 @@ oo1/1.0/                                        bios apple oodos backplane web t
 
 # --- the OO-2 kits (frozen: tools/check_kit.py holds each to its MANIFEST) ----------------------------
 # oo2/0.1 to oo2/0.14 are frozen, held by tools/check_kit.py alone: their cases run on the latest kit, oo2/0.15 (the
-# owner, 2026-12-18). oo2/0.1's machine file is test_oo2_faults's and test_oo2_irq's as well, oo2/0.11's test_capi's.
+# owner, 2026-12-18). oo2/0.1's machine file is test_oo2_faults's, test_oo2_irq's and test_nb_rev6's as well,
+# oo2/0.11's test_capi's.
 oo2/0.1/LICENSE*                                none
-oo2/0.1/                                        test_oo2_faults test_oo2_irq
+oo2/0.1/                                        test_oo2_faults test_oo2_irq test_nb_rev6
 oo2/0.2/                                        none
 oo2/0.3/                                        none
 oo2/0.4/                                        none

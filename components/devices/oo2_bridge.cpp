@@ -15,8 +15,9 @@ namespace ooe::emu
         shadow_ = !bootsel_;
         rompg_ = {1, 2, 3};
         romctl_ = 0;
-        ivbase_ = IVBASE_RESET;
-        vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
+        ivbase_.fill(IVBASE_RESET);
+        vector_.fill(static_cast<uint16_t>(IVBASE_RESET + IV_SPURIOUS * IV_ENTRY));
+        reset_rev6();
         mode_ = 0; // a hard reset is the one way out of Apple IIe mode
         reset_wanted_ = false;
         apple_io_.reset();
@@ -37,8 +38,11 @@ namespace ooe::emu
         shadow_ = false;
         rompg_ = {1, 2, 3};
         romctl_ = 0;
-        ivbase_ = IVBASE_RESET;
-        vector_ = static_cast<uint16_t>(ivbase_ + IV_SPURIOUS * IV_ENTRY);
+        ivbase_.fill(IVBASE_RESET);
+        vector_.fill(static_cast<uint16_t>(IVBASE_RESET + IV_SPURIOUS * IV_ENTRY));
+        const uint8_t monsel = monsel_; // MONSEL survives, as APPLE does: Apple IIe mode can't reach it to set it
+        reset_rev6();                   // Apple IIe mode holds CPU 1 in reset
+        monsel_ = monsel;
         reset_wanted_ = false;
 #ifdef EMU_FAULT_HOOKS
         raised_ = NOT_RAISED;
@@ -75,7 +79,125 @@ namespace ooe::emu
         }
     }
 
+    void Oo2Bridge::reset_rev6()
+    {
+        cpuctl_ = 0; // CPU 1 held in reset
+        seen_ = false;
+        start1_ = 0;
+        ipi_.fill(false);
+        route_ = 0; // every ID to CPU 0, as on revision 5
+        lock_.fill(FREE);
+        monsel_ = MONSEL_NONE;
+        privpg_ = 0; // off
+        queue_.reset(); // nothing queued, no hold
+        live_ = 0;
+        live_at_ = 0;
+    }
+
+    void Oo2Bridge::lines_now(uint16_t &cards, uint16_t &own) const
+    {
+        cards = own = 0;
+        if (!decoder_)
+            return;
+        for (const Mapping &m : decoder_->mappings())
+        {
+            if (!m.irq_wired || m.module >= MODULE_IDS)
+                continue;
+            if (m.device == this)
+            {
+                if (clock_.tick_irq(reader_))
+                    own = static_cast<uint16_t>(own | 1u << MODULE);
+            }
+            else if (m.device->irq())
+            {
+                if (m.module == DMA_MODULE)
+                    own = static_cast<uint16_t>(own | 1u << DMA_MODULE);
+                else
+                    cards = static_cast<uint16_t>(cards | 1u << m.module);
+            }
+        }
+#ifdef EMU_FAULT_HOOKS
+        if (raised_ < IV_SPURIOUS)
+            cards = static_cast<uint16_t>(cards | 1u << raised_); // a raised IRQ is a card's
+#endif
+    }
+
+    uint16_t Oo2Bridge::live(uint64_t cycle) const
+    {
+        // Polled again in a free backplane cycle, or by the poll after an I/O access made since the last look.
+        const uint64_t poll = queue_.last_poll();
+        if (cycle >= queue_.free_at() || (poll > live_at_ && poll <= cycle))
+        {
+            uint16_t own = 0;
+            lines_now(live_, own);
+            live_at_ = cycle;
+        }
+        return live_;
+    }
+
+    Route Oo2Bridge::mark(Route r, bool write) const
+    {
+        // MONSEL names this CPU: its RAM and flash cycles are copied to the backplane, the CPU waiting for each.
+        const bool watched = monsel_ == MONSEL_CPU0 + reader_;
+        if (apple()) // nothing queued: CPU 0's writes copied in their own cycle, its reads with MONSEL 1
+        {
+            if (space_of(r.where) == Space::Memory && !write && !watched)
+                r.flags |= Route::HIDDEN;
+            return r;
+        }
+        if (r.driven()) // the native IRQ vector: from the live poll, no wait unless a poll is due
+        {
+            r.wait = 0;
+            r.flags |= static_cast<uint8_t>(Route::POLL | (watched ? Route::COPY : Route::HIDDEN));
+            return r;
+        }
+        if (r.where == NOWHERE) // the reserved range: nothing answers, and nothing reaches the backplane
+        {
+            r.flags |= Route::HIDDEN;
+            return r;
+        }
+        const uint32_t off = offset_of(r.where);
+        switch (space_of(r.where))
+        {
+        case Space::Io:
+        {
+            const uint32_t module = off / IO_BLOCK;
+            if (module == MODULE || module == DMA_MODULE) // the CPU card's own: no wait, never on the backplane
+            {
+                r.wait = 0;
+                r.flags |= Route::HIDDEN;
+                const uint32_t reg = off % IO_BLOCK;
+                if (module == MODULE && (reg == IRQWHO || reg == IRQL || reg == IRQH))
+                    r.flags |= Route::POLL;
+            }
+            else
+                r.flags |= Route::BP_IO;
+            return r;
+        }
+        case Space::Memory:
+            if (off >= TOPMB) // the aperture
+            {
+                r.flags |= Route::BP_APERTURE;
+                return r;
+            }
+            break;
+        default:
+            break;
+        }
+        r.flags |= watched ? Route::COPY : Route::HIDDEN; // the CPU card's RAM and flash
+        return r;
+    }
+
     Route Oo2Bridge::route_long(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const
+    {
+        if (revision_ == REVISION)
+            return route_v5(cpu_addr, status, vector_pull, write);
+        if (reader_ == 1)
+            cpu_addr = cpu1_address(cpu_addr & (PHYSICAL_SPACE - 1)); // the private page: CPU 1's alone
+        return mark(route_v5(cpu_addr, status, vector_pull, write), write);
+    }
+
+    Route Oo2Bridge::route_v5(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const
     {
 #ifdef EMU_FAULT_HOOKS
         // The bank-byte latch's stuck bits: A16-A23 as the latch gives them to the bridge.
@@ -100,7 +222,8 @@ namespace ooe::emu
                 {
                     Route r{NOWHERE, false, a == IRQ_VECTOR ? IO_WAIT : uint8_t{0}};
                     r.flags = Route::DRIVEN;
-                    r.data = static_cast<uint8_t>(a == IRQ_VECTOR ? vector_ : vector_ >> 8);
+                    const uint16_t v = vector_[reader_];
+                    r.data = static_cast<uint8_t>(a == IRQ_VECTOR ? v : v >> 8);
                     return r;
                 }
             }
@@ -171,8 +294,12 @@ namespace ooe::emu
         if (native && a == IRQ_VECTOR)
         {
             if (decoder_)
+            {
                 decoder_->sync(); // the poll cycle: every card as of now
-            vector_ = static_cast<uint16_t>(ivbase_ + poll_id() * IV_ENTRY);
+                if (revision_ == REVISION_6) // the live poll, once the poll that is due has been made
+                    (void)live(decoder_->now() + queue_.poll_wait(decoder_->now(), reader_));
+            }
+            vector_[reader_] = static_cast<uint16_t>(ivbase_[reader_] + poll_id() * IV_ENTRY);
         } // emulation mode's $FFFE is BRK's too: memory's, as stored; the high byte uses this poll
 #ifdef EMU_FAULT_HOOKS
         if (a == (native ? IRQ_VECTOR : EMU_IRQ_VECTOR))
@@ -185,9 +312,22 @@ namespace ooe::emu
         uint16_t v = 0xFFFF; // the weak pull-ups: no card
         if (!decoder_)
             return v;
+        if (revision_ == REVISION_6) // the live poll: the cards as last polled, the CPU card's own as they are
+        {
+            uint16_t cards = 0, own = 0;
+            lines_now(cards, own);
+            v = static_cast<uint16_t>(~(live(decoder_->now()) | own | (ipi_[reader_] ? 1u << IPI_MODULE : 0u)));
+#ifdef EMU_FAULT_HOOKS
+            v = static_cast<uint16_t>(v & ~faults_.poll_low);
+#endif
+            return v;
+        }
         for (const Mapping &m : decoder_->mappings())
-            if (m.irq_wired && m.module < MODULE_IDS && (m.device == this ? clock_.irq() : m.device->irq()))
+            if (m.irq_wired && m.module < MODULE_IDS &&
+                (m.device == this ? clock_.tick_irq(reader_) : m.device->irq()))
                 v = static_cast<uint16_t>(v & ~(1u << m.module)); // D(ID) pulled low (the bridge's: its tick's)
+        if (revision_ == REVISION_6 && ipi_[reader_])
+            v = static_cast<uint16_t>(v & ~(1u << IPI_MODULE)); // the reader's own IPI
 #ifdef EMU_FAULT_HOOKS
         v = static_cast<uint16_t>(v & ~faults_.poll_low); // a line stuck low
         if (raised_ < IV_SPURIOUS)
@@ -198,11 +338,44 @@ namespace ooe::emu
 
     uint8_t Oo2Bridge::poll_id() const
     {
-        const uint16_t lines = poll();
+        uint16_t lines = poll();
+        if (revision_ == REVISION_6) // only what is sent to the reader: ROUTE's IDs, its IPI and its tick
+            for (uint8_t id = 0; id < IV_SPURIOUS; ++id)
+                if (id != IPI_MODULE && id != MODULE && target(id) != reader_) // the IPI and the tick: the reader's
+                    lines = static_cast<uint16_t>(lines | 1u << id);
         for (uint8_t id = 0; id < IV_SPURIOUS; ++id) // the lowest ID first
             if (!(lines & (1u << id)))
                 return id;
         return IV_SPURIOUS;
+    }
+
+    bool Oo2Bridge::cpu_irq(unsigned cpu, uint64_t cycle) const
+    {
+        cpu %= CPUS;
+        if (ipi_[cpu] || clock_.tick_irq(cpu)) // the CPU card's own: never held
+            return true;
+#ifdef EMU_FAULT_HOOKS
+        if (cpu == 0 && raised_ == IV_SPURIOUS)
+            return true; // a raised IRQ no card answers
+#endif
+        uint16_t cards = 0, own = 0;
+        lines_now(cards, own);
+        if ((own & 1u << DMA_MODULE) && target(DMA_MODULE) == cpu)
+            return true;
+        if (queue_.held(cpu, cycle)) // a poll due after this CPU's I/O access: the cards held off
+            return false;
+        const uint16_t seen = live(cycle);
+        for (uint8_t id = 1; id < MODULE_IDS; ++id)
+            if ((seen >> id & 1u) && target(id) == cpu)
+                return true;
+        return false;
+    }
+
+    bool Oo2Bridge::backplane_irq() const
+    {
+        uint16_t cards = 0, own = 0;
+        lines_now(cards, own); // the line itself: the cards pulling it now (the CPU card's own aren't on it)
+        return cards != 0;
     }
 
 #ifdef EMU_FAULT_HOOKS
@@ -220,6 +393,14 @@ namespace ooe::emu
 
     uint8_t Oo2Bridge::read(uint32_t offset)
     {
+        if (revision_ == REVISION_6 && offset >= LOCK0 && offset < LOCK0 + LOCKS)
+        {
+            uint8_t &holder = lock_[offset - LOCK0];
+            if (holder != FREE)
+                return LOCK_HELD; // by the other CPU, or by the reader: it stays held
+            holder = static_cast<uint8_t>(reader_);
+            return LOCK_TAKEN;
+        }
         if (offset == IRQWHO || offset == IRQL || offset == IRQH)
         {
             if (decoder_)
@@ -250,12 +431,14 @@ namespace ooe::emu
             return clock_.peek(offset);
 #endif
         }
+        if (revision_ == REVISION_6 && offset >= CPUID && offset <= PRIVPGH)
+            return peek_rev6(offset);
         switch (offset)
         {
         case IVBASEL:
-            return static_cast<uint8_t>(ivbase_);
+            return static_cast<uint8_t>(ivbase_[reader_]);
         case IVBASEH:
-            return static_cast<uint8_t>(ivbase_ >> 8);
+            return static_cast<uint8_t>(ivbase_[reader_] >> 8);
         case IRQWHO:
         {
             const uint8_t id = poll_id();
@@ -271,7 +454,7 @@ namespace ooe::emu
         case MODE:
             return mode_; // APPLE; SNES reserved, reads 0
         case STATUS:
-            return static_cast<uint8_t>(REVISION << 4 | (poweron_ ? STATUS_POWERON : 0) |
+            return static_cast<uint8_t>(revision_ << 4 | (poweron_ ? STATUS_POWERON : 0) |
                                         (bootsel_ ? STATUS_BOOTSEL : 0));
         case IRQL:
             return static_cast<uint8_t>(poll());
@@ -284,7 +467,7 @@ namespace ooe::emu
         case ROMCTL:
             return romctl_;
         case ID:
-            return ID_V5;
+            return revision_ == REVISION_6 ? ID_V6 : ID_V5;
         default:
             return 0xFF; // a free offset, $40-$4F's reserve among them
         }
@@ -301,13 +484,19 @@ namespace ooe::emu
             clock_.write(offset, data);
             return;
         }
+        if (revision_ == REVISION_6 && offset >= CPUID && offset <= PRIVPGH)
+        {
+            write_rev6(offset, data);
+            return;
+        }
+        uint16_t &ivbase = ivbase_[reader_];
         switch (offset)
         {
         case IVBASEL:
-            ivbase_ = static_cast<uint16_t>((ivbase_ & 0xFF00) | (data & IVBASE_ALIGN));
+            ivbase = static_cast<uint16_t>((ivbase & 0xFF00) | (data & IVBASE_ALIGN));
             break;
         case IVBASEH:
-            ivbase_ = static_cast<uint16_t>((ivbase_ & 0x00FF) | data << 8);
+            ivbase = static_cast<uint16_t>((ivbase & 0x00FF) | data << 8);
             break;
         case BOOTCTL:
 #ifdef EMU_FAULT_HOOKS
@@ -334,6 +523,106 @@ namespace ooe::emu
             break; // a 0 never clears APPLE; SNES's bit 2 is ignored
         default:
             break; // the read-only registers, and the free offsets
+        }
+    }
+
+    uint8_t Oo2Bridge::cpuctl() const
+    {
+        // With no CPU 1 SEEN stays 0. PARKED: the FPGA stops CPU 1 at its next cycle boundary, which it makes
+        // itself, socket or none; so with RUN1 and PARK1 set CPU 1 has stopped.
+        const bool parked = (cpuctl_ & (CPU_RUN1 | CPU_PARK1)) == (CPU_RUN1 | CPU_PARK1);
+        return static_cast<uint8_t>(cpuctl_ | (seen_ ? CPU_SEEN : 0) | (parked ? CPU_PARKED : 0));
+    }
+
+    uint8_t Oo2Bridge::peek_rev6(uint32_t offset) const
+    {
+        switch (offset)
+        {
+        case CPUID:
+            return static_cast<uint8_t>(reader_);
+        case CPUCTL:
+            return cpuctl();
+        case START1L:
+            return static_cast<uint8_t>(start1_);
+        case START1H:
+            return static_cast<uint8_t>(start1_ >> 8);
+        case IPI:
+            return ipi_[reader_] ? 0x01 : 0x00; // bit 0 the reader's own
+        case ROUTEL:
+            return static_cast<uint8_t>(route_);
+        case ROUTEH:
+            return static_cast<uint8_t>(route_ >> 8);
+        case LOCK0:
+        case LOCK0 + 1:
+        case LOCK0 + 2:
+        case LOCK0 + 3:
+            return lock_[offset - LOCK0] == FREE ? LOCK_TAKEN : LOCK_HELD; // what a read would say, untaken
+        case MEMMODEL:
+            return MEMMODEL_COHERENT;
+        case MONSEL:
+            return monsel_;
+        case PRIVPGL:
+            return static_cast<uint8_t>(privpg_);
+        case PRIVPGH:
+            return static_cast<uint8_t>(privpg_ >> 8);
+        default:
+            return 0xFF; // IPIACK: write only
+        }
+    }
+
+    void Oo2Bridge::write_rev6(uint32_t offset, uint8_t data)
+    {
+        switch (offset)
+        {
+        case CPUCTL:
+        {
+            const uint8_t was = cpuctl_;
+            cpuctl_ = static_cast<uint8_t>(data & (CPU_RUN1 | CPU_PARK1));
+            if ((cpuctl_ ^ was) & CPU_RUN1)
+                seen_ = false; // set: not yet fetched; cleared: CPU 1 in reset
+            if (!(cpuctl_ & CPU_RUN1))
+                for (uint8_t &holder : lock_)
+                    if (holder == 1)
+                        holder = FREE; // CPU 1 stopped: its locks freed
+            break;
+        }
+        case START1L:
+            start1_ = static_cast<uint16_t>((start1_ & 0xFF00) | data);
+            break;
+        case START1H:
+            start1_ = static_cast<uint16_t>((start1_ & 0x00FF) | data << 8);
+            break;
+        case IPI:
+            for (unsigned n = 0; n < CPUS; ++n)
+                if (data >> n & 1)
+                    ipi_[n] = true; // pending until that CPU writes IPIACK
+            break;
+        case IPIACK:
+            ipi_[reader_] = false;
+            break;
+        case ROUTEL:
+            route_ = static_cast<uint16_t>((route_ & 0xFF00) | data);
+            break;
+        case ROUTEH:
+            route_ = static_cast<uint16_t>((route_ & 0x00FF) | data << 8);
+            break;
+        case LOCK0:
+        case LOCK0 + 1:
+        case LOCK0 + 2:
+        case LOCK0 + 3:
+            lock_[offset - LOCK0] = FREE; // any write, by either CPU
+            break;
+        case MONSEL:
+            monsel_ = static_cast<uint8_t>(data & MONSEL_BITS);
+            break;
+        case PRIVPGL:
+            privpg_ = static_cast<uint16_t>((privpg_ & 0xFF00) | data);
+            break;
+        case PRIVPGH:
+            privpg_ = static_cast<uint16_t>((privpg_ & 0x00FF) | data << 8);
+            break;
+        default:
+            break; // CPUID, MEMMODEL: read only
         }
     }
 } // namespace ooe::emu

@@ -336,6 +336,11 @@ target_link_libraries(test_oo2_faults PRIVATE emu_test_api)
 # sd_images.h's fat_card (0.12.0's image unit); its sparse images unused.
 target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1"
         EMU_SD_DIR="${CMAKE_CURRENT_LIST_DIR}/sd")
+# The north bridge's revision 6, the dual-816 card's, with CPU 1 absent (ooe-6502 issue 111): the kit's machine file
+# with `rev=6`.
+emu_add_test(test_nb_rev6)
+target_link_libraries(test_nb_rev6 PRIVATE emu_test_api)
+target_compile_definitions(test_nb_rev6 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
 # The test API's raised IRQs (0.11.0: spurious_irq(), module_irq()), seen by a hand-written program on the kit's
 # machine.
 emu_add_test(test_oo2_irq)
@@ -667,6 +672,7 @@ set(EMU_TEST_LABELS
     test_dpsound                "emu dp oo2 sound machine"
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
+    test_nb_rev6                "emu oo2 bridge machine console via"
     test_oo2_irq                "emu oo2 cpu65816 machine"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
     test_ooap_scalar            "emu dp ooap"

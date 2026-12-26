@@ -356,13 +356,14 @@ namespace ooe::emu
             return Built{nullptr, std::move(p)};
         }
         /**
-         * @brief The OO-2's north bridge, revision 5 (oo2_bridge.h): `northbridge oo2 [bootsel] [rng_chip=...]`.
+         * @brief The OO-2's north bridge (oo2_bridge.h): `northbridge oo2 [rev=5|6] [bootsel] [rng_chip=...]`,
+         * revision 5 without `rev=` (the frozen kits'), revision 6 the dual-816 card's.
          * It maps its own 128 bytes at I/O $D000 and gives the decoder its geometry, so the `space=io` lines must
          * come after it. Its DS3231 and random source are revision 4's (the session's clock on its battery, or the
          * host's time), and `rng_chip=` chooses the chip as revision 4's line does.
          */
         Built oo2_bridge(BuildContext &ctx, DeviceLine &line, bool bootsel, std::shared_ptr<Ds3231> rtc,
-                         const std::string &rng_chip, std::string &error)
+                         const std::string &rng_chip, uint8_t revision, std::string &error)
         {
             for (const Mapping &map : ctx.bus.mappings())
                 if (space_of(map.first) == Space::Io)
@@ -370,7 +371,7 @@ namespace ooe::emu
                     error = "northbridge oo2: put it above the space=io lines (its I/O region decodes them)";
                     return {};
                 }
-            auto bridge = std::make_unique<Oo2Bridge>(bootsel, std::move(rtc));
+            auto bridge = std::make_unique<Oo2Bridge>(bootsel, std::move(rtc), revision);
             bridge->clock().set_rng_chip(rng_chip == "none" ? nullptr
                                                             : std::make_unique<Atecc608>(rng_chip != "unlocked", true,
                                                                                          ctx.options.rng_source));
@@ -401,7 +402,7 @@ namespace ooe::emu
             t.default_clocks = oo1_clocks;
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 const std::string want = "northbridge: want 'northbridge backplane [bootsel] "
-                                         "[rng_chip=locked|unlocked|none]' or 'northbridge oo2 [bootsel] "
+                                         "[rng_chip=locked|unlocked|none]' or 'northbridge oo2 [rev=5|6] [bootsel] "
                                          "[rng_chip=locked|unlocked|none]'";
                 if (line.words.empty() || (line.words[0] != "backplane" && line.words[0] != "oo2"))
                 {
@@ -410,11 +411,14 @@ namespace ooe::emu
                 }
                 bool bootsel = false;
                 std::string rng_chip; // the random number chip: locked (the default), unlocked, none
+                uint8_t revision = 0; // the OO-2's: 5 (the default) or 6, the dual-816 card's
                 for (size_t i = 1; i < line.words.size(); ++i)
                 {
                     const std::string &word = line.words[i];
                     if (word == "bootsel" && !bootsel)
                         bootsel = true;
+                    else if (line.words[0] == "oo2" && (word == "rev=5" || word == "rev=6") && !revision)
+                        revision = word == "rev=6" ? Oo2Bridge::REVISION_6 : Oo2Bridge::REVISION;
                     else if ((word == "rng_chip=locked" || word == "rng_chip=unlocked" || word == "rng_chip=none") &&
                              rng_chip.empty())
                         rng_chip = word.substr(9);
@@ -448,7 +452,8 @@ namespace ooe::emu
                     rtc = std::make_shared<Ds3231>(now, false, ms);
                 }
                 if (line.words[0] == "oo2")
-                    return oo2_bridge(ctx, line, bootsel, std::move(rtc), rng_chip, error);
+                    return oo2_bridge(ctx, line, bootsel, std::move(rtc), rng_chip,
+                                      revision ? revision : Oo2Bridge::REVISION, error);
                 auto bridge = std::make_unique<BackplaneBridge>(bootsel, std::move(rtc));
                 bridge->set_rng_chip(rng_chip == "none" ? nullptr
                                                         : std::make_unique<Atecc608>(rng_chip != "unlocked", true,
