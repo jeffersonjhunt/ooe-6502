@@ -62,8 +62,8 @@ namespace
                        VIA_ACR = VIA + 0xB, VIA_IFR = VIA + 0xD, VIA_IER = VIA + 0xE;
     constexpr uint32_t APERTURE = 0xF00000;
 
-    /// The kit's machine file, its flash image by its full path, with `rev=6` on the bridge's line when `rev6`, and
-    /// each of `more` replaced. @return the file's path
+    /// The kit's machine file, its flash image by its full path, with `rev=6` on the bridge's line and `rev=5` on the
+    /// DMA controller's when `rev6` (the dual-816 card's pair, ooe-6502 issue 112), and each of `more` replaced. @return the file's path
     std::string machine(bool rev6, const std::vector<std::pair<std::string, std::string>> &more = {},
                         const std::string &name = "")
     {
@@ -78,7 +78,8 @@ namespace
             return at != std::string::npos;
         };
         if (!replace("name=flash  bios.rom", "name=flash  " + KIT + "/bios.rom") ||
-            (rev6 && !replace("northbridge  oo2  rng_chip=locked", "northbridge  oo2  rev=6  rng_chip=locked")))
+            (rev6 && !replace("northbridge  oo2  rng_chip=locked", "northbridge  oo2  rev=6  rng_chip=locked")) ||
+            (rev6 && !replace("name=dma  irq  rev=4", "name=dma  irq  rev=5"))) // the card's DMA comes with it
             std::printf("  the kit's machine file isn't as this suite expects\n");
         for (const auto &[a, b] : more)
             if (!replace(a, b))

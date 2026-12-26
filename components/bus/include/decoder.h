@@ -159,7 +159,8 @@
  * BusMaster::alongside()) is offered a 65816's cycle after it is routed
  * (share_bus()), keeps a clock of its own (own_clock()) and reaches the CPU
  * card's RAM in slots that take none of the CPU's time (slot_read()); the
- * CPU waits only for what it holds, the cycles share_bus() returns.
+ * CPU waits only for what it holds: the backplane through the bridge's
+ * queue (backplane_queue.h), the flash by the cycles share_bus() returns.
  *
  * Byte and word cycles (hw/design.md, "16-bit transfers", step B4): a byte
  * cycle carries D0-D7 whatever A0 is, memory steering an odd address's

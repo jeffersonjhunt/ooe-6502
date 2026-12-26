@@ -136,20 +136,20 @@
  *   backplane, no takeover and no poll. DMA's writes to RAM wait while the CPU holds the lock (MLB); its reads don't.
  *   A `ram` mapping is the CPU card's RAM; the aperture, the cards and anything unmapped are the backplane's.
  * - **The backplane:** a fly-by, and a copy's aperture side, are backplane cycles, as revision 4's: a take's takeover
- *   cycle and poll as now, then up to BURST's transfers a burst. A take that needs the backplane goes after what used
- *   it before (note_backplane()); inside a take, the CPUs get the backplane between bursts, with no new takeover or
- *   poll. A CPU's backplane cycle (an I/O cycle to a card, the aperture, the interrupt poll) during a burst waits for
- *   the burst's end, so BURST bounds the wait. The CPU card's own blocks (this controller's, the bridge's) never
- *   reach the backplane.
+ *   cycle and poll as now, then up to BURST's transfers a burst. Its cycles go through north bridge revision 6's
+ *   queue (backplane_queue.h: take(), busy_until()), after what is queued when they ask; inside a take, the CPUs get
+ *   the backplane between bursts, with no new takeover or poll. A CPU's backplane cycle (the route's BP_IO,
+ *   BP_APERTURE, POLL or COPY: a card's register, the aperture, the interrupt poll, MONSEL's copy) during a burst
+ *   lets the burst finish, and the queue makes it wait for it, so BURST bounds the wait. The CPU card's own blocks
+ *   (this controller's, the bridge's) never reach the backplane.
  * - **The flash** (ASPACE's FLASH) has one user at a time: a take reading it holds it, and the CPU's flash reads wait
  *   for its burst as for the backplane's.
  * - **Channel 7's mirror** is the bridge's, inside the CPU card: no backplane, and its four bytes go as two word
  *   writes, by WIDE's rule (from an odd ADDR, a byte, a word and a byte), with no promise that they land together.
  *
  * The whole-instruction interleave (oo-2's Q2 (b)): the controller catches up at the CPU's cycles, so its work lands
- * between them in order. With no write queue in the model yet (ooe-6502 issue 111's), every CPU write has reached the
- * backplane by the time a take asks; the queue tells the controller when it has used the backplane by
- * note_backplane().
+ * between them in order. Revision 5 comes only with the bridge's revision 6 (`northbridge oo2 rev=6`), whose queue
+ * it needs.
  *
  * The diagnostics' faults (0.8.0; oo-2's hw/design.md, "Fault injection for the diagnostics", stage 8): test-only
  * hooks in the testhooks variant alone (EMU_FAULT_HOOKS), set_faults() with a Faults record, all off by default:
@@ -246,17 +246,11 @@ namespace ooe::emu
         unsigned take_bus(Decoder &bus) override;
         /// Revision 5 runs alongside the CPU.
         bool alongside() const override { return rev5_; }
-        /// Revision 5: catch up to now(), then the cycles the CPU's `cycle` waits for the backplane or the flash.
+        /// Revision 5: catch up to now(), a burst on the backplane to its end if `cycle` needs it (the queue makes the
+        /// CPU wait for it), then the cycles the CPU waits for the flash (the backplane's: none, the queue's).
         unsigned share_bus(Decoder &bus, const Route &cycle, const Mapping *m) override
         {
             return turn5(bus, &cycle, m);
-        }
-        /// Revision 5: something else had the backplane until bus cycle `until` (the CPU's cycles; issue 111's
-        /// write queue): a take's backplane cycles go after it.
-        void note_backplane(uint64_t until)
-        {
-            if (until > bp_free_)
-                bp_free_ = until;
         }
         /// /RESET (Decoder::reset() and pulse_reset(), Apple II mode's too): every channel, CARD at
         /// its reset value, STATUS, REQ, CONTROL $70 and the hold-off.
@@ -380,6 +374,10 @@ namespace ooe::emu
         Side side_of(const Decoder &bus, const Route &r, const Mapping *m);
         /// Mapping `m` is a `ram` line's.
         bool is_ram(const Decoder &bus, const Mapping &m);
+        /// A backplane cycle asked at bus cycle `at`: its start, after what the bridge's queue holds.
+        static uint64_t bp_take(Decoder &bus, uint64_t at);
+        /// The backplane busy to bus cycle `end` with the controller's cycles.
+        static void bp_hold(Decoder &bus, uint64_t end);
         /// Idle, or blocked, up to `until`: the credit banks, to CREDIT_MAX.
         void idle_to(uint64_t until);
         /// `k` RAM accesses and `busy` cycles elsewhere from clock_: the cycles they take by the credit, which
@@ -411,8 +409,7 @@ namespace ooe::emu
         uint64_t clock_{0};      ///< the controller's own clock: bus cycles done
         bool clock_set_{false};  ///< clock_ is set (from the first turn after /RESET)
         unsigned credit_{CREDIT_MAX};
-        uint64_t bp_free_{0};    ///< the backplane is free from this bus cycle
-        uint64_t flash_free_{0}; ///< and the flash
+        uint64_t flash_free_{0}; ///< the flash is free from this bus cycle
         bool locked_{false};     ///< the CPU's latest cycle was locked (MLB)
         std::vector<uint8_t> ram_maps_; ///< by mapping: 1 a `ram` line's, 0 not, as of is_ram()'s last look
 #ifdef EMU_FAULT_HOOKS

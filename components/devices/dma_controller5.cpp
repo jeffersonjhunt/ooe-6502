@@ -10,15 +10,18 @@
  * The controller has a clock of its own, clock_, which the CPU's turns (turn5(), before each of the CPU's cycles)
  * bring up to the CPU's now(). Its work in between is done then, in order: the CPU card's RAM by its slots
  * (Decoder::slot_read() and the rest, no time of the CPU's), the backplane by the decoder's dma_*() cycles counted
- * on the controller's clock (Decoder::own_clock()). A transfer's cycles are the longer of its backplane or flash
- * cycles and what its RAM accesses take by the credit (spend()). The CPU waits only when its cycle needs what a take
- * holds in the middle of a burst: it waits for the burst's end.
+ * on the controller's clock (Decoder::own_clock()), each starting after what the bridge's queue holds
+ * (BackplaneQueue::take()) and keeping it busy to its end (busy_until()). A transfer's cycles are the longer of its
+ * backplane or flash cycles and what its RAM accesses take by the credit (spend()). When the CPU's cycle needs the
+ * backplane in the middle of a burst, the burst runs to its end first and the queue makes the CPU wait for it; the
+ * flash, which isn't the queue's, is kept here.
  *
  * Kept in a file of its own so that dma_controller.cpp, revisions 3 and 4, is compiled as it was.
  */
 
 #include "dma_controller.h"
 
+#include "backplane_queue.h"
 #include "bus_cycle.h"
 #include "memory_devices.h"
 
@@ -41,7 +44,6 @@ namespace ooe::emu
         take_ = Take{};
         clock_set_ = false;
         credit_ = CREDIT_MAX;
-        bp_free_ = 0;
         flash_free_ = 0;
         locked_ = false;
     }
@@ -76,6 +78,18 @@ namespace ooe::emu
         default:
             return Side::Backplane;
         }
+    }
+
+    uint64_t DmaController::bp_take(Decoder &bus, uint64_t at)
+    {
+        BackplaneQueue *q = bus.backplane();
+        return q ? q->take(at, 0) : at; // after what is queued; held until bp_hold()
+    }
+
+    void DmaController::bp_hold(Decoder &bus, uint64_t end)
+    {
+        if (BackplaneQueue *q = bus.backplane())
+            q->busy_until(end);
     }
 
     void DmaController::idle_to(uint64_t until)
@@ -161,7 +175,7 @@ namespace ooe::emu
         if (poll)
         {
             // The takeover cycle and the poll, on the backplane after whatever used it last.
-            const uint64_t at = std::max(clock_, bp_free_);
+            const uint64_t at = bp_take(bus, clock_);
             idle_to(at);
             // The decoder's dma_idle() and dma_poll() count their cycles as taken from the CPU, which they aren't
             // here: the same two cycles on the controller's clock, the cards on /DREQ caught up to the poll.
@@ -170,7 +184,7 @@ namespace ooe::emu
             grant = static_cast<uint8_t>(grant | (polled(bus) & waiting));
             bus.own_clock_end();
             spend(0, 2);
-            bp_free_ = clock_;
+            bp_hold(bus, clock_);
             if (!grant)
             {
                 hold_off(at); // a request no armed channel serves
@@ -186,10 +200,9 @@ namespace ooe::emu
         if (backplane && !poll)
         {
             // A take started by software that needs the backplane takes it, as revision 4's: the takeover cycle.
-            const uint64_t at = std::max(clock_, bp_free_);
-            idle_to(at);
+            idle_to(bp_take(bus, clock_));
             spend(0, 1);
-            bp_free_ = clock_;
+            bp_hold(bus, clock_);
         }
         if ((c.mode & XFER) == BLOCK || (c.mode & DIR) == MEM_TO_MEM)
             c.running = true;
@@ -249,7 +262,7 @@ namespace ooe::emu
             on_bp = sf == Side::Backplane || st == Side::Backplane;
             on_flash = sf == Side::Flash;
             if (on_bp)
-                start = std::max(start, bp_free_);
+                start = bp_take(bus, start);
             if (on_flash)
                 start = std::max(start, flash_free_);
             idle_to(start);
@@ -305,7 +318,7 @@ namespace ooe::emu
                 return false;
             on_bp = sa == Side::Backplane;
             if (on_bp)
-                start = std::max(start, bp_free_);
+                start = bp_take(bus, start);
             idle_to(start);
             cursor = start;
             bus.own_clock(start);
@@ -341,7 +354,7 @@ namespace ooe::emu
                 return false;
             on_bp = true;
             on_flash = sa == Side::Flash;
-            start = std::max(start, bp_free_);
+            start = bp_take(bus, start);
             if (on_flash)
                 start = std::max(start, flash_free_);
             idle_to(start);
@@ -377,7 +390,7 @@ namespace ooe::emu
         }
         spend(k, cursor - start);
         if (on_bp)
-            bp_free_ = std::max(bp_free_, clock_);
+            bp_hold(bus, clock_);
         if (on_flash)
             flash_free_ = std::max(flash_free_, clock_);
         take_.between = false;
@@ -454,19 +467,22 @@ namespace ooe::emu
         run5(bus, t, locked);
         if (!cycle)
             return 0; // an idle cycle needs nothing
-        const Side s = side_of(bus, *cycle, m);
-        if (s != Side::Backplane && s != Side::Flash)
+        // A backplane cycle (revision 6's route flags: a card's register, the aperture, the live poll, MONSEL's copy)
+        // during a burst: the burst runs to its end first, and the bridge's queue, which the burst has marked busy,
+        // makes the CPU wait for it (Decoder::queued_waits()), so it waits once.
+        if (cycle->flags & (Route::BP_IO | Route::BP_APERTURE | Route::POLL | Route::COPY))
+        {
+            if (take_.on && !take_.between && take_.backplane)
+                finish_burst5(bus, locked);
+            return 0;
+        }
+        if (space_of(cycle->where) != Space::Rom)
             return 0; // the RAM, and the CPU card's own blocks: never a wait
-        const bool on_bp = s == Side::Backplane;
-        if (take_.on && !take_.between && (on_bp ? take_.backplane : take_.flash))
-            finish_burst5(bus, locked); // a burst under way: the CPU waits for its end
-        const uint64_t free = on_bp ? bp_free_ : flash_free_;
-        const unsigned held = free > t ? static_cast<unsigned>(free - t) : 0u;
-        const uint64_t end = t + held + 1u + cycle->wait + (m ? m->wait : 0u); // the CPU's cycle, then the next user
-        if (on_bp)
-            note_backplane(end);
-        else
-            flash_free_ = std::max(flash_free_, end);
+        // The flash, on the FPGA's local bus, isn't the queue's: one user at a time, kept here.
+        if (take_.on && !take_.between && take_.flash)
+            finish_burst5(bus, locked);
+        const unsigned held = flash_free_ > t ? static_cast<unsigned>(flash_free_ - t) : 0u;
+        flash_free_ = std::max(flash_free_, t + held + 1u + cycle->wait + (m ? m->wait : 0u));
         return held;
     }
 } // namespace ooe::emu
