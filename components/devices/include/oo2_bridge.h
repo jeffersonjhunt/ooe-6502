@@ -4,9 +4,10 @@
  * @file oo2_bridge.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
- *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode.
- * @version 0.8.0
- * @date 2026-12-04
+ *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
+ *        (ID $D6), the dual-816 card's.
+ * @version 0.9.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -17,7 +18,7 @@
  * the poll (IRQL, IRQH), and the timebase, the RTC and the random source, carried from revision 4. 0.7.0 removes
  * EMUCTL (IOVIEW, SYSRO and ABORT, with its use of the E pin and ABORTB), as oo-2's spec did on 2026-12-04 (the
  * owner: the OO-2 runs no OO-1 software); its offset, $03, is free. 0.8.0 adds a test hook, raise_irq() (below).
- * A machine file names it as `northbridge oo2 [bootsel] [rng_chip=...]`, behind a `cpu w65c816s`.
+ * A machine file names it as `northbridge oo2 [rev=5|6] [bootsel] [rng_chip=...]`, behind a `cpu w65c816s`.
  *
  * The decode (route_long(), every bank of a 65816's 24-bit address, VDA or VPA set; "Module decode"):
  *
@@ -63,7 +64,7 @@
  *   $09 IRQH     IDs 8-F
  *   $0A-$0C ROMPG0-ROMPG2  bits 4-0 the page slot 0, 1 or 2 shows; reset 1, 2 and 3; bits 7-5 read 0
  *   $0D ROMCTL   bit 0 FLWE: CPU writes to the ROM's region reach the flash; reset 0; bits 7-1 read 0
- *   $40-$4F      reserved for a dual-CPU card: read $FF, writes ignored (as every free offset)
+ *   $40-$4F      reserved for a dual-CPU card: read $FF, writes ignored (as every free offset); revision 6's below
  *   $7F ID       $D5
  *
  * IRQWHO, IRQL and IRQH each make a poll cycle when read: every timed card is caught up first, so the poll sees
@@ -135,6 +136,43 @@
  * entry n's, though the card's own registers say nothing). It is held, whatever the I flag, until the CPU fetches an
  * IRQ vector, native mode's $00FFEE after its poll or emulation mode's $00FFFE (BRK's too: the bridge can't tell them
  * apart), or a reset; then it is gone. The bridge's own line in the poll, ID $D's, stays the timebase's.
+ *
+ * Revision 6 (0.9.0; oo-2's hw/design.md at main 97adac7: "Revision 6: the dual-816 card's registers", "Interrupts
+ * on the dual-816 card", "Starting CPU 1", "The backplane on the dual-816 card", "The backplane's write queue" and
+ * "MONSEL"), `northbridge oo2 rev=6`, with CPU 1 absent (ooe-6502 issue 111; CPU 1 is issue 114's). Everything
+ * above stays, with these changes:
+ *
+ *   $06 STATUS   bits 7-4 read 6;  $7F ID  $D6
+ *   $40 CPUID    the reader's number: 0 (CPU 1's cycles would read 1)
+ *   $41 CPUCTL   RUN1 (bit 0), PARK1 (bit 1), SEEN (bit 6, read: CPU 1 fetched its reset vector since RUN1 was set;
+ *                with no CPU 1 it stays 0), PARKED (bit 7, read: RUN1 and PARK1 both set, CPU 1 stopped at the
+ *                boundary the FPGA makes, socket or none). Clearing RUN1 frees the locks CPU 1 holds. Reset $00
+ *   $42-$43 START1   CPU 1's start address in bank 0; reset $0000
+ *   $44 IPI      write: bit n makes CPU n's IPI pending; read: bit 0 the reader's own. $45 IPIACK: any write clears
+ *                the reader's (a read $FF). The IPI is ID 0, ahead of every card
+ *   $46-$47 ROUTE    bit n sends ID n's interrupt to CPU 1; bits 0 and 13 kept but do nothing; reset $0000
+ *   $48-$4B LOCK0-LOCK3  a read takes the lock: 0 the reader has it, 1 it was held (its holder's second read too);
+ *                any write drops it. peek() says which, taking nothing. Free at reset
+ *   $4C MEMMODEL 1, coherent;  $4D MONSEL  bits 1-0: 0 nothing, 1 CPU 0, 2 CPU 1, 3 nothing; reset 0
+ *   $4E-$4F PRIVPG   bit 0 ON, bits 15-1 an even page P; CPU 1's cycles to P go to P + 1 (cpu1_address()), CPU 0's
+ *                never, nothing at or above the top megabyte; reset $0000, off
+ *
+ * Each CPU has its own IVBASE (and the vector its fetch made), TBCTL's MSF, OVR and MSIE, and the latches behind SEC
+ * and MS0 (the timebase's, BackplaneBridge::set_reader()); only CPU 0 reads them until issue 114. The bridge's and
+ * the DMA controller's 4 KB blocks take no wait state and never reach the backplane.
+ *
+ * The backplane is a bus of its own behind the write queue (backplane_queue.h), which the bridge holds and the
+ * decoder sends its cycles to by the route's flags (mark()): a card's I/O register (BP_IO: a write posted, either
+ * followed by the poll and the /IRQ hold), the aperture (BP_APERTURE: a write posted, an even byte joining its odd
+ * one), the live poll's reads (POLL: IRQL, IRQH, IRQWHO and the native IRQ vector's fetch, no wait state but for a
+ * poll that is due) and, with MONSEL 1, CPU 0's RAM and flash cycles (COPY: each copied after it, the CPU waiting for
+ * the copy). The others never reach the backplane (HIDDEN), so the Console card isn't told of them. In Apple IIe mode
+ * nothing is queued: CPU 0's cycles go as on revision 5, its RAM reads hidden but with MONSEL 1.
+ *
+ * Interrupts (cpu_irq(), which the decoder asks instead of OR-ing the wires): CPU 0's /IRQ is its IPI, its tick, DMA's
+ * ID if ROUTE sends it to CPU 0, or a backplane card's ROUTE sends there while no hold is on (the poll after its last
+ * I/O access not yet made). IRQL and IRQH show the whole poll, live, with bit 0 the reader's IPI and IRQH's bit 5 its
+ * tick; IRQWHO and the vector only what is sent to the reader.
  */
 
 #include <array>
@@ -181,6 +219,21 @@ namespace ooe::emu
                                   TBCTL = 0x28, MS0 = 0x29, TBSUBL = 0x2D, TBSUBH = 0x2E, MIRCTL = 0x2F,
                                   TBDIVL = 0x30, TBDIVH = 0x31, ID = 0x7F;
         static constexpr uint8_t ID_V5 = 0xD5;
+        static constexpr uint8_t ID_V6 = 0xD6; ///< revision 6: the dual-816 card's
+
+        // Revision 6's registers (hw/design.md, "Revision 6: the dual-816 card's registers"), as backplane.inc names
+        // them; on revision 5 they read $FF, as every free offset.
+        static constexpr uint32_t CPUID = 0x40, CPUCTL = 0x41, START1L = 0x42, START1H = 0x43, IPI = 0x44,
+                                  IPIACK = 0x45, ROUTEL = 0x46, ROUTEH = 0x47, LOCK0 = 0x48, MEMMODEL = 0x4C,
+                                  MONSEL = 0x4D, PRIVPGL = 0x4E, PRIVPGH = 0x4F;
+        static constexpr unsigned LOCKS = 4;
+        static constexpr uint8_t CPU_RUN1 = 0x01, CPU_PARK1 = 0x02, CPU_SEEN = 0x40, CPU_PARKED = 0x80;
+        static constexpr uint8_t LOCK_TAKEN = 0x00, LOCK_HELD = 0x01;
+        static constexpr uint8_t MEMMODEL_COHERENT = 0x01;
+        static constexpr uint8_t MONSEL_NONE = 0, MONSEL_CPU0 = 1, MONSEL_CPU1 = 2, MONSEL_BITS = 0x03;
+        static constexpr uint16_t PRIVPG_ON = 0x0001;
+        static constexpr uint8_t IPI_MODULE = 0x0; ///< the IPI's ID in the poll, the highest priority
+        static constexpr unsigned CPUS = 2;
         static constexpr uint8_t BOOT_SHADOW = 0x01, STATUS_BOOTSEL = 0x01, STATUS_POWERON = 0x02, ROM_FLWE = 0x01;
         static constexpr uint8_t MODE_APPLE = 0x01; ///< MODE's APPLE; bit 2, SNES, is reserved
         /// Apple IIe mode's $C000 page in Space::Io: past the 64 KB of 4 KB blocks (AppleIo, $C000-$CFFF).
@@ -194,7 +247,8 @@ namespace ooe::emu
         static constexpr uint8_t IV_SPURIOUS = 15; ///< the entry no card has
         static constexpr uint16_t IVBASE_RESET = 0xFF80;
         static constexpr uint8_t IVBASE_ALIGN = 0xC0; ///< IVBASEL's bits that are kept: a 64-byte table
-        static constexpr uint8_t REVISION = 5;
+        static constexpr uint8_t REVISION = 5; ///< the frozen kits' (`northbridge oo2`)
+        static constexpr uint8_t REVISION_6 = 6; ///< the dual-816 card's (`northbridge oo2 rev=6`)
         static constexpr uint8_t DMA_MODULE = 0x8;      ///< the DMA controller's block: the CPU card's too
         static constexpr uint8_t EXTERNAL_MODULE = 0xE; ///< PS0-PS3 in the external grant and an external master's cycles
 
@@ -207,8 +261,10 @@ namespace ooe::emu
 
         /// `bootsel`: /BOOTSEL held at every reset (the bus spy loaded RAM): the shadow starts off.
         /// `rtc`: the DS3231 on the CPU card; nullptr, a new one at 2000-01-01 00:00:00 (as revision 4's).
-        explicit Oo2Bridge(bool bootsel = false, std::shared_ptr<Ds3231> rtc = nullptr)
-            : bootsel_(bootsel), shadow_(!bootsel), clock_(false, std::move(rtc))
+        /// `revision`: REVISION (5) or REVISION_6.
+        explicit Oo2Bridge(bool bootsel = false, std::shared_ptr<Ds3231> rtc = nullptr, uint8_t revision = REVISION)
+            : bootsel_(bootsel), revision_(revision == REVISION_6 ? REVISION_6 : REVISION), shadow_(!bootsel),
+              clock_(false, std::move(rtc))
         {
         }
 
@@ -285,6 +341,38 @@ namespace ooe::emu
         uint8_t dack_read(bool tc) override { return clock_.dack_read(tc); }
         IoSpace io_space() const override { return IoSpace{IO_BASE, IO_SIZE, IO_BLOCK}; }
         bool rom_space() const override { return true; }
+        /// Revision 6: the backplane's write queue (backplane_queue.h); revision 5's backplane is the CPU's bus.
+        BackplaneQueue *backplane() override { return revision_ == REVISION_6 ? &queue_ : nullptr; }
+        /// Revision 6: CPU `cpu`'s /IRQ ("Interrupts on the dual-816 card"): its own IPI, its own tick, DMA's ID
+        /// if ROUTE sends it there, or a backplane card's ROUTE sends it there while no hold is on.
+        bool cpu_irq(unsigned cpu, uint64_t cycle) const override;
+
+        /// The bridge's revision: 5, or 6 (the dual-816 card's).
+        uint8_t revision() const { return revision_; }
+        /// Revision 6's CPUCTL as CPU 0 reads it, START1, ROUTE, MONSEL and PRIVPG.
+        uint8_t cpuctl() const;
+        uint16_t start1() const { return start1_; }
+        uint16_t route_mask() const { return route_; }
+        uint8_t monsel() const { return monsel_; }
+        uint16_t private_page() const { return privpg_; }
+        /// Revision 6: CPU `cpu`'s IPI is pending.
+        bool ipi_pending(unsigned cpu) const { return ipi_[cpu % CPUS]; }
+        /// Revision 6: CPU 1 fetched its reset vector since RUN1 was set (SEEN). Only CPU 1 makes it so (ooe-6502
+        /// issue 114); with no CPU 1, SEEN stays 0.
+        void cpu1_seen()
+        {
+            if (cpuctl_ & CPU_RUN1)
+                seen_ = true;
+        }
+        /// Revision 6: A0-A23 of CPU 1's cycle to `a`, after the private page (PRIVPG): page P's cycles go to
+        /// page P + 1 while PRIVPG's ON is set and P is below the top megabyte. CPU 0's are never switched.
+        uint32_t cpu1_address(uint32_t a) const
+        {
+            const uint32_t page = static_cast<uint32_t>(privpg_ & ~PRIVPG_ON) << 8;
+            if ((privpg_ & PRIVPG_ON) && page < TOPMB && (a & 0xFFFE00u) == page)
+                return a | 0x100u;
+            return a;
+        }
 
         /// The boot shadow is on (BOOTCTL's SHADOW).
         bool shadow() const { return shadow_; }
@@ -298,12 +386,13 @@ namespace ooe::emu
         uint8_t page(unsigned n) const { return rompg_[n % SLOTS]; }
         /// ROMCTL's FLWE.
         bool flash_writable() const { return (romctl_ & ROM_FLWE) != 0; }
-        /// IVBASE: where the vector table is in bank 0.
-        uint16_t ivbase() const { return ivbase_; }
+        /// IVBASE: where the vector table is in bank 0 (CPU `cpu`'s own, on revision 6).
+        uint16_t ivbase(unsigned cpu = 0) const { return ivbase_[cpu % CPUS]; }
         /// The interrupt poll as IRQL (bits 0-7) and IRQH (8-15) read it: bit n 0 while ID n interrupts. Taken
         /// from the cards as they were last caught up.
         uint16_t poll() const;
-        /// The ID the poll vectors to now: the lowest interrupting, or IV_SPURIOUS for none.
+        /// The ID the poll vectors to now: the lowest interrupting, or IV_SPURIOUS for none. On revision 6 only
+        /// the interrupts sent to the reading CPU (its IPI, its tick and the IDs ROUTE sends it).
         uint8_t poll_id() const;
         /// The timebase, the RTC and the random source: revision 4's model, held here (its registers at
         /// their offsets; set_clocks(), set_rng_chip(), rtc(), describe_clock() and the test hooks are its).
@@ -362,17 +451,47 @@ namespace ooe::emu
         void reschedule(const Device &) override { Device::reschedule(); }
         void bring_up(const Device &) override { catch_up_self(); }
 
+        /// Revision 5's route, which revision 6 marks (mark()).
+        Route route_v5(uint32_t cpu_addr, uint8_t status, bool vector_pull, bool write) const;
+        /// Revision 6: the CPU module `id`'s interrupt goes to (ROUTE; the IPI and the tick are each CPU's own).
+        unsigned target(uint8_t id) const
+        {
+            return id != IPI_MODULE && id != MODULE && (route_ >> id & 1u) ? 1u : 0u;
+        }
+        /// Revision 6: the flags of a native-mode route `r` (Route::BP_IO and the rest), its wait states as the
+        /// dual-816 card has them.
+        Route mark(Route r, bool write) const;
+        /// Revision 6's own registers back to their reset values (a hard reset, and Apple IIe mode's pulse).
+        void reset_rev6();
+        /// Revision 6's registers, `$40`-`$4F`, as a peek sees them (a LOCKn read's 0 or 1, the lock not taken).
+        uint8_t peek_rev6(uint32_t offset) const;
+        void write_rev6(uint32_t offset, uint8_t data);
+
         bool bootsel_;
+        uint8_t revision_;
         bool fresh_{true};     ///< no reset yet: the first is the power-on one
         bool poweron_{true};   ///< STATUS's POWERON: the last reset was the power-on one
         bool shadow_;
         std::array<uint8_t, SLOTS> rompg_{1, 2, 3};
         uint8_t romctl_{0};
-        uint16_t ivbase_{IVBASE_RESET};
+        std::array<uint16_t, CPUS> ivbase_{IVBASE_RESET, IVBASE_RESET}; ///< one for each CPU on revision 6
         uint8_t mode_{0};            ///< MODE: APPLE
         bool reset_wanted_{false};   ///< APPLE just set: the pulse not yet made
         AppleIo apple_io_;           ///< Apple IIe mode's $C000 page and switches
-        uint16_t vector_{IVBASE_RESET + IV_SPURIOUS * IV_ENTRY}; ///< the IRQ vector the last poll gave
+        /// The IRQ vector the last poll gave, each CPU's.
+        std::array<uint16_t, CPUS> vector_{IVBASE_RESET + IV_SPURIOUS * IV_ENTRY, IVBASE_RESET + IV_SPURIOUS * IV_ENTRY};
+        // Revision 6's (reset_rev6()).
+        unsigned reader_{0};         ///< the CPU making the access: CPU 0 alone until ooe-6502 issue 114
+        uint8_t cpuctl_{0};          ///< RUN1, PARK1
+        bool seen_{false};           ///< SEEN
+        uint16_t start1_{0};
+        std::array<bool, CPUS> ipi_{};
+        uint16_t route_{0};
+        static constexpr uint8_t FREE = 0xFF;
+        std::array<uint8_t, LOCKS> lock_{FREE, FREE, FREE, FREE}; ///< each of LOCK0-LOCK3's holder, or FREE
+        uint8_t monsel_{MONSEL_NONE};
+        uint16_t privpg_{0};
+        BackplaneQueue queue_;
         Decoder *decoder_{nullptr};
         BackplaneBridge clock_; ///< revision 4's timebase, RTC and random source
 #ifdef EMU_FAULT_HOOKS
