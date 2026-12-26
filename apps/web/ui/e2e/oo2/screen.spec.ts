@@ -2,13 +2,13 @@ import { expect } from "@playwright/test";
 import { bootOodos, litRows, onScreen, PROMPT, said, test, VER_LINE } from "./oodos";
 
 // Display on the OO-2: the protocol video card's 640x480 frame, which W1's bindings give the page with its CTRL and
-// SPLASH (docs/plans/oo2-web.md, W3). The splash covers it at power-on; then the BIOS's text layer, where OODOS 2.13
+// SPLASH (docs/plans/oo2-web.md, W3). The splash covers it at power-on; then the BIOS's text layer, where OODOS 2.14
 // says what it says on COM1 too.
 
 test("power-on: the splash on Display, then OODOS's text on it, and what is typed and answered", async ({ page }) => {
   test.setTimeout(90_000);
   await bootOodos(page); // the splash seen on and off (data-splash), the prompt on COM1, Display showing
-  // OODOS 2.13's card starts in 800 x 600 (its /System/Startup's MODE 1), and the label under the screen follows it.
+  // OODOS 2.14's card starts in 800 x 600 (its /System/Startup's MODE 1), and the label under the screen follows it.
   await expect(page.getByTestId("mon-label")).toHaveText("DISPLAY · VGA 800×600 · US KEYBOARD", { useInnerText: true });
   await expect(page.getByTestId("mon-label")).toHaveAttribute("title", /US layout/);
   // The boot's lines lit, a text row each, from the second row: the screen isn't blank, and not the splash's.
