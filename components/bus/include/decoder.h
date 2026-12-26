@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.24.0
- * @date 2026-12-17
+ * @version 0.25.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -87,6 +87,11 @@
  * - physical_long() and module_at_long(): what A0-A23 and PS0-PS3 carry for
  *   a 65816's address now, as access_long() puts them on the backplane (the
  *   OO-2's 4 KB I/O blocks, its ROM and idle cycles), for the debugger.
+ * - The OO-2's revision 6 (0.25.0, the dual-816 card's): its backplane is behind a write queue the bridge holds
+ *   (NorthBridge::backplane(), backplane_queue.h); a 65816 cycle whose route has Route::QUEUED flags takes its wait
+ *   states from the queue (posted writes, reads after what is queued, the poll's wait, MONSEL's copies), and
+ *   irq() asks the bridge for CPU 0's /IRQ (NorthBridge::cpu_irq()). last_shown() says whether the CPU's last
+ *   cycle reached the backplane, for the Console card.
  * - Apple IIe mode's $C000 page (the OO-2's, 0.23.0): its bridge maps it in
  *   Space::Io past the 64 KB of blocks, and gives the lines each address's
  *   cycle carries (NorthBridge::page_lines(): $00C0xx and the card that
@@ -227,6 +232,7 @@
 #include <utility>
 #include <vector>
 
+#include "backplane_queue.h"
 #include "bus.h"
 #include "bus_cycle.h"
 #include "device.h"
@@ -301,6 +307,15 @@ namespace ooe::emu
         uint8_t flags{0};
         uint8_t data{0};
         static constexpr uint8_t ABORT = 0x01, DRIVEN = 0x02;
+        /// The OO-2's north bridge revision 6 (the dual-816 card, oo2_bridge.h), whose backplane is a bus of its own
+        /// behind a write queue (backplane_queue.h). BP_IO: a card's I/O register, through the queue, a write posted
+        /// and either followed by the poll. BP_APERTURE: the video card's aperture, through the queue, a write
+        /// posted. HIDDEN: the cycle never reaches the backplane (the CPU card's RAM, flash and own registers), so
+        /// the Console card never sees it. COPY: MONSEL's exact copy of it goes on the backplane after it, and the
+        /// CPU waits for it. POLL: a read of the live poll, which waits for one that is due.
+        static constexpr uint8_t BP_IO = 0x04, BP_APERTURE = 0x08, HIDDEN = 0x10, COPY = 0x20, POLL = 0x40;
+        /// The flags that send a cycle to the queue.
+        static constexpr uint8_t QUEUED = BP_IO | BP_APERTURE | COPY | POLL;
         bool abort() const { return flags & ABORT; }
         bool driven() const { return flags & DRIVEN; }
     };
@@ -419,6 +434,21 @@ namespace ooe::emu
             (void)write;
             return Route{bus_address(Space::Memory, physical), true};
         }
+        /// The backplane's write queue the CPU's cycles go through (the OO-2's revision 6), or nullptr: the CPU's
+        /// own bus is the backplane (every other bridge). Asked once, by Decoder::set_bridge(). Not owned.
+        virtual BackplaneQueue *backplane() { return nullptr; }
+        /// With a backplane(): CPU `cpu`'s /IRQ at bus cycle `cycle`, which the bridge makes from its routing, its
+        /// own sources and the hold, the devices already caught up; Decoder::irq() asks it instead of OR-ing the
+        /// wires. Default: none.
+        virtual bool cpu_irq(unsigned cpu, uint64_t cycle) const
+        {
+            (void)cpu;
+            (void)cycle;
+            return false;
+        }
+        /// With a backplane(): the backplane's /IRQ is low, a card on it asserting (not the CPU card's own sources),
+        /// so the poll is due after an I/O access. Default: high.
+        virtual bool backplane_irq() const { return false; }
     };
 
     struct Mapping
@@ -526,6 +556,19 @@ namespace ooe::emu
         void idle() override;
         void vector_pull(bool active) override { vector_pull_ = active; }
         unsigned wait_states() const override { return last_wait_; }
+        /// The CPU's last cycle reached the backplane, where a card (the Console card) sees it: always, but on the
+        /// OO-2's revision 6, whose RAM, flash and own registers' cycles show only as MONSEL's copies (Route::HIDDEN).
+        bool last_shown() const { return !(last_flags_ & Route::HIDDEN); }
+        /// The same for a 65816's opcode fetch at `addr` about to be made, with the CPU's last pins.
+        bool fetch_shown(uint32_t addr) const
+        {
+            const auto pins = static_cast<uint8_t>(status_ | BusCycle::STATUS_VDA | BusCycle::STATUS_VPA);
+            return !queue_ || !(bridge_->route_long(addr, pins, false, false).flags & Route::HIDDEN);
+        }
+        /// The backplane's write queue (NorthBridge::backplane()), or nullptr: a bus master's backplane take asks it
+        /// where to start (BackplaneQueue::take(), DMA revision 5's).
+        BackplaneQueue *backplane() { return queue_; }
+        const BackplaneQueue *backplane() const { return queue_; }
         /// ABORTB: the bridge dropped the CPU's last write and pulled it (Route::abort). Taken once.
         bool take_abort() override
         {
@@ -812,8 +855,13 @@ namespace ooe::emu
         /// `card`'s mapping in the I/O hole, or nullptr.
         const Mapping *io_mapping_of(const Device &card) const;
 
+        /// A 65816 cycle's wait states through the backplane's queue (Route::QUEUED; decoder_long.cpp).
+        unsigned queued_waits(const Route &r, unsigned card_wait, bool write);
+
         NorthBridge *bridge_;
         IoSpace io_;              ///< bridge_->io_space(), kept
+        BackplaneQueue *queue_{nullptr}; ///< bridge_->backplane(), kept
+        uint8_t last_flags_{0};   ///< the Route::flags of the CPU's last cycle (0 for an idle one)
         uint8_t status_{0x05};    ///< the 65816's pins with its last access (BusCycle::STATUS_*): VDA and E at first
         BusMaster *master_{nullptr};
         CycleObserver *dma_observer_{nullptr};

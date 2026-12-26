@@ -123,6 +123,8 @@
  * clear from power-on until then and 1.1 s after the last edge. A hard reset
  * clears MS and the divider (they start at the release); a /RESET pulse
  * leaves them; any reset clears MSF, OVR and MSIE. peek() takes no latch.
+ * The OO-2's revision 6 keeps a copy of MSF, OVR, MSIE and the SEC and MS0 latches for each of its two CPUs, each
+ * tick setting MSF in both; set_reader() says whose the registers reach. The OO-1 has the one copy, CPU 0's.
  *
  * Revision 4's tick hook divider and millisecond mirror (hw/design.md, "The
  * north bridge, revision 4"):
@@ -348,7 +350,14 @@ namespace ooe::emu
         uint8_t peek(uint32_t offset) const override;
         void write(uint32_t offset, uint8_t data) override;
 
-        bool irq() const override { return msf_ && msie_; }
+        /// The tick's interrupt: MSF with MSIE, CPU 0's copy (the only one but on the OO-2's revision 6).
+        bool irq() const override { return tick_irq(0); }
+        /// The tick's interrupt of CPU `cpu`'s copy of TBCTL's flags (the OO-2's revision 6; 0 elsewhere).
+        bool tick_irq(unsigned cpu) const { return copies_[cpu % CPUS].msf && copies_[cpu % CPUS].msie; }
+        /// The CPU whose copies of TBCTL's flags and of SEC's and MS0's latches the registers reach from now on
+        /// (the OO-2's revision 6: Oo2Bridge::set_reader() sets it with the bridge's own). Always 0 on the OO-1,
+        /// whose one CPU has the one copy.
+        void set_reader(unsigned cpu) { reader_ = cpu % CPUS; }
         bool timed() const override { return true; }
         bool scheduled() const override { return true; }
         void advance_to(timebase::Tick t) override;
@@ -525,7 +534,6 @@ namespace ooe::emu
         uint64_t osc_ticks_{20};         ///< master ticks an OSC clock (`clock osc`)
         uint64_t native_ticks_{35};      ///< master ticks a native cycle (`clock cpu`): TBSUB's unit
         std::array<uint8_t, TIME_REGS> time_{};   ///< SEC-YEAR as last read
-        std::array<uint8_t, TIME_REGS> latch_{};  ///< what reading SEC caught
         std::array<uint8_t, TIME_REGS> staged_{}; ///< what SET will send
         uint8_t status_{0};                       ///< the DS3231's status as last read
         bool tick_{false};
@@ -539,9 +547,22 @@ namespace ooe::emu
         timebase::Tick seen_tick_{0};    ///< where the CPU cycle that saw the last tick started (TBSUB's 0)
         uint64_t tb_base_{0};            ///< osc_ at the hard reset's release: tick 0
         uint64_t ticks_{0};              ///< ticks since then
-        uint32_t ms_{0}, ms_latch_{0};   ///< MS, and MS0's latch of it
-        uint16_t tbsub_latch_{0}, mss_latch_{0};
-        bool msf_{false}, ovr_{false}, msie_{false};
+        uint32_t ms_{0};                 ///< MS
+        /// What each CPU has of its own (the OO-2's revision 6, "A copy for each CPU at the same address"):
+        /// TBCTL's MSF, OVR and MSIE, and the latches behind SEC and MS0. The OO-1's one CPU, and revision 5's,
+        /// use the first alone.
+        struct CpuCopy
+        {
+            std::array<uint8_t, TIME_REGS> latch{}; ///< what reading SEC caught
+            uint32_t ms_latch{0};                   ///< MS0's latch of MS
+            uint16_t tbsub_latch{0}, mss_latch{0};
+            bool msf{false}, ovr{false}, msie{false};
+        };
+        static constexpr unsigned CPUS = 2;
+        std::array<CpuCopy, CPUS> copies_{};
+        unsigned reader_{0}; ///< whose copy the registers reach (set_reader())
+        CpuCopy &mine() { return copies_[reader_]; }
+        const CpuCopy &mine() const { return copies_[reader_]; }
         bool synced_{false};             ///< an edge's read has landed since power-on
         uint16_t tbdiv_{TBDIV_RESET};    ///< TBDIV: the divider's period (0: never)
         uint16_t tbcnt_{TBDIV_RESET};    ///< ticks to its next MSF

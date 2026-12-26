@@ -72,8 +72,9 @@ namespace ooe::emu
         }
         frozen_ = false;
         // A fetch never has /TOPRAM low, so a breakpoint that asks for it never stops one.
+        // On the OO-2's revision 6 a fetch from the CPU card's RAM or flash shows only as MONSEL's copy.
         if (!skip && (bpctrl_ & (BP_ENABLE | BP_FETCH | BP_NMI | BP_TOPRAM)) == (BP_ENABLE | BP_FETCH) && decoder_ &&
-            decoder_->physical_long(addr) == bpaddr_)
+            decoder_->physical_long(addr) == bpaddr_ && decoder_->fetch_shown(addr))
         {
             hit(Cycle{bpaddr_, decoder_->peek_long(addr), static_cast<uint8_t>(L_SYNC | L_RWB)});
             bp_halt_ = true;
@@ -89,6 +90,8 @@ namespace ooe::emu
         // are 24 bits, and it sees /TOPRAM.
         uint32_t phys = c.addr;
         bool topram = false;
+        if (decoder_ && !c.dma && !decoder_->last_shown())
+            return; // the OO-2's revision 6: a RAM, flash or CPU card register cycle the backplane never carried
         if (decoder_)
         {
             const Access &a = decoder_->last_access();

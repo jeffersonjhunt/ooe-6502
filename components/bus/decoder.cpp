@@ -40,6 +40,7 @@ namespace ooe::emu
     {
         bridge_ = bridge ? bridge : &default_bridge_;
         io_ = bridge_->io_space();
+        queue_ = bridge_->backplane();
     }
 
     void Decoder::reset()
@@ -157,6 +158,7 @@ namespace ooe::emu
         last_stolen_ = last_wait_;
         stolen_cycles_ += last_wait_;
         last_granted_ = granting_;
+        last_flags_ = 0;
         ++now_;
     }
 
@@ -663,6 +665,8 @@ namespace ooe::emu
                 schedule(i);
             }
         }
+        if (queue_) // the OO-2's revision 6: the bridge routes the cards' interrupts, and holds them
+            return bridge_->cpu_irq(0, now_);
         for (const Device *d : irq_wired_)
         {
             if (d->irq())

@@ -69,13 +69,42 @@ namespace ooe::emu
             bridge_->vector_fetch_long(addr, status_, last_cpu_write_); // as access() does, with the pins
         r = bridge_->route_long(addr, status_, vector_pull_, write);
         const Mapping *m = r.driven() ? nullptr : find(r.where);
-        const unsigned waits = r.wait + (m ? m->wait : 0u); // the bridge's own, then a card's /WAIT
+        const unsigned card_wait = m ? m->wait : 0u;
+        // The bridge's own, then a card's /WAIT; on revision 6 a backplane cycle's go through its queue.
+        const unsigned waits = queue_ && (r.flags & Route::QUEUED) ? queued_waits(r, card_wait, write)
+                                                                   : r.wait + card_wait;
+        last_flags_ = r.flags;
         now_ += 1 + waits;
         last_wait_ = stolen + waits;
         last_stolen_ = stolen;
         stolen_cycles_ += stolen;
         last_ = lines_long(addr, r, m, write);
         return m;
+    }
+
+    unsigned Decoder::queued_waits(const Route &r, unsigned card_wait, bool write)
+    {
+        constexpr unsigned CPU0 = 0; // the one CPU until ooe-6502 issue 114's CPU 1
+        const uint64_t n = now_;
+        unsigned w = 0;
+        if (r.flags & Route::POLL) // the live poll: no cycle of its own, but what is queued and a poll due first
+            w += queue_->poll_wait(n, CPU0);
+        const unsigned cost = 1u + r.wait + card_wait; // the card's cycle, as the backplane carries it
+        if (r.flags & Route::BP_IO)
+        {
+            // /IRQ low during the access, before it can clear a card: a card pulling it, or a poll still due (on the
+            // board the write that clears a card may not have reached it, so /IRQ is low there still).
+            const bool low = bridge_->backplane_irq() || queue_->held(CPU0, n);
+            w += write ? queue_->io_write(n + w, cost, CPU0, low) : queue_->io_read(n + w, cost, CPU0, low);
+        }
+        else if (r.flags & Route::BP_APERTURE)
+            w += write ? queue_->aperture_write(n + w, offset_of(r.where), cost, CPU0)
+                       : queue_->aperture_read(n + w, cost);
+        else
+            w += r.wait + card_wait; // the CPU card's own: RAM, flash, the bridge's answer
+        if (r.flags & Route::COPY) // MONSEL's copy, after the cycle: the CPU's next waits for it
+            w += queue_->copy(n, 1u + w, CPU0);
+        return w;
     }
 
     uint8_t Decoder::read_long(uint32_t addr)
@@ -117,6 +146,8 @@ namespace ooe::emu
         if (!external_ || external_held_)
             return 0;
         const uint64_t start = now_;
+        if (queue_ && timed && queue_->free_at() > now_)
+            now_ = queue_->free_at(); // revision 6: the queue drains before the grant (hw/design.md, proposed S1)
         external_held_ = true;
         external_timed_ = timed;
         ++external_grants_;
@@ -128,6 +159,8 @@ namespace ooe::emu
         external_seen(BusCycle::MASTER_IDLE, 0, IDLE_MODULE, 1, UNMAPPED_READ, false); // everything inactive
         external_held_ = false; // BE, then RDY, let go
         external_timed_ = true;
+        if (queue_)
+            queue_->busy_until(now_); // its cycles were the backplane's
         const unsigned cycles = static_cast<unsigned>(now_ - start);
         granting_ += cycles; // the CPU's held cycles, which the DMA observer never saw
         return cycles;
