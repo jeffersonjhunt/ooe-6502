@@ -1688,7 +1688,7 @@ TEST(dma5_cpu_runs_during_copy)
     for (int i = 0; i < 1'000'000 && cpu.state() != Cpu65816::State::Stopped; ++i)
         cpu.step();
     REQUIRE(cpu.state() == Cpu65816::State::Stopped);
-    const unsigned count = ram->peek(0x10) | ram->peek(0x11) << 8;
+    const unsigned count = static_cast<unsigned>(ram->peek(0x10) | ram->peek(0x11) << 8);
     std::printf("  the loop counted %u during the copy; %llu cycles in all\n", count,
                 static_cast<unsigned long long>(cpu.cycles()));
     CHECK(count > 1);                          // the CPU ran while the copy did
