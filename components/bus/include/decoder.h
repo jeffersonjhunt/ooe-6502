@@ -446,6 +446,9 @@ namespace ooe::emu
             (void)cycle;
             return false;
         }
+        /// With a backplane(): the backplane's /IRQ is low, a card on it asserting (not the CPU card's own sources),
+        /// so the poll is due after an I/O access. Default: high.
+        virtual bool backplane_irq() const { return false; }
     };
 
     struct Mapping

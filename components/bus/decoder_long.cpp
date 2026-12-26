@@ -91,7 +91,10 @@ namespace ooe::emu
             w += queue_->poll_wait(n, CPU0);
         const unsigned cost = 1u + r.wait + card_wait; // the card's cycle, as the backplane carries it
         if (r.flags & Route::BP_IO)
-            w += write ? queue_->io_write(n + w, cost, CPU0) : queue_->io_read(n + w, cost, CPU0);
+        {
+            const bool low = bridge_->backplane_irq(); // during the access, before it can clear a card
+            w += write ? queue_->io_write(n + w, cost, CPU0, low) : queue_->io_read(n + w, cost, CPU0, low);
+        }
         else if (r.flags & Route::BP_APERTURE)
             w += write ? queue_->aperture_write(n + w, offset_of(r.where), cost, CPU0)
                        : queue_->aperture_read(n + w, cost);

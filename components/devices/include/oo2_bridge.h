@@ -163,16 +163,19 @@
  *
  * The backplane is a bus of its own behind the write queue (backplane_queue.h), which the bridge holds and the
  * decoder sends its cycles to by the route's flags (mark()): a card's I/O register (BP_IO: a write posted, either
- * followed by the poll and the /IRQ hold), the aperture (BP_APERTURE: a write posted, an even byte joining its odd
- * one), the live poll's reads (POLL: IRQL, IRQH, IRQWHO and the native IRQ vector's fetch, no wait state but for a
- * poll that is due) and, with MONSEL 1, CPU 0's RAM and flash cycles (COPY: each copied after it, the CPU waiting for
+ * followed, while the backplane's /IRQ is low, by the poll, one cycle, and the /IRQ hold), the aperture
+ * (BP_APERTURE: a write posted, an even byte joining its odd one), the live poll's reads (POLL: IRQL, IRQH,
+ * IRQWHO and the native IRQ vector's fetch, no wait state but for a poll that is due) and, with MONSEL 1, CPU 0's RAM and flash cycles (COPY: each copied after it, the CPU waiting for
  * the copy). The others never reach the backplane (HIDDEN), so the Console card isn't told of them. In Apple IIe mode
  * nothing is queued: CPU 0's cycles go as on revision 5, its RAM reads hidden but with MONSEL 1.
  *
  * Interrupts (cpu_irq(), which the decoder asks instead of OR-ing the wires): CPU 0's /IRQ is its IPI, its tick, DMA's
  * ID if ROUTE sends it to CPU 0, or a backplane card's ROUTE sends there while no hold is on (the poll after its last
  * I/O access not yet made). IRQL and IRQH show the whole poll, live, with bit 0 the reader's IPI and IRQH's bit 5 its
- * tick; IRQWHO and the vector only what is sent to the reader.
+ * tick; IRQWHO and the vector only what is sent to the reader. The live poll's view of the backplane's cards (live())
+ * is what the FPGA last polled: it is polled again in each backplane cycle left free and by the poll after an I/O
+ * access, so while the backplane is busy it lags, as the board's does while a posted write is on its way to the card
+ * it clears (the card's own model takes the write at once). The hold is what keeps that lag off /IRQ.
  */
 
 #include <array>
@@ -346,6 +349,9 @@ namespace ooe::emu
         /// Revision 6: CPU `cpu`'s /IRQ ("Interrupts on the dual-816 card"): its own IPI, its own tick, DMA's ID
         /// if ROUTE sends it there, or a backplane card's ROUTE sends it there while no hold is on.
         bool cpu_irq(unsigned cpu, uint64_t cycle) const override;
+        /// Revision 6: a card on the backplane pulls /IRQ (whichever CPU ROUTE sends it to), so a poll is due after
+        /// an I/O access (the poll only while /IRQ is low: the owner, 2026-12-26).
+        bool backplane_irq() const override;
 
         /// The bridge's revision: 5, or 6 (the dual-816 card's).
         uint8_t revision() const { return revision_; }
@@ -479,7 +485,8 @@ namespace ooe::emu
         bool reset_wanted_{false};   ///< APPLE just set: the pulse not yet made
         AppleIo apple_io_;           ///< Apple IIe mode's $C000 page and switches
         /// The IRQ vector the last poll gave, each CPU's.
-        std::array<uint16_t, CPUS> vector_{IVBASE_RESET + IV_SPURIOUS * IV_ENTRY, IVBASE_RESET + IV_SPURIOUS * IV_ENTRY};
+        static constexpr uint16_t NO_VECTOR = IVBASE_RESET + IV_SPURIOUS * IV_ENTRY; ///< before any poll: entry 15's
+        std::array<uint16_t, CPUS> vector_{NO_VECTOR, NO_VECTOR};
         // Revision 6's (reset_rev6()).
         unsigned reader_{0};         ///< the CPU making the access: CPU 0 alone until ooe-6502 issue 114
         uint8_t cpuctl_{0};          ///< RUN1, PARK1
@@ -492,6 +499,17 @@ namespace ooe::emu
         uint8_t monsel_{MONSEL_NONE};
         uint16_t privpg_{0};
         BackplaneQueue queue_;
+        /// The live poll's view of the backplane's cards (bit n: ID n interrupting), as the FPGA last polled them:
+        /// in each backplane cycle left free, and in the poll after an I/O access, so it lags while the backplane is
+        /// busy, as the board's does while a posted write hasn't reached its card. A cache of what live() works
+        /// out, so mutable.
+        mutable uint16_t live_{0};
+        mutable uint64_t live_at_{0}; ///< the bus cycle it was polled in
+        /// The backplane's cards interrupting now, and the CPU card's own lines: ID 8 (DMA) and ID D (the reader's
+        /// tick), bit n for ID n.
+        void lines_now(uint16_t &cards, uint16_t &own) const;
+        /// Revision 6: the live poll's view of the cards at bus cycle `cycle` (live_).
+        uint16_t live(uint64_t cycle) const;
         Decoder *decoder_{nullptr};
         BackplaneBridge clock_; ///< revision 4's timebase, RTC and random source
 #ifdef EMU_FAULT_HOOKS

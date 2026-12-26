@@ -4,7 +4,7 @@
  * @file backplane_queue.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The dual-816 card's backplane: its write queue, its order, the poll after an I/O access and the /IRQ hold.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -25,9 +25,10 @@
  *   /WAIT), starting when the backplane is free, no sooner than the CPU's cycle. The CPU waits only while the queue
  *   is full (DEPTH entries not yet gone), for the oldest to go.
  * - **An I/O read** waits for what is queued before it, then takes its cycles as now; the CPU is held for both.
- * - **After either,** the poll is made on the backplane (POLL_CYCLES, the I/O wait state's as revision 5's), ahead
- *   of anything asked later, and until it is made the backplane cards' interrupts are held off that CPU's /IRQ
- *   (held()).
+ * - **After either,** while the backplane's /IRQ is low during the access (a card asserting it), the poll is made
+ *   on the backplane (POLL_CYCLES: one cycle, no wait state), ahead of anything asked later, and until it is made
+ *   the backplane cards' interrupts are held off that CPU's /IRQ (held()). With /IRQ high no card can have been
+ *   cleared, so no poll is due and no hold starts (the owner, 2026-12-26, from this model's first measurement).
  * - **An aperture write** is posted as an I/O write is, in one backplane cycle (+ the card's /WAIT). An even byte
  *   waits in its entry for its CPU's next cycle, and a write of the odd byte above it in that cycle joins it, one
  *   word cycle: a 16-bit store's two bytes. Neither starts nor extends the hold.
@@ -53,24 +54,25 @@ namespace ooe::emu
     public:
         static constexpr unsigned DEPTH = 4; ///< entries (hw/design.md: proposed, S1)
         static constexpr unsigned CPUS = 2;
-        /// The poll after an I/O access: one cycle with the I/O wait state, as revision 5's.
-        static constexpr unsigned POLL_CYCLES = 2;
+        /// The poll after an I/O access, while /IRQ is low: one backplane cycle, no wait state.
+        static constexpr unsigned POLL_CYCLES = 1;
 
-        /// An I/O read by CPU `cpu` at bus cycle `n` (its start), the card's cycle `cost` backplane cycles long.
-        /// @return the cycles the CPU is held past its own one
-        unsigned io_read(uint64_t n, unsigned cost, unsigned cpu)
+        /// An I/O read by CPU `cpu` at bus cycle `n` (its start), the card's cycle `cost` backplane cycles long;
+        /// `irq_low`: the backplane's /IRQ low during it, so the poll follows. @return the cycles the CPU is held
+        /// past its own one
+        unsigned io_read(uint64_t n, unsigned cost, unsigned cpu, bool irq_low)
         {
             const uint64_t start = after_queue(n);
             free_ = start + cost;
-            poll_after(cpu);
+            poll_after(cpu, irq_low);
             return static_cast<unsigned>(start - n) + cost - 1;
         }
-        /// An I/O write, posted. @return the cycles the CPU waits for room
-        unsigned io_write(uint64_t n, unsigned cost, unsigned cpu)
+        /// An I/O write, posted, `irq_low` as io_read()'s. @return the cycles the CPU waits for room
+        unsigned io_write(uint64_t n, unsigned cost, unsigned cpu, bool irq_low)
         {
             const unsigned stall = room(n);
             push(after_queue(n + stall), cost, cpu, NO_JOIN);
-            poll_after(cpu);
+            poll_after(cpu, irq_low);
             return stall;
         }
         /// An aperture read. @return the cycles the CPU is held past its own one
@@ -123,6 +125,10 @@ namespace ooe::emu
             free_ = start + cycles;
             return start;
         }
+        /// The backplane write cycles queued since the last reset: each entry once, a joined word one.
+        uint64_t write_cycles() const { return made_; }
+        /// The end of the last poll made after an I/O access (either CPU's), or 0.
+        uint64_t last_poll() const { return last_poll_; }
         /// The bus cycle from which the backplane has nothing left to do: every entry gone, and the poll made.
         uint64_t free_at() const { return free_; }
         /// The backplane was busy until `end` with something of the decoder's own (the external grant's cycles).
@@ -156,18 +162,23 @@ namespace ooe::emu
         void push(uint64_t start, unsigned cost, unsigned cpu, uint32_t joinable)
         {
             free_ = start + cost;
+            ++made_;
             ends_[(head_ + count_) % DEPTH] = free_;
             ++count_;
             joinable_[cpu % CPUS] = joinable;
         }
-        void poll_after(unsigned cpu)
+        void poll_after(unsigned cpu, bool irq_low)
         {
-            free_ += POLL_CYCLES;
-            hold_[cpu % CPUS] = free_;
             joinable_[cpu % CPUS] = NO_JOIN;
+            if (!irq_low)
+                return; // no card interrupting: nothing to poll, nothing to hold
+            free_ += POLL_CYCLES;
+            hold_[cpu % CPUS] = last_poll_ = free_;
         }
 
         uint64_t free_{0};                  ///< free_at()
+        uint64_t last_poll_{0};             ///< last_poll()
+        uint64_t made_{0};                  ///< write_cycles()
         std::array<uint64_t, DEPTH> ends_{}; ///< each entry's last cycle + 1, oldest at head_
         unsigned head_{0}, count_{0};
         std::array<uint64_t, CPUS> hold_{}; ///< each CPU's hold: the end of the poll after its last I/O access

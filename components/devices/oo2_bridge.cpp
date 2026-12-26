@@ -88,6 +88,49 @@ namespace ooe::emu
         monsel_ = MONSEL_NONE;
         privpg_ = 0; // off
         queue_.reset(); // nothing queued, no hold
+        live_ = 0;
+        live_at_ = 0;
+    }
+
+    void Oo2Bridge::lines_now(uint16_t &cards, uint16_t &own) const
+    {
+        cards = own = 0;
+        if (!decoder_)
+            return;
+        for (const Mapping &m : decoder_->mappings())
+        {
+            if (!m.irq_wired || m.module >= MODULE_IDS)
+                continue;
+            if (m.device == this)
+            {
+                if (clock_.tick_irq(reader_))
+                    own = static_cast<uint16_t>(own | 1u << MODULE);
+            }
+            else if (m.device->irq())
+            {
+                if (m.module == DMA_MODULE)
+                    own = static_cast<uint16_t>(own | 1u << DMA_MODULE);
+                else
+                    cards = static_cast<uint16_t>(cards | 1u << m.module);
+            }
+        }
+#ifdef EMU_FAULT_HOOKS
+        if (raised_ < IV_SPURIOUS)
+            cards = static_cast<uint16_t>(cards | 1u << raised_); // a raised IRQ is a card's
+#endif
+    }
+
+    uint16_t Oo2Bridge::live(uint64_t cycle) const
+    {
+        // Polled again in a free backplane cycle, or by the poll after an I/O access made since the last look.
+        const uint64_t poll = queue_.last_poll();
+        if (cycle >= queue_.free_at() || (poll > live_at_ && poll <= cycle))
+        {
+            uint16_t own = 0;
+            lines_now(live_, own);
+            live_at_ = cycle;
+        }
+        return live_;
     }
 
     Route Oo2Bridge::mark(Route r, bool write) const
@@ -249,7 +292,11 @@ namespace ooe::emu
         if (native && a == IRQ_VECTOR)
         {
             if (decoder_)
+            {
                 decoder_->sync(); // the poll cycle: every card as of now
+                if (revision_ == REVISION_6) // the live poll, once the poll that is due has been made
+                    (void)live(decoder_->now() + queue_.poll_wait(decoder_->now(), reader_));
+            }
             vector_[reader_] = static_cast<uint16_t>(ivbase_[reader_] + poll_id() * IV_ENTRY);
         } // emulation mode's $FFFE is BRK's too: memory's, as stored; the high byte uses this poll
 #ifdef EMU_FAULT_HOOKS
@@ -263,6 +310,16 @@ namespace ooe::emu
         uint16_t v = 0xFFFF; // the weak pull-ups: no card
         if (!decoder_)
             return v;
+        if (revision_ == REVISION_6) // the live poll: the cards as last polled, the CPU card's own as they are
+        {
+            uint16_t cards = 0, own = 0;
+            lines_now(cards, own);
+            v = static_cast<uint16_t>(~(live(decoder_->now()) | own | (ipi_[reader_] ? 1u << IPI_MODULE : 0u)));
+#ifdef EMU_FAULT_HOOKS
+            v = static_cast<uint16_t>(v & ~faults_.poll_low);
+#endif
+            return v;
+        }
         for (const Mapping &m : decoder_->mappings())
             if (m.irq_wired && m.module < MODULE_IDS &&
                 (m.device == this ? clock_.tick_irq(reader_) : m.device->irq()))
@@ -296,22 +353,27 @@ namespace ooe::emu
         if (ipi_[cpu] || clock_.tick_irq(cpu)) // the CPU card's own: never held
             return true;
 #ifdef EMU_FAULT_HOOKS
-        if (cpu == 0 && raised_ != NOT_RAISED)
-            return true;
+        if (cpu == 0 && raised_ == IV_SPURIOUS)
+            return true; // a raised IRQ no card answers
 #endif
-        if (!decoder_)
-            return false;
-        const bool held = queue_.held(cpu, cycle);
-        for (const Mapping &m : decoder_->mappings())
-        {
-            if (!m.irq_wired || m.device == this)
-                continue;
-            const uint8_t id = m.module < MODULE_IDS ? m.module : uint8_t{0xF};
-            if (target(id) != cpu || (held && id != DMA_MODULE) || !m.device->irq())
-                continue; // another CPU's, or a backplane card's while a poll is due
+        uint16_t cards = 0, own = 0;
+        lines_now(cards, own);
+        if ((own & 1u << DMA_MODULE) && target(DMA_MODULE) == cpu)
             return true;
-        }
+        if (queue_.held(cpu, cycle)) // a poll due after this CPU's I/O access: the cards held off
+            return false;
+        const uint16_t seen = live(cycle);
+        for (uint8_t id = 1; id < MODULE_IDS; ++id)
+            if ((seen >> id & 1u) && target(id) == cpu)
+                return true;
         return false;
+    }
+
+    bool Oo2Bridge::backplane_irq() const
+    {
+        uint16_t cards = 0, own = 0;
+        lines_now(cards, own); // the line itself: the cards pulling it now (the CPU card's own aren't on it)
+        return cards != 0;
     }
 
 #ifdef EMU_FAULT_HOOKS
