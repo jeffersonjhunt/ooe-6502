@@ -87,12 +87,14 @@ namespace ooe::emu
         constexpr unsigned CPU0 = 0; // the one CPU until ooe-6502 issue 114's CPU 1
         const uint64_t n = now_;
         unsigned w = 0;
-        if (r.flags & Route::POLL) // the live poll: no cycle of its own, but a poll due first
+        if (r.flags & Route::POLL) // the live poll: no cycle of its own, but what is queued and a poll due first
             w += queue_->poll_wait(n, CPU0);
         const unsigned cost = 1u + r.wait + card_wait; // the card's cycle, as the backplane carries it
         if (r.flags & Route::BP_IO)
         {
-            const bool low = bridge_->backplane_irq(); // during the access, before it can clear a card
+            // /IRQ low during the access, before it can clear a card: a card pulling it, or a poll still due (on the
+            // board the write that clears a card may not have reached it, so /IRQ is low there still).
+            const bool low = bridge_->backplane_irq() || queue_->held(CPU0, n);
             w += write ? queue_->io_write(n + w, cost, CPU0, low) : queue_->io_read(n + w, cost, CPU0, low);
         }
         else if (r.flags & Route::BP_APERTURE)

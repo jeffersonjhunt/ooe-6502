@@ -4,12 +4,12 @@
  * @file backplane_queue.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The dual-816 card's backplane: its write queue, its order, the poll after an I/O access and the /IRQ hold.
- * @version 0.2.0
+ * @version 0.3.0
  * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The spec is oo-2's hw/design.md (main 97adac7): "The backplane on the dual-816 card", "The backplane's write
+ * The spec is oo-2's hw/design.md (main 97adac7 with oo-2 PR 58, docs/55-poll-when-low): "The backplane on the dual-816 card", "The backplane's write
  * queue", "MONSEL: the copies on the backplane" and "Interrupts on the dual-816 card". The north bridge's revision
  * 6 (oo2_bridge.h) holds one and gives it to the decoder (NorthBridge::backplane()), which sends it the CPU's
  * cycles that the bridge's route marks (Route::BP_IO, BP_APERTURE, COPY, POLL); every other cycle (the CPU card's
@@ -19,13 +19,15 @@
  * queue keeps when the backplane is next free (free_at()) and when each of its entries leaves it. What a card is
  * sent is applied at once, in the CPU's own cycle, so every card sees the CPU's accesses in the order they were
  * made, which is the order the queue keeps; only the time a posted write reaches its card runs ahead of the board's,
- * by at most the queue's drain, eight backplane cycles. A CPU's accesses:
+ * by at most the queue's drain: twelve backplane cycles while /IRQ is low (four I/O writes and the poll after
+ * each), eight with it high, more only by a card's /WAIT. A CPU's accesses:
  *
  * - **An I/O write** is posted: an entry, its backplane cycle the card's as now (1 + the I/O wait state + the card's
  *   /WAIT), starting when the backplane is free, no sooner than the CPU's cycle. The CPU waits only while the queue
  *   is full (DEPTH entries not yet gone), for the oldest to go.
  * - **An I/O read** waits for what is queued before it, then takes its cycles as now; the CPU is held for both.
- * - **After either,** while the backplane's /IRQ is low during the access (a card asserting it), the poll is made
+ * - **After either,** while the backplane's /IRQ is low during the access (a card asserting it, or a poll still due
+ *   after an earlier access, whose clearing write may not have reached its card on the board), the poll is made
  *   on the backplane (POLL_CYCLES: one cycle, no wait state), ahead of anything asked later, and until it is made
  *   the backplane cards' interrupts are held off that CPU's /IRQ (held()). With /IRQ high no card can have been
  *   cleared, so no poll is due and no hold starts (the owner, 2026-12-26, from this model's first measurement).
@@ -35,8 +37,9 @@
  * - **An aperture read** waits for what is queued, then takes its cycles; no poll follows.
  * - **A MONSEL copy** (the watched CPU's RAM or flash cycle) takes an entry and one backplane cycle straight after
  *   the cycle it copies, after what is queued, and the CPU's next cycle waits for it to end.
- * - **A read of the poll** (IRQL, IRQH, IRQWHO, the native IRQ vector) makes no backplane cycle; it waits only for
- *   a poll that is due, the hold's end.
+ * - **A read of the poll** (IRQL, IRQH, IRQWHO, the native IRQ vector) makes no backplane cycle; it waits, as an
+ *   I/O read does, for what is queued before it and the poll that is due, so it reads what revision 5's fresh poll
+ *   would. With nothing queued it costs nothing.
  *
  * What a bus master asks for goes after what is queued too: take() for DMA revision 5's backplane takes (E3,
  * ooe-6502 issue 112) and the external grant, which the decoder drains before it grants (the Console card's).
@@ -108,11 +111,12 @@ namespace ooe::emu
             push(start, 1, cpu, NO_JOIN);
             return static_cast<unsigned>(start + 1 - end_of_cycle);
         }
-        /// A read of the poll by CPU `cpu` at `n`: the cycles it waits for the poll that is due.
+        /// A read of the poll by CPU `cpu` at `n`: the cycles it waits for what is queued (a write that raises or
+        /// clears an interrupt reaching its card) and for the poll that is due.
         unsigned poll_wait(uint64_t n, unsigned cpu) const
         {
-            const uint64_t end = hold_[cpu % CPUS];
-            return end > n ? static_cast<unsigned>(end - n) : 0u;
+            const uint64_t queued = free_ > hold_[cpu % CPUS] ? free_ : hold_[cpu % CPUS];
+            return queued > n ? static_cast<unsigned>(queued - n) : 0u;
         }
         /// The backplane cards' interrupts held off CPU `cpu`'s /IRQ at bus cycle `n`: a poll is due after its last
         /// I/O access.

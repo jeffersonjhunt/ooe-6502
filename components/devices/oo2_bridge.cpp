@@ -40,7 +40,9 @@ namespace ooe::emu
         romctl_ = 0;
         ivbase_.fill(IVBASE_RESET);
         vector_.fill(static_cast<uint16_t>(IVBASE_RESET + IV_SPURIOUS * IV_ENTRY));
-        reset_rev6(); // Apple IIe mode holds CPU 1 in reset
+        const uint8_t monsel = monsel_; // MONSEL survives, as APPLE does: Apple IIe mode can't reach it to set it
+        reset_rev6();                   // Apple IIe mode holds CPU 1 in reset
+        monsel_ = monsel;
         reset_wanted_ = false;
 #ifdef EMU_FAULT_HOOKS
         raised_ = NOT_RAISED;
@@ -339,7 +341,7 @@ namespace ooe::emu
         uint16_t lines = poll();
         if (revision_ == REVISION_6) // only what is sent to the reader: ROUTE's IDs, its IPI and its tick
             for (uint8_t id = 0; id < IV_SPURIOUS; ++id)
-                if (target(id) != reader_)
+                if (id != IPI_MODULE && id != MODULE && target(id) != reader_) // the IPI and the tick: the reader's
                     lines = static_cast<uint16_t>(lines | 1u << id);
         for (uint8_t id = 0; id < IV_SPURIOUS; ++id) // the lowest ID first
             if (!(lines & (1u << id)))

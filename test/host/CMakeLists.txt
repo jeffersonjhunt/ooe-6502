@@ -672,7 +672,7 @@ set(EMU_TEST_LABELS
     test_dpsound                "emu dp oo2 sound machine"
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
-    test_nb_rev6                "emu oo2 bridge machine"
+    test_nb_rev6                "emu oo2 bridge machine console via"
     test_oo2_irq                "emu oo2 cpu65816 machine"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
     test_ooap_scalar            "emu dp ooap"

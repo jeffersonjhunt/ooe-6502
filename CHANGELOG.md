@@ -24,10 +24,12 @@ The north bridge's revision 6, the dual-816 CPU card's (ooe-6502 issue 111; oo-2
 CPUID, CPUCTL (RUN1, PARK1, SEEN, PARKED), START1, IPI and IPIACK, ROUTE, LOCK0-LOCK3, MEMMODEL, MONSEL and the private
 page, PRIVPG. IVBASE, TBCTL's tick flags and the latches behind SEC and MS0 have a copy for each CPU. The bridge's and
 the DMA controller's registers take no wait state; the backplane's cards are reached through one write queue of four
-entries, I/O and aperture writes posted, with the poll after an I/O access made while /IRQ is low (one cycle) and the
-cards' interrupts held off /IRQ until it is made; IRQL, IRQH, IRQWHO and the native IRQ vector read the live poll and make no poll cycle; MONSEL 1
-copies CPU 0's RAM and flash cycles to the backplane, exactly, and the Console card sees only what the backplane
-carries. With no CPU 1, setting RUN1 leaves SEEN at 0. Without `rev=`, revision 5, as every kit's file has it,
+entries, I/O and aperture writes posted, with the poll after an I/O access made while /IRQ is low or a poll is still
+due (one cycle) and the cards' interrupts held off /IRQ until it is made; IRQL, IRQH, IRQWHO and the native IRQ vector
+read the live poll and make no poll cycle, waiting only for what is queued and a poll that is due, so they read as
+revision 5's fresh poll. ROUTE takes an ID's interrupt off CPU 0. MONSEL 1 copies CPU 0's RAM and flash cycles to the
+backplane, exactly, and survives the /RESET pulse into Apple IIe mode; the Console card sees only what the backplane
+carries, and its grant waits for the queue to drain. With no CPU 1, setting RUN1 leaves SEEN at 0. Without `rev=`, revision 5, as every kit's file has it,
 unchanged.
 
 The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,

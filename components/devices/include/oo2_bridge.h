@@ -6,7 +6,7 @@
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
  *        (ID $D6), the dual-816 card's.
- * @version 0.9.0
+ * @version 0.10.0
  * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -137,7 +137,7 @@
  * IRQ vector, native mode's $00FFEE after its poll or emulation mode's $00FFFE (BRK's too: the bridge can't tell them
  * apart), or a reset; then it is gone. The bridge's own line in the poll, ID $D's, stays the timebase's.
  *
- * Revision 6 (0.9.0; oo-2's hw/design.md at main 97adac7: "Revision 6: the dual-816 card's registers", "Interrupts
+ * Revision 6 (0.9.0, 0.10.0; oo-2's hw/design.md at main 97adac7 with oo-2 PR 58, docs/55-poll-when-low: "Revision 6: the dual-816 card's registers", "Interrupts
  * on the dual-816 card", "Starting CPU 1", "The backplane on the dual-816 card", "The backplane's write queue" and
  * "MONSEL"), `northbridge oo2 rev=6`, with CPU 1 absent (ooe-6502 issue 111; CPU 1 is issue 114's). Everything
  * above stays, with these changes:
@@ -158,14 +158,18 @@
  *                never, nothing at or above the top megabyte; reset $0000, off
  *
  * Each CPU has its own IVBASE (and the vector its fetch made), TBCTL's MSF, OVR and MSIE, and the latches behind SEC
- * and MS0 (the timebase's, BackplaneBridge::set_reader()); only CPU 0 reads them until issue 114. The bridge's and
+ * and MS0 (the timebase's); set_reader() says whose, for the bridge and the timebase both, and its IPI and its tick
+ * are always in its own poll. Only CPU 0 reads them until issue 114. MONSEL survives the /RESET pulse that enters
+ * Apple IIe mode (or Ctrl-Reset in it), as APPLE does: the mode can't reach $F8D04D to set it again, so only a hard
+ * reset clears it. The bridge's and
  * the DMA controller's 4 KB blocks take no wait state and never reach the backplane.
  *
  * The backplane is a bus of its own behind the write queue (backplane_queue.h), which the bridge holds and the
  * decoder sends its cycles to by the route's flags (mark()): a card's I/O register (BP_IO: a write posted, either
- * followed, while the backplane's /IRQ is low, by the poll, one cycle, and the /IRQ hold), the aperture
+ * followed, while the backplane's /IRQ is low or a poll is still due, by the poll, one cycle, and the /IRQ hold), the aperture
  * (BP_APERTURE: a write posted, an even byte joining its odd one), the live poll's reads (POLL: IRQL, IRQH,
- * IRQWHO and the native IRQ vector's fetch, no wait state but for a poll that is due) and, with MONSEL 1, CPU 0's RAM and flash cycles (COPY: each copied after it, the CPU waiting for
+ * IRQWHO and the native IRQ vector's fetch: no wait state, but they wait as an I/O read does for what is queued and
+ * the poll that is due, so they read what revision 5's fresh poll would) and, with MONSEL 1, CPU 0's RAM and flash cycles (COPY: each copied after it, the CPU waiting for
  * the copy). The others never reach the backplane (HIDDEN), so the Console card isn't told of them. In Apple IIe mode
  * nothing is queued: CPU 0's cycles go as on revision 5, its RAM reads hidden but with MONSEL 1.
  *
@@ -352,6 +356,15 @@ namespace ooe::emu
         /// Revision 6: a card on the backplane pulls /IRQ (whichever CPU ROUTE sends it to), so a poll is due after
         /// an I/O access (the poll only while /IRQ is low: the owner, 2026-12-26).
         bool backplane_irq() const override;
+
+        /// Revision 6: the CPU making the accesses from now, 0 or 1, for the bridge's registers and the timebase's
+        /// copies together (CPU 1 is ooe-6502 issue 114's; CPU 0 alone makes cycles until then).
+        void set_reader(unsigned cpu)
+        {
+            reader_ = cpu % CPUS;
+            clock_.set_reader(reader_);
+        }
+        unsigned reader() const { return reader_; }
 
         /// The bridge's revision: 5, or 6 (the dual-816 card's).
         uint8_t revision() const { return revision_; }

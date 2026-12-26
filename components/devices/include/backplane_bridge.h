@@ -355,7 +355,8 @@ namespace ooe::emu
         /// The tick's interrupt of CPU `cpu`'s copy of TBCTL's flags (the OO-2's revision 6; 0 elsewhere).
         bool tick_irq(unsigned cpu) const { return copies_[cpu % CPUS].msf && copies_[cpu % CPUS].msie; }
         /// The CPU whose copies of TBCTL's flags and of SEC's and MS0's latches the registers reach from now on
-        /// (the OO-2's revision 6: oo2_bridge.h). Always 0 on the OO-1, whose one CPU has the one copy.
+        /// (the OO-2's revision 6: Oo2Bridge::set_reader() sets it with the bridge's own). Always 0 on the OO-1,
+        /// whose one CPU has the one copy.
         void set_reader(unsigned cpu) { reader_ = cpu % CPUS; }
         bool timed() const override { return true; }
         bool scheduled() const override { return true; }
