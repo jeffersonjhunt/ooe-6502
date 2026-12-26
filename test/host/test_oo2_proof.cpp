@@ -1109,7 +1109,8 @@ TEST(the_machine_files_rev_words)
     const std::string bridge = "northbridge oo2\n";
     CHECK_EQ(build_error(bridge + "dma 8000-807F space=io rev=4\n"), "");
     CHECK_EQ(build_error(bridge + "sd 7000-707F space=io drq rev=2\n"), "");
-    CHECK(build_error(bridge + "dma 8000-807F space=io rev=5\n").find("rev= wants 3 or 4") != std::string::npos);
+    CHECK_EQ(build_error(bridge + "dma 8000-807F space=io rev=5\n"), ""); // the dual-816 card's (issue 112)
+    CHECK(build_error(bridge + "dma 8000-807F space=io rev=6\n").find("rev= wants 3 or 4 or 5") != std::string::npos);
     CHECK(build_error(bridge + "sd 7000-707F space=io rev=3\n").find("rev= wants 1 or 2") != std::string::npos);
     // Another line's rev= is still an unknown option (test_video_rev2's video and usb), saying who takes one.
     CHECK(build_error(bridge + "via6522 6040-604F space=io rev=2\n").find("unknown option 'rev' (only a dma line") !=

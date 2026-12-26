@@ -10,13 +10,15 @@
  * armed, then one per fly-by transfer or two per memory-to-memory transfer,
  * a transfer being a byte, or a word with WIDE. Test
  * cards, wired to /DREQ and answering by their module IDs, stand in for the
- * modelled ones. The last cases run real 6502 code on the backplane machine.
+ * modelled ones. The last cases run real 6502 code on the backplane machine, and then revision 5's, the dual-816
+ * card's, whose transfers run alongside a 65816 (oo-2's hw/design.md, "Revision 5: alongside the CPUs").
  */
 
 #include "harness.h"
 
 #include "bus_cycle.h"
 #include "cpu6502.h"
+#include "cpu65816.h"
 #include "decoder.h"
 #include "dma_controller.h"
 #include "machine.h"
@@ -1601,6 +1603,151 @@ TEST(a_wide_64k_copy_on_the_backplane_takes_9_ms)
     copy_64k_on_the_backplane(0x71, woke, DmaController::WIDE | DmaController::CARD_NONE);
     std::printf("  the WIDE 64 KB copy woke the CPU at cycle %llu\n", static_cast<unsigned long long>(woke));
     CHECK(woke > 65537 && woke < 65537 + 200);
+}
+
+// Revision 5, the dual-816 card's (ooe-6502 issue 112): the CPU runs while the controller works, and waits only for
+// the backplane while a burst holds it.
+
+namespace
+{
+    constexpr uint32_t DMA5 = 0xF88000; ///< the controller's block on the OO-2
+
+    /// An OO-2 with DMA revision 5, a 65816, its RAM from bank 0 (the boot shadow off) and the RAM under the top
+    /// megabyte.
+    std::unique_ptr<Machine> dual816(const std::string &extra = "")
+    {
+        std::string error;
+        auto m = Machine::build("cpu w65c816s\nnorthbridge oo2 bootsel\nclock master hz=6300000000/22\n"
+                                "clock osc ticks=20\nclock cpu ticks=28\nclock apple ticks=280 long=320/65\n"
+                                "ram 000000-1FFFFF name=ram0\nram E00000-FFFFFF name=ram7 topram\n"
+                                "dma 8000-807F space=io name=dma irq rev=5\n" +
+                                    extra,
+                                "dual816.machine", {}, error);
+        if (!m)
+            std::printf("  %s\n", error.c_str());
+        return m;
+    }
+
+    /// A card whose register reads how many bytes its FIFO still holds.
+    struct FifoCard : Card
+    {
+        uint8_t read(uint32_t) override { return static_cast<uint8_t>(fifo.size()); }
+        uint8_t peek(uint32_t) const override { return static_cast<uint8_t>(fifo.size()); }
+    };
+} // namespace
+
+TEST(dma5_cpu_runs_during_copy)
+{
+    // A 64 KB copy, RAM to RAM with WIDE, while the 65816 counts in a loop until STATUS shows the copy's terminal
+    // count. Guards the CPU being stopped by mistake: revision 4 would hold it for the whole copy, and the count
+    // would never move.
+    auto m = dual816();
+    REQUIRE(m != nullptr);
+    Decoder &bus = m->bus();
+    Device *ram = m->find("ram0");
+    auto *dma = m->find<DmaController>();
+    REQUIRE(ram != nullptr);
+    REQUIRE(dma != nullptr);
+    CHECK_EQ(dma->peek(DmaController::ID_REG), DmaController::ID_V5);
+    for (uint32_t i = 0; i < 0x10000; ++i)
+        ram->write(0x20000 + i, static_cast<uint8_t>(i * 7 + 3));
+    auto sta = [](uint8_t value, uint32_t reg) {
+        const uint32_t at = DMA5 + 0x30 + reg; // channel 3's block
+        return std::vector<uint8_t>{0xA9, value, 0x8F, static_cast<uint8_t>(at), static_cast<uint8_t>(at >> 8),
+                                    static_cast<uint8_t>(at >> 16)}; // LDA #value; STA long
+    };
+    std::vector<uint8_t> prog;
+    auto add = [&](const std::vector<uint8_t> &code) { prog.insert(prog.end(), code.begin(), code.end()); };
+    add({0xA9, 0x71, 0x8F, 0x7E, 0x80, 0xF8}); // CONTROL: on, no burst limit
+    add(sta(DmaController::WIDE | DmaController::CARD_NONE, DmaController::CARD));
+    add(sta(0x00, DmaController::ADDR));
+    add(sta(0x00, DmaController::ADDR + 1));
+    add(sta(0x02, DmaController::ADDR + 2)); // from $020000
+    add(sta(0x00, DmaController::DEST));
+    add(sta(0x00, DmaController::DEST + 1));
+    add(sta(0x03, DmaController::DEST + 2)); // to $030000
+    add(sta(0x00, DmaController::COUNT));
+    add(sta(0x00, DmaController::COUNT + 1)); // 65,536
+    add(sta(DmaController::MEM_TO_MEM, DmaController::MODE));
+    add(sta(DmaController::ENABLE | DmaController::REQ, DmaController::CTRL));
+    add({0xA2, 0x00, 0xA0, 0x00}); // LDX #0; LDY #0
+    const size_t loop = prog.size();
+    add({0xE8, 0xD0, 0x01, 0xC8});             // loop: INX; BNE +1; INY
+    add({0xAF, 0x0D, 0x80, 0xF8, 0x29, 0x08}); // LDA STATUS (long); AND #$08
+    add({0xF0, static_cast<uint8_t>(loop - (prog.size() + 2))}); // BEQ loop
+    add({0x86, 0x10, 0x84, 0x11, 0xDB});       // STX $10; STY $11; STP
+    for (size_t i = 0; i < prog.size(); ++i)
+        ram->write(static_cast<uint32_t>(0x0200 + i), prog[i]);
+
+    bus.reset();
+    Cpu65816 cpu(bus);
+    Registers816 regs;
+    regs.pc = 0x0200;
+    cpu.set_regs(regs);
+    const uint64_t stolen = bus.stolen_cycles();
+    for (int i = 0; i < 1'000'000 && cpu.state() != Cpu65816::State::Stopped; ++i)
+        cpu.step();
+    REQUIRE(cpu.state() == Cpu65816::State::Stopped);
+    const unsigned count = ram->peek(0x10) | ram->peek(0x11) << 8;
+    std::printf("  the loop counted %u during the copy; %llu cycles in all\n", count,
+                static_cast<unsigned long long>(cpu.cycles()));
+    CHECK(count > 1);                          // the CPU ran while the copy did
+    CHECK_EQ(bus.stolen_cycles() - stolen, 0u); // and was never held: RAM to RAM uses no backplane
+    size_t differ = 0;
+    for (uint32_t i = 0; i < 0x10000; ++i)
+        differ += ram->peek(0x30000 + i) != static_cast<uint8_t>(i * 7 + 3);
+    CHECK_EQ(differ, size_t{0});
+    CHECK_EQ(dma->peek(DmaController::STATUS), 0x08);
+}
+
+TEST(dma5_io_read_during_burst)
+{
+    // A card's demand transfer of 16 bytes with BURST 2 (four transfers a burst), and the CPU's I/O read of the
+    // card's register while the first burst holds the backplane. Guards two users on the backplane: the read waits
+    // for the burst's end, then reads the card as the burst left it (12 bytes still to go), and the transfer goes on
+    // after it to the end, every byte in place. The CPU's RAM cycles never wait.
+    auto m = dual816();
+    REQUIRE(m != nullptr);
+    Decoder &bus = m->bus();
+    Device *ram = m->find("ram0");
+    auto *dma = m->find<DmaController>();
+    REQUIRE(ram != nullptr);
+    REQUIRE(dma != nullptr);
+    FifoCard card;
+    REQUIRE(bus.map({bus_address(Space::Io, 0x7000), bus_address(Space::Io, 0x7003), &card, 0x7, false, 0,
+                     Dreq::Wired}));
+    bus.reset();
+    for (uint8_t i = 0; i < 16; ++i)
+        card.fifo.push_back(static_cast<uint8_t>(0x40 + i));
+    auto set = [&](uint32_t reg, uint32_t value, unsigned bytes) {
+        for (unsigned i = 0; i < bytes; ++i)
+            dma->write(reg + i, static_cast<uint8_t>(value >> (8 * i)));
+    };
+    set(DmaController::CONTROL, 0x21, 1); // on, BURST 2
+    set(DmaController::ADDR, 0x004000, 3);
+    set(DmaController::COUNT, 16, 2);
+    set(DmaController::MODE, DmaController::DEMAND | DmaController::TO_MEMORY, 1);
+    set(DmaController::CTRL, DmaController::ENABLE, 1); // channel 0 serves module 7 from /RESET
+
+    constexpr uint8_t DATA = BusCycle::STATUS_VDA | BusCycle::STATUS_65816;
+    auto cycles = [&](uint32_t addr, uint8_t &v) {
+        const uint64_t t0 = bus.now();
+        v = bus.read_cycle(addr, DATA);
+        return bus.now() - t0;
+    };
+    uint8_t v = 0;
+    CHECK_EQ(cycles(0x000100, v), 1u); // the controller asks; the CPU's RAM goes on
+    CHECK_EQ(cycles(0x000101, v), 1u);
+    const uint64_t io = cycles(0xF87000, v);
+    std::printf("  the I/O read during the burst took %llu cycles\n", static_cast<unsigned long long>(io));
+    CHECK(io > 2);       // it waited for the burst (an I/O read is two cycles on a free backplane)
+    CHECK_EQ(v, 12);     // and read the card after the burst's four transfers, before the next burst
+    for (int i = 0; i < 64 && (dma->peek(DmaController::STATUS) & 0x01) == 0; ++i)
+        CHECK_EQ(cycles(0x000102, v), 1u);
+    CHECK_EQ(dma->peek(DmaController::STATUS), 0x01);
+    CHECK(card.fifo.empty());
+    for (uint32_t i = 0; i < 16; ++i)
+        CHECK_EQ(ram->peek(0x4000 + i), static_cast<uint8_t>(0x40 + i));
 }
 
 int main()

@@ -149,7 +149,12 @@
  * pulls RDY low before any cycle and then takes the bus with BE. The cycles
  * it uses (dma_*()) are real bus cycles, devices and timers included, and
  * the CPU's pending access is held for them like a wait state. They reach
- * memory space only, by physical address, never through the windows.
+ * memory space only, by physical address, never through the windows. A
+ * master that runs alongside the CPU (DMA revision 5, the dual-816 card's:
+ * BusMaster::alongside()) is offered a 65816's cycle after it is routed
+ * (share_bus()), keeps a clock of its own (own_clock()) and reaches the CPU
+ * card's RAM in slots that take none of the CPU's time (slot_read()); the
+ * CPU waits only for what it holds, the cycles share_bus() returns.
  *
  * Byte and word cycles (hw/design.md, "16-bit transfers", step B4): a byte
  * cycle carries D0-D7 whatever A0 is, memory steering an odd address's
@@ -448,6 +453,18 @@ namespace ooe::emu
         virtual unsigned take_bus(Decoder &bus) = 0;
         /// /RESET.
         virtual void reset() {}
+        /// A master that runs alongside the CPU (DMA revision 5, the dual-816 card's): the decoder routes a 65816's
+        /// cycle first and offers it by share_bus() in place of take_bus(). Asked once, by set_master().
+        virtual bool alongside() const { return false; }
+        /// An alongside master's turn before the 65816's cycle `cycle` to mapping `m` (nullptr: none), at now():
+        /// it catches up its own work and says how long the CPU waits for what it holds (the backplane, the
+        /// flash), which the decoder adds to the time; the CPU card's RAM never waits. @return those cycles
+        virtual unsigned share_bus(Decoder &bus, const Route &cycle, const Mapping *m)
+        {
+            (void)cycle;
+            (void)m;
+            return take_bus(bus);
+        }
     };
 
     /// Something that takes the bus through the CPU card's arbiter (the OO-2's external grant): it asks by RDY.
@@ -487,7 +504,11 @@ namespace ooe::emu
         /// Replace the north bridge (nullptr = default). Not owned.
         void set_bridge(NorthBridge *bridge);
         /// The bus master offered every cycle (nullptr = none). Not owned.
-        void set_master(BusMaster *master) { master_ = master; }
+        void set_master(BusMaster *master)
+        {
+            master_ = master;
+            alongside_ = master && master->alongside();
+        }
         /// What watches the bus master's cycles (BusCycle::dma), nullptr = nothing. Not owned.
         void set_dma_observer(CycleObserver *observer) { dma_observer_ = observer; }
         /// The master the CPU card's arbiter grants the bus to (the OO-2's Console card), nullptr = none. Not owned.
@@ -620,6 +641,36 @@ namespace ooe::emu
         /// mapping's, Space::TopRam) where the address is in it; false is peek_physical(physical).
         uint8_t peek_physical(uint32_t physical, bool topram) const;
         void write_physical(uint32_t physical, uint8_t data, bool topram);
+
+        // DMA revision 5's (the dual-816 card's, decoder_long.cpp): the controller keeps a clock of its own beside the
+        // CPU's and catches up after the CPU's cycles. Its backplane cycles are the dma_*() calls above, counted from
+        // own_clock()'s cycle, which may be behind now(), until own_clock_end() gives now() back. Its accesses to the
+        // CPU card's RAM and flash are its slots: no backplane cycle, no time of the CPU's, and no observer.
+        /// The dma_*() cycles from here start at `cycle`, until own_clock_end().
+        void own_clock(uint64_t cycle)
+        {
+            own_saved_ = now_;
+            now_ = cycle;
+        }
+        /// now() back to the CPU's. @return the cycle the own clock reached
+        uint64_t own_clock_end()
+        {
+            const uint64_t reached = now_;
+            now_ = own_saved_;
+            return reached;
+        }
+        /// The 65816's pins with its latest access (BusCycle::STATUS_*): MLB marks a locked cycle.
+        uint8_t cpu_status() const { return status_; }
+        /// The mapping a route reaches, or nullptr (nothing, or the bridge's own answer).
+        const Mapping *mapping_of(const Route &r) const { return r.driven() ? nullptr : find(r.where); }
+        /// A DMA slot's byte at a route, with no cycle: a read gives $FF where nothing answers.
+        uint8_t slot_read(const Route &r);
+        /// A DMA slot's store at a route, with no cycle; a route that isn't writable drops it.
+        void slot_write(const Route &r, uint8_t data);
+        /// A DMA slot's word at an even route, with no cycle, as dma_read_word() reads it.
+        uint16_t slot_read_word(const Route &r);
+        /// A DMA slot's word store at an even route, with no cycle.
+        void slot_write_word(const Route &r, uint16_t data);
 
         // A bus master's routed cycles (DMA revision 4, the OO-2's: decoder_long.cpp). Each takes the Route
         // master_route() gave: its bus address, whether it may write (a dropped write still takes its cycle) and
@@ -816,6 +867,8 @@ namespace ooe::emu
         IoSpace io_;              ///< bridge_->io_space(), kept
         uint8_t status_{0x05};    ///< the 65816's pins with its last access (BusCycle::STATUS_*): VDA and E at first
         BusMaster *master_{nullptr};
+        bool alongside_{false};   ///< master_->alongside(): DMA revision 5's share_bus() in a 65816's cycles
+        uint64_t own_saved_{0};   ///< now() while an alongside master's own clock runs (own_clock())
         CycleObserver *dma_observer_{nullptr};
         ExternalMaster *external_{nullptr};
         CycleObserver *grant_observer_{nullptr};

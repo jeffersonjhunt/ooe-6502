@@ -19,6 +19,12 @@ with E_APERTURE and never places the surface elsewhere. The card reports this as
 Surfaces without BANK, and every surface on firmware 1.0, are placed as before. The latest-kit suites move to `oo2/0.15`. The web page and the Mac app stay on kit `oo2/0.14` until they move
 to a later kit.
 
+The DMA controller's revision 5, the dual-816 card's (ooe-6502 issue 112): `rev=5` on a machine file's `dma` line,
+under `northbridge oo2`, gives ID `$85` and transfers that run while the CPU runs. A copy from RAM to RAM uses no
+backplane and takes as long as before, one RAM access a CPU cycle. A fly-by or an aperture transfer holds the
+backplane, not the CPU: a CPU cycle that needs the backplane during a burst waits for the burst to end, so BURST limits
+the wait. Channel 7's mirror is written as two word writes. Revision 4, and every kit, is unchanged.
+
 The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
 `wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
 

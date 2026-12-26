@@ -309,8 +309,8 @@ namespace ooe::emu
         }
 
         /// What a line that takes no `rev=` is told.
-        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3 or 4, or an sd, usb or console line, 1 "
-                                    "or 2, chooses a revision)";
+        const char *const REV_WHY = "unknown option 'rev' (only a dma line, 3, 4 or 5, or an sd, usb or console line, "
+                                    "1 or 2, chooses a revision)";
 
         /// A line's `rev=`: one of `allowed`, the first the default. @return false, with `error`
         bool revision(const DeviceLine &line, std::initializer_list<unsigned> allowed, unsigned &rev,
@@ -489,7 +489,8 @@ namespace ooe::emu
         registry.add(plain<Acia6551>("acia6551"));
 
         // The DMA controller (dma_controller.h): it takes the bus from the CPU. `rev=4` the OO-2's (ASPACE, DSPACE,
-        // /TOPRAM, the flash), else revision 3, the OO-1's.
+        // /TOPRAM, the flash), `rev=5` the dual-816 card's (alongside the CPU; only behind `northbridge oo2`), else
+        // revision 3, the OO-1's.
         {
             DeviceType t;
             t.keyword = "dma";
@@ -497,8 +498,13 @@ namespace ooe::emu
             t.options = {{"rev", REV_WHY}};
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 unsigned rev = 3;
-                if (!revision(line, {3, 4}, rev, error))
+                if (!revision(line, {3, 4, 5}, rev, error))
                     return {};
+                if (rev == 5 && !ctx.machine.find<Oo2Bridge>())
+                {
+                    error = "dma: rev=5 is the dual-816 card's, under northbridge oo2";
+                    return {};
+                }
                 auto dma = std::make_unique<DmaController>(rev);
                 dma->attach(&ctx.bus);
                 ctx.bus.set_master(dma.get());

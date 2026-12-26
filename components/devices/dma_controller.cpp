@@ -1,6 +1,7 @@
 /**
  * @file dma_controller.cpp
- * @brief The backplane's DMA controller, revisions 3 and 4, with channel 7's internal line.
+ * @brief The backplane's DMA controller, revisions 3 and 4, with channel 7's internal line (revision 5's own clock is
+ *        dma_controller5.cpp's).
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  */
 
@@ -34,6 +35,7 @@ namespace ooe::emu
         holdoff_ = false;
         holdoff_end_ = 0;
         dreq_went_high_ = false;
+        reset5();
 #ifdef EMU_FAULT_HOOKS
         stick();
 #endif
@@ -82,13 +84,48 @@ namespace ooe::emu
 
     unsigned DmaController::take_bus(Decoder &bus)
     {
+        if (rev5_)
+            return turn5(bus, nullptr, nullptr); // an idle cycle (or a 6502's): the CPU needs nothing it holds
         if (!(control_ & MASTER_ENABLE))
             return 0; // nothing sampled, nothing taken: Apple II mode relies on it
         if (!mirror_looked_)
             find_mirror(bus);
 
-        // Which armed channels software started, and which wait on a card's request.
         uint8_t started = 0, waiting = 0;
+        armed(started, waiting);
+        if (!started && !waiting)
+            return 0;
+
+        // /DREQ matters only to a channel serving a card; the hold-off, to the poll it holds off.
+        const bool poll = waiting && poll_due(bus);
+        if (!poll && !started)
+            return 0; // card channels only, and no poll to grant one: the bus isn't taken
+
+        const uint64_t first = bus.now();
+        unsigned cycles = bus.dma_idle(); // RDY, then BE: one cycle
+        uint8_t grant = started;
+        if (poll)
+        {
+            cycles += bus.dma_poll(); // each requesting card pulls its own data line
+            grant = static_cast<uint8_t>(grant | (polled(bus) & waiting));
+            if (!grant)
+            {
+                // A request no armed channel serves: give the bus back, and poll again only later.
+                hold_off(first);
+                return cycles;
+            }
+        }
+        unsigned n = 0; // fixed priority: channel 0 first
+        while (!(grant & bit(n)))
+            ++n;
+        return cycles + (rev4_ ? transfer4(bus, n) : transfer(bus, n));
+    }
+
+    void DmaController::armed(uint8_t &started, uint8_t &waiting) const
+    {
+        // Which armed channels software started, and which wait on a card's request.
+        started = 0;
+        waiting = 0;
         for (unsigned n = 0; n < CHANNELS; ++n)
         {
             const Channel &c = ch_[n];
@@ -121,53 +158,38 @@ namespace ooe::emu
             else if ((c.card & CARD_MODULE) != CARD_NONE)
                 waiting = static_cast<uint8_t>(waiting | bit(n)); // serves a card: only its request starts it
         }
-        if (!started && !waiting)
-            return 0;
+    }
 
-        // /DREQ matters only to a channel serving a card; the hold-off, to the poll it holds off.
-        bool poll = false;
-        if (waiting)
+    bool DmaController::poll_due(Decoder &bus)
+    {
+        const bool low = bus.dreq();
+        if (holdoff_)
         {
-            const bool low = bus.dreq();
-            if (holdoff_)
-            {
-                if (bus.now() >= holdoff_end_ || (low && dreq_went_high_))
-                    holdoff_ = false; // its time is up, or /DREQ went high and low again: a new request
-                else if (!low)
-                    dreq_went_high_ = true;
-            }
-            poll = low && !holdoff_;
+            if (bus.now() >= holdoff_end_ || (low && dreq_went_high_))
+                holdoff_ = false; // its time is up, or /DREQ went high and low again: a new request
+            else if (!low)
+                dreq_went_high_ = true;
         }
-        if (!poll && !started)
-            return 0; // card channels only, and no poll to grant one: the bus isn't taken
+        return low && !holdoff_;
+    }
 
-        const uint64_t first = bus.now();
-        unsigned cycles = bus.dma_idle(); // RDY, then BE: one cycle
-        uint8_t grant = started;
-        if (poll)
+    uint8_t DmaController::polled(const Decoder &bus)
+    {
+        req_ = 0;
+        for (unsigned n = 0; n < CHANNELS; ++n)
         {
-            cycles += bus.dma_poll(); // each requesting card pulls its own data line
-            req_ = 0;
-            for (unsigned n = 0; n < CHANNELS; ++n)
-            {
-                const uint8_t module = ch_[n].card & CARD_MODULE;
-                if (module != CARD_NONE && bus.dreq_from(module))
-                    req_ = static_cast<uint8_t>(req_ | bit(n));
-            }
-            grant = static_cast<uint8_t>(grant | (req_ & waiting));
-            if (!grant)
-            {
-                // A request no armed channel serves: give the bus back, and poll again only later.
-                holdoff_ = true;
-                holdoff_end_ = first + HOLD_OFF;
-                dreq_went_high_ = false;
-                return cycles;
-            }
+            const uint8_t module = ch_[n].card & CARD_MODULE;
+            if (module != CARD_NONE && bus.dreq_from(module))
+                req_ = static_cast<uint8_t>(req_ | bit(n));
         }
-        unsigned n = 0; // fixed priority: channel 0 first
-        while (!(grant & bit(n)))
-            ++n;
-        return cycles + (rev4_ ? transfer4(bus, n) : transfer(bus, n));
+        return req_;
+    }
+
+    void DmaController::hold_off(uint64_t first)
+    {
+        holdoff_ = true;
+        holdoff_end_ = first + HOLD_OFF;
+        dreq_went_high_ = false;
     }
 
     uint32_t DmaController::step_in(uint32_t addr, uint8_t mode, unsigned width, uint8_t space)
@@ -426,7 +448,7 @@ namespace ooe::emu
         case CONTROL:
             return control_;
         case ID_REG:
-            return rev4_ ? ID_V4 : ID;
+            return rev5_ ? ID_V5 : rev4_ ? ID_V4 : ID;
         default:
             return 0xFF; // ABORT is write-only; the other spare bytes are reserved
         }
