@@ -147,7 +147,7 @@ test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
 test/host/fixture_find.h                        test_iie test_oo2_kit_15 test_disk2_prom
-test/host/oo2_diag.h                            test_oo2_diag test_ooap_diag
+test/host/oo2_diag.h                            test_oo2_diag test_ooap_diag test_oo2_kit_16
 test/host/ooap_vectors.h                        ooap
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session test_cycle_profiler
 test/host/perf_ledger.h                         test_bios test_bios_diag test_session
@@ -210,6 +210,10 @@ oo2/0.14/                                       test_usb web mac
 # latest kit.
 oo2/0.15/LICENSE*                               none
 oo2/0.15/                                       test_oo2_kit_15 test_oo2_kit_15_carried test_oo2_diag test_ooap_diag test_ooap_monitor test_capi test_app_headless test_cpu1
+# oo2/0.16 (BIOS 0.16: the dual-816 card, north bridge revision 6, DMA revision 5, CPU 1 by the switch) is its own
+# suite's; the latest-kit suites above stay on oo2/0.15 until their own move.
+oo2/0.16/LICENSE*                               none
+oo2/0.16/                                       test_oo2_kit_16
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap
