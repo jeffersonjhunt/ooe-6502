@@ -280,8 +280,9 @@ bool ooe_ooap(const ooe_machine *m);
  * The dual-816 card's CPU 1 switch (0.12.0): on, the next ooe_open() fits a machine file's second `cpu` line (`cpu
  * w65c816s name=cpu1`, behind `northbridge oo2 rev=6`), and the two CPUs run; off, the default, the socket is empty,
  * which software can't tell from a card without CPU 1. A machine already open keeps what it was built with until its
- * next ooe_power_cycle(), which takes the switch as it is then: a setting, taking effect at the next power on (0.13.0;
- * 0.12.0's kept the open's through power cycles). ooe_cpu1() says how the switch is set now.
+ * next ooe_power_cycle() (or a new cartridge, ooe_set_cartridge()), which takes the switch as it is then: a setting,
+ * taking effect at the next power on (0.13.0; 0.12.0's kept the open's through power cycles). ooe_cpu1() says how the
+ * switch is set now.
  */
 void ooe_set_cpu1(ooe_machine *m, bool on);
 bool ooe_cpu1(const ooe_machine *m);

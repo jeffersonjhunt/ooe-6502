@@ -20,8 +20,10 @@ namespace ooe::emu
     {
         /// Steps up to this many are shown one instruction per line.
         constexpr unsigned SHOW_EACH_STEP = 32;
-        /// A step of one CPU by the pair: the CPU asked for runs within an instruction of the other's, so this only
-        /// ends a step the rule could never give.
+        /// A step of one CPU by the pair, counted in instructions (turns), not cycles: the CPU asked for runs within
+        /// an instruction of the other's, so this only ends a step the rule could never give. A CPU whose count got
+        /// far ahead in one cycle (a long DMA take, a slow card's /WAIT) could need more of the other's instructions
+        /// than this; the step then ends without it having moved, and the next `s` goes on.
         constexpr unsigned STEP_LIMIT = 64;
 
         const char HELP[] =
@@ -109,7 +111,11 @@ namespace ooe::emu
     std::string Debugger816::status() const
     {
         const std::string s = status65816(core(), bus_, &symbols_);
-        return pair_ ? "CPU " + std::to_string(selected_) + ": " + s : s;
+        if (!pair_)
+            return s;
+        // CPU 1 before RUN1, or after a reset: its registers are the ones it had (R120-9).
+        const bool held = selected_ == 1 && !pair_->started();
+        return "CPU " + std::to_string(selected_) + (held ? " (held in reset, RUN1 clear): " : ": ") + s;
     }
 
     std::string Debugger816::line_at(uint32_t at, unsigned *length) const
@@ -165,16 +171,17 @@ namespace ooe::emu
         // The pair until the selected CPU has made its instruction, the other running what the rule gives it
         // meanwhile. A CPU that can't run gets one step of the pair: CPU 0 in WAI is brought level by CPU 1's, or makes
         // its own idle cycle (R118-4).
+        // Who ran is the Turn step() returns (R120-2), and whether the CPU asked for can run is read on each try:
+        // the other's instruction may park it or clear RUN1.
         const unsigned want = selected_;
-        const bool can = pair_->runnable(want);
         for (unsigned tries = 0; tries < STEP_LIMIT; ++tries)
         {
-            const unsigned n = pair_->next();
-            pair_->step();
+            const bool can = pair_->runnable(want);
+            const CpuPair::Turn t = pair_->step();
             pair_->home();
             if (after_pair_)
                 after_pair_();
-            if (n == want || !can)
+            if (t.cpu == want || !can)
                 break;
         }
     }

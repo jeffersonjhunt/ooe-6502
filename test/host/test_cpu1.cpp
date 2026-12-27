@@ -29,7 +29,10 @@
  *
  * - debug_step_cpu1: stepping CPU 1 in the debugger (Debugger816's `cpu 1`, then `s`) moves only CPU 1's registers,
  *   asked when the pair's rule has CPU 1 next. Guards the wrong CPU being stepped: stepping CPU 0 there would run
- *   CPU 1's instruction and then CPU 0's, which moves CPU 0's.
+ *   CPU 1's instruction and then CPU 0's, which moves CPU 0's. Asked again when the rule has CPU 0 next, the step
+ *   still ends with CPU 1 one instruction on (a step that ran whatever is next once would leave it where it was);
+ *   and once through Session::step_cpu with the front panel halted (the apps' Step CPU 1, CONT at a time), CPU 1
+ *   is one instruction on and the panel still halted.
  * - trace_names_cpu: the --trace file (BusTrace) marks each cycle with its CPU, each opcode fetch's mark is the CPU
  *   whose program is there, and each CPU's cycle numbers never go backwards. Guards a trace that mixes the two
  *   (R118-6: CPU 1's cycles written as CPU 0's, the numbers going back). Under E4's whole instructions the two CPUs'
@@ -402,6 +405,11 @@ namespace
     constexpr uint16_t CPU0_LOOP = CPU0_START + 0x40; ///< CPU 0's loop, after its start (A12 clear)
     /// iny; bra back: CPU 0's loop. inx; bra back: CPU 1's. Each instruction moves a register (PC at least).
     const std::vector<uint8_t> LOOP0 = {0xC8, 0x80, 0xFD}, LOOP1 = {0xE8, 0x80, 0xFD};
+    /// CPU 1's PC one instruction of LOOP1 after `r`'s: inx at $3000, then bra at $3001 back to it.
+    uint16_t loop1_after(const Registers816 &r)
+    {
+        return static_cast<uint16_t>(r.pc) == CPU1_START ? CPU1_START + 1 : CPU1_START;
+    }
 
     /// CPU 0's program: `before`, CPU 1 started, then its loop at CPU0_LOOP.
     std::vector<uint8_t> cpu0_program(const std::vector<uint8_t> &before = {})
@@ -463,6 +471,34 @@ TEST(debug_step_cpu1)
     CHECK(same(pair.core(0).regs(), cpu0_before)); // CPU 0 not stepped
     CHECK(!same(pair.core(1).regs(), cpu1_before)); // CPU 1 made its instruction
     CHECK(pair.core(1).regs().pc != cpu1_before.pc);
+
+    // CPU 0 next: CPU 0 runs first, as the rule gives it, and the step ends once CPU 1 has made one.
+    for (unsigned i = 0; i < 16 && pair.next() != 0; ++i)
+    {
+        pair.step();
+        pair.home();
+    }
+    REQUIRE(pair.next() == 0);
+    const Registers816 cpu1_then = pair.core(1).regs();
+    debugger.command("s");
+    CHECK_EQ(pair.core(1).regs().pc, loop1_after(cpu1_then));
+
+    // The apps' path: Session::step_cpu(1), the panel halted.
+    Dual m(cpu0_program(), LOOP1);
+    REQUIRE(m.ok);
+    REQUIRE(m.rig.run_until([](const Rig &r) { return r.cpu1_started(); }, ms(50)));
+    m.rig.run_for(ms(1));
+    Session &session = m.rig.session();
+    session.set_panel(true, false);
+    m.rig.run(100);
+    REQUIRE(session.halted());
+    for (unsigned k = 0; k < 4; ++k) // either order of the rule's
+    {
+        const Registers816 before = session.regs816(1);
+        session.step_cpu(1);
+        CHECK_EQ(session.regs816(1).pc, loop1_after(before));
+        CHECK(session.halted());
+    }
 }
 
 TEST(trace_names_cpu)

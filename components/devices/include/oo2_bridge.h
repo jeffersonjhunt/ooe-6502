@@ -187,8 +187,8 @@
  * its first byte sets SEEN. CPU 1's I/O and aperture reads take 4 cycles where CPU 0's take 2 (CPU1_READ_WAIT more
  * wait states), its writes as CPU 0's.
  *
- * A CPU's internal cycles (0.12.0, ooe-6502 issue 114): on revision 6, outside Apple IIe mode, they never reach the
- * backplane either (internal_shown()), so with MONSEL 0 the front panel's lights show no cycle of a CPU running in
+ * A CPU's internal cycles (0.12.0, ooe-6502 issue 114): on revision 6, in native and Apple IIe mode alike, they
+ * never reach the backplane either (internal_shown()), so with MONSEL 0 the front panel's lights show no cycle of a CPU running in
  * RAM, and with MONSEL 1 or 2 they show that CPU's accesses alone, as its copies.
  */
 
@@ -380,8 +380,9 @@ namespace ooe::emu
             clock_.set_reader(reader_);
         }
         unsigned reader() const { return reader_; }
-        /// Revision 6, outside Apple IIe mode: a CPU's internal cycle never leaves the CPU card (ooe-6502 issue 114).
-        bool internal_shown() const override { return revision_ != REVISION_6 || apple(); }
+        /// Revision 6, in native and Apple IIe mode alike: a CPU's internal cycle never leaves the CPU card (ooe-6502
+        /// issue 114; R120-4).
+        bool internal_shown() const override { return revision_ != REVISION_6; }
         /// Revision 6: RUN1 and PARK1 (NorthBridge::CPU1_RUN, CPU1_PARK, the same bits as CPUCTL's), for CpuPair.
         uint8_t cpu1_control() const override { return static_cast<uint8_t>(cpuctl_ & (CPU_RUN1 | CPU_PARK1)); }
 

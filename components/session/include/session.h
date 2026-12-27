@@ -73,7 +73,7 @@
  * CPU 1 in the debugger and the apps (0.10.0, ooe-6502 issue 114): the Console card's compare sees the fetches of the
  * CPU that MONSEL names (CPU 0's while it names none, as before), and its lights what that CPU's copies show (the
  * bridge's Route::COPY). step_cpu(cpu) is a debugger's step of either CPU. set_cpu1() sets the switch for the next
- * build (a power cycle), as the apps' settings do, and cpu1_socket() says whether the machine file has CPU 1's line at
+ * power on (a power cycle, or a new cartridge's rebuild), as the apps' settings do, and cpu1_socket() says whether the machine file has CPU 1's line at
  * all. A MachineObserver is told of CPU 1 (MachineObserver::attach_cpu1()). All additive.
  */
 
@@ -182,7 +182,9 @@ namespace ooe::emu
         /// instruction at a time (Console card's CONT, so LOCK still stops it), until CPU `cpu` has made one; the
         /// other runs what the pair's rule gives it meanwhile, so a step doesn't change the run. A CPU that can't run
         /// (held in reset, parked, in WAI or STP), or a machine with one CPU, gets one instruction of whichever core
-        /// runs next, as CONT does.
+        /// runs next, as CONT does. At most STEP_CPU_LIMIT (64) tries, counted in instructions, not cycles: a CPU
+        /// whose count got far ahead in one cycle (a long DMA take, a slow card's /WAIT) could need more of the
+        /// other's instructions than that, and the step then returns without CPU `cpu` having moved.
         RunResult step_cpu(unsigned cpu);
 
         /// The keyswitch from OFF to RUN: a new machine from the same files
@@ -319,8 +321,8 @@ namespace ooe::emu
         bool cpu1_fitted() const { return pair_ != nullptr; }
         /// (0.10.0) The machine file has CPU 1's line (Machine::cpu1_line()), fitted or not: the switch can fit it.
         bool cpu1_socket() const { return machine_->cpu1_line() != 0; }
-        /// (0.10.0) The CPU 1 switch for the next build (power_cycle(), set_cartridge()): the running machine keeps
-        /// what it was built with. Config::cpu1's.
+        /// (0.10.0) The CPU 1 switch for the next power on (power_cycle(), or set_cartridge()'s rebuild): the running
+        /// machine keeps what it was built with. Config::cpu1's.
         void set_cpu1(bool on) { config_.cpu1 = on; }
         bool cpu1_switch() const { return config_.cpu1; }
         /// (0.10.0) The CPU whose fetches the Console card's compare sees: MONSEL's (revision 6), else CPU 0.
@@ -521,8 +523,8 @@ namespace ooe::emu
         RunResult run_pair(CpuPair &pair, uint64_t budget, bool one = false);
         /// CONT if the card is halted, then run_one(): step_cpu()'s one try.
         RunResult step_one();
-        /// step_cpu()'s bound on its tries: the core asked for runs within an instruction of the other's, so it is
-        /// reached long before; this only ends a step the rule could never give.
+        /// step_cpu()'s bound on its tries, in instructions (turns), not cycles: the core asked for runs within an
+        /// instruction of the other's, so it is reached long before; this only ends a step the rule could never give.
         static constexpr unsigned STEP_CPU_LIMIT = 64;
         /// Build everything from config_, with the system flash's kept bytes as the running machine has them;
         /// `new_cartridge`: but image 0 and set 0 from config_'s files (none: erased), as a first
