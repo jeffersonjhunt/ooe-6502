@@ -12,12 +12,14 @@
  * oo2/0.15) are frozen and their suites unchanged.
  *
  * - diag_new_card: the diagnostics' quick run passes on the new kit with CPU 1 off and with it on (the OO-AP isn't
- *   fitted: stage 11 SKIP), NB1 taking $D6 and D1 $85, and NB9 SKIP off, PASS on. Guards the ROM refusing the new card.
+ *   fitted: stage 11 SKIP), NB1 taking $D6 and D1 $85, and NB9 SKIP off, PASS on, CPU 1 held in reset after it.
+ *   Guards the ROM refusing the new card.
  * - diag_cpu1_not_fitted: with CPU 1 off, NB9 says "CPU 1 NOT FITTED" and the run goes on to its end, all passed, and
  *   a key after it starts the BIOS afresh, to the monitor's prompt. Guards a hang on an empty socket.
  * - monitor_stops_cpu1: CPU 1 started by a program from the monitor's R and seen counting; the program then goes to
- *   the monitor, by BIOS_MONITOR and by BRK, and CPU 1 is held (out of the run: cpu1_started() false) and its count
- *   stays where it was. Guards CPU 1 running on under the monitor.
+ *   the monitor, by BIOS_MONITOR, by BRK and by BIOS_COLD (a cold start, whose boot ends at the monitor), and CPU 1
+ *   is held (out of the run: cpu1_started() false) and its count stays where it was. Guards CPU 1 running on under
+ *   the monitor.
  */
 
 #include "harness.h"
@@ -56,6 +58,11 @@ namespace
         CHECK(d.ends("NB1 ID $D5 OR $D6, STATUS'S REVISION 5 OR 6", "PASS"));
         CHECK(d.ends("D1 ID $84 OR $85; EVERY CHANNEL'S REGISTERS; BURST", "PASS"));
         CHECK(d.ends(NB9, cpu1 ? "PASS" : "SKIP"));
+        if (cpu1) // NB9 leaves CPU 1 held in reset again: RUN1 clear, out of the run
+        {
+            CHECK(!d.rig.cpu1_started());
+            CHECK_EQ(d.rig.session().machine().find<Oo2Bridge>()->cpuctl() & Oo2Bridge::CPU_RUN1, 0);
+        }
         CHECK(d.line("RESULT: ").find("ALL PASSED") != std::string::npos);
         if (d.line("RESULT: ").find("ALL PASSED") == std::string::npos || !d.ends(NB9, cpu1 ? "PASS" : "SKIP"))
             std::printf("  CPU 1 %s:\n%s\n", cpu1 ? "on" : "off", d.out.c_str());
@@ -111,10 +118,12 @@ TEST(monitor_stops_cpu1)
         0xD0, 0xFB,                                                                // bne (to the inc)
         0xEE, static_cast<uint8_t>(COUNT + 1), static_cast<uint8_t>((COUNT + 1) >> 8), // inc COUNT + 1
         0x80, 0xF6};                                                               // bra (to the first inc)
-    // Each way to the monitor: BIOS_MONITOR ($FF0004) by JML, and BRK.
+    // Each way to the monitor: BIOS_MONITOR ($FF0004) by JML, BRK, and BIOS_COLD ($FF0000) by JML, a cold start
+    // (its boot finds no BOOT.BIN and ends at the monitor).
     const std::vector<std::pair<std::string, std::vector<uint8_t>>> ways = {
         {"BIOS_MONITOR", {0x5C, 0x04, 0x00, 0xFF}},
-        {"BRK", {0x00, 0x00}}};
+        {"BRK", {0x00, 0x00}},
+        {"BIOS_COLD", {0x5C, 0x00, 0x00, 0xFF}}};
     for (const auto &way : ways)
     {
         std::printf("  by %s\n", way.first.c_str());
@@ -136,7 +145,7 @@ TEST(monitor_stops_cpu1)
         rig.write_physical(CPU0_AT, cpu0);
         rig.take_output();
         rig.type("2000 R\r");
-        REQUIRE(rig.wait_for("\r\n*", ms(2000))); // the monitor's prompt again
+        REQUIRE(rig.wait_for(way.first == "BIOS_COLD" ? READY : "\r\n*", ms(5000))); // the monitor's prompt again
         const auto count = [&rig] { return rig.peek_physical(COUNT) | rig.peek_physical(COUNT + 1) << 8; };
         const int at = count();
         CHECK(at >= 0x100); // CPU 1 ran, and counted
