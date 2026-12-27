@@ -472,14 +472,29 @@ namespace ooe::emu
     void DmaController::catch_up(Decoder &bus, uint64_t until)
     {
         if (rev5_)
-            (void)advance5(bus, until, locked_[bus.cpu() % locked_.size()]);
+            (void)advance5(bus, until, locked_[bus.cpu() % locked_.size()] || other_locked(bus));
+    }
+
+    bool DmaController::other_locked(const Decoder &bus)
+    {
+        // The other CPU's latest cycle was locked, and the pair says it still holds the lock (R122-1): a CPU stopped
+        // just after a read-modify-write (PARK1, RUN1 cleared, WAI, STP) made its locked write last, and holds nothing.
+        const unsigned other = (bus.cpu() + 1) % 2u;
+        bool &theirs = locked_[other];
+        if (theirs && bus.lock_holder() && !bus.lock_holder()->holds_lock(other))
+            theirs = false;
+        return theirs;
     }
 
     unsigned DmaController::turn5(Decoder &bus, const Route *cycle, const Mapping *m)
     {
         const uint64_t t = bus.now();
-        bool &mine = locked_[bus.cpu() % locked_.size()]; // the CPU making this cycle's
-        const bool locked = mine; // its cycles since its last turn: locked if the last one began so
+        const size_t cpu = bus.cpu() % locked_.size();
+        bool &mine = locked_[cpu]; // the CPU making this cycle's
+        // Its cycles since its last turn locked if the last one began so, or the other CPU's lock held: with the cores
+        // interleaved cycle by cycle (ooe-6502 issue 115) the other may be part-way through its locked instruction, and
+        // either CPU's lock holds DMA's RAM writes. With one CPU the other's is never set.
+        const bool locked = mine || other_locked(bus);
         mine = (bus.cpu_status() & BusCycle::STATUS_MLB) != 0;
         if (!advance5(bus, t, locked))
             return 0;

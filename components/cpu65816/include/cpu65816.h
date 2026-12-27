@@ -4,8 +4,8 @@
  * @file cpu65816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The WDC W65C816S, native and emulation modes, bus-cycle accurate.
- * @version 0.4.0
- * @date 2026-12-26
+ * @version 0.5.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -47,7 +47,9 @@
  * Two cores on one bus (0.4.0, the dual-816 card's CPU 1, ooe-6502 issue 113; CpuPair, cpu_pair.h): set_cpu() names the
  * core, so an observer sees CPU 1's cycles with BusCycle::STATUS_CPU1 (the bus is told by the decoder, not by a pin);
  * idle_to() brings a core that isn't run (waiting, stopped, parked, held in reset) level with the other, its idle
- * cycles counted with no bus cycle. CPU 0 never calls either, so its cycles are as before.
+ * cycles counted with no bus cycle. CPU 0 never calls either, so its cycles are as before. 0.5.0 (issue 115):
+ * snapshot() and restore(), so CpuPair can run an instruction part way and again from its start, and set_bus(), so CPU 0
+ * makes its cycles through the pair's port while a pair interleaves the cores. A core alone uses none of them.
  */
 
 #include <cstdint>
@@ -105,7 +107,7 @@ namespace ooe::emu
         static constexpr uint16_t RESET_VECTOR = 0xFFFC;
         static constexpr uint16_t EMU_IRQ_VECTOR = 0xFFFE;
 
-        explicit Cpu65816(Bus &bus) : bus_(bus) {}
+        explicit Cpu65816(Bus &bus) : bus_(&bus) {}
 
         /// The reset sequence: emulation mode, M = X = 1, I set, D cleared, D (the register) = 0, DBR = PBR = 0,
         /// SH = $01, XH = YH = 0; PC from $FFFC. A and the low bytes of S, X and Y are left alone.
@@ -136,6 +138,31 @@ namespace ooe::emu
         /// The dual-816 card's: this core is CPU `n` (0 or 1); CPU 1's cycles show BusCycle::STATUS_CPU1 to the
         /// observer. Default CPU 0.
         void set_cpu(unsigned n) { cpu_pin_ = n == 1 ? BusCycle::STATUS_CPU1 : uint8_t{0}; }
+        /// (0.5.0) The bus the core's cycles go to from now on (not owned): CpuPair's port for CPU 0 while the pair
+        /// interleaves the two cores (ooe-6502 issue 115), the machine's bus again after.
+        void set_bus(Bus &bus) { bus_ = &bus; }
+        /// (0.5.0) Everything a step changes in the core: the registers, the state, the count and the pins it keeps
+        /// between cycles. restore() puts a snapshot() back, so an instruction run part way can be run again from
+        /// its start (CpuPair's replay; the observer and the bus are not part of it).
+        struct Snapshot
+        {
+            Registers816 regs;
+            State state;
+            uint64_t cycles;
+            bool lock;
+            bool vpb;
+            bool abort_pin;
+        };
+        Snapshot snapshot() const { return Snapshot{regs_, state_, cycles_, lock_, vpb_, abort_pin_}; }
+        void restore(const Snapshot &s)
+        {
+            regs_ = s.regs;
+            state_ = s.state;
+            cycles_ = s.cycles;
+            lock_ = s.lock;
+            vpb_ = s.vpb;
+            abort_pin_ = s.abort_pin;
+        }
         /// The count up to `cycle`, as idle cycles no bus sees (a core not run while the other runs). Never back.
         void idle_to(uint64_t cycle)
         {
@@ -243,7 +270,7 @@ namespace ooe::emu
 
         void execute(uint8_t opcode);
 
-        Bus &bus_;
+        Bus *bus_; ///< not owned; set_bus() moves it
         Registers816 regs_{};
         State state_{State::Running};
         uint64_t cycles_{0};

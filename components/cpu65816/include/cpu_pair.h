@@ -3,27 +3,49 @@
 /**
  * @file cpu_pair.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The dual-816 card's two W65C816S on one bus, a whole instruction at a time.
- * @version 0.1.0
- * @date 2026-12-26
+ * @brief The dual-816 card's two W65C816S on one bus, interleaved cycle by cycle.
+ * @version 0.2.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * ooe-6502 issue 113 (Dual-816 E4), by the design of issue 110 (E1, the oocs wiki's "dual-816 E1 two cores"), its
- * option (b), the owner's Q2: whole instructions, the reference model's order holding between instructions, not inside
- * them (oo-2's hw/design.md, "The dual-816 card in the emulator"; cycle by cycle is issue 115's). The run loops make a
- * CpuPair only when the machine fits CPU 1 (its second `cpu w65c816s` line, with the switch on); a machine with one CPU
- * steps its core as before, and none of this is reached.
+ * ooe-6502 issue 113 (Dual-816 E4) made the pair a whole instruction at a time (the design's option (b)); issue 115
+ * (E6), by the same design (the oocs wiki's "dual-816 E1 two cores", its option (a) and section 5.2), interleaves the
+ * two cores cycle by cycle, so the reference model's order (oo-2's hw/design.md, "The dual-816 card in the emulator",
+ * section 4) holds inside instructions as well as between them. The run loops make a CpuPair only when the machine
+ * fits CPU 1 (its second `cpu w65c816s` line, with the switch on); a machine with one CPU steps its core on the
+ * decoder as before, and none of this is reached.
  *
- * - **The rule:** the instruction that starts first runs first. CPU 1's cycle n starts 16 master ticks after CPU 0's
- *   (CPU1_TICKS), so CPU 0 runs when the tick its next cycle starts at is at or before CPU 1's: on the OO-2's 28 ticks
- *   a cycle, when its count is at or below CPU 1's, a tie going to CPU 0. Nothing else decides the order, and it
- *   depends only on the two counts, so the same input gives the same run, and a run split into budgets anywhere picks
- *   the same instructions.
+ * - **The rule:** the cycle that starts first is made first. CPU 1's cycle n starts 16 master ticks after CPU 0's
+ *   (CPU1_TICKS); each core's next cycle is put at its tick on the bus's timeline (Timeline::tick_of(), the picked
+ *   speed's), and CPU 0's goes first when it is at or before CPU 1's. Nothing else decides the order, and it depends
+ *   only on the two counts and the timeline, so the same input gives the same run.
+ * - **A core that pauses inside an instruction** (the design's 5.2, replay to a cycle): each core makes its cycles
+ *   through a port of the pair's (a Bus). An instruction starts from a snapshot of the core (Cpu65816::snapshot());
+ *   each cycle the port makes on the decoder is logged. When the core's next cycle would start after the other's, the
+ *   port answers the rest of the instruction with nothing (no bus cycle, no observer), and the core is put back to its
+ *   snapshot. When its turn comes again the instruction is run from the start once more, the logged cycles answered
+ *   from the log (no bus cycle, no observer: each cycle reaches the bus and the observers once), and the first new one
+ *   made on the bus. An instruction is whole when a run reaches its end: its log is dropped. A core that can be
+ *   paused shows the registers and count of its instruction's start (snapshot) until it is whole.
+ * - **Only one core running** (the other in WAI or STP, parked, or held in reset): its instructions go straight to the
+ *   decoder through its port, whole, with nothing logged, so a machine whose CPU 1 is idle runs nearly as fast as
+ *   with one core.
+ * - **Section 4's order:** in CPU 0's cycle n its read comes first, then CPU 1's write of cycle n-1 lands, then CPU 0's
+ *   write; CPU 1's cycle n comes after. A write of CPU 1's to memory is made on the bus at its cycle (its wait states
+ *   and the devices' are its own), and CPU 0's next read of the same place, before it lands, is answered with what
+ *   was there before. The write has landed by CPU 0's next cycle or CPU 1's own next.
+ * - **The lock** (the card's MLB rule): while one CPU holds the lock, the other's locked cycle or write to memory is
+ *   refused and repeats a cycle later (RDY, counted as wait states); with nobody holding it, a CPU that held it last
+ *   starts no locked sequence while the other waits for it. A CPU's lock is taken by its first locked cycle and let go
+ *   when its last locked write is made (CPU 1's when that write lands): its next cycle is not locked. A DMA controller
+ *   keeps each CPU's lock apart and holds its RAM writes for either (DmaController's locked_). An interrupt's entry is
+ *   made whole, outside the rule (it is not an instruction; its writes are the stack's).
  * - **The bus follows the core that runs** (Decoder::select_cpu()): its time is that core's count and its pins that
  *   core's last, and the bridge is told (NorthBridge::set_reader()) so that its copies of the registers for each CPU,
- *   the private page and its queue's per-CPU state are that CPU's. A device the core behind reaches has already been
- *   caught up by the core ahead, by at most one instruction, and stays where it is (a device is never moved back).
+ *   the private page and its queue's per-CPU state are that CPU's. The decoder is told before each cycle. A device the core
+ *   behind reaches has already been caught up by the core ahead, by at most a cycle (an interrupt's entry, or with
+ *   one core running, an instruction), and stays where it is (a device is never moved back).
  * - **A core that can't run isn't stepped:** CPU 1 held in reset (RUN1 clear) or parked (PARK1), and either core in
  *   WAI or STP while the other runs. After each instruction it is brought level with the core that ran
  *   (Cpu65816::idle_to()), its idle cycles counted with no bus cycle. With neither able to run, CPU 0 steps its idle
@@ -33,31 +55,32 @@
  *   level, then its irq(), which ends WAI and takes the interrupt if I is clear. The IPI is a level held until IPIACK,
  *   so one sent just before the WAI is still pending when the WAI begins, and the sample after it wakes the core at
  *   once. Before each sample an alongside DMA controller is caught up to the bus's time (Decoder::catch_up_master()),
- *   so its terminal count is seen. NMI is CPU 0's alone: the run loop's.
+ *   so its terminal count is seen. NMI is CPU 0's alone: the run loop's, after finish(0).
  * - **Starting CPU 1** (oo-2's hw/design.md, "Starting CPU 1"): at the first boundary after RUN1 is set, CPU 1 is put
  *   level with CPU 0 and reset; its reset vector fetch is the bridge's START1, which sets SEEN. RUN1 cleared holds it in
- *   reset again from its next boundary; PARK1 stops it at its next boundary and resumes it where it was. A /RESET of the
+ *   reset again from its next cycle boundary (what it made of its instruction stands, the rest is dropped, its lock
+ *   freed, so a 16-bit store can be cut between its bytes, as the spec warns); PARK1 stops it at its next instruction
+ *   boundary and resumes it where it was. A /RESET of the
  *   machine (reset()) clears CPUCTL, so CPU 1 is held.
- * - **The lock:** an instruction runs whole, so no cycle of the other CPU falls inside a read-modify-write's MLB and the
- *   lock's rule holds by construction; the DMA controller keeps each CPU's MLB apart (DmaController's locked_).
  */
 
 #include <cstdint>
+#include <vector>
 
 #include "cpu65816.h"
 #include "decoder.h"
 
 namespace ooe::emu
 {
-    class CpuPair
+    class CpuPair final : public Decoder::LockHolder
     {
     public:
         static constexpr unsigned CPUS = 2;
         /// CPU 1's cycle n starts this many master ticks after CPU 0's (oo-2's hw/design.md, the reference model).
         static constexpr uint64_t CPU1_TICKS = 16;
 
-        /// One step: the core that ran (or idled) and the cycles of that instruction (Cpu65816::step()'s); an
-        /// interrupt entry that follows it, on either core, isn't counted here.
+        /// One step: the core whose instruction became whole (or that idled) and that instruction's cycles
+        /// (Cpu65816::step()'s); an interrupt entry that follows it, on either core, isn't counted here.
         struct Turn
         {
             unsigned cpu{0};
@@ -65,38 +88,173 @@ namespace ooe::emu
         };
 
         /// `cpu0` the machine's CPU (not owned) on `bus` (not owned); CPU 1 is a core of this pair's own on the same bus,
-        /// held in reset until RUN1. Both must outlive the pair.
+        /// held in reset until RUN1. Both must outlive the pair. CPU 0 makes its cycles through the pair's port from
+        /// here (Cpu65816::set_bus()); the pair's destructor gives it the bus back.
         CpuPair(Cpu65816 &cpu0, Decoder &bus);
+        ~CpuPair() override;
         CpuPair(const CpuPair &) = delete;
         CpuPair &operator=(const CpuPair &) = delete;
 
         /// CPU `n`'s core: 0 the machine's, 1 the pair's own.
         Cpu65816 &core(unsigned n) { return n == 1 ? cpu1_ : cpu0_; }
         const Cpu65816 &core(unsigned n) const { return n == 1 ? cpu1_ : cpu0_; }
-        /// CPU 0's count: the machine's time.
+        /// CPU 0's count: the machine's time (its instruction's start while it is part-way through one).
         uint64_t cycles() const { return cpu0_.cycles(); }
         /// CPU 1 is out of reset: RUN1 set and its reset made.
         bool started() const { return started_; }
-        /// CPU `n` would be stepped: running (not in WAI or STP), and for CPU 1 started and not parked.
+        /// CPU `n` would be stepped: running (not in WAI or STP), and for CPU 1 started and not parked (parked only
+        /// between instructions: one part-way through is finished first).
         bool runnable(unsigned n) const;
         /// CPU 1 can still run, so time must move: runnable, or started, not parked and in WAI, where its tick, an IPI
         /// or a card's interrupt routed to it can wake it (R118-5). With CPU 0 in STP the machine stops only without
         /// this.
         bool cpu1_alive() const;
-        /// The core step() runs next.
+        /// (0.2.0) CPU `n` is between instructions: not part-way through one, so its registers are its own and its next
+        /// step starts an instruction (where a breakpoint on its fetch is asked).
+        bool at_boundary(unsigned n) const { return port_[n % CPUS].log.empty(); }
+        /// The core whose next cycle starts first (CPU 0 on a tie, or when neither can run).
         unsigned next() const;
-        /// One instruction on the core the rule picks (an idle cycle of CPU 0's when neither can run), then each core's
-        /// interrupt sampled as above and the other brought level.
+        /// Cycles, on the two cores in the rule's order, until one's instruction is whole (an idle cycle of CPU 0's when
+        /// neither can run); then that core's interrupt sampled, and the other's if it is in WAI, as below, and a core
+        /// that can't run brought level. The other core may be left part-way through an instruction.
         Turn step();
+        /// (0.2.0) CPU `n` part-way through an instruction: its instruction made whole now, on its own, then sampled as
+        /// step() does. Before the run loop gives CPU 0 its NMI, so the interrupt comes between instructions.
+        void finish(unsigned n);
         /// After a /RESET of the machine (Decoder::reset() or pulse_reset(), which clear CPUCTL): CPU 1 held in reset, the
-        /// bus CPU 0's. The caller resets CPU 0, after home().
+        /// bus CPU 0's, an instruction either core was part-way through dropped (the reset ends it). The caller resets
+        /// CPU 0, after home().
         void reset();
         /// The bus CPU 0's (its time and pins), for what the run loop does between steps with CPU 0 (its NMI, a reset).
-        void home() { select(0); }
-        /// Watch CPU 1's cycles (BusCycle::STATUS_CPU1 set) as CPU 0's are watched. Not owned; nullptr to stop.
-        void set_observer(CycleObserver *observer) { cpu1_.set_observer(observer); }
+        void home();
+        /// Watch both cores' cycles (CPU 1's with BusCycle::STATUS_CPU1 set), each cycle once as it reaches the bus.
+        /// Not owned; nullptr to stop. (0.2.0: CPU 0's as well, through its port; set it here, not on the core.)
+        void set_observer(CycleObserver *observer);
+        /// (0.2.0) CPU `cpu` holds the lock: part-way through its locked instruction, by the lock rule (CPU 1's until its
+        /// last write lands). The bus asks it (Decoder::set_lock_holder()) for the DMA controller and the external grant,
+        /// so a CPU that has stopped (parked, held in reset, in WAI or STP) holds neither.
+        bool holds_lock(unsigned cpu) const override { return holder_ == cpu; }
 
     private:
+        static constexpr unsigned NOBODY = CPUS;
+        static constexpr uint64_t NO_LIMIT = ~uint64_t{0};
+        enum class Kind : uint8_t
+        {
+            Read,
+            Write,
+            Idle
+        };
+        /// A cycle a core made on the bus, as the port answered it.
+        struct Made
+        {
+            Kind kind;
+            uint8_t data;
+            bool abort;
+            unsigned waits;
+        };
+        /// A core's way to the bus: straight to the decoder (between runs, or with the other core not running), or a
+        /// run of the core's instruction from its snapshot (replay, then new cycles to the limit, then nothing).
+        class Port final : public Bus, public CycleObserver
+        {
+        public:
+            Port(CpuPair &pair, unsigned cpu) : pair_(pair), cpu_(cpu) {}
+            uint8_t read(uint16_t addr) override { return pair_.bus_.read(addr); }
+            void write(uint16_t addr, uint8_t data) override { pair_.bus_.write(addr, data); }
+            uint8_t peek(uint16_t addr) const override { return pair_.bus_.peek(addr); }
+            uint8_t read_long(uint32_t addr) override { return pair_.bus_.read_long(addr); }
+            void write_long(uint32_t addr, uint8_t data) override { pair_.bus_.write_long(addr, data); }
+            uint8_t peek_long(uint32_t addr) const override { return pair_.bus_.peek_long(addr); }
+            // Straight to the decoder, inline, when nothing of the pair's is between (one core running).
+            uint8_t read_cycle(uint32_t addr, uint8_t status) override
+            {
+                if (!straight())
+                    return pair_.cycle(cpu_, Kind::Read, addr, 0, status);
+                const uint8_t v = pair_.bus_.Decoder::read_cycle(addr, status);
+                answered();
+                return v;
+            }
+            void write_cycle(uint32_t addr, uint8_t data, uint8_t status) override
+            {
+                if (!straight())
+                {
+                    (void)pair_.cycle(cpu_, Kind::Write, addr, data, status);
+                    return;
+                }
+                pair_.bus_.Decoder::write_cycle(addr, data, status);
+                answered();
+            }
+            void idle() override
+            {
+                if (!straight())
+                {
+                    (void)pair_.cycle(cpu_, Kind::Idle, 0, 0, 0);
+                    return;
+                }
+                pair_.bus_.Decoder::idle();
+                answered();
+            }
+            void vector_pull(bool active) override { pair_.bus_.vector_pull(active); }
+            unsigned wait_states() const override { return waits; }
+            bool take_abort() override
+            {
+                const bool a = abort;
+                abort = false;
+                return a;
+            }
+            void on_cycle(const BusCycle &c) override
+            {
+                if (fresh && pair_.observer_)
+                    pair_.observer_->on_cycle(c);
+            }
+
+            bool straight() const
+            {
+                return !running && !pair_.shadow_ && !pair_.letting1_ && pair_.bus_.cpu() == cpu_;
+            }
+            void answered()
+            {
+                waits = pair_.bus_.Decoder::wait_states();
+                abort = pair_.bus_.Decoder::take_abort();
+                fresh = true;
+            }
+
+            // The answer to the core's latest cycle.
+            unsigned waits{0};
+            bool abort{false};
+            bool fresh{false}; ///< it reached the bus now: the observers see it
+
+            // A run (CpuPair::run()).
+            bool running{false};
+            bool stopped{false};      ///< past the limit, or refused: the rest answered with nothing
+            uint64_t limit{NO_LIMIT}; ///< the tick a new cycle must start before (CPU 0: at or before)
+            size_t index{0};          ///< the next cycle's place in the log
+            uint64_t count{0};        ///< the count before the next cycle
+            unsigned stall{0};        ///< cycles refused by the lock before the next new cycle (RDY)
+            uint64_t pos{0};          ///< part-way: where its next cycle starts (its count)
+            Cpu65816::Snapshot snap{};
+            std::vector<Made> log; ///< the instruction's cycles made so far; empty between instructions
+
+        private:
+            CpuPair &pair_;
+            unsigned cpu_;
+        };
+
+        /// A cycle of core `k`'s, by its port's mode.
+        uint8_t cycle(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status);
+        /// The cycle made on the decoder, CPU `k`'s, at count `at`.
+        uint8_t make(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t at);
+        /// CPU `k`'s instruction run from its snapshot to `limit`: true when it is whole.
+        bool run(unsigned k, uint64_t limit);
+        /// After CPU `n`'s instruction is whole (or its idle cycle): its interrupt, the other's wake, levelling, RUN1.
+        void boundary(unsigned n);
+        /// CPU 1's last write has landed: its old value no longer answers CPU 0, and a lock it was letting go is free.
+        void land1();
+        /// CPU `k`'s lock let go (CPU 1's when its last write lands, with CPU 0 interleaved).
+        void release(unsigned k);
+        /// The tick CPU `k`'s cycle at count `n` starts at.
+        uint64_t tick(unsigned k, uint64_t n) const;
+        /// Where CPU `k`'s next cycle is: its count, or part-way through an instruction where its run stopped.
+        uint64_t pos(unsigned k) const { return port_[k].log.empty() ? core(k).cycles() : port_[k].pos; }
         void select(unsigned n);
         /// RUN1 as the bridge holds it: CPU 1 started at its first boundary after RUN1 is set, held when it is clear.
         void follow_run1();
@@ -106,6 +264,19 @@ namespace ooe::emu
         Cpu65816 &cpu0_;
         Decoder &bus_;
         Cpu65816 cpu1_;
+        Port port_[CPUS];
+        CycleObserver *observer_{nullptr};
         bool started_{false};
+        bool interleaving_{false}; ///< both cores running: a run stops at the other's next cycle
+        // The lock (the card's MLB rule).
+        unsigned holder_{NOBODY};
+        unsigned last_holder_{NOBODY};
+        bool waiting_[CPUS]{}; ///< refused by the lock, to repeat
+        bool letting1_{false}; ///< CPU 1's lock is let go when its last write lands
+        // CPU 1's last write to memory, until it lands: CPU 0's read of the same place before then reads `old`.
+        bool shadow_{false};
+        uint32_t shadow_physical_{0};
+        uint8_t shadow_module_{0};
+        uint8_t shadow_old_{0};
     };
 } // namespace ooe::emu

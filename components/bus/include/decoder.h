@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.27.0
+ * @version 0.28.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -99,6 +99,9 @@
  *   with one CPU never calls them: cpu() stays 0, and every path is CPU 0's as before.
  * - A CPU's internal cycle (0.27.0, ooe-6502 issue 114): idle() marks it HIDDEN when the bridge has a backplane() and
  *   says it isn't shown (NorthBridge::internal_shown(): revision 6), so last_shown() is false for it.
+ * - The pair interleaved cycle by cycle (0.28.0, issue 115): it selects the CPU before each cycle;
+ *   memory_write_long() is its lock rule's question; set_lock_holder() its answer to who holds the lock, asked by
+ *   the external grant (which waits while either CPU holds it) and the DMA controller.
  * - Apple IIe mode's $C000 page (the OO-2's, 0.23.0): its bridge maps it in
  *   Space::Io past the 64 KB of blocks, and gives the lines each address's
  *   cycle carries (NorthBridge::page_lines(): $00C0xx and the card that
@@ -815,6 +818,23 @@ namespace ooe::emu
         void select_cpu(unsigned cpu, uint64_t now);
         /// The CPU making the cycles: 0, or 1 after select_cpu(1).
         unsigned cpu() const { return cpu_; }
+        /// (0.28.0) A write by the CPU now making cycles (select_cpu()) to `addr` with pins `status` would reach memory:
+        /// a mapping in the memory space (or the top megabyte's), not the bridge's own answer, the aperture or a card's
+        /// register. CpuPair's lock rule (oo-2's hw/design.md, the reference model): the other CPU's lock holds it.
+        bool memory_write_long(uint32_t addr, uint8_t status) const;
+        /// (0.28.0) Who holds the card's lock (MLB) between the two CPUs: CpuPair, which keeps it (its lock rule).
+        class LockHolder
+        {
+        public:
+            virtual ~LockHolder() = default;
+            /// CPU `cpu` holds the lock now: part-way through its locked instruction (a CPU that has stopped holds none).
+            virtual bool holds_lock(unsigned cpu) const = 0;
+        };
+        /// (0.28.0) The pair's answer to who holds the lock (not owned; nullptr: one CPU, as before).
+        void set_lock_holder(const LockHolder *holder) { lock_holder_ = holder; }
+        const LockHolder *lock_holder() const { return lock_holder_; }
+        /// (0.28.0) The CPU not now making cycles holds the lock: the pair's answer; false with one CPU.
+        bool other_locked() const { return lock_holder_ && lock_holder_->holds_lock(1 - cpu_); }
         /// The bridge's hold on CPU 1 (NorthBridge::cpu1_control()).
         uint8_t cpu1_control() const { return bridge_->cpu1_control(); }
         /// The alongside master's work up to now() (BusMaster::catch_up()), between instructions.
@@ -1007,5 +1027,6 @@ namespace ooe::emu
         uint64_t now_{0};
         unsigned cpu_{0};                     ///< select_cpu()'s: the CPU making the cycles
         std::array<uint8_t, 2> cpu_status_{0x05, 0x05}; ///< each CPU's pins, kept while the other makes the cycles
+        const LockHolder *lock_holder_{nullptr};       ///< set_lock_holder()'s: the pair, with two CPUs
     };
 } // namespace ooe::emu

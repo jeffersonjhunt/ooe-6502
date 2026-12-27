@@ -4,7 +4,7 @@
  * @file debugger816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The line-command debugger for a W65C816S: its step, its registers, its disassembly, 24-bit breakpoints.
- * @version 0.3.0
+ * @version 0.3.1
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -79,6 +79,10 @@ namespace ooe::emu
                 return false;
             if (skip_armed_)
             {
+                // Kept until the CPU has left the place it halted (R122-4): with two cores, a step can end with only the
+                // other's instruction made, and this one asked again at the same boundary.
+                if (pc == stop_pc_ && core().cycles() == skip_cycles_)
+                    return false;
                 skip_armed_ = false;
                 if (pc == stop_pc_)
                     return false;
@@ -157,6 +161,7 @@ namespace ooe::emu
         bool quit_{false};
         bool skip_armed_{false}; ///< resumed: don't break at stop_pc_ first
         uint32_t stop_pc_{0};    ///< where it last halted or stepped to
+        uint64_t skip_cycles_{0}; ///< the CPU's count when resumed: skip_armed_ holds while it is still there
         std::function<void()> after_step_;
         CpuPair *pair_{nullptr};          ///< set_pair()'s, or none
         std::function<void()> after_pair_; ///< set_pair()'s

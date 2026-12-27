@@ -51,6 +51,15 @@ namespace ooe::emu
         return Access{addr & (PHYSICAL_SPACE - 1), IDLE_MODULE};
     }
 
+    bool Decoder::memory_write_long(uint32_t addr, uint8_t status) const
+    {
+        const Route r = bridge_->route_long(addr, status, false, true);
+        if (r.driven() || (r.flags & Route::BP_APERTURE))
+            return false;
+        const Space space = space_of(r.where);
+        return (space == Space::Memory || space == Space::TopRam) && find(r.where) != nullptr;
+    }
+
     Access Decoder::lines_long(uint32_t addr) const
     {
         const Route r = bridge_->route_long(addr, status_, false, false);
@@ -61,8 +70,8 @@ namespace ooe::emu
     {
         granting_ = 0;
         unsigned stolen = 0;
-        // The arbiter: an external master asking by RDY first, outside the CPU's lock; then the DMA controller.
-        if (external_ && !(status_ & BusCycle::STATUS_MLB) && external_->bus_request())
+        // The arbiter: an external master asking by RDY first, outside either CPU's lock; then the DMA controller.
+        if (external_ && !(status_ & BusCycle::STATUS_MLB) && !other_locked() && external_->bus_request())
             stolen = grant_external(true);
         if (master_ && !alongside_)
             stolen += master_->take_bus(*this);

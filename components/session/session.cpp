@@ -631,18 +631,28 @@ namespace ooe::emu
             if (!(step_wait_ && waiting)) // as run_core()'s, for CPU 0
             {
                 step_wait_ = false;
-                const Registers816 &rn = pair.core(n).regs();
-                const uint32_t pc = static_cast<uint32_t>(rn.pbr) << 16 | rn.pc;
                 // The card halts both CPUs. Its compare sees the fetches of MONSEL's CPU (ooe-6502 issue 114; CPU 0's
-                // while MONSEL names none, as before), so it is asked before that CPU's instructions, with the bus
-                // that CPU's for the ask; before the other's only while halted, for a CONT's one instruction.
-                const bool watched = n == watched_cpu();
+                // while MONSEL names none, as before), so it is asked while that CPU is between instructions and may
+                // start one in this step (issue 115: the cores interleave, so its instruction can start inside a step
+                // the other's cycle begins), with its PC and the bus that CPU's for the ask; otherwise only while
+                // halted, for a CONT's one step.
+                const unsigned w = watched_cpu();
+                const Registers816 &rw = pair.core(w).regs();
+                const uint32_t pc = static_cast<uint32_t>(rw.pbr) << 16 | rw.pc;
+                const bool watched = pair.at_boundary(w) && (n == w || pair.runnable(w));
+                // Asked again where it let that CPU through, before the CPU has moved (the step made only the other's
+                // instruction), the answer stands, so the card's one-shot skip is used by the instruction it is for
+                // (R122-4).
+                const bool again = watched && w == let_cpu_ && pair.core(w).cycles() == let_cycles_ && pc == let_pc_;
                 bool may_run = true;
-                if (card_ && (watched || card_->halted()))
+                if (card_ && !again && (watched || card_->halted()))
                 {
-                    if (n == 1 && watched)
+                    if (w == 1 && watched)
                         bus.select_cpu(1, pair.core(1).cycles()); // CPU 1's view of its fetch (MONSEL's copies)
                     may_run = card_->may_run_long(pc);
+                    let_cpu_ = may_run && watched ? w : CpuPair::CPUS;
+                    let_cycles_ = pair.core(w).cycles();
+                    let_pc_ = pc;
                 }
                 if (!may_run)
                 {
@@ -664,9 +674,13 @@ namespace ooe::emu
                 pair.reset();
                 clock_cpu(); // and its clock
             }
-            if (card_ && card_->take_nmi())
+            const bool nmi_card = card_ && card_->take_nmi();
+            const bool nmi_usb = usb && usb->take_nmi(); // Pause/Break
+            if (nmi_card || nmi_usb)
+                pair.finish(0); // between CPU 0's instructions
+            if (nmi_card)
                 cpu.nmi();
-            if (usb && usb->take_nmi()) // Pause/Break
+            if (nmi_usb)
                 cpu.nmi();
             if (cpu.cycles() >= next_service_)
             {

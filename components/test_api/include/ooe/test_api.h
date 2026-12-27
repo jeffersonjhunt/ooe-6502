@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.16.0
- * @date 2026-12-26
+ * @version 0.16.1
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -54,7 +54,8 @@
  * (ooe-6502 issue 113): set_cpu1(), its switch (Session::Config::cpu1), off by default, for every later load() and
  * power_cycle(); cpu1_fitted() and cpu1_started(); and CPU 1's registers, count and WAI beside CPU 0's, regs816(cpu),
  * cycles(cpu) and waiting(cpu), and its breaks, break_at_long(cpu, ...), at the same labels (one ROM). The calls without
- * a CPU mean CPU 0, as before.
+ * a CPU mean CPU 0, as before. 0.16.1 (issue 115, the cores interleaved cycle by cycle): break_at_long(1, ...) stops
+ * only with CPU 1 between instructions (Session::at_boundary()), as CPU 0's always has.
  */
 
 #include "ooe/test_time.h"

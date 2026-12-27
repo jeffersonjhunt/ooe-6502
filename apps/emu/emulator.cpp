@@ -135,25 +135,42 @@ namespace ooe::emu
                 if (cpu_.state() == Cpu::State::Stopped && !pair_->cpu1_alive())
                     break; // CPU 0 stopped, CPU 1 neither running nor able to wake: reported below
                 const unsigned n = pair_->next();
-                const Registers816 &rn = pair_->core(n).regs();
-                const uint32_t pc = static_cast<uint32_t>(rn.pbr) << 16 | rn.pc;
                 // The debugger's breakpoints are its selected CPU's; the card's compare sees MONSEL's CPU's fetches
-                // (CPU 0's while it names none), asked with the bus that CPU's (ooe-6502 issue 114).
-                if (n == debugger_.selected() && debugger_.check(pc))
+                // (CPU 0's while it names none), asked with the bus that CPU's (ooe-6502 issue 114). Each is asked
+                // while that CPU is between instructions and may start one in this step (the cores interleave, issue
+                // 115), with its own PC.
+                const unsigned s = debugger_.selected();
+                const Registers816 &rs = pair_->core(s).regs();
+                if (pair_->at_boundary(s) && (n == s || pair_->runnable(s)) &&
+                    debugger_.check(static_cast<uint32_t>(rs.pbr) << 16 | rs.pc))
                 {
                     terminal_.write("\n" + debugger_.halt("break"));
                     break;
                 }
-                const bool watched = n == watched_cpu();
-                if (card_ && (watched || card_->halted()))
+                const unsigned w = watched_cpu();
+                const Registers816 &rw = pair_->core(w).regs();
+                const uint32_t pc = static_cast<uint32_t>(rw.pbr) << 16 | rw.pc;
+                const bool watched = pair_->at_boundary(w) && (n == w || pair_->runnable(w));
+                // Asked again where it let that CPU through, before the CPU has moved (the step made only the other's
+                // instruction), the answer stands, so the card's one-shot skip is used by the instruction it is for
+                // (R122-4).
+                const bool again = watched && w == let_cpu_ && pair_->core(w).cycles() == let_cycles_ && pc == let_pc_;
+                if (card_ && !again && (watched || card_->halted()))
                 {
-                    if (n == 1 && watched)
-                        bus_.select_cpu(1, pair_->core(1).cycles());
+                    if (w == 1 && watched)
+                        bus_.select_cpu(1, pair_->core(1).cycles()); // between its instructions: its own count
+                    let_cpu_ = CpuPair::CPUS;
                     if (!card_->may_run_long(pc))
                     {
                         pair_->home();
                         terminal_.write("\n" + debugger_.halt("panel"));
                         break;
+                    }
+                    if (watched)
+                    {
+                        let_cpu_ = w;
+                        let_cycles_ = pair_->core(w).cycles();
+                        let_pc_ = pc;
                     }
                 }
                 pair_->step();
@@ -223,7 +240,12 @@ namespace ooe::emu
                 pair_->reset(); // CPUCTL cleared: CPU 1 held in reset
         }
         if (card_ && card_->take_nmi())
+        {
+            if constexpr (std::is_same_v<Cpu, Cpu65816>)
+                if (pair_)
+                    pair_->finish(0); // between CPU 0's instructions
             cpu_.nmi();
+        }
         if (card_ && card_->take_start())
         {
             bus_.reset(); // START: the hard reset, through the north bridge

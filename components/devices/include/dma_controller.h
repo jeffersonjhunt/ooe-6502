@@ -5,8 +5,8 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's DMA controller (module ID 8): revision 3, the OO-1's, revision 4, the OO-2's, and revision 5,
  *        the dual-816 card's.
- * @version 0.9.0
- * @date 2026-12-26
+ * @version 0.9.1
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -134,6 +134,8 @@
  * - **The CPU card's RAM** is reached in DMA's slots, by the credit rule: one access a CPU cycle on average, up to two
  *   banked while idle, so a RAM-to-RAM transfer is two cycles (a word with WIDE, as revision 4's) and uses no
  *   backplane, no takeover and no poll. DMA's writes to RAM wait while the CPU holds the lock (MLB); its reads don't.
+ *   With two CPUs (0.9.1, issue 115), while either holds it, each CPU's lock kept apart; the other CPU's as the pair
+ *   holds it (Decoder::lock_holder()), so a CPU that has stopped (parked, held in reset) never holds DMA's writes.
  *   A `ram` mapping is the CPU card's RAM; the aperture, the cards and anything unmapped are the backplane's.
  * - **The backplane:** a fly-by, and a copy's aperture side, are backplane cycles, as revision 4's: a take's takeover
  *   cycle and poll as now, then up to BURST's transfers a burst. Its cycles go through north bridge revision 6's
@@ -420,11 +422,13 @@ namespace ooe::emu
         unsigned credit_{CREDIT_MAX};
         uint64_t flash_free_{0}; ///< the flash is free from this bus cycle
         bool wrote_{false};      ///< a register write since the last turn: a take starts no sooner than the next
-        /// Each CPU's latest cycle was locked (MLB), by Decoder::cpu(). A turn runs the controller over the window since
-        /// that CPU's last turn, so it is that CPU's lock that holds DMA's RAM writes: with whole instructions (Q2
-        /// (b)) the other CPU is between instructions, its lock free, and the window its own locked cycles covered
-        /// was run in its own turns. Kept apart so one CPU's last locked cycle is never taken for the other's.
+        /// Each CPU's latest cycle was locked (MLB), by Decoder::cpu(). Kept apart so that one CPU's unlocked cycle
+        /// never clears the other's lock: with the cores interleaved cycle by cycle (ooe-6502 issue 115) CPU 0's
+        /// cycles fall inside CPU 1's locked instruction, and either CPU's lock holds DMA's RAM writes.
         std::array<bool, 2> locked_{};
+        /// The CPU not now making cycles holds the lock: its latest cycle was locked and, with two CPUs, the pair says
+        /// it still holds it (Decoder::lock_holder()), so a CPU that stopped after its locked write never holds DMA.
+        bool other_locked(const Decoder &bus);
         std::vector<uint8_t> ram_maps_; ///< by mapping: 1 a `ram` line's, 0 not, as of is_ram()'s last look
 #ifdef EMU_FAULT_HOOKS
         /// The stuck register's bits put in its channel (set_faults(), each write to it, /RESET).

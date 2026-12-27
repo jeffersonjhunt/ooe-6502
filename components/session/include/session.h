@@ -4,7 +4,7 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.10.0
+ * @version 0.11.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -62,7 +62,7 @@
  * machine (attach()) and of its going (detach()). With none, nothing on the run loop's path changes.
  *
  * The dual-816 card's CPU 1 (0.9.0, ooe-6502 issue 113): with Config::cpu1 on and a machine file that has CPU 1's line
- * (Machine::cpu1()), the Session runs both cores by a CpuPair (cpu_pair.h), whole instructions by its rule, in
+ * (Machine::cpu1()), the Session runs both cores by a CpuPair (cpu_pair.h), by its rule, in
  * run_pair(); without, run_core() steps the one core exactly as before. The machine's time is CPU 0's count: a budget,
  * the service of the console and cycles() are CPU 0's. Each core's /IRQ is sampled by the pair; CPU 0 alone takes the
  * NMIs, the Apple IIe mode's pulse and START, as before, and a reset holds CPU 1 in reset (CPUCTL cleared). The Console
@@ -75,6 +75,10 @@
  * bridge's Route::COPY). step_cpu(cpu) is a debugger's step of either CPU. set_cpu1() sets the switch for the next
  * power on (a power cycle, or a new cartridge's rebuild), as the apps' settings do, and cpu1_socket() says whether the machine file has CPU 1's line at
  * all. A MachineObserver is told of CPU 1 (MachineObserver::attach_cpu1()). All additive.
+ * 0.11.0 (issue 115): the pair interleaves the cores cycle by cycle. A step ends when either core's instruction is
+ * whole, so the other may be part-way through one, showing its start's registers and count (at_boundary(cpu) says
+ * which). The card's compare is asked while its CPU is between instructions and may start one; an NMI waits for CPU
+ * 0's instruction to be whole (CpuPair::finish()).
  */
 
 #include <array>
@@ -329,6 +333,9 @@ namespace ooe::emu
         unsigned watched_cpu() const;
         /// CPU 1 is out of reset (RUN1 set and its reset made); false with none fitted.
         bool cpu1_started() const { return pair_ && pair_->started(); }
+        /// (issue 115) CPU `cpu` is between instructions: with CPU 1 fitted the cores interleave cycle by cycle, and one
+        /// part-way through an instruction shows its start's registers and count until it is whole. True with one CPU.
+        bool at_boundary(unsigned cpu) const { return !pair_ || pair_->at_boundary(cpu); }
         /// CPU `cpu`'s registers, count, WAI and STP: 0 the calls above; 1 CPU 1's, at their defaults (0, false) with
         /// none fitted.
         const Registers816 &regs816(unsigned cpu) const
@@ -556,6 +563,11 @@ namespace ooe::emu
         /// machine_, so it goes first.
         std::unique_ptr<CpuPair> pair_;
         unsigned last_turn_{0}; ///< the core run_pair() last stepped
+        // Where the Console card last let the watched CPU start an instruction (R122-4): its CPU (CpuPair::CPUS for
+        // none), count and fetch.
+        unsigned let_cpu_{2};
+        uint64_t let_cycles_{0};
+        uint32_t let_pc_{0};
         uint64_t turns_{0};     ///< run_pair()'s steps, for step_cpu() to see one was made
         ConsoleCard *card_{nullptr};
         /// A step (CONT while halted) was let through to a CPU in WAI: the run goes on, not asking the card, until

@@ -659,7 +659,7 @@ namespace ooe::test_api
         const uint64_t end = session_->cycles() + limit.at(cpu_hz());
         auto there = [&] {
             const auto &r = session_->regs816(cpu);
-            return session_->cpu1_started() && !session_->waiting(cpu) &&
+            return session_->cpu1_started() && !session_->waiting(cpu) && session_->at_boundary(cpu) &&
                    (static_cast<uint32_t>(r.pbr) << 16 | r.pc) == (addr & 0xFFFFFF) && (!when || when(*this));
         };
         while (session_->cycles() < end && !there())

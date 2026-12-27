@@ -301,6 +301,7 @@ namespace ooe::emu
         {
             halted_ = false;
             skip_armed_ = core().state() == Cpu65816::State::Running;
+            skip_cycles_ = core().cycles();
             return "running\n";
         }
         if (cmd == "q" || cmd == "quit")

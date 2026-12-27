@@ -166,6 +166,10 @@ set(EMU_SPLIT_test_session 2)
 set(EMU_SPLIT_ALONE_test_session the_speaker_and_the_sound_card_mix_into_the_same_stream)
 # test_bios_sd with B5's flash update cases (dev, alone, 2026-11-16): 452 s, over its 300; each third ~150.
 set(EMU_SPLIT_test_bios_sd 3)
+# test_cpu1 with issue 115's cores interleaved cycle by cycle (dev, alone, 2026-12-27): 86 s of its 120, 79 of them
+# cpu1_repeatable's (two busy CPUs, three runs of some 30 frames); over 120 on a gate host beside the other suites.
+set(EMU_SPLIT_test_cpu1 2)
+set(EMU_SPLIT_ALONE_test_cpu1 cpu1_repeatable)
 # test_bios_diag with B7's revision 2 default (fast, alone, 2026-11-17): 923 s, over its 900; each half ~460.
 # Its slow share (the owner, 2026-11-18; hw/testing.md, item 8): the cases of 13 s or more that each make a
 # whole diagnostics run (37 timed one by one at main b0100305, 1,030 s in all, 904 of them these; fewer since the
@@ -352,6 +356,8 @@ target_compile_definitions(test_nb_rev6 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DI
 emu_add_test(test_cpu1)
 target_link_libraries(test_cpu1 PRIVATE emu_test_api emu_debug65816)
 target_compile_definitions(test_cpu1 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
+# cpu1_repeatable alone: 79-84 s of 120 under the sanitizers on a quiet host (R122-7); room for a loaded one.
+set_tests_properties(test_cpu1_cpu1_repeatable PROPERTIES TIMEOUT 300)
 # The test API's raised IRQs (0.11.0: spurious_irq(), module_irq()), seen by a hand-written program on the kit's
 # machine.
 emu_add_test(test_oo2_irq)
