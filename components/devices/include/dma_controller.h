@@ -255,6 +255,10 @@ namespace ooe::emu
         {
             return turn5(bus, &cycle, m);
         }
+        /// Revision 5: catch up to bus cycle `until` between the CPUs' cycles (CpuPair's, after each instruction), as a
+        /// turn does before a cycle, by the lock of the CPU making the cycles (Decoder::cpu()). Revisions 3 and 4:
+        /// nothing.
+        void catch_up(Decoder &bus, uint64_t until) override;
         /// /RESET (Decoder::reset() and pulse_reset(), Apple II mode's too): every channel, CARD at
         /// its reset value, STATUS, REQ, CONTROL $70 and the hold-off.
         void reset() override;
@@ -362,6 +366,8 @@ namespace ooe::emu
         };
         /// The CPU's (`cycle` nullptr: an idle cycle) turn: catch up, then its wait. @return cycles
         unsigned turn5(Decoder &bus, const Route *cycle, const Mapping *m);
+        /// The catch-up of a turn, to `until`, `locked` the lock over the window. @return false: off, nothing under way
+        bool advance5(Decoder &bus, uint64_t until, bool locked);
         void reset5();
         /// The controller's clock up to bus cycle `until`: takes and transfers; `locked`, the CPU held the lock.
         void run5(Decoder &bus, uint64_t until, bool locked);
@@ -414,7 +420,11 @@ namespace ooe::emu
         unsigned credit_{CREDIT_MAX};
         uint64_t flash_free_{0}; ///< the flash is free from this bus cycle
         bool wrote_{false};      ///< a register write since the last turn: a take starts no sooner than the next
-        bool locked_{false};     ///< the CPU's latest cycle was locked (MLB)
+        /// Each CPU's latest cycle was locked (MLB), by Decoder::cpu(). A turn runs the controller over the window since
+        /// that CPU's last turn, so it is that CPU's lock that holds DMA's RAM writes: with whole instructions (Q2
+        /// (b)) the other CPU is between instructions, its lock free, and the window its own locked cycles covered
+        /// was run in its own turns. Kept apart so one CPU's last locked cycle is never taken for the other's.
+        std::array<bool, 2> locked_{};
         std::vector<uint8_t> ram_maps_; ///< by mapping: 1 a `ram` line's, 0 not, as of is_ram()'s last look
 #ifdef EMU_FAULT_HOOKS
         /// The stuck register's bits put in its channel (set_faults(), each write to it, /RESET).

@@ -357,7 +357,7 @@ namespace ooe::emu
         /// The CPU whose copies of TBCTL's flags and of SEC's and MS0's latches the registers reach from now on
         /// (the OO-2's revision 6: Oo2Bridge::set_reader() sets it with the bridge's own). Always 0 on the OO-1,
         /// whose one CPU has the one copy.
-        void set_reader(unsigned cpu) { reader_ = cpu % CPUS; }
+        void set_reader(unsigned cpu) override { reader_ = cpu % CPUS; }
         bool timed() const override { return true; }
         bool scheduled() const override { return true; }
         void advance_to(timebase::Tick t) override;

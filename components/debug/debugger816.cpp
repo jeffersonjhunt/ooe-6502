@@ -137,6 +137,11 @@ namespace ooe::emu
             }
             if (count <= SHOW_EACH_STEP)
                 out += line_at(at);
+            if (run_one_)
+            {
+                run_one_();
+                continue;
+            }
             cpu_.step();
             if (after_step_)
                 after_step_();

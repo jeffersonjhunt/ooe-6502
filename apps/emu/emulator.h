@@ -4,8 +4,8 @@
  * @file emulator.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The run loop: keyboard, a slice of cycles, devices, IRQ, screen.
- * @version 0.8.0
- * @date 2026-12-03
+ * @version 0.9.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -40,6 +40,12 @@
  * Cpu6502 (Emulator, with the Debugger) or the OO-2's Cpu65816
  * (Emulator816, with the Debugger816: its stepping, its register view, its
  * disassembler and breakpoints at 24-bit addresses, PBR:PC).
+ *
+ * The dual-816 card's CPU 1 (0.9.0, ooe-6502 issue 113; --cpu1): given a CpuPair (set_pair()), a slice runs both
+ * cores by its rule (cpu_pair.h), the pair sampling each core's IRQ, and the slice's cycles, the pacing and the
+ * debugger's breakpoints are CPU 0's. The Console card halts both; its compare is asked before CPU 0's instructions.
+ * The debugger shows and steps CPU 0 alone, as before; a selected CPU is issue 114's (E5). Without a pair the loop
+ * is as before.
  */
 
 #include <csignal>
@@ -51,6 +57,7 @@
 #include "console_card.h"
 #include "cpu6502.h"
 #include "cpu65816.h"
+#include "cpu_pair.h"
 #include "debugger.h"
 #include "debugger816.h"
 #include "decoder.h"
@@ -90,6 +97,8 @@ namespace ooe::emu
         void on_clock_change(std::function<void(uint32_t)> f) { clock_changed_ = std::move(f); }
         /// Called after each slice that ran and the screen's update; false ends the run.
         void on_slice(std::function<bool()> f) { slice_ = std::move(f); }
+        /// The dual-816 card's two cores, CPU 0 this loop's `cpu` (not owned; nullptr: one CPU). A 65816's only.
+        void set_pair(CpuPair *pair) { pair_ = pair; }
         /// Run until Ctrl-C, the debugger's quit, end of input at its
         /// prompt, `signals.quit` becoming true, or on_slice()'s false.
         void run(RunSignals &signals);
@@ -99,8 +108,13 @@ namespace ooe::emu
         bool handle_key(uint8_t key);
         /// One slice of SLICE_CYCLES, or less if a breakpoint stops it.
         void run_slice();
-        /// After every instruction, run or stepped: IRQ, resets, the card's NMI and START.
-        void after_step();
+        /// The same with the pair: both cores, CPU 0's breakpoints and the card's compare before CPU 0's instructions.
+        void run_pair_slice();
+        /// The debugger's step with the pair: both cores until CPU 0 has made one instruction (R118-4).
+        void step_pair_once();
+        /// After every instruction, run or stepped: IRQ (unless the pair sampled it: `irq` false), resets, the card's
+        /// NMI and START.
+        void after_step(bool irq = true);
         /// The mode's clock if it fixes one, else --clock. @return true if it changed
         bool update_clock();
         bool halted() const { return debugger_.halted(); }
@@ -124,6 +138,7 @@ namespace ooe::emu
         std::function<void(uint32_t)> clock_changed_;
         std::function<bool()> slice_;
         ConsoleCard *card_;
+        CpuPair *pair_{nullptr};
         bool stop_reported_{false};
     };
 

@@ -94,26 +94,26 @@ namespace ooe::emu
 
     unsigned Decoder::queued_waits(const Route &r, unsigned card_wait, bool write)
     {
-        constexpr unsigned CPU0 = 0; // the one CPU until ooe-6502 issue 114's CPU 1
+        const unsigned cpu = cpu_; // the CPU making the cycle: 0, or CPU 1 (select_cpu())
         const uint64_t n = now_;
         unsigned w = 0;
         if (r.flags & Route::POLL) // the live poll: no cycle of its own, but what is queued and a poll due first
-            w += queue_->poll_wait(n, CPU0);
+            w += queue_->poll_wait(n, cpu);
         const unsigned cost = 1u + r.wait + card_wait; // the card's cycle, as the backplane carries it
         if (r.flags & Route::BP_IO)
         {
             // /IRQ low during the access, before it can clear a card: a card pulling it, or a poll still due (on the
             // board the write that clears a card may not have reached it, so /IRQ is low there still).
-            const bool low = bridge_->backplane_irq() || queue_->held(CPU0, n);
-            w += write ? queue_->io_write(n + w, cost, CPU0, low) : queue_->io_read(n + w, cost, CPU0, low);
+            const bool low = bridge_->backplane_irq() || queue_->held(cpu, n);
+            w += write ? queue_->io_write(n + w, cost, cpu, low) : queue_->io_read(n + w, cost, cpu, low);
         }
         else if (r.flags & Route::BP_APERTURE)
-            w += write ? queue_->aperture_write(n + w, offset_of(r.where), cost, CPU0)
+            w += write ? queue_->aperture_write(n + w, offset_of(r.where), cost, cpu)
                        : queue_->aperture_read(n + w, cost);
         else
             w += r.wait + card_wait; // the CPU card's own: RAM, flash, the bridge's answer
         if (r.flags & Route::COPY) // MONSEL's copy, after the cycle: the CPU's next waits for it
-            w += queue_->copy(n, 1u + w, CPU0);
+            w += queue_->copy(n, 1u + w, cpu);
         return w;
     }
 

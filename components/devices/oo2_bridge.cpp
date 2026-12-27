@@ -171,13 +171,19 @@ namespace ooe::emu
                     r.flags |= Route::POLL;
             }
             else
+            {
                 r.flags |= Route::BP_IO;
+                if (reader_ == 1 && !write)
+                    r.wait = static_cast<uint8_t>(r.wait + CPU1_READ_WAIT); // 4 cycles to CPU 0's 2
+            }
             return r;
         }
         case Space::Memory:
             if (off >= TOPMB) // the aperture
             {
                 r.flags |= Route::BP_APERTURE;
+                if (reader_ == 1 && !write)
+                    r.wait = static_cast<uint8_t>(r.wait + CPU1_READ_WAIT);
                 return r;
             }
             break;
@@ -193,7 +199,18 @@ namespace ooe::emu
         if (revision_ == REVISION)
             return route_v5(cpu_addr, status, vector_pull, write);
         if (reader_ == 1)
-            cpu_addr = cpu1_address(cpu_addr & (PHYSICAL_SPACE - 1)); // the private page: CPU 1's alone
+        {
+            // CPU 1's reset vector: START1, which the FPGA gives in place of a read (SEEN, vector_fetch_long()).
+            const uint32_t a = cpu_addr & (PHYSICAL_SPACE - 1);
+            if (vector_pull && !write && !apple() && (a == RESET_VECTOR || a == RESET_VECTOR + 1u))
+            {
+                Route r{NOWHERE, false, 0};
+                r.flags = Route::DRIVEN | Route::HIDDEN;
+                r.data = static_cast<uint8_t>(a == RESET_VECTOR ? start1_ : start1_ >> 8);
+                return r;
+            }
+            cpu_addr = cpu1_address(a); // the private page: CPU 1's alone
+        }
         return mark(route_v5(cpu_addr, status, vector_pull, write), write);
     }
 
@@ -291,6 +308,11 @@ namespace ooe::emu
         (void)last_write;
         const bool native = !(status & BusCycle::STATUS_E);
         const auto a = static_cast<uint16_t>(addr);
+        if (revision_ == REVISION_6 && reader_ == 1 && a == RESET_VECTOR)
+        {
+            cpu1_seen(); // CPU 1 fetched its reset vector: START1, route_long()'s
+            return;
+        }
         if (native && a == IRQ_VECTOR)
         {
             if (decoder_)
@@ -369,6 +391,33 @@ namespace ooe::emu
             if ((seen >> id & 1u) && target(id) == cpu)
                 return true;
         return false;
+    }
+
+    void Oo2Bridge::cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const
+    {
+        // cpu_irq()'s rule for each CPU, the lines looked at once.
+        uint16_t cards = 0, own = 0;
+        lines_now(cards, own);
+        bool looked = false;
+        uint16_t seen = 0;
+        bool *const line[CPUS] = {&cpu0, &cpu1};
+        for (unsigned cpu = 0; cpu < CPUS; ++cpu)
+        {
+            bool &l = *line[cpu];
+            l = ipi_[cpu] || clock_.tick_irq(cpu) || ((own & 1u << DMA_MODULE) && target(DMA_MODULE) == cpu);
+#ifdef EMU_FAULT_HOOKS
+            l = l || (cpu == 0 && raised_ == IV_SPURIOUS);
+#endif
+            if (l || queue_.held(cpu, cycle))
+                continue;
+            if (!looked)
+            {
+                seen = live(cycle);
+                looked = true;
+            }
+            for (uint8_t id = 1; id < MODULE_IDS && !l; ++id)
+                l = (seen >> id & 1u) && target(id) == cpu;
+        }
     }
 
     bool Oo2Bridge::backplane_irq() const

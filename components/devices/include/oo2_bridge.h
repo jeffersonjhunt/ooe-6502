@@ -6,7 +6,7 @@
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
  *        (ID $D6), the dual-816 card's.
- * @version 0.10.0
+ * @version 0.11.0
  * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -139,8 +139,8 @@
  *
  * Revision 6 (0.9.0, 0.10.0; oo-2's hw/design.md at main 97adac7 with oo-2 PR 58, docs/55-poll-when-low: "Revision 6: the dual-816 card's registers", "Interrupts
  * on the dual-816 card", "Starting CPU 1", "The backplane on the dual-816 card", "The backplane's write queue" and
- * "MONSEL"), `northbridge oo2 rev=6`, with CPU 1 absent (ooe-6502 issue 111; CPU 1 is issue 114's). Everything
- * above stays, with these changes:
+ * "MONSEL"), `northbridge oo2 rev=6`, with CPU 1 absent (ooe-6502 issue 111), and from 0.11.0 with CPU 1
+ * (issue 113: CpuPair, cpu_pair.h). Everything above stays, with these changes:
  *
  *   $06 STATUS   bits 7-4 read 6;  $7F ID  $D6
  *   $40 CPUID    the reader's number: 0 (CPU 1's cycles would read 1)
@@ -159,7 +159,7 @@
  *
  * Each CPU has its own IVBASE (and the vector its fetch made), TBCTL's MSF, OVR and MSIE, and the latches behind SEC
  * and MS0 (the timebase's); set_reader() says whose, for the bridge and the timebase both, and its IPI and its tick
- * are always in its own poll. Only CPU 0 reads them until issue 114. MONSEL survives the /RESET pulse that enters
+ * are always in its own poll. MONSEL survives the /RESET pulse that enters
  * Apple IIe mode (or Ctrl-Reset in it), as APPLE does: the mode can't reach $F8D04D to set it again, so only a hard
  * reset clears it. The bridge's and
  * the DMA controller's 4 KB blocks take no wait state and never reach the backplane.
@@ -180,6 +180,12 @@
  * is what the FPGA last polled: it is polled again in each backplane cycle left free and by the poll after an I/O
  * access, so while the backplane is busy it lags, as the board's does while a posted write is on its way to the card
  * it clears (the card's own model takes the write at once). The hold is what keeps that lag off /IRQ.
+ *
+ * CPU 1 (0.11.0, ooe-6502 issue 113; "Starting CPU 1" and "The backplane on the dual-816 card"): the decoder says which
+ * CPU makes the cycles (set_reader(), by Decoder::select_cpu()), and CpuPair reads RUN1 and PARK1 (cpu1_control()).
+ * CPU 1's reset vector fetch, $00FFFC-$00FFFD, is answered with START1 (no wait state, never on the backplane), and
+ * its first byte sets SEEN. CPU 1's I/O and aperture reads take 4 cycles where CPU 0's take 2 (CPU1_READ_WAIT more
+ * wait states), its writes as CPU 0's.
  */
 
 #include <array>
@@ -264,6 +270,9 @@ namespace ooe::emu
         static constexpr uint8_t ROM_READ_WAIT = 1;
         static constexpr uint8_t FLASH_DMA_WAIT = 1; ///< a flash read by DMA, as the CPU's
         static constexpr uint8_t APERTURE_READ_WAIT = 1; ///< an aperture read, the CPU's or DMA's; a write none
+        /// Revision 6: CPU 1's I/O or aperture read takes this many cycles more than CPU 0's (4 against 2).
+        static constexpr uint8_t CPU1_READ_WAIT = 2;
+        static constexpr uint16_t RESET_VECTOR = 0xFFFC; ///< CPU 1's is START1 (revision 6)
         static constexpr uint32_t FLASH_MASK = FLASH_SIZE - 1; ///< a flash offset: 21 bits
 
         /// `bootsel`: /BOOTSEL held at every reset (the bus spy loaded RAM): the shadow starts off.
@@ -353,18 +362,22 @@ namespace ooe::emu
         /// Revision 6: CPU `cpu`'s /IRQ ("Interrupts on the dual-816 card"): its own IPI, its own tick, DMA's ID
         /// if ROUTE sends it there, or a backplane card's ROUTE sends it there while no hold is on.
         bool cpu_irq(unsigned cpu, uint64_t cycle) const override;
+        /// Both CPUs' cpu_irq() at `cycle`, the cards' lines and the live poll read once for the two (R118-1).
+        void cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const override;
         /// Revision 6: a card on the backplane pulls /IRQ (whichever CPU ROUTE sends it to), so a poll is due after
         /// an I/O access (the poll only while /IRQ is low: the owner, 2026-12-26).
         bool backplane_irq() const override;
 
         /// Revision 6: the CPU making the accesses from now, 0 or 1, for the bridge's registers and the timebase's
-        /// copies together (CPU 1 is ooe-6502 issue 114's; CPU 0 alone makes cycles until then).
-        void set_reader(unsigned cpu)
+        /// copies together (Decoder::select_cpu(); with one CPU always 0).
+        void set_reader(unsigned cpu) override
         {
             reader_ = cpu % CPUS;
             clock_.set_reader(reader_);
         }
         unsigned reader() const { return reader_; }
+        /// Revision 6: RUN1 and PARK1 (NorthBridge::CPU1_RUN, CPU1_PARK, the same bits as CPUCTL's), for CpuPair.
+        uint8_t cpu1_control() const override { return static_cast<uint8_t>(cpuctl_ & (CPU_RUN1 | CPU_PARK1)); }
 
         /// The bridge's revision: 5, or 6 (the dual-816 card's).
         uint8_t revision() const { return revision_; }
@@ -376,8 +389,8 @@ namespace ooe::emu
         uint16_t private_page() const { return privpg_; }
         /// Revision 6: CPU `cpu`'s IPI is pending.
         bool ipi_pending(unsigned cpu) const { return ipi_[cpu % CPUS]; }
-        /// Revision 6: CPU 1 fetched its reset vector since RUN1 was set (SEEN). Only CPU 1 makes it so (ooe-6502
-        /// issue 114); with no CPU 1, SEEN stays 0.
+        /// Revision 6: CPU 1 fetched its reset vector since RUN1 was set (SEEN). Only CPU 1's fetch makes it so
+        /// (vector_fetch_long()); with no CPU 1, SEEN stays 0.
         void cpu1_seen()
         {
             if (cpuctl_ & CPU_RUN1)
@@ -501,7 +514,7 @@ namespace ooe::emu
         static constexpr uint16_t NO_VECTOR = IVBASE_RESET + IV_SPURIOUS * IV_ENTRY; ///< before any poll: entry 15's
         std::array<uint16_t, CPUS> vector_{NO_VECTOR, NO_VECTOR};
         // Revision 6's (reset_rev6()).
-        unsigned reader_{0};         ///< the CPU making the access: CPU 0 alone until ooe-6502 issue 114
+        unsigned reader_{0};         ///< the CPU making the access (set_reader())
         uint8_t cpuctl_{0};          ///< RUN1, PARK1
         bool seen_{false};           ///< SEEN
         uint16_t start1_{0};

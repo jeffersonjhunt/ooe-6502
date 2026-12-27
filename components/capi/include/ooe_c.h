@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.11.0
- * @date 2026-12-20
+ * @version 0.12.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -70,6 +70,10 @@
  * 0.11.0 added ooe_send_break(), at the end of the serial line's group: a break on the terminal's line, after the bytes
  * sent before it (a terminal's Send Break; the serial card's COM1 receives it with its break bit, OODOS 2.14's Break
  * on COM1, oodos issue 174; ooe-6502 issue 64). Additions only: every 0.10 call is as it was.
+ *
+ * 0.12.0 added ooe_set_cpu1() and ooe_cpu1(), at the end of the machine's group: the dual-816 card's CPU 1 switch, set
+ * before ooe_open() as the OO-AP's is (oo-2's D4; off by default, Q3; ooe-6502 issue 113); and ooe_regs816_cpu(), at
+ * the end of the 65816's group: either CPU's registers. Additions only: every 0.11 call is as it was, and means CPU 0.
  */
 
 #include <stdbool.h>
@@ -81,7 +85,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 11
+#define OOE_C_VERSION_MINOR 12
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
@@ -266,6 +270,14 @@ bool ooe_power_cycle(ooe_machine *m);
  */
 void ooe_set_ooap(ooe_machine *m, bool on);
 bool ooe_ooap(const ooe_machine *m);
+/**
+ * The dual-816 card's CPU 1 switch (0.12.0): on, the next ooe_open() fits a machine file's second `cpu` line (`cpu
+ * w65c816s name=cpu1`, behind `northbridge oo2 rev=6`), and the two CPUs run; off, the default, the socket is empty,
+ * which software can't tell from a card without CPU 1. A machine already open keeps the switch it was opened with,
+ * through ooe_power_cycle() too, until the next ooe_open(). ooe_cpu1() says how the switch is set now.
+ */
+void ooe_set_cpu1(ooe_machine *m, bool on);
+bool ooe_cpu1(const ooe_machine *m);
 
 /* --- the Console card (the front panel) -------------------------------------------------------------- */
 
@@ -342,6 +354,9 @@ size_t ooe_trace_long(const ooe_machine *m, ooe_trace_row_long *out, size_t max)
 const char *ooe_cpu(const ooe_machine *m);
 /** A 65816's registers; on a 6502 machine (or none) a set at the 65816's defaults. */
 ooe_registers816 ooe_regs816(const ooe_machine *m);
+/** CPU `cpu`'s registers (0.12.0): 0 ooe_regs816()'s; 1 the dual-816 card's CPU 1's, a set at the defaults when it
+ *  isn't fitted. */
+ooe_registers816 ooe_regs816_cpu(const ooe_machine *m, unsigned cpu);
 /** A 24-bit address as the CPU would read it now (the north bridge's map, the OO-2's boot shadow too), with no
  *  bus cycle. On a 6502 machine, bits 16-23 aren't decoded. */
 uint8_t ooe_peek_long(const ooe_machine *m, uint32_t addr);

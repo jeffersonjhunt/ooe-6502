@@ -93,6 +93,7 @@ namespace ooe::emu
         std::string line;
 
         int clock_lines = 0, ticks_line = 0, master_line = 0; // the clock lines: any, the first in ticks, master's
+        int cpu_line = 0; // the `cpu` line's number (CPU 0's)
         auto fail = [&](const std::string &what) {
             error = origin + ":" + std::to_string(lineno) + ": " + what;
             return nullptr;
@@ -119,9 +120,20 @@ namespace ooe::emu
             const std::string &type = w[0];
             if (type == "cpu")
             {
+                if (w.size() == 3 && w[2] == "name=cpu1") // the dual-816 card's CPU 1, after CPU 0's line
+                {
+                    if (w[1] != "w65c816s" || m->cpu_ != "w65c816s" || !cpu_line || m->cpu1_line_)
+                        return fail("cpu w65c816s name=cpu1: want it once, after 'cpu w65c816s' (CPU 0's)");
+                    m->cpu1_line_ = lineno;
+                    m->cpu1_ = options.cpu1; // fitted only with the switch on
+                    continue;
+                }
                 if (w.size() != 2 || std::find(CPU_TYPES.begin(), CPU_TYPES.end(), w[1]) == CPU_TYPES.end())
                     return fail("cpu: want nmos6502, w65c02s or w65c816s");
+                if (m->cpu1_line_)
+                    return fail("cpu: CPU 0's line goes before CPU 1's");
                 m->cpu_ = w[1];
+                cpu_line = lineno;
                 continue;
             }
             if (type == "clock")

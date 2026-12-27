@@ -209,7 +209,7 @@ oo2/0.14/                                       test_usb web mac
 # share in the full check alone), the OO-AP's on the kit, test_capi's switch and test_app_headless's: they run on the
 # latest kit.
 oo2/0.15/LICENSE*                               none
-oo2/0.15/                                       test_oo2_kit_15 test_oo2_kit_15_carried test_oo2_diag test_ooap_diag test_ooap_monitor test_capi test_app_headless
+oo2/0.15/                                       test_oo2_kit_15 test_oo2_kit_15_carried test_oo2_diag test_ooap_diag test_ooap_monitor test_capi test_app_headless test_cpu1
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap

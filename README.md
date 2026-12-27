@@ -190,6 +190,9 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   `tools/trace_diff.py` finds the first cycle where two traces differ.
 - `--screen FILE` writes the video card's last frame, 640x480, as a PPM when
   the emulator exits (a machine with a `video` line, the OO-1's, or a `dpvideo` line, the OO-2's; see below).
+- `--cpu1` fits the dual-816 card's CPU 1: a machine file's second `cpu` line (`cpu w65c816s name=cpu1`, after CPU
+  0's, with `northbridge oo2 rev=6`). It is off by default, and then the line is read and checked and CPU 1 left
+  out, so RUN1 never sets SEEN. The C API's `ooe_set_cpu1()` and the test API's `set_cpu1()` are the same switch.
 - `--ooap` fits the OO-AP, the OO-2's optional math card: a machine file's `ooap` line (kit `oo2/0.15`'s, at
   module 5, `$F85000`). It is off by default, and then the line is read and its module left empty, so a machine is
   as it was without the card (the owner, 2026-12-06). The C API's `ooe_set_ooap()` and the test API's `set_ooap()`

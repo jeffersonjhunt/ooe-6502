@@ -68,7 +68,8 @@ namespace ooe::emu
                 return;
             const Access &a = decoder_->last_access();
             uint8_t flags = static_cast<uint8_t>((c.write ? TRACE_WRITE : 0) | (c.sync ? TRACE_SYNC : 0) |
-                                                 (c.vector_pull ? TRACE_VPB : 0));
+                                                 (c.vector_pull ? TRACE_VPB : 0) |
+                                                 (c.status & BusCycle::STATUS_CPU1 ? TRACE_CPU1 : 0));
             if (c.master) // the OO-2's external grant (Decoder::grant_external())
                 flags = static_cast<uint8_t>(
                     flags | (c.master == BusCycle::MASTER_GRANT ? TRACE_GRANT : TRACE_MASTER) |
@@ -103,6 +104,8 @@ namespace ooe::emu
             cpu_->set_observer(nullptr);
         if (cpu816_)
             cpu816_->set_observer(nullptr);
+        if (pair_)
+            pair_->set_observer(nullptr);
     }
 
     std::unique_ptr<Session> Session::create(const Config &config, std::string &error)
@@ -140,6 +143,7 @@ namespace ooe::emu
         options.rtc = rtc_; // the clock, on its battery
         options.rng_source = config_.rng_source;
         options.ooap = config_.ooap;
+        options.cpu1 = config_.cpu1;
         std::unique_ptr<Machine> machine = Machine::load(config_.machine, options, error);
         if (!machine)
             return false;
@@ -148,8 +152,13 @@ namespace ooe::emu
             return false;
         std::unique_ptr<Cpu6502> cpu;
         std::unique_ptr<Cpu65816> cpu816;
+        std::unique_ptr<CpuPair> pair;
         if (machine->cpu() == "w65c816s") // the OO-2's
+        {
             cpu816 = std::make_unique<Cpu65816>(machine->bus());
+            if (machine->cpu1()) // the dual-816 card's CPU 1, fitted
+                pair = std::make_unique<CpuPair>(*cpu816, machine->bus());
+        }
         else
             cpu = std::make_unique<Cpu6502>(machine->bus(), machine->cpu() == "w65c02s" ? Cpu6502::Model::W65C02S
                                                                                        : Cpu6502::Model::Nmos6502);
@@ -170,6 +179,9 @@ namespace ooe::emu
             cpu_->set_observer(nullptr);
         if (cpu816_)
             cpu816_->set_observer(nullptr);
+        if (pair_)
+            pair_->set_observer(nullptr);
+        pair_ = std::move(pair); // the old pair first: it holds the old core and bus
         cpu_ = std::move(cpu);
         cpu816_ = std::move(cpu816);
         console_ = std::move(console);
@@ -241,11 +253,15 @@ namespace ooe::emu
 
     void Session::reset()
     {
+        if (pair_)
+            pair_->home(); // the bus CPU 0's: its reset's cycles are CPU 0's
         machine_->bus().reset();
         if (cpu_)
             cpu_->reset();
         else
             cpu816_->reset();
+        if (pair_)
+            pair_->reset(); // CPUCTL cleared: CPU 1 held in reset
         clock_cpu(); // a hard reset leaves Apple II mode, and its clock
         next_service_ = cycles() + SERVICE_CYCLES;
     }
@@ -556,7 +572,68 @@ namespace ooe::emu
 
     Session::RunResult Session::run(uint64_t budget)
     {
-        return cpu_ ? run_core(*cpu_, budget) : run_core(*cpu816_, budget);
+        return cpu_ ? run_core(*cpu_, budget) : pair_ ? run_pair(*pair_, budget) : run_core(*cpu816_, budget);
+    }
+
+    Session::RunResult Session::run_one() { return pair_ ? run_pair(*pair_, 1, true) : run(1); }
+
+    Session::RunResult Session::run_pair(CpuPair &pair, uint64_t budget, bool one)
+    {
+        RunResult r;
+        Cpu65816 &cpu = pair.core(0);
+        const uint64_t begin = cpu.cycles();
+        const uint64_t end = begin + budget;
+        Decoder &bus = machine_->bus();
+        while (cpu.cycles() < end)
+        {
+            if (card_ && card_->take_start())
+                reset(); // START: through the north bridge, as the reset button
+            if (cpu.state() == Cpu65816::State::Stopped && !pair.cpu1_alive())
+            {
+                r.why = Stop::Stopped; // CPU 0 stopped, and CPU 1 neither running nor able to wake to move time
+                break;
+            }
+            const unsigned n = pair.next();
+            const bool waiting = n == 0 && cpu.state() == Cpu65816::State::Waiting;
+            if (!(step_wait_ && waiting)) // as run_core()'s, for CPU 0
+            {
+                step_wait_ = false;
+                const uint32_t pc0 = static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc;
+                // The card halts both CPUs. Its compare is CPU 0's (MONSEL's choice is issue 114's), so it is asked
+                // before CPU 0's instructions; before CPU 1's only while halted, for a CONT's one instruction.
+                const bool may_run = !card_ || ((n == 0 || card_->halted()) ? card_->may_run_long(pc0) : true);
+                if (!may_run)
+                {
+                    r.why = Stop::Halted;
+                    break;
+                }
+                step_wait_ = waiting && card_ && card_->halted(); // CONT's one instruction, on a CPU in WAI
+            }
+            pair.step(); // each core's IRQ sampled after its own instruction, a waiting one woken
+            pair.home(); // what follows is CPU 0's
+            UsbCard *usb = cards_.usb;
+            if (bus.take_reset() || (usb && usb->take_reset())) // entering Apple II mode, Ctrl-Reset
+            {
+                bus.pulse_reset(); // CPUCTL cleared: CPU 1 held in reset
+                cpu.reset();
+                pair.reset();
+                clock_cpu(); // and its clock
+            }
+            if (card_ && card_->take_nmi())
+                cpu.nmi();
+            if (usb && usb->take_nmi()) // Pause/Break
+                cpu.nmi();
+            if (cpu.cycles() >= next_service_)
+            {
+                service();
+                next_service_ = cpu.cycles() + SERVICE_CYCLES;
+            }
+            if (one)
+                break;
+        }
+        service(); // what the last stretch printed
+        r.cycles = cpu.cycles() - begin;
+        return r;
     }
 
     template <typename Cpu>
@@ -780,6 +857,8 @@ namespace ooe::emu
             cpu_->set_observer(&observers_);
         else
             cpu816_->set_observer(&observers_);
+        if (pair_)
+            pair_->set_observer(&observers_); // CPU 1's cycles too, BusCycle::STATUS_CPU1 set
         if (auto *m = dynamic_cast<MachineObserver *>(caller))
             m->attach(bus, machine_->cpu(), [this] {
                 MachineObserver::CpuState st;

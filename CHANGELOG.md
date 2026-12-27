@@ -40,6 +40,19 @@ backplane, not the CPU: its takes go through the bridge's queue after what is qu
 the wait; a take that a register write arms starts after that write.
 Channel 7's mirror is written as two word writes. Revision 4, and every kit, is unchanged.
 
+The dual-816 card's CPU 1 (ooe-6502 issue 113): a second W65C816S, off by default. A machine file's second `cpu`
+line, `cpu w65c816s name=cpu1`, after CPU 0's and only with `northbridge oo2 rev=6`, is read and checked always, and
+fitted only with the switch: the emulator's `--cpu1`, the C API's `ooe_set_cpu1()` and the test API's `set_cpu1()`.
+With it off, a machine is as it was. With it on, RUN1 starts CPU 1 at START1 (its reset vector's fetch sets SEEN),
+PARK1 holds it, and the two CPUs share the bus a whole instruction at a time, in the order of their cycles: an IPI
+wakes a WAI, a locked read-modify-write (INC, DEC, ASL, LSR, ROL, ROR, TSB, TRB on memory) is never split, CPU 1's
+I/O and aperture reads take 4 cycles, and DMA revision 5 runs beside both. The test API's `regs816(cpu)`,
+`cycles(cpu)`, `waiting(cpu)`, `cpu1_started()` and `break_at_long(cpu, ...)`, and the C API's `ooe_regs816_cpu()`,
+read either CPU. The debugger and the apps show CPU 0 (issue 114); the emulator's step (`s`) runs both CPUs until
+CPU 0 has made its instruction, so CPU 1 keeps pace. With CPU 0 in STP the machine stops only if CPU 1 can't run: in
+WAI, its tick or an IPI still wakes it. A speed change while CPU 1 is behind keeps its cycles' times. The test API is
+0.16.0, the C API 0.12.0.
+
 The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
 `wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
 

@@ -23,6 +23,12 @@
  * on the other CPU. peekLong(addr) reads a 24-bit address as the CPU would
  * now, with no bus cycle.
  *
+ * The dual-816 card's CPU 1 (ooe-6502 issue 113): setCpu1(on) before open() fits a machine file's second `cpu` line
+ * (off by default, as the Session's); cycles1() is CPU 1's count, 0 with none. writePhysical(addr, byte) is
+ * Session::write_physical(): a device write at A0-A23 in the memory space, which reaches the RAM, the flash's range
+ * and the aperture (an aperture byte goes to the card's memory), with no bus cycle, no device catch-up, and neither the
+ * boot shadow nor the private page; for putting a program in RAM, as a test does.
+ *
  * speeds() is the toolbar's list, in the machine's order: its file's `speeds` line, else the default (1,020,484,
  * "native", "max"); each entry a clock in Hz, "native" or "max", as the page's Clock is.
  *
@@ -261,10 +267,17 @@ namespace
             // /dev/urandom, which is crypto.getRandomValues in a page.
             auto device = std::make_shared<std::random_device>();
             config.rng_source = [device] { return static_cast<uint8_t>((*device)()); };
+            config.cpu1 = cpu1_;
             session_ = Session::create(config, error_);
             return session_ != nullptr;
         }
         bool is_open() const { return session_ != nullptr; }
+        void set_cpu1(bool on) { cpu1_ = on; }
+        double cycles1() const { return static_cast<double>(session_->cycles(1)); }
+        void write_physical(unsigned addr, unsigned data)
+        {
+            session_->write_physical(addr & 0xFFFFFF, static_cast<uint8_t>(data));
+        }
         const std::string &error() const { return error_; }
 
         /// @return why it stopped: 0 budget, 1 halted, 2 STP
@@ -848,6 +861,7 @@ namespace
 
         std::unique_ptr<Session> session_;
         std::string error_;
+        bool cpu1_{false}; ///< setCpu1()'s, for the next open()
         double last_cycles_{0};
         std::array<float, LIGHT_COUNT + 5> lights_{}; ///< and A20-A23, TOPRAM
         static constexpr size_t RTC_CHIP = 16;
@@ -930,6 +944,9 @@ EMSCRIPTEN_BINDINGS(oo1)
         .constructor<>()
         .function("open", &WebMachine::open)
         .function("isOpen", &WebMachine::is_open)
+        .function("setCpu1", &WebMachine::set_cpu1)
+        .function("cycles1", &WebMachine::cycles1)
+        .function("writePhysical", &WebMachine::write_physical)
         .function("error", &WebMachine::error)
         .function("run", &WebMachine::run)
         .function("lastCycles", &WebMachine::last_cycles)

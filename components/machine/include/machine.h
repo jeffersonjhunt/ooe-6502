@@ -117,6 +117,12 @@
  * for a registry's factory to build (cpu65816.h). `w65c816s` is the OO-2's W65C816S (Cpu65816): a machine file
  * may name it, and its caller builds the core, as the Session and apps/emu do (the OO-2's M1).
  *
+ * The dual-816 card's CPU 1 (ooe-6502 issue 113; oo-2's hw/design.md, "The dual-816 card in the emulator") is a second
+ * `cpu` line, `cpu w65c816s name=cpu1`, after the first, which must name w65c816s too, and only behind `northbridge oo2
+ * rev=6`. It is read and checked always, and fitted only with the switch on (MachineOptions::cpu1, as the OO-AP's
+ * line): cpu1() says so, and the caller builds the core and its CpuPair (cpu_pair.h). Off, the socket is empty: the
+ * machine is the same, and SEEN stays 0.
+ *
  * The OO-2's words (its M1; oo-2's hw/design.md, "`oo-2.machine`"), each meaning nothing new to the OO-1 kit's
  * lines:
  *
@@ -213,6 +219,10 @@ namespace ooe::emu
         /// a machine file's `ooap` line is fitted only when this is on. Off, the default, the line is read and checked
         /// as any other, and nothing is built: its module is empty, as if the card weren't in its slot.
         bool ooap{false};
+        /// The dual-816 card's CPU 1 switch (D4; off by default, Q3: oo-2's hw/design.md, "The dual-816 card in the
+        /// emulator"): a machine file's second `cpu` line is fitted only when this is on. Off, the line is read and
+        /// checked, and the socket is empty, which software can't tell from a card with no CPU 1.
+        bool cpu1{false};
         /// ROM A's blocks 0-5: the IIe images 0-3 and their character sets (hw/design.md, "ROM A's layout").
         static constexpr size_t FLASH_USER_BYTES = 6 * 0x4000;
     };
@@ -252,6 +262,10 @@ namespace ooe::emu
         Decoder &bus() { return bus_; }
         const Decoder &bus() const { return bus_; }
         const std::string &cpu() const { return cpu_; }
+        /// The dual-816 card's CPU 1 is fitted: the file's second `cpu` line, with MachineOptions::cpu1 on.
+        bool cpu1() const { return cpu1_; }
+        /// The file's second `cpu` line (CPU 1's), fitted or not: its line number, or 0 for none.
+        int cpu1_line() const { return cpu1_line_; }
 
         /// The first device (or peripheral) of type T, in the file's order, or nullptr: `find<VideoCard>()`. A
         /// lookup: a hot path keeps the pointer (it lives as long as the Machine).
@@ -356,6 +370,8 @@ namespace ooe::emu
 
         Decoder bus_;
         std::string cpu_{"nmos6502"};
+        bool cpu1_{false};  ///< cpu1()
+        int cpu1_line_{0};  ///< the second `cpu` line's number, or 0: none
         std::map<std::string, timebase::ClockDomain> clocks_; ///< the `clock` lines' domains
         std::vector<uint32_t> speeds_; ///< the `speeds` line's entries; empty: none given
         std::vector<std::unique_ptr<Device>> devices_;

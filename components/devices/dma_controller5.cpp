@@ -45,7 +45,7 @@ namespace ooe::emu
         clock_set_ = false;
         credit_ = CREDIT_MAX;
         flash_free_ = 0;
-        locked_ = false;
+        locked_.fill(false);
         wrote_ = false;
     }
 
@@ -450,25 +450,39 @@ namespace ooe::emu
                 return;
     }
 
-    unsigned DmaController::turn5(Decoder &bus, const Route *cycle, const Mapping *m)
+    bool DmaController::advance5(Decoder &bus, uint64_t until, bool locked)
     {
-        const uint64_t t = bus.now();
-        const bool locked = locked_; // the CPU's cycles since the last turn: locked if the last one began so
-        locked_ = (bus.cpu_status() & BusCycle::STATUS_MLB) != 0;
         if (!clock_set_ || (!take_.on && !(control_ & MASTER_ENABLE)))
         {
             // Off, and nothing under way (Apple IIe mode relies on it): no work, the credit full.
             clock_set_ = true;
-            clock_ = std::max(clock_, t);
+            clock_ = std::max(clock_, until);
             credit_ = CREDIT_MAX;
-            return 0;
+            return false;
         }
         if (!mirror_looked_)
             find_mirror(bus);
         if (wrote_ && !take_.on)
-            idle_to(t); // a take the write armed asks the queue after the write's cycle, not during it
+            idle_to(until); // a take the write armed asks the queue after the write's cycle, not during it
         wrote_ = false;
-        run5(bus, t, locked);
+        run5(bus, until, locked);
+        return true;
+    }
+
+    void DmaController::catch_up(Decoder &bus, uint64_t until)
+    {
+        if (rev5_)
+            (void)advance5(bus, until, locked_[bus.cpu() % locked_.size()]);
+    }
+
+    unsigned DmaController::turn5(Decoder &bus, const Route *cycle, const Mapping *m)
+    {
+        const uint64_t t = bus.now();
+        bool &mine = locked_[bus.cpu() % locked_.size()]; // the CPU making this cycle's
+        const bool locked = mine; // its cycles since its last turn: locked if the last one began so
+        mine = (bus.cpu_status() & BusCycle::STATUS_MLB) != 0;
+        if (!advance5(bus, t, locked))
+            return 0;
         if (!cycle)
             return 0; // an idle cycle needs nothing
         // A backplane cycle (revision 6's route flags: a card's register, the aperture, MONSEL's copy), or a read of
