@@ -6,7 +6,7 @@
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
  *        (ID $D6), the dual-816 card's.
- * @version 0.12.0
+ * @version 0.13.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)

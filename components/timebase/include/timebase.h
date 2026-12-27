@@ -4,7 +4,7 @@
  * @file timebase.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The emulator's master tick, and the clock domains that count in it.
- * @version 0.1.0
+ * @version 0.1.1
  * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -83,6 +83,16 @@ namespace ooe::emu::timebase
         }
 
         constexpr Wide ceil_div(Wide a, Wide b) { return a / b + (a % b != 0 ? 1 : 0); }
+
+        /// (ooe-6502 issue 123's C3) a x b, and a x b + c for c < 2^63, fit in 64 bits: their lengths in bits add
+        /// to 63 or less. The 64-bit sums below are then exact: the 128-bit ones' answer without their cost (a call
+        /// of its own in the web build).
+        constexpr bool narrow(std::uint64_t a, std::uint64_t b)
+        {
+            const unsigned bits = (a ? 64u - static_cast<unsigned>(__builtin_clzll(a)) : 0u) +
+                                  (b ? 64u - static_cast<unsigned>(__builtin_clzll(b)) : 0u);
+            return bits <= 63;
+        }
 
         constexpr std::uint64_t saturate(Wide v)
         {
@@ -164,10 +174,17 @@ namespace ooe::emu::timebase
             switch (kind_)
             {
             case Kind::Locked:
+                if (detail::narrow(n, num_))
+                    return n * num_;
                 return detail::saturate(Wide(n) * num_);
             case Kind::Patterned:
                 return detail::saturate(Wide(n / period_) * group() + Wide(n % period_) * num_);
             case Kind::Rational:
+                if (detail::narrow(n, num_))
+                {
+                    const std::uint64_t p = n * num_; // < 2^63: the quotient plus one fits
+                    return p / den_ + (p % den_ != 0 ? 1 : 0);
+                }
                 return detail::saturate(detail::ceil_div(Wide(n) * num_, den_));
             }
             return 0;
@@ -187,6 +204,8 @@ namespace ooe::emu::timebase
                 return detail::saturate(Wide(groups) * period_ + k);
             }
             case Kind::Rational:
+                if (detail::narrow(t, den_))
+                    return t * den_ / num_;
                 return detail::saturate(Wide(t) * den_ / num_);
             }
             return 0;

@@ -164,7 +164,16 @@ namespace ooe::emu
         uint8_t started = 0, waiting = 0;
         armed(started, waiting);
         if (!started && !waiting)
+        {
+            // No channel enabled: none can be armed before a register write (write(), set_faults()). An enabled one
+            // can start with no write: a card's /DREQ, or the bridge's request on the mirror's line.
+            bool enabled = false;
+            for (const Channel &c : ch_)
+                enabled = enabled || (c.ctrl & ENABLE);
+            if (!enabled)
+                maybe_armed_ = false;
             return false;
+        }
 
         bus.own_clock(clock_); // /DREQ and the hold-off as of the controller's clock
         const bool poll = waiting && poll_due(bus);
@@ -465,6 +474,11 @@ namespace ooe::emu
         if (wrote_ && !take_.on)
             idle_to(until); // a take the write armed asks the queue after the write's cycle, not during it
         wrote_ = false;
+        if (!take_.on && !maybe_armed_)
+        {
+            idle_to(until); // run5()'s answer with no channel armed (issue 123's C3): time passes, nothing taken
+            return true;
+        }
         run5(bus, until, locked);
         return true;
     }

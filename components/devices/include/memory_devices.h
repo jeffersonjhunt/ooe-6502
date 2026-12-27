@@ -4,7 +4,7 @@
  * @file memory_devices.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief RAM and ROM chips.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-10-18
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)

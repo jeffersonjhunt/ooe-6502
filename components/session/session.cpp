@@ -912,12 +912,16 @@ namespace ooe::emu
             bus.set_dma_observer(card_);
             bus.set_grant_observer(recorder_.get());
         }
+        // The tee, or its one observer straight (issue 123's C3); none with nobody watching.
+        CycleObserver *const watch = observers_.single() ? observers_.single()
+                                     : observers_.empty() ? nullptr
+                                                          : &observers_;
         if (cpu_)
-            cpu_->set_observer(&observers_);
+            cpu_->set_observer(watch);
         else
-            cpu816_->set_observer(&observers_);
+            cpu816_->set_observer(watch);
         if (pair_)
-            pair_->set_observer(&observers_); // CPU 1's cycles too, BusCycle::STATUS_CPU1 set
+            pair_->set_observer(watch); // CPU 1's cycles too, BusCycle::STATUS_CPU1 set
         if (auto *m = dynamic_cast<MachineObserver *>(caller))
             m->attach(bus, machine_->cpu(), [this] {
                 MachineObserver::CpuState st;

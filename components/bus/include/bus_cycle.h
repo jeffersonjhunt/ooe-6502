@@ -4,7 +4,7 @@
  * @file bus_cycle.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One bus cycle as the CPU's pins show it, and things that watch them.
- * @version 0.7.0
+ * @version 0.8.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -95,6 +95,9 @@ namespace ooe::emu
                 observers_.push_back(observer);
         }
         bool empty() const { return observers_.empty(); }
+        /// (ooe-6502 issue 123's C3) The one observer, when there is exactly one: given in the tee's place, its
+        /// cycles skip a call. Else nullptr.
+        CycleObserver *single() const { return observers_.size() == 1 ? observers_.front() : nullptr; }
         void on_cycle(const BusCycle &c) override
         {
             for (CycleObserver *o : observers_)
