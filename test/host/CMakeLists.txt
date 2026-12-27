@@ -343,7 +343,7 @@ target_link_libraries(test_nb_rev6 PRIVATE emu_test_api)
 target_compile_definitions(test_nb_rev6 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
 # The dual-816 card's CPU 1 and its switch (ooe-6502 issue 113): the newest kit's machine file made the card's.
 emu_add_test(test_cpu1)
-target_link_libraries(test_cpu1 PRIVATE emu_test_api)
+target_link_libraries(test_cpu1 PRIVATE emu_test_api emu_debug65816)
 target_compile_definitions(test_cpu1 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
 # The test API's raised IRQs (0.11.0: spurious_irq(), module_irq()), seen by a hand-written program on the kit's
 # machine.

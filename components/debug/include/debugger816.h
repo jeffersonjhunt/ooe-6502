@@ -4,8 +4,8 @@
  * @file debugger816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The line-command debugger for a W65C816S: its step, its registers, its disassembly, 24-bit breakpoints.
- * @version 0.2.0
- * @date 2026-12-26
+ * @version 0.3.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -31,6 +31,13 @@
  * decimal. A breakpoint is at a 24-bit address: it stops before the opcode fetch at PBR:PC. The disassembler
  * (disasm65816.h) shows the instruction at PC with the CPU's own widths, and `l` lists on at the widths the CPU
  * has now (a REP or SEP in the list doesn't change them).
+ *
+ * The dual-816 card's CPU 1 (0.3.0, ooe-6502 issue 114; the oocs wiki's "dual-816 E1 two cores", 3.8): given the pair
+ * (set_pair()), `cpu 0|1` selects a CPU, which the prompt names (prompt()). The views (registers, the listing at PC,
+ * the register edits) and the breakpoints are the selected CPU's, and a step runs the pair until the selected CPU has
+ * made its instruction, the other running what the pair's rule gives it meanwhile, so stepping doesn't change the
+ * run. A selected CPU that can't run (held in reset, parked, in WAI or STP) gets one step of the pair. Memory is read
+ * as CPU 0 sees it (CPU 1's private page isn't shown as CPU 1's). Without a pair it is as before.
  */
 
 #include <cstdint>
@@ -41,6 +48,7 @@
 
 #include "bus_trace.h"
 #include "cpu65816.h"
+#include "cpu_pair.h"
 #include "decoder.h"
 #include "symbols.h"
 
@@ -67,7 +75,7 @@ namespace ooe::emu
         /// in WAI or STP, and not first after a resume where it halted.
         bool check(uint32_t pc)
         {
-            if (breaks_.empty() || cpu_.state() != Cpu65816::State::Running)
+            if (breaks_.empty() || core().state() != Cpu65816::State::Running)
                 return false;
             if (skip_armed_)
             {
@@ -85,10 +93,20 @@ namespace ooe::emu
 
         /// What the run loop does after each instruction, so a step does the same.
         void on_step(std::function<void()> f) { after_step_ = std::move(f); }
-        /// (0.2.0) How a step runs the CPU's one instruction, in place of its step() and on_step()'s: the dual-816
-        /// card's pair (ooe-6502 issue 113) runs both cores until CPU 0 has made one, so CPU 1 keeps pace. None:
-        /// step().
-        void on_run_one(std::function<void()> f) { run_one_ = std::move(f); }
+        /// (0.3.0) The dual-816 card's two cores (not owned; nullptr: one CPU, as before), CPU 0 the debugger's `cpu`:
+        /// a step runs the pair (CpuPair::step(), then home()), and `after` after each of its steps, in place of
+        /// on_step()'s (the run loop's resets, NMI and START: the pair samples the IRQs).
+        void set_pair(CpuPair *pair, std::function<void()> after = {})
+        {
+            pair_ = pair;
+            after_pair_ = std::move(after);
+            if (!pair_)
+                selected_ = 0;
+        }
+        /// (0.3.0) The CPU the views show and a step steps: 0, or 1 after `cpu 1` with a pair.
+        unsigned selected() const { return selected_; }
+        /// (0.3.0) The prompt: "debug> ", or with a pair the selected CPU's, "debug cpu1> ".
+        std::string prompt() const { return pair_ ? "debug cpu" + std::to_string(selected_) + "> " : "debug> "; }
         /// Polled during a long step: true (Ctrl-C) cuts it short.
         void on_interrupt(std::function<bool()> f) { interrupted_ = std::move(f); }
         /// A command `name` showing what `show` returns; `help` its line in the help, ending in '\n'.
@@ -115,7 +133,10 @@ namespace ooe::emu
         /// @return whether it is new
         bool add_breakpoint(uint32_t addr) { return breaks_.insert(addr & 0xFFFFFF).second; }
         /// PBR and PC: where the next opcode is fetched.
-        uint32_t pc() const { return static_cast<uint32_t>(cpu_.regs().pbr) << 16 | cpu_.regs().pc; }
+        uint32_t pc() const { return static_cast<uint32_t>(core().regs().pbr) << 16 | core().regs().pc; }
+        /// The selected CPU's core.
+        Cpu65816 &core() { return pair_ ? pair_->core(selected_) : cpu_; }
+        const Cpu65816 &core() const { return pair_ ? pair_->core(selected_) : cpu_; }
 
     private:
         std::string step(unsigned count);
@@ -124,6 +145,8 @@ namespace ooe::emu
         std::string line_at(uint32_t pc, unsigned *length = nullptr) const;
         std::string set_registers(const std::vector<std::string> &settings);
         std::string breakpoints() const;
+        /// One instruction of the selected CPU's, by the pair: see set_pair().
+        void step_pair();
 
         Cpu65816 &cpu_;
         Decoder &bus_;
@@ -135,7 +158,9 @@ namespace ooe::emu
         bool skip_armed_{false}; ///< resumed: don't break at stop_pc_ first
         uint32_t stop_pc_{0};    ///< where it last halted or stepped to
         std::function<void()> after_step_;
-        std::function<void()> run_one_; ///< on_run_one()'s, or none
+        CpuPair *pair_{nullptr};          ///< set_pair()'s, or none
+        std::function<void()> after_pair_; ///< set_pair()'s
+        unsigned selected_{0};             ///< `cpu`'s
         std::function<bool()> interrupted_;
         struct View
         {

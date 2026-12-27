@@ -24,13 +24,34 @@
  * - cpu1_repeatable: two runs of the same two-CPU program give the same result, and so do one run as a single budget
  *   and one as many frames. The program's result depends on every instruction's order between the CPUs (a shared
  *   index read and written in separate instructions, and each CPU's timebase counter). Guards repeatable tests.
+ *
+ * CPU 1 in the debugger and the apps (ooe-6502 issue 114, Dual-816 E5):
+ *
+ * - debug_step_cpu1: stepping CPU 1 in the debugger (Debugger816's `cpu 1`, then `s`) moves only CPU 1's registers,
+ *   asked when the pair's rule has CPU 1 next. Guards the wrong CPU being stepped: stepping CPU 0 there would run
+ *   CPU 1's instruction and then CPU 0's, which moves CPU 0's.
+ * - trace_names_cpu: the --trace file (BusTrace) marks each cycle with its CPU, each opcode fetch's mark is the CPU
+ *   whose program is there, and each CPU's cycle numbers never go backwards. Guards a trace that mixes the two
+ *   (R118-6: CPU 1's cycles written as CPU 0's, the numbers going back). Under E4's whole instructions the two CPUs'
+ *   lines interleave an instruction at a time, so it is each CPU's numbers that go forward.
+ * - monsel_lights: MONSEL 2 shows CPU 1's accesses on the front panel's lights, and MONSEL 0 shows none of either
+ *   CPU's RAM cycles. Guards the lights following the wrong CPU: CPU 1 runs at $3000 (A12 set), CPU 0 at $2000 (A12
+ *   clear), so lights that followed CPU 0 would leave A12 dark.
+ * - profiler_per_cpu: with CPU 1 fitted and running, the cycle profiler counts each CPU's cycles apart (CPU 1's
+ *   instructions in CPU 1's profile only, CPU 0's in CPU 0's), and neither total wraps past its CPU's count. Guards
+ *   the underflow of R118-6 (CycleProfiler's `c.cycle - last_cycle_` across the two counts).
  */
 
 #include "harness.h"
 #include "scratch.h"
 #include "test_support.h"
 
+#include "bus_trace.h"
+#include "cpu_pair.h"
+#include "cycle_profiler.h"
+#include "debugger816.h"
 #include "dma_controller.h"
+#include "machine.h"
 #include "oo2_bridge.h"
 #include "ooe/test_api.h"
 
@@ -109,9 +130,11 @@ namespace
         bool ok{false};
 
         Dual(const std::vector<uint8_t> &cpu0, const std::vector<uint8_t> &cpu1,
-             const std::vector<std::pair<uint32_t, std::vector<uint8_t>>> &data = {})
+             const std::vector<std::pair<uint32_t, std::vector<uint8_t>>> &data = {},
+             CycleObserver *observer = nullptr)
         {
             rig.set_cpu1(true);
+            rig.set_observer(observer); // before load(): the reset is seen too
             ok = rig.load(machine(true));
             if (!ok)
             {
@@ -371,3 +394,177 @@ TEST(cpu1_repeatable)
 }
 
 int main() { return ooe::test::run_all(); }
+
+// ---- CPU 1 in the debugger and the apps (ooe-6502 issue 114) ---------------------------------------------------------
+
+namespace
+{
+    constexpr uint16_t CPU0_LOOP = CPU0_START + 0x40; ///< CPU 0's loop, after its start (A12 clear)
+    /// iny; bra back: CPU 0's loop. inx; bra back: CPU 1's. Each instruction moves a register (PC at least).
+    const std::vector<uint8_t> LOOP0 = {0xC8, 0x80, 0xFD}, LOOP1 = {0xE8, 0x80, 0xFD};
+
+    /// CPU 0's program: `before`, CPU 1 started, then its loop at CPU0_LOOP.
+    std::vector<uint8_t> cpu0_program(const std::vector<uint8_t> &before = {})
+    {
+        std::vector<uint8_t> v = before;
+        v += start_cpu1(CPU0_LOOP);
+        v.resize(CPU0_LOOP - CPU0_START, 0xEA); // nop up to the loop
+        v += LOOP0;
+        return v;
+    }
+
+    bool same(const Registers816 &a, const Registers816 &b)
+    {
+        return a.pc == b.pc && a.a == b.a && a.x == b.x && a.y == b.y && a.s == b.s && a.d == b.d && a.dbr == b.dbr &&
+               a.pbr == b.pbr && a.p == b.p && a.e == b.e;
+    }
+} // namespace
+
+TEST(debug_step_cpu1)
+{
+    // The emulator's own wiring (apps/emu): the machine, CPU 0, the pair and the debugger on them.
+    MachineOptions options;
+    options.cpu1 = true;
+    std::string error;
+    std::unique_ptr<Machine> dual = Machine::load(machine(true), options, error);
+    if (!dual)
+        std::printf("  %s\n", error.c_str());
+    REQUIRE(dual);
+    REQUIRE(dual->cpu1());
+    Decoder &bus = dual->bus();
+    Cpu65816 cpu(bus);
+    CpuPair pair(cpu, bus);
+    Symbols symbols;
+    Debugger816 debugger(cpu, bus, symbols);
+    debugger.set_pair(&pair);
+    const std::vector<uint8_t> cpu0 = cpu0_program();
+    for (size_t i = 0; i < cpu0.size(); ++i)
+        bus.write_physical(CPU0_START + static_cast<uint32_t>(i), cpu0[i]);
+    for (size_t i = 0; i < LOOP1.size(); ++i)
+        bus.write_physical(CPU1_START + static_cast<uint32_t>(i), LOOP1[i]);
+    bus.write_physical(0x00FFFC, static_cast<uint8_t>(CPU0_START));
+    bus.write_physical(0x00FFFD, static_cast<uint8_t>(CPU0_START >> 8));
+    bus.reset();
+    cpu.reset();
+    pair.reset();
+
+    // Both in their loops, then to where the rule has CPU 1 next.
+    for (unsigned i = 0; i < 2000 && !(pair.started() && pair.core(1).regs().x >= 4 && pair.next() == 1); ++i)
+    {
+        pair.step();
+        pair.home();
+    }
+    REQUIRE(pair.started());
+    REQUIRE(pair.next() == 1);
+    CHECK(debugger.command("cpu 1").find("CPU 1: ") == 0);
+    CHECK_EQ(debugger.prompt(), std::string("debug cpu1> "));
+    const Registers816 cpu0_before = pair.core(0).regs(), cpu1_before = pair.core(1).regs();
+    debugger.command("s");
+    CHECK(same(pair.core(0).regs(), cpu0_before)); // CPU 0 not stepped
+    CHECK(!same(pair.core(1).regs(), cpu1_before)); // CPU 1 made its instruction
+    CHECK(pair.core(1).regs().pc != cpu1_before.pc);
+}
+
+TEST(trace_names_cpu)
+{
+    const std::string path = scratch.file("dual.trace");
+    std::FILE *out = std::fopen(path.c_str(), "w");
+    REQUIRE(out);
+    {
+        Dual m(cpu0_program(), LOOP1);
+        REQUIRE(m.ok);
+        BusTrace trace(out, m.rig.session().machine().bus(), "cpu w65c816s");
+        trace.set_cpu1(true);
+        m.rig.set_observer(&trace);
+        REQUIRE(m.rig.run_until([](const Rig &r) { return r.cpu1_started(); }, ms(50)));
+        m.rig.run_for(ms(1)); // both in their loops a while
+        m.rig.set_observer(nullptr);
+    }
+    std::fclose(out);
+
+    std::ifstream in(path);
+    uint64_t last[2] = {0, 0};
+    unsigned lines[2] = {0, 0}, bad = 0, backwards = 0, misplaced = 0;
+    for (std::string line; std::getline(in, line);)
+    {
+        if (line.empty() || line[0] == '#')
+            continue;
+        std::istringstream f(line);
+        std::string cycle, addr, data, rw, sig, module, cpu, more;
+        f >> cycle >> addr >> data >> rw >> sig >> module >> cpu;
+        if (cpu != "0" && cpu != "1")
+        {
+            if (++bad <= 3)
+                std::printf("  no CPU field: '%s'\n", line.c_str());
+            continue;
+        }
+        const unsigned n = cpu == "1" ? 1u : 0u;
+        const uint64_t c = std::stoull(cycle);
+        if (lines[n] && c < last[n] && ++backwards <= 3)
+            std::printf("  CPU %u's cycles go back: %llu after %llu\n", n, static_cast<unsigned long long>(c),
+                        static_cast<unsigned long long>(last[n]));
+        last[n] = c;
+        ++lines[n];
+        // An opcode fetch is its own CPU's: CPU 1's program at $3000, CPU 0's below it.
+        const unsigned long a = std::stoul(addr, nullptr, 16);
+        if (sig[0] == 'S' && (n == 1) != (a >= CPU1_START && a < CPU1_START + LOOP1.size()) && ++misplaced <= 3)
+            std::printf("  CPU %u's fetch at %s\n", n, addr.c_str());
+    }
+    CHECK_EQ(bad, 0u);
+    CHECK_EQ(backwards, 0u);
+    CHECK_EQ(misplaced, 0u);
+    CHECK(lines[0] > 0);
+    CHECK(lines[1] > 0);
+}
+
+TEST(monsel_lights)
+{
+    for (const uint8_t monsel : {B::MONSEL_CPU1, B::MONSEL_NONE})
+    {
+        std::printf("  MONSEL %u\n", monsel);
+        Dual m(cpu0_program(store(NB + B::MONSEL, monsel)), LOOP1);
+        REQUIRE(m.ok);
+        m.rig.session().set_lights(true);
+        REQUIRE(m.rig.run_until([](const Rig &r) { return r.cpu1_started(); }, ms(50)));
+        m.rig.run(100);
+        (void)m.rig.session().lights(); // from here: both CPUs in their loops
+        m.rig.run_for(ms(1));
+        const ConsoleCard::Lights l = m.rig.session().lights();
+        std::printf("  A12 %.3f, A13 %.3f over %llu cycles\n", static_cast<double>(l.addr[12]),
+                    static_cast<double>(l.addr[13]), static_cast<unsigned long long>(l.cycles));
+        if (monsel == B::MONSEL_CPU1)
+        {
+            CHECK(l.cycles > 0);
+            CHECK(l.addr[12] > 0.5f); // CPU 1's fetches at $3000-$3002: A12 set in every one
+        }
+        else
+        {
+            CHECK_EQ(l.addr[12], 0.0f); // no RAM cycle of either CPU's on the backplane
+            CHECK_EQ(l.addr[13], 0.0f);
+        }
+    }
+}
+
+TEST(profiler_per_cpu)
+{
+    CycleProfiler profiler; // before the Rig: it outlives the machine it watches
+    Dual m(cpu0_program(), LOOP1, {}, &profiler);
+    REQUIRE(m.ok);
+    REQUIRE(m.rig.run_until([](const Rig &r) { return r.cpu1_started(); }, ms(50)));
+    m.rig.run_for(ms(1));
+    profiler.catch_up();
+    const CycleProfiler *cpu1 = profiler.cpu1();
+    REQUIRE(cpu1 != nullptr);
+    std::printf("  CPU 0: %llu of %llu cycles; CPU 1: %llu of %llu\n", static_cast<unsigned long long>(profiler.total()),
+                static_cast<unsigned long long>(m.rig.cycles(0)), static_cast<unsigned long long>(cpu1->total()),
+                static_cast<unsigned long long>(m.rig.cycles(1)));
+    CHECK(profiler.total() > 0);
+    CHECK(profiler.total() <= m.rig.cycles(0)); // a wrapped count is near 2^64
+    CHECK(cpu1->total() > 0);
+    CHECK(cpu1->total() <= m.rig.cycles(1));
+    // Each CPU's instructions in its own profile only.
+    CHECK(cpu1->instruction(CPU1_START).executions > 0);
+    CHECK_EQ(profiler.instruction(CPU1_START).executions, 0u);
+    CHECK(profiler.instruction(CPU0_LOOP).executions > 0);
+    CHECK_EQ(cpu1->instruction(CPU0_LOOP).executions, 0u);
+}

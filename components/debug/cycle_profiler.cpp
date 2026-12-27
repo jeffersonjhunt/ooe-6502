@@ -58,8 +58,26 @@ namespace ooe::emu
         ring_n_ = 0;
     }
 
+    void CycleProfiler::attach_cpu1(ReadCpu read)
+    {
+        if (!bus_)
+            return;
+        if (!cpu1_)
+        {
+            cpu1_ = std::make_unique<CycleProfiler>();
+            cpu1_->second_ = true;
+        }
+        cpu1_->attach(*bus_, cpu_, std::move(read));
+        cpu1_on_ = true;
+    }
+
     void CycleProfiler::detach()
     {
+        if (cpu1_on_)
+        {
+            cpu1_->detach();
+            cpu1_on_ = false;
+        }
         if (!bus_)
             return;
         catch_up();
@@ -76,8 +94,18 @@ namespace ooe::emu
     {
         if (c.dma || c.master || !bus_)
             return; // the bus masters' cycles are counted from the decoder's stolen_cycles()
-        const uint64_t stolen_now = bus_->stolen_cycles();
         const unsigned waits = bus_->wait_states(), stolen = bus_->stolen();
+        if ((c.status & BusCycle::STATUS_CPU1) && !second_)
+        {
+            // CPU 1's: its own count, in its own profile; what was taken inside it isn't CPU 0's.
+            last_stolen_ += stolen;
+            if (cpu1_on_)
+                cpu1_->on_cycle(c);
+            return;
+        }
+        if (cpu1_on_)
+            cpu1_->skip_stolen(stolen); // and what was taken inside CPU 0's isn't CPU 1's
+        const uint64_t stolen_now = bus_->stolen_cycles();
         uint64_t delta = 0, taken = 0;
         if (fresh_) // a machine's first cycle: its own and what was taken before it
         {
@@ -137,6 +165,14 @@ namespace ooe::emu
         ring_n_ = 0;
         longest_ = IrqOff{};
         off_since_ = 0;
+        if (cpu1_)
+            cpu1_->clear();
+    }
+
+    void CycleProfiler::skip_stolen(uint64_t n)
+    {
+        if (!fresh_)
+            last_stolen_ += n;
     }
 
     CycleProfiler::Instruction &CycleProfiler::at(uint32_t address)
@@ -382,6 +418,12 @@ namespace ooe::emu
                 << '\n';
         else
             out << "irqoff 0 - -\n";
+        if (cpu1_)
+        {
+            cpu1_->catch_up();
+            out << "cpu1 " << cpu1_->total() << ' ' << cpu1_->dma() << ' ' << cpu1_->entry() << ' '
+                << cpu1_->interrupt() << '\n';
+        }
         for (size_t page = 0; page < pages_.size(); ++page)
         {
             if (!pages_[page])

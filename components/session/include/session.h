@@ -4,8 +4,8 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.9.0
- * @date 2026-12-26
+ * @version 0.10.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -69,6 +69,12 @@
  * card halts both: its address compare is asked only before CPU 0's instructions (its MONSEL's choice is issue 114's),
  * and a CONT while halted lets one instruction through, of whichever core the rule picks. The per-CPU calls,
  * regs816(cpu), cycles(cpu), waiting(cpu) and stopped(cpu), and run_one(), are additive; the others mean CPU 0.
+ *
+ * CPU 1 in the debugger and the apps (0.10.0, ooe-6502 issue 114): the Console card's compare sees the fetches of the
+ * CPU that MONSEL names (CPU 0's while it names none, as before), and its lights what that CPU's copies show (the
+ * bridge's Route::COPY). step_cpu(cpu) is a debugger's step of either CPU. set_cpu1() sets the switch for the next
+ * build (a power cycle), as the apps' settings do, and cpu1_socket() says whether the machine file has CPU 1's line at
+ * all. A MachineObserver is told of CPU 1 (MachineObserver::attach_cpu1()). All additive.
  */
 
 #include <array>
@@ -172,6 +178,12 @@ namespace ooe::emu
         /// One instruction: with CPU 1 fitted, of the core the pair's rule picks (CPU 1's don't move cycles()); else
         /// run(1). For a break on either core.
         RunResult run_one();
+        /// (0.10.0) A debugger's step of CPU `cpu` (0 or 1), the card halted or not: with the card halted, CONT's one
+        /// instruction at a time (Console card's CONT, so LOCK still stops it), until CPU `cpu` has made one; the
+        /// other runs what the pair's rule gives it meanwhile, so a step doesn't change the run. A CPU that can't run
+        /// (held in reset, parked, in WAI or STP), or a machine with one CPU, gets one instruction of whichever core
+        /// runs next, as CONT does.
+        RunResult step_cpu(unsigned cpu);
 
         /// The keyswitch from OFF to RUN: a new machine from the same files
         /// (RAM forgets), the panel's switches as they were, a cold start. The system
@@ -305,6 +317,14 @@ namespace ooe::emu
         }
         /// The dual-816 card's CPU 1 is fitted (Config::cpu1 and the machine file's line): the Session runs a CpuPair.
         bool cpu1_fitted() const { return pair_ != nullptr; }
+        /// (0.10.0) The machine file has CPU 1's line (Machine::cpu1_line()), fitted or not: the switch can fit it.
+        bool cpu1_socket() const { return machine_->cpu1_line() != 0; }
+        /// (0.10.0) The CPU 1 switch for the next build (power_cycle(), set_cartridge()): the running machine keeps
+        /// what it was built with. Config::cpu1's.
+        void set_cpu1(bool on) { config_.cpu1 = on; }
+        bool cpu1_switch() const { return config_.cpu1; }
+        /// (0.10.0) The CPU whose fetches the Console card's compare sees: MONSEL's (revision 6), else CPU 0.
+        unsigned watched_cpu() const;
         /// CPU 1 is out of reset (RUN1 set and its reset made); false with none fitted.
         bool cpu1_started() const { return pair_ && pair_->started(); }
         /// CPU `cpu`'s registers, count, WAI and STP: 0 the calls above; 1 CPU 1's, at their defaults (0, false) with
@@ -499,6 +519,11 @@ namespace ooe::emu
         RunResult run_core(Cpu &cpu, uint64_t budget);
         /// The run loop with CPU 1 fitted: run_core()'s, around CpuPair::step(); `one`: a single step.
         RunResult run_pair(CpuPair &pair, uint64_t budget, bool one = false);
+        /// CONT if the card is halted, then run_one(): step_cpu()'s one try.
+        RunResult step_one();
+        /// step_cpu()'s bound on its tries: the core asked for runs within an instruction of the other's, so it is
+        /// reached long before; this only ends a step the rule could never give.
+        static constexpr unsigned STEP_CPU_LIMIT = 64;
         /// Build everything from config_, with the system flash's kept bytes as the running machine has them;
         /// `new_cartridge`: but image 0 and set 0 from config_'s files (none: erased), as a first
         /// build does too; either records their bytes in row_.
@@ -528,6 +553,8 @@ namespace ooe::emu
         /// The dual-816 card's two cores (cpu816_ and CPU 1) when CPU 1 is fitted, else nullptr. After cpu816_ and
         /// machine_, so it goes first.
         std::unique_ptr<CpuPair> pair_;
+        unsigned last_turn_{0}; ///< the core run_pair() last stepped
+        uint64_t turns_{0};     ///< run_pair()'s steps, for step_cpu() to see one was made
         ConsoleCard *card_{nullptr};
         /// A step (CONT while halted) was let through to a CPU in WAI: the run goes on, not asking the card, until
         /// an interrupt ends the WAI; then the card, still halted, stops it on the next instruction.

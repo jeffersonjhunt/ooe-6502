@@ -29,7 +29,7 @@ namespace ooe::emu
         debugger_.on_step([this] { after_step(); });
         if constexpr (std::is_same_v<Cpu, Cpu65816>)
             if (pair_)
-                debugger_.on_run_one([this] { step_pair_once(); });
+                debugger_.set_pair(pair_, [this] { after_step(false); }); // its step, of the selected CPU
         debugger_.on_interrupt([&signals] { return signals.quit != 0 || signals.interrupt != 0; });
 
         // Paced from (start, start_cycles), re-based whenever the rate changes
@@ -52,7 +52,7 @@ namespace ooe::emu
             if (halted())
             {
                 std::string line;
-                if (!terminal_.read_line("debug> ", line, signals.quit))
+                if (!terminal_.read_line(prompt().c_str(), line, signals.quit))
                     break; // end of input, or a signal: either way, done
                 signals.interrupt = 0;
                 signals.in_command = 1;
@@ -125,26 +125,6 @@ namespace ooe::emu
     }
 
     template <typename Cpu>
-    void BasicEmulator<Cpu>::step_pair_once()
-    {
-        if constexpr (std::is_same_v<Cpu, Cpu65816>)
-        {
-            // The debugger's step (R118-4): the pair until CPU 0 has made its instruction (or its idle cycle), or has
-            // been brought level past where it was by CPU 1's, so CPU 1 is never left behind, as Session::run(1).
-            const uint64_t start = cpu_.cycles();
-            for (;;)
-            {
-                const unsigned n = pair_->next();
-                pair_->step();
-                pair_->home();
-                after_step(false);
-                if (n == 0 || cpu_.cycles() != start)
-                    break;
-            }
-        }
-    }
-
-    template <typename Cpu>
     void BasicEmulator<Cpu>::run_pair_slice()
     {
         if constexpr (std::is_same_v<Cpu, Cpu65816>)
@@ -155,15 +135,26 @@ namespace ooe::emu
                 if (cpu_.state() == Cpu::State::Stopped && !pair_->cpu1_alive())
                     break; // CPU 0 stopped, CPU 1 neither running nor able to wake: reported below
                 const unsigned n = pair_->next();
-                if (n == 0 && debugger_.check(break_pc()))
+                const Registers816 &rn = pair_->core(n).regs();
+                const uint32_t pc = static_cast<uint32_t>(rn.pbr) << 16 | rn.pc;
+                // The debugger's breakpoints are its selected CPU's; the card's compare sees MONSEL's CPU's fetches
+                // (CPU 0's while it names none), asked with the bus that CPU's (ooe-6502 issue 114).
+                if (n == debugger_.selected() && debugger_.check(pc))
                 {
                     terminal_.write("\n" + debugger_.halt("break"));
                     break;
                 }
-                if (card_ && (n == 0 || card_->halted()) && !card_->may_run_long(break_pc()))
+                const bool watched = n == watched_cpu();
+                if (card_ && (watched || card_->halted()))
                 {
-                    terminal_.write("\n" + debugger_.halt("panel"));
-                    break;
+                    if (n == 1 && watched)
+                        bus_.select_cpu(1, pair_->core(1).cycles());
+                    if (!card_->may_run_long(pc))
+                    {
+                        pair_->home();
+                        terminal_.write("\n" + debugger_.halt("panel"));
+                        break;
+                    }
                 }
                 pair_->step();
                 pair_->home(); // the rest, and the debugger, are CPU 0's
