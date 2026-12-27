@@ -349,7 +349,11 @@ namespace ooe::emu
         {
             const Resumable816::Pending &q = r.pending();
             uint8_t v = 0;
-            if (!attempt(k, static_cast<Kind>(q.kind), q.addr, q.data, q.status, q.count, q.vector, v))
+            // Part-way, its turn is first()'s, by the same rule on the same counts (p.pos and p.other), and later() let
+            // go of its lock when it paused: the lock's half alone. Before its first cycle, the whole rule.
+            const auto kind = static_cast<Kind>(q.kind);
+            if (mid_[k] && p.by_other ? !admit(k, kind, q.addr, q.data, q.status, q.count, q.vector, v)
+                                      : !attempt(k, kind, q.addr, q.data, q.status, q.count, q.vector, v))
             {
                 p.pos = q.count + p.stall;
                 return false;
