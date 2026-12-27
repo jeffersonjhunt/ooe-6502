@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.26.0
- * @date 2026-12-26
+ * @version 0.27.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -96,7 +96,9 @@
  *   instruction at a time on one decoder. select_cpu() says which makes the cycles from there: its time and its last
  *   pins come back, the other's are kept, and the bridge is told (NorthBridge::set_reader()), so its copies of the
  *   registers, the private page and the queue's per-CPU state are that CPU's. irq(cpu) is that CPU's /IRQ. A machine
- *   with one CPU never calls them: cpu() stays 0, and every path is CPU 0's as before.
+ *   with one CPU never calls them: cpu() stays 0, and every path is CPU 0's as before. 0.27.0 (issue 115): the pair
+ *   interleaves the cores cycle by cycle, selecting the CPU before each cycle; memory_write_long() is its lock rule's
+ *   question.
  * - Apple IIe mode's $C000 page (the OO-2's, 0.23.0): its bridge maps it in
  *   Space::Io past the 64 KB of blocks, and gives the lines each address's
  *   cycle carries (NorthBridge::page_lines(): $00C0xx and the card that
@@ -809,6 +811,10 @@ namespace ooe::emu
         void select_cpu(unsigned cpu, uint64_t now);
         /// The CPU making the cycles: 0, or 1 after select_cpu(1).
         unsigned cpu() const { return cpu_; }
+        /// (0.27.0) A write by the CPU now making cycles (select_cpu()) to `addr` with pins `status` would reach memory:
+        /// a mapping in the memory space (or the top megabyte's), not the bridge's own answer, the aperture or a card's
+        /// register. CpuPair's lock rule (oo-2's hw/design.md, the reference model): the other CPU's lock holds it.
+        bool memory_write_long(uint32_t addr, uint8_t status) const;
         /// The bridge's hold on CPU 1 (NorthBridge::cpu1_control()).
         uint8_t cpu1_control() const { return bridge_->cpu1_control(); }
         /// The alongside master's work up to now() (BusMaster::catch_up()), between instructions.

@@ -51,6 +51,15 @@ namespace ooe::emu
         return Access{addr & (PHYSICAL_SPACE - 1), IDLE_MODULE};
     }
 
+    bool Decoder::memory_write_long(uint32_t addr, uint8_t status) const
+    {
+        const Route r = bridge_->route_long(addr, status, false, true);
+        if (r.driven() || (r.flags & Route::BP_APERTURE))
+            return false;
+        const Space space = space_of(r.where);
+        return (space == Space::Memory || space == Space::TopRam) && find(r.where) != nullptr;
+    }
+
     Access Decoder::lines_long(uint32_t addr) const
     {
         const Route r = bridge_->route_long(addr, status_, false, false);

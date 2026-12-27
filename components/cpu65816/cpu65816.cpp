@@ -33,10 +33,10 @@ namespace ooe::emu
     uint8_t Cpu65816::read(uint32_t addr, uint8_t pins)
     {
         ++cycles_;
-        const uint8_t v = bus_.read_cycle(addr, static_cast<uint8_t>(pins | (regs_.e ? BusCycle::STATUS_E : 0) |
+        const uint8_t v = bus_->read_cycle(addr, static_cast<uint8_t>(pins | (regs_.e ? BusCycle::STATUS_E : 0) |
                                                                      (lock_ ? BusCycle::STATUS_MLB : 0)));
-        cycles_ += bus_.wait_states();
-        if (bus_.take_abort())
+        cycles_ += bus_->wait_states();
+        if (bus_->take_abort())
             abort_pin_ = true;
         if (observer_)
         {
@@ -54,12 +54,12 @@ namespace ooe::emu
     {
         ++cycles_;
         if (pins)
-            bus_.write_cycle(addr, data, static_cast<uint8_t>(pins | (regs_.e ? BusCycle::STATUS_E : 0) |
+            bus_->write_cycle(addr, data, static_cast<uint8_t>(pins | (regs_.e ? BusCycle::STATUS_E : 0) |
                                                               (lock_ ? BusCycle::STATUS_MLB : 0)));
         else
-            bus_.idle();
-        cycles_ += bus_.wait_states();
-        if (bus_.take_abort())
+            bus_->idle();
+        cycles_ += bus_->wait_states();
+        if (bus_->take_abort())
             abort_pin_ = true;
         if (observer_)
         {
@@ -75,9 +75,9 @@ namespace ooe::emu
     void Cpu65816::io(uint32_t addr)
     {
         ++cycles_;
-        bus_.idle();
-        cycles_ += bus_.wait_states();
-        if (bus_.take_abort())
+        bus_->idle();
+        cycles_ += bus_->wait_states();
+        if (bus_->take_abort())
             abort_pin_ = true;
         if (observer_)
         {
@@ -93,9 +93,9 @@ namespace ooe::emu
     uint8_t Cpu65816::vector_read(uint16_t addr)
     {
         vpb_ = true;
-        bus_.vector_pull(true);
+        bus_->vector_pull(true);
         const uint8_t v = read(addr, VDA);
-        bus_.vector_pull(false);
+        bus_->vector_pull(false);
         vpb_ = false;
         return v;
     }
@@ -253,8 +253,8 @@ namespace ooe::emu
         if (state_ != State::Running)
         {
             ++cycles_;
-            bus_.idle();
-            const unsigned held = bus_.wait_states();
+            bus_->idle();
+            const unsigned held = bus_->wait_states();
             cycles_ += held;
             return 1 + held;
         }

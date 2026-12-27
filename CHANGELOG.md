@@ -53,6 +53,14 @@ CPU 0 has made its instruction, so CPU 1 keeps pace. With CPU 0 in STP the machi
 WAI, its tick or an IPI still wakes it. A speed change while CPU 1 is behind keeps its cycles' times. The test API is
 0.16.0, the C API 0.12.0.
 
+The dual-816 card's two CPUs share the bus cycle by cycle (ooe-6502 issue 115), in the order of the card's reference
+model (oo-2's hw/design.md, "The dual-816 card in the emulator"): the cycle that starts first is made first, CPU 1's
+cycle 16 master ticks after CPU 0's, and the order holds inside instructions. CPU 1 can see a 16-bit word CPU 0 is
+writing half-written, as the card would. While one CPU holds the lock (MLB), the other's locked cycles and writes to
+memory wait, and DMA revision 5's writes to RAM wait for either CPU's. With CPU 1 off, or idle (in WAI, parked, held),
+the machine runs as before. A CPU part-way through an instruction shows the registers of its start until it is whole;
+the test API's `break_at_long(1, ...)` stops only between CPU 1's instructions (test API 0.16.1).
+
 The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
 `wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
 

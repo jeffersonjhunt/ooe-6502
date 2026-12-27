@@ -1,10 +1,11 @@
 /**
  * @file test_cpu1.cpp
- * @brief The dual-816 card's CPU 1 and its switch (ooe-6502 issue 113, Dual-816 E4).
+ * @brief The dual-816 card's CPU 1 and its switch (ooe-6502 issues 113 and 115, Dual-816 E4 and E6).
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/design.md (main d370ed1), "Starting CPU 1", "Revision 6: the dual-816 card's registers" and "The dual-816
- * card in the emulator", is the spec; the design of the two cores is issue 110's (E1, option (b): whole instructions).
+ * card in the emulator", is the spec; the design of the two cores is issue 110's (E1): option (b), whole
+ * instructions, in E4; option (a), cycle by cycle, in E6 (issue 115).
  * The kit's machine file (oo2/0.15) made the new card's: `northbridge oo2 rev=6`, `dma ... rev=5` and CPU 1's line,
  * `cpu w65c816s name=cpu1`, fitted by the test API's set_cpu1(). The programs are 65816 code put in RAM, started
  * from it (`bootsel`), CPU 0 starting CPU 1 by START1 and RUN1 as the spec's start does.
@@ -16,8 +17,14 @@
  *   waits, so the write is never lost under INC's, with CPU 0 running its own INC, which locks and ends, beside it.
  *   Guards DMA's RAM writes ignoring CPU 1's lock (fails with the lock never seen: no copy's write stands). One lock
  *   flag shared by the two CPUs passes it under E4's whole instructions: no cycle of CPU 0's falls inside CPU 1's
- *   locked instruction, so the shared flag can only hold a DMA write a cycle longer, never release CPU 1's lock; the
- *   copy a CPU (R117-5) is for issue 115's interleave.
+ *   locked instruction, so the shared flag can only hold a DMA write a cycle longer, never release CPU 1's lock;
+ *   cpu1_lock_held_across_cpu0 is that case.
+ * - cpu1_torn_word (issue 115): CPU 1 reads a 16-bit word while CPU 0 writes it without the lock, and sees it
+ *   half-written, as the card's CPUs would. Guards whole instructions hiding a real fault (fails with each instruction
+ *   run whole: CPU 1 never sees one).
+ * - cpu1_lock_held_across_cpu0 (issue 115): with the cores interleaved, CPU 0 letting its own lock go while CPU 1 is
+ *   part-way through its locked INC doesn't let go of CPU 1's: DMA revision 5's write to the counter still waits.
+ *   Guards one CPU's lock clearing the other's (fails with one lock flag shared by the two CPUs in DMA).
  * - cpu1_ipi_wakes_wai: an IPI wakes CPU 1 from WAI, and so does one sent just before the WAI. Guards a lost wake-up.
  * - cpu1_switch_off: with the switch off, the machine boots to the monitor's prompt and SEEN stays 0 after RUN1 is
  *   set; with it on, the same file gives SEEN 1. Guards the single-CPU machine.
@@ -210,6 +217,106 @@ TEST(cpu1_dma_waits_lock)
         stood += m.rig.peek_physical(KEPT + i) == 0x80;
     CHECK_EQ(stood, ROUNDS);
     CHECK(m.word(OWN) != 0); // CPU 0's own INC ran
+}
+
+TEST(cpu1_torn_word)
+{
+    // CPU 0 writes a 16-bit word, $0000 then $FFFF and round again, without the lock: PEA, whose two writes are the
+    // high byte then the low (a push's order), with S put at the word each time. CPU 1 reads it with LDA, the low byte
+    // then the high, until it sees one half-written ($00FF or $FF00), which it keeps, then flags and stops. The two
+    // CPUs' cycles alternate on the card, so CPU 1's read can fall between the push's two writes. (A STA's writes
+    // are low byte first, as LDA's reads are: in step, cycle for cycle, they can't tear one another.)
+    constexpr uint32_t WORD = 0x004000, TORN = 0x004100, SEEN = 0x004102;
+    const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+    const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = lo(main0); // its jmp: to what follows
+    cpu0[cpu0.size() - 1] = mid(main0);
+    cpu0 += {0x18, 0xFB, 0xC2, 0x30};            // clc; xce; rep #$30
+    cpu0 += {0xA9, lo(WORD + 1), mid(WORD + 1)}; // lda #WORD+1
+    cpu0 += {0x1B, 0xF4, 0x00, 0x00};            // tcs; pea $0000
+    cpu0 += {0x1B, 0xF4, 0xFF, 0xFF};            // tcs; pea $FFFF
+    cpu0 += {0x80, static_cast<uint8_t>(-10)};   // bra to the first tcs
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0xC2, 0x30}; // clc; xce; rep #$30
+    cpu1 += {0xAD, lo(WORD), mid(WORD)};                  // lda WORD
+    cpu1 += {0xC9, 0xFF, 0x00, 0xF0, 0x07};               // cmp #$00FF; beq kept
+    cpu1 += {0xC9, 0x00, 0xFF, 0xF0, 0x02};               // cmp #$FF00; beq kept
+    cpu1 += {0x80, static_cast<uint8_t>(-15)};            // bra to the lda
+    cpu1 += {0x8D, lo(TORN), mid(TORN)};                  // kept: sta TORN
+    cpu1 += {0xA9, 0x01, 0x00, 0x8D, lo(SEEN), mid(SEEN)}; // lda #1; sta SEEN
+    cpu1 += {0xDB};                                       // stp
+    Dual m(cpu0, cpu1, {{WORD, {0, 0}}, {TORN, {0, 0, 0, 0}}});
+    REQUIRE(m.ok);
+    CHECK(m.rig.run_until([&](const Rig &) { return m.word(SEEN) == 1; }, ms(20), cpu_cycles(100)));
+    CHECK(m.rig.cpu1_started());
+    const uint16_t torn = m.word(TORN);
+    std::printf("  CPU 1 read $%04X\n", torn);
+    CHECK(torn == 0x00FF || torn == 0xFF00);
+}
+
+TEST(cpu1_lock_held_across_cpu0)
+{
+    // CPU 0 runs locked INCs on its own word, one after another, without end: its lock taken and let go every few
+    // cycles. CPU 1 sets the counter to 0, has DMA copy over it (RAM to RAM) words of $8000 that end on the counter,
+    // more of them each round (so the last lands at a new place in its loop), and adds to the counter with INC (16
+    // bits, locked) until the copy is done, then keeps the counter's high byte: $80 if the copy's write stood, 0 if
+    // INC's write took it back. 24 rounds. With the cores interleaved, CPU 0's cycles fall inside CPU 1's INC, CPU 0's
+    // lock let go just before; that must not let DMA's write in.
+    using D = DmaController;
+    constexpr uint32_t DMA = 0xF88000, SOURCE = 0x005000, OWN = 0x004100, KEPT = 0x004200, FINISHED = 0x004300,
+                       TWICE = 0x004400;
+    constexpr unsigned ROUNDS = 24;
+    const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+    const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+    const auto hi = [](uint32_t a) { return static_cast<uint8_t>(a >> 16); };
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = lo(main0); // its jmp: to what follows
+    cpu0[cpu0.size() - 1] = mid(main0);
+    cpu0 += {0x18, 0xFB, 0xC2, 0x30};              // clc; xce; rep #$30
+    cpu0 += {0xEE, lo(OWN), mid(OWN), 0x80, 0xFB}; // inc OWN (16 bits, locked); bra back
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20}; // clc; xce; rep #$10; sep #$20
+    cpu1 += store(DMA + D::CONTROL, 0x71);                           // on, no burst limit
+    cpu1 += store(DMA + D::CARD, D::CARD_NONE);
+    cpu1 += {0xA0, 0x00, 0x00}; // ldy #0: the round
+    const size_t round = cpu1.size();
+    cpu1 += store(COUNTER, 0x00);
+    cpu1 += store(COUNTER + 1, 0x00);
+    for (unsigned i = 0; i < 3; ++i)
+        cpu1 += store(DMA + D::ADDR + i, static_cast<uint8_t>(SOURCE >> 8 * i));
+    cpu1 += {0xC2, 0x20, 0x98, 0x0A, 0x8D, lo(TWICE), mid(TWICE)}; // rep #$20; tya; asl a; sta TWICE: 2 x the round
+    cpu1 += {0xA9, lo(COUNTER), mid(COUNTER), 0x38, 0xED, lo(TWICE), mid(TWICE)}; // lda #COUNTER; sec; sbc TWICE
+    cpu1 += {0x8F, lo(DMA + D::DEST), mid(DMA + D::DEST), hi(DMA + D::DEST)};    // sta DEST: the counter, less that
+    cpu1 += {0xAD, lo(TWICE), mid(TWICE), 0x1A, 0x1A};                            // lda TWICE; inc a; inc a
+    cpu1 += {0x8F, lo(DMA + D::COUNT), mid(DMA + D::COUNT), hi(DMA + D::COUNT)}; // sta COUNT: to the counter's end
+    cpu1 += {0xE2, 0x20};                                                         // sep #$20
+    cpu1 += store(DMA + D::DEST + 2, static_cast<uint8_t>(COUNTER >> 16));
+    cpu1 += store(DMA + D::MODE, D::MEM_TO_MEM);
+    cpu1 += store(DMA + D::CTRL, D::ENABLE | D::REQ);
+    cpu1 += {0xC2, 0x20};                      // rep #$20: A 16 bits
+    cpu1 += {0xEE, lo(COUNTER), mid(COUNTER)}; // inc COUNTER (locked)
+    cpu1 += {0xAF, lo(DMA + D::STATUS), mid(DMA + D::STATUS), hi(DMA + D::STATUS)};
+    cpu1 += {0x29, 0x01, 0x00, 0xF0, 0xF4}; // and #1; beq to the inc
+    cpu1 += {0xE2, 0x20};                   // sep #$20
+    cpu1 += store(DMA + D::STATUS, 0x01);   // the terminal count seen: cleared
+    cpu1 += {0xAD, lo(COUNTER + 1), mid(COUNTER + 1), 0x99, lo(KEPT), mid(KEPT)}; // lda COUNTER+1; sta KEPT,y
+    cpu1 += {0xC8, 0xC0, lo(ROUNDS), mid(ROUNDS)};                               // iny; cpy #ROUNDS
+    const auto back = static_cast<int>(round) - static_cast<int>(cpu1.size() + 5);
+    cpu1 += {0xF0, 0x03, 0x82, static_cast<uint8_t>(back), static_cast<uint8_t>(back >> 8)}; // beq +3; brl round
+    cpu1 += store(FINISHED, 0x01);
+    cpu1 += {0xDB}; // stp
+    std::vector<uint8_t> words;
+    for (unsigned i = 0; i <= ROUNDS; ++i)
+        words += {0x00, 0x80};
+    Dual m(cpu0, cpu1, {{COUNTER, {0x00, 0x00}}, {SOURCE, words}, {FINISHED, {0x00}}});
+    REQUIRE(m.ok);
+    REQUIRE(m.rig.run_until([](const Rig &r) { return r.peek_physical(FINISHED) == 1; }, ms(100), cpu_cycles(1000)));
+    unsigned stood = 0;
+    for (unsigned i = 0; i < ROUNDS; ++i)
+        stood += m.rig.peek_physical(KEPT + i) == 0x80;
+    CHECK_EQ(stood, ROUNDS);
+    CHECK(m.word(OWN) != 0); // CPU 0's INC ran
 }
 
 TEST(cpu1_ipi_wakes_wai)

@@ -600,8 +600,11 @@ namespace ooe::emu
                 step_wait_ = false;
                 const uint32_t pc0 = static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc;
                 // The card halts both CPUs. Its compare is CPU 0's (MONSEL's choice is issue 114's), so it is asked
-                // before CPU 0's instructions; before CPU 1's only while halted, for a CONT's one instruction.
-                const bool may_run = !card_ || ((n == 0 || card_->halted()) ? card_->may_run_long(pc0) : true);
+                // while CPU 0 is between instructions and may start one in this step (issue 115: the cores interleave,
+                // so CPU 0's can start inside a step CPU 1's cycle begins); otherwise only while halted, for a CONT's
+                // one step.
+                const bool ask0 = pair.at_boundary(0) && (n == 0 || pair.runnable(0));
+                const bool may_run = !card_ || ((ask0 || card_->halted()) ? card_->may_run_long(pc0) : true);
                 if (!may_run)
                 {
                     r.why = Stop::Halted;
@@ -619,9 +622,13 @@ namespace ooe::emu
                 pair.reset();
                 clock_cpu(); // and its clock
             }
-            if (card_ && card_->take_nmi())
+            const bool nmi_card = card_ && card_->take_nmi();
+            const bool nmi_usb = usb && usb->take_nmi(); // Pause/Break
+            if (nmi_card || nmi_usb)
+                pair.finish(0); // between CPU 0's instructions
+            if (nmi_card)
                 cpu.nmi();
-            if (usb && usb->take_nmi()) // Pause/Break
+            if (nmi_usb)
                 cpu.nmi();
             if (cpu.cycles() >= next_service_)
             {

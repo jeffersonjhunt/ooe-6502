@@ -472,14 +472,18 @@ namespace ooe::emu
     void DmaController::catch_up(Decoder &bus, uint64_t until)
     {
         if (rev5_)
-            (void)advance5(bus, until, locked_[bus.cpu() % locked_.size()]);
+            (void)advance5(bus, until, locked_[0] || locked_[1]);
     }
 
     unsigned DmaController::turn5(Decoder &bus, const Route *cycle, const Mapping *m)
     {
         const uint64_t t = bus.now();
-        bool &mine = locked_[bus.cpu() % locked_.size()]; // the CPU making this cycle's
-        const bool locked = mine; // its cycles since its last turn: locked if the last one began so
+        const size_t cpu = bus.cpu() % locked_.size();
+        bool &mine = locked_[cpu]; // the CPU making this cycle's
+        // Its cycles since its last turn locked if the last one began so, or the other CPU's lock held: with the cores
+        // interleaved cycle by cycle (ooe-6502 issue 115) the other may be part-way through its locked instruction, and
+        // either CPU's lock holds DMA's RAM writes. With one CPU the other's is never set.
+        const bool locked = mine || locked_[1 - cpu];
         mine = (bus.cpu_status() & BusCycle::STATUS_MLB) != 0;
         if (!advance5(bus, t, locked))
             return 0;

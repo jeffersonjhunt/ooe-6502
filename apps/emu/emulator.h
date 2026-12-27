@@ -4,8 +4,8 @@
  * @file emulator.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The run loop: keyboard, a slice of cycles, devices, IRQ, screen.
- * @version 0.9.0
- * @date 2026-12-26
+ * @version 0.10.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -45,7 +45,9 @@
  * cores by its rule (cpu_pair.h), the pair sampling each core's IRQ, and the slice's cycles, the pacing and the
  * debugger's breakpoints are CPU 0's. The Console card halts both; its compare is asked before CPU 0's instructions.
  * The debugger shows and steps CPU 0 alone, as before; a selected CPU is issue 114's (E5). Without a pair the loop
- * is as before.
+ * is as before. 0.10.0 (issue 115): the pair interleaves the cores cycle by cycle, so the breakpoints and the card's
+ * compare are asked while CPU 0 is between instructions and may start one, the step runs until CPU 0's instruction is
+ * whole, and an NMI waits for it (CpuPair::finish()).
  */
 
 #include <csignal>

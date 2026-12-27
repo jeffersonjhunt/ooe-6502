@@ -134,11 +134,10 @@ namespace ooe::emu
             const uint64_t start = cpu_.cycles();
             for (;;)
             {
-                const unsigned n = pair_->next();
-                pair_->step();
+                const CpuPair::Turn t = pair_->step(); // the core whose instruction became whole
                 pair_->home();
                 after_step(false);
-                if (n == 0 || cpu_.cycles() != start)
+                if (t.cpu == 0 || cpu_.cycles() != start)
                     break;
             }
         }
@@ -154,13 +153,15 @@ namespace ooe::emu
             {
                 if (cpu_.state() == Cpu::State::Stopped && !pair_->cpu1_alive())
                     break; // CPU 0 stopped, CPU 1 neither running nor able to wake: reported below
+                // CPU 0 between instructions and able to start one in this step (the cores interleave, issue 115).
                 const unsigned n = pair_->next();
-                if (n == 0 && debugger_.check(break_pc()))
+                const bool ask0 = pair_->at_boundary(0) && (n == 0 || pair_->runnable(0));
+                if (ask0 && debugger_.check(break_pc()))
                 {
                     terminal_.write("\n" + debugger_.halt("break"));
                     break;
                 }
-                if (card_ && (n == 0 || card_->halted()) && !card_->may_run_long(break_pc()))
+                if (card_ && (ask0 || card_->halted()) && !card_->may_run_long(break_pc()))
                 {
                     terminal_.write("\n" + debugger_.halt("panel"));
                     break;
@@ -232,7 +233,12 @@ namespace ooe::emu
                 pair_->reset(); // CPUCTL cleared: CPU 1 held in reset
         }
         if (card_ && card_->take_nmi())
+        {
+            if constexpr (std::is_same_v<Cpu, Cpu65816>)
+                if (pair_)
+                    pair_->finish(0); // between CPU 0's instructions
             cpu_.nmi();
+        }
         if (card_ && card_->take_start())
         {
             bus_.reset(); // START: the hard reset, through the north bridge

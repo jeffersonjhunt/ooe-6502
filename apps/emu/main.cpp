@@ -72,7 +72,7 @@
  *   and its module left empty (the owner, 2026-12-06: off by default).
  * - --cpu1 fits the dual-816 card's CPU 1: a machine file's second `cpu`
  *   line (`cpu w65c816s name=cpu1`, behind `northbridge oo2 rev=6`), and
- *   both CPUs run, a whole instruction at a time (cpu_pair.h). Without it
+ *   both CPUs run, cycle by cycle (cpu_pair.h). Without it
  *   the socket is empty (oo-2's D4; off by default, Q3). The debugger shows
  *   and steps CPU 0 (a selected CPU is ooe-6502 issue 114's).
  */
