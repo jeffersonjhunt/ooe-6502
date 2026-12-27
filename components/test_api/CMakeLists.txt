@@ -77,6 +77,7 @@ foreach(t emu_test_api emu_session_testhooks emu_machine_testhooks emu_devices_t
     file(RELATIVE_PATH dir "${PROJECT_BINARY_DIR}" "${dir}")
     string(APPEND emu_pc_libs " \${builddir}/${dir}/$<TARGET_FILE_NAME:${t}>")
 endforeach()
+# C++17: the consumers' (oodos, oobasic), whose builds take these flags; the headers they reach stay C++17.
 set(emu_pc_cflags "-std=c++17 -I\${srcdir}/components/test_api/include")
 foreach(c session machine devices debug cpu6502 cpu65816 bus timebase emu_log)
     string(APPEND emu_pc_cflags " -I\${srcdir}/components/${c}/include")

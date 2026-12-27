@@ -5,7 +5,7 @@
 
 cmake_minimum_required(VERSION 3.18)
 project(ooe_test_api_consumer CXX)
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 17) # as oodos's and oobasic's tests: the test API's headers stay C++17 (issue 123)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 find_package(ooe-6502 REQUIRED COMPONENTS test_api)

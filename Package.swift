@@ -155,5 +155,5 @@ let package = Package(
             path: "apps/mac/Tests/OOEKitTests"
         ),
     ],
-    cxxLanguageStandard: .cxx17
+    cxxLanguageStandard: .cxx20
 )

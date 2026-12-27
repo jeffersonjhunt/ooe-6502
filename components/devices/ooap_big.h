@@ -78,6 +78,8 @@ namespace ooe::emu::ooap
             r.neg_ = !r.neg_ && !r.zero();
             return r;
         }
+        /// Its sign flipped in place (0 stays 0): no copy of the magnitude.
+        void negate() { neg_ = !neg_ && !zero(); }
         Big abs() const
         {
             Big r = *this;
@@ -284,10 +286,10 @@ namespace ooe::emu::ooap
         Q() = default;
         Q(Big num, Big den = Big(1)) : n(std::move(num)), d(std::move(den)) // NOLINT: a whole number is a Q
         {
-            if (d.negative())
+            if (d.negative()) // in place: GCC 14 under C++20 misreads a copy here as out of bounds (ooe-6502 issue 123)
             {
-                n = -n;
-                d = -d;
+                n.negate();
+                d.negate();
             }
         }
         /// m x 2^e
