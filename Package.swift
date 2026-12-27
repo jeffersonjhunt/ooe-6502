@@ -27,6 +27,7 @@ let cxxSources = [
     "components/capi/ooe_c.cpp",
     "components/cpu6502/cpu6502.cpp",
     "components/cpu65816/cpu65816.cpp",
+    "components/cpu65816/cpu65816_resumable.cpp",
     "components/cpu65816/cpu_pair.cpp",
     "components/debug/bus_trace.cpp",
     "components/debug/cycle_profiler.cpp",

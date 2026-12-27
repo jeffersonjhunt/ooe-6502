@@ -5,6 +5,11 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+Two busy CPUs on the dual-816 card run faster (ooe-6502 issue 123). Each CPU's instruction now pauses before a
+cycle and goes on from it, in place of E6's replay, and the bus order is the same, cycle for cycle. A machine file's CPU
+1 line may end `lock=address`, an option for measuring (OODOS BENCH): the lock then holds only the bytes that CPU's
+locked cycles reached. `lock=card`, the card's rule, is the default.
+
 Kit `oo2/0.16`, the dual-816 CPU card's (oo-2 issue 56, Dual-816 R1): oo-2's machine file with `northbridge oo2
 rev=6`, `dma ... rev=5` and CPU 1's line (fitted only with the CPU 1 switch on, off by default), and BIOS 0.16, which
 takes the card's `$D6` and `$85`, tests CPU 1 in its diagnostics (NB9: "not fitted" with the switch off) and stops CPU

@@ -193,6 +193,9 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
 - `--cpu1` fits the dual-816 card's CPU 1: a machine file's second `cpu` line (`cpu w65c816s name=cpu1`, after CPU
   0's, with `northbridge oo2 rev=6`). It is off by default, and then the line is read and checked and CPU 1 left
   out, so RUN1 never sets SEEN. The C API's `ooe_set_cpu1()` and the test API's `set_cpu1()` are the same switch.
+  The line may end `lock=address`, an option for measuring, not the card's rule: a CPU's lock then holds only the
+  bytes its locked cycles reached, and the other CPU waits only to write them or lock them. `lock=card` (the default)
+  is the card's rule.
 - `--ooap` fits the OO-AP, the OO-2's optional math card: a machine file's `ooap` line (kit `oo2/0.15`'s, at
   module 5, `$F85000`). It is off by default, and then the line is read and its module left empty, so a machine is
   as it was without the card (the owner, 2026-12-06). The C API's `ooe_set_ooap()` and the test API's `set_ooap()`

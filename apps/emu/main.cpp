@@ -371,6 +371,7 @@ namespace
             if (trace)
                 trace->set_cpu1(true); // each line names its CPU
             pair = std::make_unique<CpuPair>(cpu, machine.bus());
+            pair->set_lock_by_address(machine.cpu1_lock_by_address()); // the file's lock=address
             if (!observers.empty())
                 pair->set_observer(&observers);
         }

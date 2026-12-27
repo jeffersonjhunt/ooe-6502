@@ -60,6 +60,17 @@ namespace ooe::emu
         return (space == Space::Memory || space == Space::TopRam) && find(r.where) != nullptr;
     }
 
+    uint32_t Decoder::memory_where_long(uint32_t addr, uint8_t status, bool write) const
+    {
+        const Route r = bridge_->route_long(addr, status, false, write);
+        if (r.driven() || (r.flags & Route::BP_APERTURE))
+            return NOT_MEMORY;
+        const Space space = space_of(r.where);
+        if ((space == Space::Memory || space == Space::TopRam) && find(r.where) != nullptr)
+            return r.where;
+        return NOT_MEMORY;
+    }
+
     Access Decoder::lines_long(uint32_t addr) const
     {
         const Route r = bridge_->route_long(addr, status_, false, false);

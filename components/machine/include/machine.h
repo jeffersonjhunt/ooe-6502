@@ -4,7 +4,7 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.18.0
+ * @version 0.19.0
  * @date 2026-12-19
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -121,7 +121,10 @@
  * `cpu` line, `cpu w65c816s name=cpu1`, after the first, which must name w65c816s too, and only behind `northbridge oo2
  * rev=6`. It is read and checked always, and fitted only with the switch on (MachineOptions::cpu1, as the OO-AP's
  * line): cpu1() says so, and the caller builds the core and its CpuPair (cpu_pair.h). Off, the socket is empty: the
- * machine is the same, and SEEN stays 0.
+ * machine is the same, and SEEN stays 0. (0.19.0) The line may end `lock=address`, an emulator's option for measuring
+ * (OODOS BENCH, oodos issue 261; ooe-6502 issue 123), not the card's: the lock then refuses the other CPU only its
+ * cycles to the bytes locked (cpu1_lock_by_address(), CpuPair::set_lock_by_address()). `lock=card`, the default, is
+ * the card's rule.
  *
  * The OO-2's words (its M1; oo-2's hw/design.md, "`oo-2.machine`"), each meaning nothing new to the OO-1 kit's
  * lines:
@@ -266,6 +269,8 @@ namespace ooe::emu
         bool cpu1() const { return cpu1_; }
         /// The file's second `cpu` line (CPU 1's), fitted or not: its line number, or 0 for none.
         int cpu1_line() const { return cpu1_line_; }
+        /// (0.19.0) That line ends `lock=address`: the lock by address, an emulator's option (above).
+        bool cpu1_lock_by_address() const { return cpu1_lock_by_address_; }
 
         /// The first device (or peripheral) of type T, in the file's order, or nullptr: `find<VideoCard>()`. A
         /// lookup: a hot path keeps the pointer (it lives as long as the Machine).
@@ -372,6 +377,7 @@ namespace ooe::emu
         std::string cpu_{"nmos6502"};
         bool cpu1_{false};  ///< cpu1()
         int cpu1_line_{0};  ///< the second `cpu` line's number, or 0: none
+        bool cpu1_lock_by_address_{false}; ///< cpu1_lock_by_address()
         std::map<std::string, timebase::ClockDomain> clocks_; ///< the `clock` lines' domains
         std::vector<uint32_t> speeds_; ///< the `speeds` line's entries; empty: none given
         std::vector<std::unique_ptr<Device>> devices_;

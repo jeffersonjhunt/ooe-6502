@@ -4,7 +4,7 @@
  * @file cpu65816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The WDC W65C816S, native and emulation modes, bus-cycle accurate.
- * @version 0.5.0
+ * @version 0.6.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -50,6 +50,11 @@
  * cycles counted with no bus cycle. CPU 0 never calls either, so its cycles are as before. 0.5.0 (issue 115):
  * snapshot() and restore(), so CpuPair can run an instruction part way and again from its start, and set_bus(), so CPU 0
  * makes its cycles through the pair's port while a pair interleaves the cores. A core alone uses none of them.
+ *
+ * 0.6.0 (issue 123, E7's B): the instructions are written once (cpu65816_ops.inc) and compiled twice: as this class's
+ * plain functions, and as the coroutines of a private core of CpuPair's (Resumable816, cpu65816_resumable.h, C++20),
+ * which pauses before a cycle when the other CPU's comes first and continues from there. That class derives from this
+ * one (it is a friend here, so it shares the registers' helpers); nothing of it is in this header, which stays C++17.
  */
 
 #include <cstdint>
@@ -59,6 +64,8 @@
 
 namespace ooe::emu
 {
+    class Resumable816; // CpuPair's resumable core (cpu65816_resumable.h, private: C++20)
+
     /// The 65816's registers. a, x and y are 16 bits; their high bytes are kept while M or X is 1, as the chip
     /// keeps B (and clears XH and YH).
     struct Registers816
@@ -269,6 +276,9 @@ namespace ooe::emu
         void transfer_flags_x(uint16_t v) { set_nz(v, !x8()); }
 
         void execute(uint8_t opcode);
+        unsigned instruction(); ///< step() past WAI and STP: one instruction, an ABORT after it if ABORTB was pulled
+
+        friend class Resumable816;
 
         Bus *bus_; ///< not owned; set_bus() moves it
         Registers816 regs_{};

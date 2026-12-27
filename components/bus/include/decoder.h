@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.29.0
+ * @version 0.30.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -834,6 +834,11 @@ namespace ooe::emu
         /// a mapping in the memory space (or the top megabyte's), not the bridge's own answer, the aperture or a card's
         /// register. CpuPair's lock rule (oo-2's hw/design.md, the reference model): the other CPU's lock holds it.
         bool memory_write_long(uint32_t addr, uint8_t status) const;
+        /// (0.30.0) Where a memory cycle of the CPU now making cycles goes, for the lock by address (CpuPair's
+        /// set_lock_by_address(), ooe-6502 issue 123): its bus address (the Route's `where`) when it reaches memory, as
+        /// memory_write_long() asks it, else NOT_MEMORY. Both CPUs' cycles to the same RAM byte give the same value.
+        static constexpr uint32_t NOT_MEMORY = ~uint32_t{0};
+        uint32_t memory_where_long(uint32_t addr, uint8_t status, bool write) const;
         /// (0.28.0) Who holds the card's lock (MLB) between the two CPUs: CpuPair, which keeps it (its lock rule).
         class LockHolder
         {

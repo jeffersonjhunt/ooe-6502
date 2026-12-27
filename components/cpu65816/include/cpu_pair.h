@@ -4,7 +4,7 @@
  * @file cpu_pair.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The dual-816 card's two W65C816S on one bus, interleaved cycle by cycle.
- * @version 0.2.0
+ * @version 0.3.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -62,9 +62,17 @@
  *   freed, so a 16-bit store can be cut between its bytes, as the spec warns); PARK1 stops it at its next instruction
  *   boundary and resumes it where it was. A /RESET of the
  *   machine (reset()) clears CPUCTL, so CPU 1 is held.
+ *
+ * **0.3.0, the resumable cores** (ooe-6502 issue 123, E7's B: the speed design's option B). With both cores running,
+ * each core's instruction runs as a coroutine (Resumable816, cpu65816_resumable.h, private) that pauses before a cycle
+ * the rule doesn't let it make yet, and continues from that cycle when its turn comes: each cycle is made once, and
+ * nothing is logged or run again. The rule's order and the lock are one function (attempt()) for both ways, so the
+ * order is the same by construction. The replay above stays, as the exact mode the tests compare it with
+ * (set_exact(), for tests alone: the Session sets it only in the testhooks variant).
  */
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "cpu65816.h"
@@ -111,7 +119,7 @@ namespace ooe::emu
         bool cpu1_alive() const;
         /// (0.2.0) CPU `n` is between instructions: not part-way through one, so its registers are its own and its next
         /// step starts an instruction (where a breakpoint on its fetch is asked).
-        bool at_boundary(unsigned n) const { return port_[n % CPUS].log.empty(); }
+        bool at_boundary(unsigned n) const { return !mid_[n % CPUS] && port_[n % CPUS].log.empty(); }
         /// The core whose next cycle starts first (CPU 0 on a tie, or when neither can run).
         unsigned next() const;
         /// Cycles, on the two cores in the rule's order, until one's instruction is whole (an idle cycle of CPU 0's when
@@ -133,9 +141,22 @@ namespace ooe::emu
         /// (0.2.0) CPU `cpu` holds the lock: part-way through its locked instruction, by the lock rule (CPU 1's until its
         /// last write lands). The bus asks it (Decoder::set_lock_holder()) for the DMA controller and the external grant,
         /// so a CPU that has stopped (parked, held in reset, in WAI or STP) holds neither.
-        bool holds_lock(unsigned cpu) const override { return holder_ == cpu; }
+        bool holds_lock(unsigned cpu) const override { return by_address_ ? held_[cpu % CPUS].n != 0 : holder_ == cpu; }
+        /// (0.3.0) For tests alone: E6's replay (on), or the resumable cores (off, the default), the order and the lock
+        /// the same. Taken at the next step with both cores between instructions.
+        void set_exact(bool on) { want_exact_ = on; }
+        bool exact() const { return exact_; }
+        /// (0.3.0) The lock by address, an emulator's option for measuring (the machine file's `cpu w65c816s
+        /// name=cpu1 lock=address`; OODOS BENCH, oodos issue 261), not the card's rule, which stays the default: a CPU
+        /// that holds its lock holds only the memory its locked cycles reached, and the other CPU is refused only its
+        /// writes and its locked cycles to those bytes (its reads, and everything else, go on). Each CPU may hold its
+        /// own at once; a locked cycle that doesn't reach memory (I/O) holds nothing. DMA revision 5 waits, as on the
+        /// card, while either CPU holds memory locked. Set before the pair runs.
+        void set_lock_by_address(bool on) { by_address_ = on; }
+        bool lock_by_address() const { return by_address_; }
 
     private:
+        friend class Resumable816; // its cycles: attempt()
         static constexpr unsigned NOBODY = CPUS;
         static constexpr uint64_t NO_LIMIT = ~uint64_t{0};
         enum class Kind : uint8_t
@@ -227,6 +248,8 @@ namespace ooe::emu
             bool running{false};
             bool stopped{false};      ///< past the limit, or refused: the rest answered with nothing
             uint64_t limit{NO_LIMIT}; ///< the tick a new cycle must start before (CPU 0: at or before)
+            bool by_other{false};     ///< (0.3.0) the resumable cores': the limit is the other core's next cycle, at
+            uint64_t other{0};        ///< count `other` (attempt() compares counts where that is the same rule)
             size_t index{0};          ///< the next cycle's place in the log
             uint64_t count{0};        ///< the count before the next cycle
             unsigned stall{0};        ///< cycles refused by the lock before the next new cycle (RDY)
@@ -241,10 +264,43 @@ namespace ooe::emu
 
         /// A cycle of core `k`'s, by its port's mode.
         uint8_t cycle(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status);
+        /// (0.3.0) The rule for a new cycle of CPU `k`'s, both ways' (the replay's and the resumable cores'): at count
+        /// `count` (plus the cycles the lock has refused it), made on the decoder if it starts before the port's limit
+        /// and the lock lets it, with VPB for `vector`. @return made, `v` its data
+        bool attempt(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t count, bool vector,
+                     uint8_t &v)
+        {
+            return !later(k, kind, status, count) && admit(k, kind, addr, data, status, count, vector, v);
+        }
+        /// attempt()'s first half: the lock this core holds let go by a cycle that isn't locked, then whether the
+        /// other core's cycle comes first (the port's limit). Inline: the resumable core asks it before every cycle.
+        bool later(unsigned k, Kind kind, uint8_t status, uint64_t count)
+        {
+            if (kind != Kind::Idle && !(status & BusCycle::STATUS_MLB) && (holder_ == k || held_[k].n))
+                release(k);
+            const Port &p = port_[k];
+            const uint64_t at = count + p.stall;
+            if (p.by_other)
+            {
+                if (by_counts(at, p.other))
+                    return k == 0 ? at > p.other : at >= p.other; // the rule below, by counts (by_counts())
+                return k == 0 ? tick(0, at) > tick(1, p.other) : tick(1, at) >= tick(0, p.other);
+            }
+            const uint64_t t = tick(k, at);
+            return k == 0 ? t > p.limit : t >= p.limit;
+        }
+        /// attempt()'s second half, its turn come: the lock's refusal, else the cycle made.
+        bool admit(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t count, bool vector,
+                   uint8_t &v);
         /// The cycle made on the decoder, CPU `k`'s, at count `at`.
         uint8_t make(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t at);
         /// CPU `k`'s instruction run from its snapshot to `limit`: true when it is whole.
         bool run(unsigned k, uint64_t limit);
+        /// (0.3.0) The same by the resumable core: begun or continued from its paused cycle. True when it is whole.
+        bool run_fast(unsigned k, uint64_t limit);
+        bool run_mode(unsigned k, uint64_t limit) { return exact_ ? run(k, limit) : run_fast(k, limit); }
+        /// CPU `k`'s instruction under way by the resumable core dropped (a reset, RUN1 cleared, a mode change).
+        void drop_fast(unsigned k);
         /// After CPU `n`'s instruction is whole (or its idle cycle): its interrupt, the other's wake, levelling, RUN1.
         void boundary(unsigned n);
         /// CPU 1's last write has landed: its old value no longer answers CPU 0, and a lock it was letting go is free.
@@ -253,8 +309,24 @@ namespace ooe::emu
         void release(unsigned k);
         /// The tick CPU `k`'s cycle at count `n` starts at.
         uint64_t tick(unsigned k, uint64_t n) const;
+        /// (0.3.0) The rule's order by the counts alone: CPU 0's cycle at count `a` starts at or before CPU 1's at `b`
+        /// exactly when a <= b, if both are at or after the timeline's anchor and every cycle there is longer than
+        /// CPU1_TICKS. (a <= b: tick_of(a) <= tick_of(b); a > b: tick_of(a) >= tick_of(b) + CPU1_TICKS + 1.)
+        bool by_counts(uint64_t a, uint64_t b) const
+        {
+            const Timeline &t = bus_.timeline();
+            return t.shortest() > CPU1_TICKS && a >= t.anchor() && b >= t.anchor();
+        }
+        /// (0.3.0) Of two running cores, the one whose cycle starts first (CPU 0's on a tie): next()'s rule.
+        unsigned first() const
+        {
+            const uint64_t a = pos(0), b = pos(1);
+            if (!exact_ && by_counts(a, b))
+                return a <= b ? 0u : 1u; // the same order, without the ticks (by_counts())
+            return tick(0, a) <= tick(1, b) ? 0u : 1u;
+        }
         /// Where CPU `k`'s next cycle is: its count, or part-way through an instruction where its run stopped.
-        uint64_t pos(unsigned k) const { return port_[k].log.empty() ? core(k).cycles() : port_[k].pos; }
+        uint64_t pos(unsigned k) const { return at_boundary(k) ? core(k).cycles() : port_[k].pos; }
         void select(unsigned n);
         /// RUN1 as the bridge holds it: CPU 1 started at its first boundary after RUN1 is set, held when it is clear.
         void follow_run1();
@@ -265,13 +337,40 @@ namespace ooe::emu
         Decoder &bus_;
         Cpu65816 cpu1_;
         Port port_[CPUS];
+        std::unique_ptr<Resumable816> fast_[CPUS]; ///< (0.3.0) each core's resumable twin
+        bool mid_[CPUS]{};                         ///< its instruction under way, a cycle of it made
+        bool exact_{false};                        ///< E6's replay (set_exact())
+        bool want_exact_{false};
         CycleObserver *observer_{nullptr};
         bool started_{false};
         bool interleaving_{false}; ///< both cores running: a run stops at the other's next cycle
         // The lock (the card's MLB rule).
         unsigned holder_{NOBODY};
+        /// (0.3.0) The lock by address (set_lock_by_address()): the memory each CPU's locked cycles reached
+        /// (Decoder::memory_where_long()), while it holds its lock. holder_ stays NOBODY then.
+        struct Held
+        {
+            static constexpr unsigned MAX = 4; ///< a read-modify-write's word, with room
+            uint32_t where[MAX]{};
+            unsigned n{0};
+            bool has(uint32_t w) const
+            {
+                for (unsigned i = 0; i < n; ++i)
+                    if (where[i] == w)
+                        return true;
+                return false;
+            }
+            void add(uint32_t w)
+            {
+                if (n < MAX && !has(w))
+                    where[n++] = w;
+            }
+        };
+        Held held_[CPUS];
+        bool by_address_{false};
         unsigned last_holder_{NOBODY};
         bool waiting_[CPUS]{}; ///< refused by the lock, to repeat
+        bool checked_[CPUS]{}; ///< (0.3.0) the resumable core's instruction checked against its core in this step()
         bool letting1_{false}; ///< CPU 1's lock is let go when its last write lands
         // CPU 1's last write to memory, until it lands: CPU 0's read of the same place before then reads `old`.
         bool shadow_{false};

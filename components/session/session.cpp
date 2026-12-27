@@ -158,6 +158,11 @@ namespace ooe::emu
             cpu816 = std::make_unique<Cpu65816>(machine->bus());
             if (machine->cpu1()) // the dual-816 card's CPU 1, fitted
                 pair = std::make_unique<CpuPair>(*cpu816, machine->bus());
+            if (pair)
+            {
+                pair->set_exact(pair_exact_);
+                pair->set_lock_by_address(machine->cpu1_lock_by_address()); // the file's lock=address
+            }
         }
         else
             cpu = std::make_unique<Cpu6502>(machine->bus(), machine->cpu() == "w65c02s" ? Cpu6502::Model::W65C02S

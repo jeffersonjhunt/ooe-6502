@@ -4,7 +4,7 @@
  * @file timebase.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The emulator's master tick, and the clock domains that count in it.
- * @version 0.1.1
+ * @version 0.2.0
  * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -166,6 +166,21 @@ namespace ooe::emu::timebase
         }
 
         constexpr Kind kind() const { return kind_; }
+        /// (0.2.0) The fewest master ticks any one cycle takes: a rational domain's cycles are num/den rounded down
+        /// or up, so time_of(n + 1) - time_of(n) is at least this for every n (ooe-6502 issue 123: CpuPair's order).
+        constexpr Tick shortest() const
+        {
+            switch (kind_)
+            {
+            case Kind::Locked:
+                return num_;
+            case Kind::Patterned:
+                return num_ < long_ ? num_ : long_;
+            case Kind::Rational:
+                return num_ / den_;
+            }
+            return 0;
+        }
 
         /// The master tick by which n cycles are whole: where cycle n starts (rounded up to a tick when it
         /// starts between two).
