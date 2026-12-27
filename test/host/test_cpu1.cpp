@@ -56,6 +56,51 @@
  * - profiler_per_cpu: with CPU 1 fitted and running, the cycle profiler counts each CPU's cycles apart (CPU 1's
  *   instructions in CPU 1's profile only, CPU 0's in CPU 0's), and neither total wraps past its CPU's count. Guards
  *   the underflow of R118-6 (CycleProfiler's `c.cycle - last_cycle_` across the two counts).
+ *
+ * The resumable cores (ooe-6502 issue 123, E7's B), each against E6's replay, the exact mode (Session::set_pair_exact()):
+ * the same program run in both, and every bus cycle of both CPUs (a digest of each cycle's count, address, data and
+ * pins, in order), bank 0's RAM, and both CPUs' registers and counts are the same at the end. Each guards the resumable
+ * core's way of pausing before a cycle and going on from it differing from the replay's order (fails with a cycle made
+ * twice or skipped, a pause that loses a register, or a paused cycle made with the wrong pins; the first build of it
+ * fetched an 8-bit immediate three times).
+ *
+ * - fast_pair_matches_exact_e1_loop: the bench's busy loop on both CPUs (E1's: loads, adds and stores of private data,
+ *   an INC, a JSR), so each core pauses at every kind of cycle.
+ * - fast_pair_matches_exact_shared_word: cpu1_torn_word's programs, a word written and read by the two without the lock.
+ * - fast_pair_matches_exact_inc_lock: cpu1_inc_lock's drifting INC loops on one counter: the lock refusing cycles, and
+ *   a core paused in a locked read-modify-write.
+ * - fast_pair_matches_exact_dma: cpu1_dma_waits_lock's programs: DMA revision 5's RAM writes held for each CPU's lock.
+ * - fast_pair_matches_exact_io: both CPUs reading the bridge's registers (CPUID, the timebase) and the serial card's ID
+ *   on the backplane, writing a byte to the video aperture and reading it back, and storing what they read: I/O cycles
+ *   with the bridge's per-CPU state, and revision 6's write queue (a posted aperture write, a card read waiting for
+ *   it) under each CPU, paused and made.
+ * - fast_pair_matches_exact_irq (review R124-4): interrupts and the instructions with odd cycles. (a) An emulation-mode
+ *   CPU 1, I clear, taking CPU 0's IPIs through a $FFFE handler while running COP, decimal ADC, INC and ASL on memory
+ *   (emulation mode's extra write), XBA and MVN; CPU 0 native, with decimal 16-bit ADC and SBC, TSB, TRB, ROR, INC
+ *   and BRK. (b) Both native: decimal 16-bit ADC and SBC, TSB, TRB, ROR and INC on one shared word, MVN, PEI, PER,
+ *   PEA, SEP and REP, and COP. Fails with an interrupt taken at a different cycle, or one of these made otherwise, in
+ *   the resumable cores than in the replay.
+ * - fast_pair_matches_exact_ipi_wai: CPU 0 sending IPIs, CPU 1 waking from WAI, acknowledging and waiting again: the
+ *   pair going from two cores to one and back.
+ * - fast_pair_matches_exact_park_run1: CPU 0 parking CPU 1, holding it in reset and starting it again, round after
+ *   round, while CPU 1 runs: an instruction under way dropped or finished.
+ * - fast_pair_matches_exact_frames: the busy loop run a video frame at a time, so the run loop's budget ends with a
+ *   core part-way through an instruction.
+ *
+ * - cpu1_lock_by_address: the machine file's lock=address (CpuPair::set_lock_by_address(), an emulator's option for
+ *   OODOS BENCH, ooe-6502 issue 123). (a) cpu1_inc_lock's drifting INCs on one counter still total 30,000 with it on:
+ *   fails if the lock by address lets the other CPU's locked read of a held byte through (an update lost). (b) CPU 0
+ *   INCs its own word while CPU 1 INCs another: with it on, CPU 0 does as many as beside a CPU 1 in WAI, and with it
+ *   off, fewer: fails if the option is not read from the line, or refuses cycles to other bytes. Two runs compared,
+ *   no count pinned.
+ *
+ * - cpu1_stz_release_against_cpu0_tsb (ooe-6502 issue 125, oo-2 pull request 61's R61-1): CPU 1 releases a lock with
+ *   STZ while CPU 0 takes it with TSB (OODOS's KUNLOCK and KLOCK, and ilk_drop and ilk_take), swept over every relative
+ *   cycle offset across the two instructions, in three shapes (STZ and TSB a word; STZ a word, TSB its high byte; both
+ *   a byte), in both pair modes, with lock=address off and on. Each run ends with the TSB first (it saw the lock held,
+ *   then the STZ freed it) or the STZ first (the TSB took it). Fails with the release lost: CPU 1's write checked in
+ *   its cycle but landing in the next, CPU 0's first locked read of the byte in that next cycle reading the old value
+ *   and its write putting it back, so the lock is held by nobody.
  */
 
 #include "harness.h"
@@ -73,6 +118,8 @@
 
 #include <cstdio>
 #include <fstream>
+#include <functional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -94,7 +141,8 @@ namespace
 
     /// The kit's machine file as the dual-816 card's: revision 6, DMA revision 5, CPU 1's line; `bootsel` to start
     /// from RAM. @return its path
-    std::string machine(bool bootsel)
+    /// `by_address`: CPU 1's line ends lock=address (CpuPair::set_lock_by_address()).
+    std::string machine(bool bootsel, bool by_address = false)
     {
         std::ifstream in(KIT + "/oo-2.machine");
         std::stringstream ss;
@@ -113,8 +161,10 @@ namespace
         replace("northbridge  oo2  rng_chip=locked",
                 std::string("northbridge  oo2  rev=6  ") + (bootsel ? "bootsel  " : "") + "rng_chip=locked");
         replace("name=dma  irq  rev=4", "name=dma  irq  rev=5");
-        replace("cpu          w65c816s\n", "cpu          w65c816s\ncpu          w65c816s  name=cpu1\n");
-        const std::string path = scratch.file(bootsel ? "dual-bootsel.machine" : "dual.machine");
+        replace("cpu          w65c816s\n", std::string("cpu          w65c816s\ncpu          w65c816s  name=cpu1") +
+                                                 (by_address ? "  lock=address" : "") + "\n");
+        const std::string path = scratch.file(std::string(bootsel ? "dual-bootsel" : "dual") +
+                                              (by_address ? "-by-address" : "") + ".machine");
         std::ofstream(path) << text;
         return path;
     }
@@ -145,18 +195,21 @@ namespace
         Rig rig;
         bool ok{false};
 
+        /// `exact`: the pair's exact mode, E6's replay (Session::set_pair_exact(), ooe-6502 issue 123). `by_address`: the
+        /// lock by address (the machine file's lock=address).
         Dual(const std::vector<uint8_t> &cpu0, const std::vector<uint8_t> &cpu1,
              const std::vector<std::pair<uint32_t, std::vector<uint8_t>>> &data = {},
-             CycleObserver *observer = nullptr)
+             CycleObserver *observer = nullptr, bool exact = false, bool by_address = false)
         {
             rig.set_cpu1(true);
             rig.set_observer(observer); // before load(): the reset is seen too
-            ok = rig.load(machine(true));
+            ok = rig.load(machine(true, by_address));
             if (!ok)
             {
                 std::printf("  %s\n", rig.error().c_str());
                 return;
             }
+            rig.session().set_pair_exact(exact);
             ok = rig.cpu1_fitted();
             rig.write_physical(CPU0_START, cpu0);
             rig.write_physical(CPU1_START, cpu1);
@@ -826,4 +879,545 @@ TEST(profiler_per_cpu)
     CHECK_EQ(profiler.instruction(CPU1_START).executions, 0u);
     CHECK(profiler.instruction(CPU0_LOOP).executions > 0);
     CHECK_EQ(cpu1->instruction(CPU0_LOOP).executions, 0u);
+}
+
+// ---- the resumable cores against E6's replay (ooe-6502 issue 123) ----------------------------------------------------
+
+namespace
+{
+    /// Every bus cycle, in order, as one FNV-1a digest, and how many.
+    struct Digest final : CycleObserver
+    {
+        uint64_t h{0xcbf29ce484222325ULL};
+        uint64_t n{0};
+        void mix(uint64_t v)
+        {
+            for (int i = 0; i < 8; ++i)
+            {
+                h ^= (v >> (8 * i)) & 0xFF;
+                h *= 0x100000001b3ULL;
+            }
+        }
+        void on_cycle(const BusCycle &c) override
+        {
+            mix(c.cycle);
+            mix(static_cast<uint64_t>(c.bank) << 16 | c.addr);
+            mix(static_cast<uint64_t>(c.data) | static_cast<uint64_t>(c.status) << 8 |
+                static_cast<uint64_t>(c.write) << 16 | static_cast<uint64_t>(c.sync) << 17 |
+                static_cast<uint64_t>(c.vector_pull) << 18);
+            ++n;
+        }
+    };
+
+    /// What a run ends with: the cycles' digest, bank 0's RAM, and each CPU's registers and count.
+    struct Outcome
+    {
+        uint64_t trace{0}, cycles_seen{0}, ram{0};
+        Registers816 r0{}, r1{};
+        uint64_t c0{0}, c1{0};
+        bool cpu1_ran{false};
+    };
+
+    using Data = std::vector<std::pair<uint32_t, std::vector<uint8_t>>>;
+
+    Outcome outcome_of(bool exact, const std::vector<uint8_t> &cpu0, const std::vector<uint8_t> &cpu1, const Data &data,
+                       const std::function<void(Rig &)> &run, const std::function<void(Rig &)> &look = {})
+    {
+        Digest d;
+        Dual m(cpu0, cpu1, data, &d, exact);
+        Outcome o;
+        if (!m.ok)
+            return o;
+        run(m.rig);
+        if (look)
+            look(m.rig);
+        o.trace = d.h;
+        o.cycles_seen = d.n;
+        Digest ram;
+        for (uint32_t a = 0; a < 0x10000; ++a)
+            ram.mix(m.rig.peek_physical(a));
+        o.ram = ram.h;
+        o.r0 = m.rig.regs816(0);
+        o.r1 = m.rig.regs816(1);
+        o.c0 = m.rig.cycles(0);
+        o.c1 = m.rig.cycles(1);
+        o.cpu1_ran = m.rig.cpu1_started() || o.c1 != 0;
+        return o;
+    }
+
+    /// The program run by the resumable cores and by E6's replay: everything the same.
+    /// `look`: after the exact run, the test's checks that its program did what it was written to (its handlers ran).
+    void check_matches_exact(const std::vector<uint8_t> &cpu0, const std::vector<uint8_t> &cpu1, const Data &data,
+                             const std::function<void(Rig &)> &run, const std::function<void(Rig &)> &look = {})
+    {
+        const Outcome fast = outcome_of(false, cpu0, cpu1, data, run);
+        const Outcome exact = outcome_of(true, cpu0, cpu1, data, run, look);
+        std::printf("  %llu cycles seen\n", static_cast<unsigned long long>(exact.cycles_seen));
+        CHECK(exact.cpu1_ran); // the comparison is of two CPUs' cycles
+        CHECK_EQ(fast.cycles_seen, exact.cycles_seen);
+        CHECK(fast.trace == exact.trace);
+        CHECK(fast.ram == exact.ram);
+        CHECK(same(fast.r0, exact.r0));
+        CHECK(same(fast.r1, exact.r1));
+        CHECK_EQ(fast.c0, exact.c0);
+        CHECK_EQ(fast.c1, exact.c1);
+    }
+
+    /// The bench's busy loop (E1's): native, S at $01FF, D 0; round the data at `data` a word at a time, adding 1 to
+    /// each, an INC beside it and a JSR to a small routine, 32 words a round, without end.
+    std::vector<uint8_t> busy_loop(uint16_t at, uint16_t data)
+    {
+        const auto lo = [](unsigned v) { return static_cast<uint8_t>(v); };
+        const auto hi = [](unsigned v) { return static_cast<uint8_t>(v >> 8); };
+        std::vector<uint8_t> v = {0x18, 0xFB, 0xC2, 0x30, 0xA2, 0xFF, 0x01, 0x9A, 0xA9, 0x00, 0x00, 0x5B};
+        const unsigned top = at + static_cast<unsigned>(v.size());
+        v += {0xA0, 0x00, 0x00}; // ldy #0
+        const unsigned inner = at + static_cast<unsigned>(v.size());
+        v += {0xB9, lo(data), hi(data), 0x69, 0x01, 0x00, 0x99, lo(data), hi(data)}; // lda data,y; adc #1; sta data,y
+        v += {0xEE, lo(data + 0x100u), hi(data + 0x100u)};                         // inc data+$100
+        const unsigned sub = at + static_cast<unsigned>(v.size()) + 12;
+        v += {0x20, lo(sub), hi(sub), 0xC8, 0xC8, 0xC0, 0x40, 0x00}; // jsr sub; iny; iny; cpy #$40
+        v.push_back(0xD0);
+        v.push_back(lo(inner - (at + static_cast<unsigned>(v.size()) + 1))); // bne inner
+        v.push_back(0x80);
+        v.push_back(lo(top - (at + static_cast<unsigned>(v.size()) + 1))); // bra top
+        v += {0xA5, 0x10, 0x60};                                           // sub: lda $10; rts
+        return v;
+    }
+    constexpr uint16_t BUSY0 = 0x4000;
+} // namespace
+
+TEST(fast_pair_matches_exact_e1_loop)
+{
+    check_matches_exact(start_cpu1(BUSY0), busy_loop(CPU1_START, 0x7000), {{BUSY0, busy_loop(BUSY0, 0x6000)}},
+                        [](Rig &r) { r.run_for(ms(3)); });
+}
+
+TEST(fast_pair_matches_exact_shared_word)
+{
+    // cpu1_torn_word's: CPU 0 PEAs $0000 and $FFFF over a word, CPU 1 reads it until it sees one half-written.
+    constexpr uint32_t WORD = 0x004000, TORN = 0x004100, SEEN = 0x004102;
+    const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+    const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = lo(main0);
+    cpu0[cpu0.size() - 1] = mid(main0);
+    cpu0 += {0x18, 0xFB, 0xC2, 0x30, 0xA9, lo(WORD + 1), mid(WORD + 1)};
+    cpu0 += {0x1B, 0xF4, 0x00, 0x00, 0x1B, 0xF4, 0xFF, 0xFF, 0x80, static_cast<uint8_t>(-10)};
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0xC2, 0x30, 0xAD, lo(WORD), mid(WORD)};
+    cpu1 += {0xC9, 0xFF, 0x00, 0xF0, 0x07, 0xC9, 0x00, 0xFF, 0xF0, 0x02, 0x80, static_cast<uint8_t>(-15)};
+    cpu1 += {0x8D, lo(TORN), mid(TORN), 0xA9, 0x01, 0x00, 0x8D, lo(SEEN), mid(SEEN), 0xDB};
+    check_matches_exact(cpu0, cpu1, {{WORD, {0, 0}}, {TORN, {0, 0, 0, 0}}}, [](Rig &r) { r.run_for(ms(3)); });
+}
+
+TEST(fast_pair_matches_exact_inc_lock)
+{
+    // cpu1_inc_lock's: INC on one counter, CPU 0's loop a NOP longer, 15,000 times each.
+    constexpr uint16_t CPU0_LOOP = 0x2800;
+    const std::vector<uint8_t> loop =
+        count_loop({0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)});
+    const std::vector<uint8_t> loop0 =
+        count_loop({0xEA, 0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)});
+    check_matches_exact(start_cpu1(CPU0_LOOP), loop, {{COUNTER, {0, 0, 0, 0}}, {CPU0_LOOP, loop0}},
+                        [](Rig &r) { r.run_for(ms(25)); });
+}
+
+TEST(fast_pair_matches_exact_dma)
+{
+    // cpu1_dma_waits_lock's, its 24 rounds: CPU 1's INCs on a counter that DMA copies over, CPU 0's INCs on its own word.
+    using D = DmaController;
+    constexpr uint32_t DMA = 0xF88000, SOURCE = 0x005000, OWN = 0x004100, KEPT = 0x004200;
+    constexpr unsigned ROUNDS = 24;
+    const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+    const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0xC2, 0x30, 0xEE, lo(COUNTER), mid(COUNTER), 0x80, 0xFB};
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = lo(main0);
+    cpu0[cpu0.size() - 1] = mid(main0);
+    cpu0 += {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20};
+    cpu0 += store(DMA + D::CONTROL, 0x71);
+    cpu0 += store(DMA + D::CARD, D::CARD_NONE);
+    cpu0 += {0xA0, 0x00, 0x00};
+    const size_t round = cpu0.size();
+    cpu0 += store(COUNTER, 0x00);
+    cpu0 += store(COUNTER + 1, 0x00);
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        cpu0 += store(DMA + D::ADDR + i, static_cast<uint8_t>(SOURCE >> 8 * i));
+        cpu0 += store(DMA + D::DEST + i, static_cast<uint8_t>(COUNTER >> 8 * i));
+    }
+    cpu0 += store(DMA + D::COUNT, 0x02);
+    cpu0 += store(DMA + D::COUNT + 1, 0x00);
+    cpu0 += store(DMA + D::MODE, D::MEM_TO_MEM);
+    cpu0 += {0xBB};
+    cpu0 += store(DMA + D::CTRL, D::ENABLE | D::REQ);
+    cpu0 += {0xEE, lo(OWN), mid(OWN), 0xCA, 0x10, 0xFA};
+    cpu0 += {0xAF, lo(DMA + D::STATUS), mid(DMA + D::STATUS), static_cast<uint8_t>(DMA >> 16), 0x29, 0x01, 0xF0, 0xF8};
+    cpu0 += store(DMA + D::STATUS, 0x01);
+    cpu0 += {0xAD, lo(COUNTER + 1), mid(COUNTER + 1), 0x99, lo(KEPT), mid(KEPT), 0xC8, 0xC0, lo(ROUNDS), mid(ROUNDS)};
+    const auto back = static_cast<int>(round) - static_cast<int>(cpu0.size() + 5);
+    cpu0 += {0xF0, 0x03, 0x82, static_cast<uint8_t>(back), static_cast<uint8_t>(back >> 8), 0xDB};
+    check_matches_exact(cpu0, cpu1, {{COUNTER, {0x00, 0x00}}, {SOURCE, {0x00, 0x80}}},
+                        [](Rig &r) { r.run_until([](const Rig &q) { return q.stopped(); }, ms(30), cpu_cycles(1000)); });
+}
+
+TEST(fast_pair_matches_exact_io)
+{
+    // Each CPU, 300 times: CPUID, MS0 (the timebase's latch) and TBSUB read from the bridge, the serial card's ID read
+    // from the backplane, X's low byte written to the video aperture and read back, each stored to its own buffer;
+    // then STP.
+    constexpr uint32_t SERIAL_ID = 0xF8607F, APERTURE = 0xF00000;
+    const auto prog = [](uint16_t out, uint32_t aperture) {
+        const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+        const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+        const auto hi = [](uint32_t a) { return static_cast<uint8_t>(a >> 16); };
+        std::vector<uint8_t> v = {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20, 0xA2, 0x00, 0x00, 0xA0, 0x2C, 0x01}; // ldy #300
+        const size_t loop = v.size();
+        v += {0xAF, lo(NB + B::CPUID), mid(NB + B::CPUID), hi(NB + B::CPUID), 0x9D, lo(out), mid(out)}; // sta out,x
+        v += {0xAF, lo(NB + B::MS0), mid(NB + B::MS0), hi(NB + B::MS0)};
+        v += {0xAF, lo(NB + B::TBSUBL), mid(NB + B::TBSUBL), hi(NB + B::TBSUBL), 0x9D, lo(out + 1u), mid(out + 1u)};
+        v += {0xAF, lo(SERIAL_ID), mid(SERIAL_ID), hi(SERIAL_ID), 0x9D, lo(out + 2u), mid(out + 2u)};
+        v += {0x8A, 0x9F, lo(aperture), mid(aperture), hi(aperture)};           // txa; sta aperture,x
+        v += {0xBF, lo(aperture), mid(aperture), hi(aperture), 0x9D, lo(out + 3u), mid(out + 3u)}; // lda aperture,x
+        v += {0xE8, 0xE8, 0xE8, 0xE8, 0x88};                                        // inx x4; dey
+        v += {0xD0, static_cast<uint8_t>(-static_cast<int>(v.size() + 2 - loop)), 0xDB}; // bne loop; stp
+        return v;
+    };
+    const std::vector<uint8_t> io0 = prog(0x5000, APERTURE);
+    std::vector<uint8_t> cpu0 = start_cpu1(static_cast<uint16_t>(CPU0_START + 0x100));
+    cpu0.resize(0x100, 0xEA);
+    cpu0 += io0;
+    const auto ran = [](Rig &r) {
+        for (const uint32_t out : {0x5000u, 0x6000u})
+        {
+            CHECK(r.peek_physical(out + 2) == 0x61);         // the serial card's ID, from the backplane,
+            CHECK(r.peek_physical(out + 4 * 299 + 3) == static_cast<uint8_t>(4 * 299)); // the aperture's byte read back, the last round's
+        }
+    };
+    check_matches_exact(cpu0, prog(0x6000, APERTURE + 0x1000), {}, [](Rig &r) { r.run_for(ms(8)); }, ran);
+}
+
+TEST(fast_pair_matches_exact_ipi_wai)
+{
+    // CPU 1: I set; WAI, IPIACK, a count, round again. CPU 0: 40 times, a wait and an IPI to CPU 1; then STP.
+    constexpr uint32_t WAKES = 0x004000;
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0x78, 0xCB};
+    cpu1 += store(NB + B::IPIACK, 0x00);
+    cpu1 += {0xEE, static_cast<uint8_t>(WAKES), static_cast<uint8_t>(WAKES >> 8)};
+    cpu1 += {0x80, static_cast<uint8_t>(-(static_cast<int>(cpu1.size()) - 3 + 2))}; // bra to the WAI
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = static_cast<uint8_t>(main0);
+    cpu0[cpu0.size() - 1] = static_cast<uint8_t>(main0 >> 8);
+    cpu0 += {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20, 0xA0, 0x28, 0x00}; // native, X and Y 16 bits; ldy #40
+    const size_t round = cpu0.size();
+    cpu0 += {0xA2, 0x90, 0x01, 0xCA, 0xD0, 0xFD}; // ldx #400; dex; bne
+    cpu0 += store(NB + B::IPI, 0x02);
+    cpu0 += {0x88, 0xD0, static_cast<uint8_t>(-static_cast<int>(cpu0.size() + 3 - round)), 0xDB}; // dey; bne; stp
+    check_matches_exact(cpu0, cpu1, {{WAKES, {0}}}, [](Rig &r) { r.run_for(ms(4)); });
+}
+
+namespace
+{
+    uint8_t lo8(unsigned v) { return static_cast<uint8_t>(v); }
+    uint8_t hi8(unsigned v) { return static_cast<uint8_t>(v >> 8); }
+    /// A backward branch (`op`) to `to`, from the end of `v`.
+    void branch_back(std::vector<uint8_t> &v, uint8_t op, size_t to)
+    {
+        const int d = static_cast<int>(to) - static_cast<int>(v.size() + 2);
+        CHECK(d >= -128);
+        v += {op, static_cast<uint8_t>(d)};
+    }
+    /// CPU 0's start: CPU 1 started, then on at once (start_cpu1()'s jump to the next byte).
+    std::vector<uint8_t> start_then_on()
+    {
+        std::vector<uint8_t> v = start_cpu1(0);
+        const auto on = static_cast<uint16_t>(CPU0_START + v.size());
+        v[v.size() - 2] = lo8(on);
+        v[v.size() - 1] = hi8(on);
+        return v;
+    }
+} // namespace
+
+TEST(fast_pair_matches_exact_irq)
+{
+    // (a) CPU 1 in emulation mode, I clear, round a loop without end: SED, ADC, CLD; INC and ASL on memory; COP; XBA;
+    // MVN of 8 bytes. Its IRQ ($FFFE: the IPI) acknowledged and counted; its COP ($FFF4) counted. CPU 0 native, 48
+    // rounds: a wait, an IPI to CPU 1, decimal 16-bit ADC and SBC, TSB, TRB, ROR and INC, and BRK ($FFE6, counted).
+    {
+        constexpr uint16_t IRQ1 = 0x3800, COP1 = 0x3900, BRK0 = 0x2E00;
+        std::vector<uint8_t> cpu1 = {0x58}; // cli
+        const size_t loop1 = cpu1.size();
+        cpu1 += {0xF8, 0x18, 0xAD, 0x60, 0x40, 0x69, 0x17, 0x8D, 0x60, 0x40, 0xD8}; // sed; clc; lda; adc #$17; sta; cld
+        cpu1 += {0xEE, 0x62, 0x40, 0x0E, 0x63, 0x40, 0x02, 0x00};                     // inc; asl; cop #0
+        cpu1 += {0xA9, 0x00, 0xEB, 0xA9, 0x07, 0xA2, 0x40, 0xA0, 0x80, 0x54, 0x00, 0x00}; // C = 7; mvn 8 bytes
+        branch_back(cpu1, 0x80, loop1);
+        std::vector<uint8_t> irq1 = {0x48};
+        irq1 += store(NB + B::IPIACK, 0x00);
+        irq1 += {0xEE, 0x20, 0x40, 0x68, 0x40}; // inc $4020; pla; rti
+        const std::vector<uint8_t> cop1 = {0xEE, 0x22, 0x40, 0x40};
+        const std::vector<uint8_t> brk0 = {0xEE, 0x24, 0x40, 0x40};
+
+        std::vector<uint8_t> cpu0 = start_then_on();
+        cpu0 += {0x18, 0xFB, 0xC2, 0x30, 0xA2, 0xFF, 0x1F, 0x9A, 0xA0, 0x30, 0x00}; // native; S $1FFF; ldy #48
+        const size_t round = cpu0.size();
+        cpu0 += {0xA2, 0x64, 0x00, 0xCA, 0xD0, 0xFD, 0xE2, 0x20}; // ldx #100; dex; bne; sep #$20
+        cpu0 += store(NB + B::IPI, 0x02);
+        cpu0 += {0xC2, 0x20, 0xF8, 0x18, 0xAD, 0x50, 0x40, 0x69, 0x99, 0x09, 0x8D, 0x50, 0x40}; // rep; sed; adc #$0999
+        cpu0 += {0x38, 0xE9, 0x23, 0x01, 0x8D, 0x52, 0x40, 0xD8};                         // sec; sbc #$0123; cld
+        cpu0 += {0x0C, 0x54, 0x40, 0x1C, 0x56, 0x40, 0x6E, 0x58, 0x40, 0xEE, 0x5A, 0x40}; // tsb; trb; ror; inc
+        cpu0 += {0x00, 0x00, 0x88};                                                     // brk #0; dey
+        branch_back(cpu0, 0xD0, round);
+        cpu0 += {0xDB};
+        const Data data = {{0x4020, std::vector<uint8_t>(0x60, 0x11)},
+                           {0x0040, {1, 2, 3, 4, 5, 6, 7, 8}},
+                           {IRQ1, irq1},
+                           {COP1, cop1},
+                           {BRK0, brk0},
+                           {0x00FFE6, {lo8(BRK0), hi8(BRK0)}},
+                           {0x00FFF4, {lo8(COP1), hi8(COP1)}},
+                           {0x00FFFE, {lo8(IRQ1), hi8(IRQ1)}}};
+        const auto ran = [](Rig &r) {
+            const auto byte = [&r](uint32_t a) { return r.peek_physical(a); };
+            CHECK(byte(0x4020) != 0x11); // CPU 1 took IPIs,
+            CHECK(byte(0x4022) != 0x11); // its COPs,
+            CHECK(byte(0x4024) != 0x11); // CPU 0's BRKs,
+            CHECK(byte(0x0080) == 1 && byte(0x0087) == 8); // CPU 1's MVN moved
+        };
+        check_matches_exact(cpu0, cpu1, data, [](Rig &r) { r.run_for(ms(4)); }, ran);
+    }
+    // (b) Both native, 120 rounds each: decimal 16-bit ADC and SBC to its own words; TSB, TRB, ROR and INC on one
+    // shared word; MVN of 16 bytes within its own; PEI, PER and PEA, pulled again; SEP and REP; COP ($FFE4, counted on
+    // one shared word by both).
+    {
+        constexpr uint16_t COP = 0x2E80, SHARED = 0x4070;
+        const auto prog = [](std::vector<uint8_t> v, uint16_t own, uint16_t stack) {
+            v += {0x18, 0xFB, 0xC2, 0x30, 0xA2, lo8(stack), hi8(stack), 0x9A, 0xA0, 0x78, 0x00}; // S; ldy #120
+            const size_t loop = v.size();
+            v += {0xF8, 0x18, 0xAD, lo8(own), hi8(own), 0x69, 0x34, 0x12, 0x8D, lo8(own), hi8(own)}; // adc #$1234
+            v += {0x38, 0xE9, 0x67, 0x05, 0x8D, lo8(own + 2u), hi8(own + 2u), 0xD8};                // sbc #$0567
+            v += {0xA9, 0x01, 0x01, 0x0C, lo8(SHARED), hi8(SHARED), 0xA9, 0x00, 0x01, 0x1C, lo8(SHARED), hi8(SHARED)};
+            v += {0x6E, lo8(SHARED), hi8(SHARED), 0xEE, lo8(SHARED), hi8(SHARED)};               // ror; inc
+            v += {0x5A, 0xA9, 0x0F, 0x00, 0xA2, lo8(own), hi8(own), 0xA0, lo8(own + 0x20u), hi8(own + 0x20u)};
+            v += {0x54, 0x00, 0x00, 0x7A};                                                       // mvn; ply
+            v += {0xD4, 0x10, 0x62, 0x00, 0x00, 0xF4, 0x34, 0x12, 0x68, 0x68, 0x68};             // pei; per; pea; pla x3
+            v += {0xE2, 0x20, 0xC2, 0x20, 0x02, 0x00, 0x88};                                     // sep; rep; cop; dey
+            branch_back(v, 0xD0, loop);
+            v += {0xDB};
+            return v;
+        };
+        const std::vector<uint8_t> cop = {0xEE, 0x80, 0x40, 0x40};
+        const Data data = {{0x0010, {0x21, 0x43}},
+                           {0x4100, std::vector<uint8_t>(0x40, 0x25)},
+                           {0x4200, std::vector<uint8_t>(0x40, 0x52)},
+                           {SHARED, {0x0F, 0xF0}},
+                           {COP, cop},
+                           {0x00FFE4, {lo8(COP), hi8(COP)}}};
+        const auto ran = [](Rig &r) {
+            CHECK(r.peek_physical(0x4080) != 0); // the COPs ran,
+            CHECK(r.peek_physical(0x4120) == r.peek_physical(0x4100)); // both MVNs moved
+            CHECK(r.peek_physical(0x4220) == r.peek_physical(0x4200));
+            CHECK(r.peek_physical(0x4100) != 0x25 && r.peek_physical(0x4200) != 0x52); // the ADCs stored
+        };
+        check_matches_exact(prog(start_then_on(), 0x4100, 0x1FFF), prog({}, 0x4200, 0x1EFF), data,
+                            [](Rig &r) { r.run_for(ms(4)); }, ran);
+    }
+}
+
+TEST(fast_pair_matches_exact_park_run1)
+{
+    // CPU 1: INCs on a counter without end. CPU 0, 12 rounds: a wait, PARK1; a wait, RUN1 alone (going on); a wait,
+    // RUN1 cleared (held in reset); a wait, RUN1 set (started again at START1). Then STP.
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0xC2, 0x30};
+    for (unsigned i = 0; i < 4; ++i)
+        cpu1 += {0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8), 0xEA};
+    cpu1 += {0x80, static_cast<uint8_t>(-(4 * 4 + 2))};
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = static_cast<uint8_t>(main0);
+    cpu0[cpu0.size() - 1] = static_cast<uint8_t>(main0 >> 8);
+    cpu0 += {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20, 0xA0, 0x0C, 0x00}; // ldy #12
+    const size_t round = cpu0.size();
+    const std::vector<uint8_t> wait = {0xA2, 0xC8, 0x00, 0xCA, 0xD0, 0xFD}; // ldx #200; dex; bne
+    for (const uint8_t ctl : {static_cast<uint8_t>(B::CPU_RUN1 | B::CPU_PARK1), B::CPU_RUN1, uint8_t{0}, B::CPU_RUN1})
+    {
+        cpu0 += wait;
+        cpu0 += store(NB + B::CPUCTL, ctl);
+    }
+    const auto back = static_cast<int>(round) - static_cast<int>(cpu0.size() + 6);
+    cpu0 += {0x88, 0xF0, 0x03, 0x82, static_cast<uint8_t>(back), static_cast<uint8_t>(back >> 8), 0xDB};
+    check_matches_exact(cpu0, cpu1, {{COUNTER, {0, 0}}}, [](Rig &r) { r.run_for(ms(4)); });
+}
+
+TEST(fast_pair_matches_exact_frames)
+{
+    check_matches_exact(start_cpu1(BUSY0), busy_loop(CPU1_START, 0x7000), {{BUSY0, busy_loop(BUSY0, 0x6000)}},
+                        [](Rig &r) {
+                            for (int i = 0; i < 4; ++i)
+                                r.run_for(frames(1));
+                        });
+}
+
+// ---- the lock by address (ooe-6502 issue 123) --------------------------------------------------------------------
+
+TEST(cpu1_lock_by_address)
+{
+    // (a) cpu1_inc_lock's programs, with lock=address.
+    {
+        constexpr uint16_t CPU0_LOOP = 0x2800;
+        const std::vector<uint8_t> loop =
+            count_loop({0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)});
+        const std::vector<uint8_t> loop0 =
+            count_loop({0xEA, 0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)});
+        Dual m(start_cpu1(CPU0_LOOP), loop, {{COUNTER, {0, 0, 0, 0}}, {CPU0_LOOP, loop0}}, nullptr, false, true);
+        REQUIRE(m.ok);
+        REQUIRE(m.rig.run_until([&](const Rig &) { return m.word(DONE) == 2; }, ms(200), cpu_cycles(1000)));
+        CHECK_EQ(m.word(COUNTER), 30000);
+    }
+    // (b) CPU 0: INC its own word, without end. CPU 1: WAI (I set, so it stays), or INC another word without end, its
+    // loop a NOP longer, so the two INCs drift against each other and meet (as cpu1_inc_lock's).
+    constexpr uint16_t CPU0_LOOP = 0x2800, MINE = 0x4100, THEIRS = 0x4200;
+    const std::vector<uint8_t> loop0 = {0x18, 0xFB, 0xC2, 0x30, 0xEE, static_cast<uint8_t>(MINE),
+                                        static_cast<uint8_t>(MINE >> 8), 0x80, 0xFB};
+    const std::vector<uint8_t> wai = {0x78, 0xCB, 0x80, 0xFD};
+    const std::vector<uint8_t> busy = {0x18, 0xFB, 0xC2, 0x30, 0xEE, static_cast<uint8_t>(THEIRS),
+                                       static_cast<uint8_t>(THEIRS >> 8), 0xEA, 0x80, 0xFA}; // inc; nop; bra
+    const auto mine_after = [&](const std::vector<uint8_t> &cpu1, bool by_address, uint16_t &theirs) {
+        Dual m(start_cpu1(CPU0_LOOP), cpu1, {{MINE, {0, 0}}, {THEIRS, {0, 0}}, {CPU0_LOOP, loop0}}, nullptr, false,
+               by_address);
+        if (!m.ok)
+            return -1;
+        m.rig.run_for(ms(3));
+        theirs = m.word(THEIRS);
+        return static_cast<int>(m.word(MINE));
+    };
+    uint16_t theirs_wai = 0, theirs_on = 0, theirs_off = 0;
+    const int beside_wai = mine_after(wai, true, theirs_wai);
+    const int on = mine_after(busy, true, theirs_on);
+    const int off = mine_after(busy, false, theirs_off);
+    std::printf("  CPU 0's INCs: beside WAI %d, lock by address %d, the card's lock %d\n", beside_wai, on, off);
+    REQUIRE(beside_wai > 0);
+    CHECK_EQ(theirs_wai, 0);
+    CHECK(theirs_on > 0); // CPU 1 ran its INCs
+    CHECK(theirs_off > 0);
+    CHECK_EQ(on, beside_wai);
+    CHECK(off < beside_wai);
+}
+
+// ---- a lock's STZ release against the other CPU's TSB (ooe-6502 issue 125) -------------------------------------------
+
+namespace
+{
+    enum class Order
+    {
+        TsbFirst, ///< TSB saw the lock held, then STZ freed it
+        StzFirst, ///< STZ freed it, then TSB took it
+        Lost,     ///< TSB saw it held, and it is held still: the release written over
+        Other,
+    };
+
+    struct Release
+    {
+        Order order{Order::Other};
+        long offset{0}; ///< TSB's opcode fetch less STZ's, in cycles
+    };
+
+    /// The lock word at $4000, held by CPU 1 ($8002). shape 0: STZ $4000 and TSB $4000 with A $8001, both 16 bits (KLOCK
+    /// and KUNLOCK); 1: STZ $4000 16 bits, TSB $4001 8 bits with A $80 (the lock's high byte); 2: STZ $4001 and TSB $4001,
+    /// both 8 bits. CPU 0's TSB comes `delay` cycles after its setup; CPU 1's STZ after a fixed 40 NOPs.
+    Release release(int shape, int delay, bool exact, bool by_address)
+    {
+        constexpr uint16_t LOCK = 0x4000, RESULT = 0x4010, DONE1 = 0x4012, RELEASE_AT = 0x2800;
+        const uint8_t byte = shape == 0 ? 0x00 : 0x01; // TSB's
+        std::vector<uint8_t> cpu1 = {0x18, 0xFB};       // clc; xce
+        if (shape == 2)
+            cpu1 += {0xC2, 0x10, 0xE2, 0x20}; // rep #$10; sep #$20: A 8 bits
+        else
+            cpu1 += {0xC2, 0x30}; // rep #$30: A 16 bits
+        cpu1.insert(cpu1.end(), 40, 0xEA);
+        cpu1 += {0x9C, static_cast<uint8_t>(shape == 2 ? 0x01 : 0x00), static_cast<uint8_t>(LOCK >> 8)}; // stz
+        cpu1 += {0x9C, static_cast<uint8_t>(DONE1), static_cast<uint8_t>(DONE1 >> 8), 0xDB}; // stz DONE1 (unlocked); stp
+        std::vector<uint8_t> cpu0 = {0x18, 0xFB, 0xC2, 0x30};
+        if (shape == 0)
+            cpu0 += {0xA9, 0x01, 0x80}; // lda #$8001 (16 bits)
+        else
+            cpu0 += {0xE2, 0x20, 0xA9, 0x80}; // sep #$20; lda #$80
+        cpu0.insert(cpu0.end(), static_cast<size_t>(delay / 2), 0xEA);
+        if (delay % 2) // an odd delay: a NOP's 2 cycles for a BRA's 3
+        {
+            cpu0.pop_back();
+            cpu0 += {0x80, 0x00};
+        }
+        cpu0 += {0x0C, byte, static_cast<uint8_t>(LOCK >> 8)}; // tsb
+        const uint8_t r = static_cast<uint8_t>(RESULT), rh = static_cast<uint8_t>(RESULT >> 8);
+        if (shape == 0) // the result, 1 held or 2 taken, with A's 16-bit immediates
+            cpu0 += {0xF0, 0x07, 0xA9, 0x01, 0x00, 0x8D, r, rh, 0xDB, 0xA9, 0x02, 0x00, 0x8D, r, rh, 0xDB};
+        else
+            cpu0 += {0xF0, 0x06, 0xA9, 0x01, 0x8D, r, rh, 0xDB, 0xA9, 0x02, 0x8D, r, rh, 0xDB};
+        struct Fetches final : CycleObserver
+        {
+            uint64_t stz{0}, tsb{0};
+            void on_cycle(const BusCycle &c) override
+            {
+                const bool one = (c.status & BusCycle::STATUS_CPU1) != 0;
+                if (c.sync && one && c.data == 0x9C && !stz)
+                    stz = c.cycle;
+                if (c.sync && !one && c.data == 0x0C && !tsb)
+                    tsb = c.cycle;
+            }
+        } fetches;
+        Dual m(start_cpu1(RELEASE_AT), cpu1, {{LOCK, {0x02, 0x80}}, {RESULT, {0, 0}}, {DONE1, {0xFF, 0xFF}}, {RELEASE_AT, cpu0}},
+               &fetches, exact, by_address);
+        Release out;
+        if (!m.ok)
+            return out;
+        // Until both are done: CPU 0's result stored, and CPU 1 past its STZ (DONE1 cleared after it).
+        m.rig.run_until([&](const Rig &) { return m.word(RESULT) != 0 && m.word(DONE1) != 0xFFFF; }, ms(2), cpu_cycles(500));
+        out.offset = static_cast<long>(fetches.tsb) - static_cast<long>(fetches.stz);
+        const uint16_t w = m.word(LOCK);
+        const bool free = shape == 0 ? w == 0 : (w >> 8) == 0;
+        switch (m.word(RESULT))
+        {
+        case 1:
+            out.order = free ? Order::TsbFirst : Order::Lost;
+            break;
+        case 2:
+            out.order = Order::StzFirst;
+            break;
+        default:
+            break;
+        }
+        return out;
+    }
+} // namespace
+
+TEST(cpu1_stz_release_against_cpu0_tsb)
+{
+    for (const bool exact : {false, true})
+        for (const bool by_address : {false, true})
+            for (int shape = 0; shape < 3; ++shape)
+            {
+                // Delays from well before the two instructions meet to well after: offsets about -14 to +16.
+                std::set<long> offsets;
+                bool tsb_first = false, stz_first = false;
+                for (int delay = 66; delay <= 96; ++delay)
+                {
+                    const Release r = release(shape, delay, exact, by_address);
+                    offsets.insert(r.offset);
+                    if (r.order == Order::Lost || r.order == Order::Other)
+                        std::printf("  %s, lock=%s, shape %d, offset %ld: %s\n", exact ? "exact" : "fast",
+                                    by_address ? "address" : "card", shape, r.offset,
+                                    r.order == Order::Lost ? "the release lost" : "no result");
+                    CHECK(r.order != Order::Lost);
+                    CHECK(r.order != Order::Other);
+                    tsb_first = tsb_first || r.order == Order::TsbFirst;
+                    stz_first = stz_first || r.order == Order::StzFirst;
+                }
+                CHECK(tsb_first); // the sweep spans the window: both orders seen,
+                CHECK(stz_first);
+                for (long o = -8; o <= 8; ++o) // and every offset where the two instructions' cycles overlap
+                    CHECK(offsets.count(o) == 1);
+            }
 }

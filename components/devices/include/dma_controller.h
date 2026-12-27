@@ -5,7 +5,7 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's DMA controller (module ID 8): revision 3, the OO-1's, revision 4, the OO-2's, and revision 5,
  *        the dual-816 card's.
- * @version 0.9.1
+ * @version 0.9.2
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -295,6 +295,7 @@ namespace ooe::emu
         void set_faults(const Faults &f)
         {
             faults_ = f;
+            maybe_armed_ = true;
             stick();
         }
         const Faults &faults() const { return faults_; }
@@ -426,6 +427,10 @@ namespace ooe::emu
         /// never clears the other's lock: with the cores interleaved cycle by cycle (ooe-6502 issue 115) CPU 0's
         /// cycles fall inside CPU 1's locked instruction, and either CPU's lock holds DMA's RAM writes.
         std::array<bool, 2> locked_{};
+        /// (issue 123's C3) A channel may be armed: false once start5() found none armed and none enabled, until the
+        /// next register write (the only way a channel is enabled) or set_faults(), so an idle controller lets time
+        /// pass at once.
+        bool maybe_armed_{true};
         /// The CPU not now making cycles holds the lock: its latest cycle was locked and, with two CPUs, the pair says
         /// it still holds it (Decoder::lock_holder()), so a CPU that stopped after its locked write never holds DMA.
         bool other_locked(const Decoder &bus);

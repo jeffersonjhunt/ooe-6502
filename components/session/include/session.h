@@ -4,7 +4,7 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.11.0
+ * @version 0.12.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -79,6 +79,9 @@
  * whole, so the other may be part-way through one, showing its start's registers and count (at_boundary(cpu) says
  * which). The card's compare is asked while its CPU is between instructions and may start one; an NMI waits for CPU
  * 0's instruction to be whole (CpuPair::finish()).
+ * 0.12.0 (issue 123): the pair's cores resume part-way through an instruction (CpuPair 0.3.0), in the same order.
+ * The testhooks variant's set_pair_exact() picks E6's replay, for the tests that compare the two. A machine file's
+ * `lock=address` on CPU 1's line is passed to the pair (CpuPair::set_lock_by_address()). All additive.
  */
 
 #include <array>
@@ -323,6 +326,16 @@ namespace ooe::emu
         }
         /// The dual-816 card's CPU 1 is fitted (Config::cpu1 and the machine file's line): the Session runs a CpuPair.
         bool cpu1_fitted() const { return pair_ != nullptr; }
+#ifdef EMU_FAULT_HOOKS
+        /// (The testhooks variant alone; ooe-6502 issue 123.) The pair's exact mode, E6's replay (CpuPair::set_exact()),
+        /// for the tests that compare the resumable cores with it. Kept through builds and power cycles.
+        void set_pair_exact(bool on)
+        {
+            pair_exact_ = on;
+            if (pair_)
+                pair_->set_exact(on);
+        }
+#endif
         /// (0.10.0) The machine file has CPU 1's line (Machine::cpu1_line()), fitted or not: the switch can fit it.
         bool cpu1_socket() const { return machine_->cpu1_line() != 0; }
         /// (0.10.0) The CPU 1 switch for the next power on (power_cycle(), or set_cartridge()'s rebuild): the running
@@ -562,6 +575,7 @@ namespace ooe::emu
         /// The dual-816 card's two cores (cpu816_ and CPU 1) when CPU 1 is fitted, else nullptr. After cpu816_ and
         /// machine_, so it goes first.
         std::unique_ptr<CpuPair> pair_;
+        bool pair_exact_{false}; ///< set_pair_exact()'s (testhooks)
         unsigned last_turn_{0}; ///< the core run_pair() last stepped
         // Where the Console card last let the watched CPU start an instruction (R122-4): its CPU (CpuPair::CPUS for
         // none), count and fetch.

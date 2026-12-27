@@ -4,7 +4,7 @@
  * @file timeline.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The CPU's cycles on the master tick: where cycle n of the bus starts, and the other way round.
- * @version 0.2.0
+ * @version 0.3.0
  * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -43,7 +43,7 @@ namespace ooe::emu
         /// A machine with no clock lines runs its CPU at 35 ticks a cycle (8,181,818 Hz), as cpu_hz() says.
         static constexpr std::uint64_t DEFAULT_TICKS = 35;
 
-        Timeline() : domain_(*ClockDomain::locked(DEFAULT_TICKS)) {}
+        Timeline() : domain_(*ClockDomain::locked(DEFAULT_TICKS)), shortest_(domain_.shortest()) {}
 
         /// The master tick cycle `n` starts at (before the anchor: the previous segment's, above).
         Tick tick_of(std::uint64_t n) const
@@ -62,6 +62,10 @@ namespace ooe::emu
 
         /// The domain the CPU runs on now.
         const ClockDomain &domain() const { return domain_; }
+        /// (0.3.0) Where that domain starts (the anchor's cycle), and its shortest cycle in ticks: from the anchor on,
+        /// tick_of(n + 1) - tick_of(n) >= shortest() (CpuPair's order by counts, ooe-6502 issue 123).
+        std::uint64_t anchor() const { return base_cycle_; }
+        Tick shortest() const { return shortest_; }
 
         /// From cycle `at` on, the CPU runs on `d`; the cycles before keep their times.
         void retime(const ClockDomain &d, std::uint64_t at)
@@ -76,10 +80,12 @@ namespace ooe::emu
             base_tick_ = tick;
             base_cycle_ = at;
             domain_ = d;
+            shortest_ = d.shortest();
         }
 
     private:
         ClockDomain domain_;
+        Tick shortest_; ///< domain_.shortest()
         Tick base_tick_{0};
         std::uint64_t base_cycle_{0};
         ClockDomain prev_{domain_}; ///< the segment before the anchor: its domain, anchor tick and cycle

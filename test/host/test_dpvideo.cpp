@@ -33,6 +33,9 @@ namespace
 {
     const std::string MACHINE = EMU_OO2_PROOF;
     using V = DpVideo;
+    /// A layer's register: its base (LAYER0, LAYER1) plus the register within it. C++20 deprecates adding the two
+    /// enums straight (ooe-6502 issue 123).
+    constexpr uint32_t layer(V::Reg base, V::LayerReg r) { return uint32_t{base} + uint32_t{r}; }
 
     /// Up: the card run a millisecond at a time until READY, from power-on or a restart (STARTUP_MS on this card).
     /// The spec's limit for READY, 250 ms, is the bound: a card not up by then is a failure, said.
@@ -189,21 +192,21 @@ TEST(the_registers_take_16_bits_at_the_high_byte_and_reset_to_0)
     c.write(V::PAL + 1, 0x12);
     CHECK_EQ(c.peek(V::PAL), 0x34);
     CHECK_EQ(c.peek(V::PAL + 1), 0x12);
-    reg16(c, V::LAYER1 + V::HSCROLL, 0xFFFF);
+    reg16(c, layer(V::LAYER1, V::HSCROLL), 0xFFFF);
     // 16 bits since oo-2 issue 17 (10 until then)
-    CHECK_EQ(c.peek(V::LAYER1 + V::HSCROLL) | c.peek(V::LAYER1 + V::HSCROLL + 1) << 8, 0xFFFF);
+    CHECK_EQ(c.peek(layer(V::LAYER1, V::HSCROLL)) | c.peek(layer(V::LAYER1, V::HSCROLL) + 1) << 8, 0xFFFF);
     c.write(V::VMODE, 1); // the SNES mode, reserved: ignored
     CHECK_EQ(c.peek(V::VMODE), 0);
     c.write(V::CTRL, 0xFF);
     CHECK_EQ(c.peek(V::CTRL), 0x0F);
-    c.write(V::LAYER0 + V::PALOFS, 0xFF);
-    CHECK_EQ(c.peek(V::LAYER0 + V::PALOFS), 0x0F);
+    c.write(layer(V::LAYER0, V::PALOFS), 0xFF);
+    CHECK_EQ(c.peek(layer(V::LAYER0, V::PALOFS)), 0x0F);
     c.write(V::ID_REG, 0); // read-only
     CHECK_EQ(c.peek(V::ID_REG), 0x93);
     c.write(dp::CTRL, dp::CTRL_RESET);
     CHECK_EQ(c.peek(V::CTRL), 0);
     CHECK_EQ(c.peek(V::PAL) | c.peek(V::PAL + 1), 0);
-    CHECK_EQ(c.peek(V::LAYER1 + V::HSCROLL), 0);
+    CHECK_EQ(c.peek(layer(V::LAYER1, V::HSCROLL)), 0);
     CHECK_EQ(c.peek(V::ID_REG), 0x93);
     // LINE reads the beam: line 0 at power-on, and on through the frame (100 lines on, here).
     c.advance_to(c.now() + V::DOT.time_of(800 * 100));
@@ -498,8 +501,8 @@ namespace
             CHECK(c.handle_write(1, 4, {0x00, 0x0F})); // entry 2 red
             CHECK_EQ(surf(c, 4, 640, 480, V::FMT_I8), 0);
             reg16(c, V::PAL, 1);
-            c.write(V::LAYER0 + V::CONFIG, V::BITMAP640);
-            reg16(c, V::LAYER0 + V::MAP, 4);
+            c.write(layer(V::LAYER0, V::CONFIG), V::BITMAP640);
+            reg16(c, layer(V::LAYER0, V::MAP), 4);
             c.write(V::CTRL, V::DISPLAY | V::LAYER0_ON);
         }
         uint32_t pixel(unsigned x, unsigned y) const { return c.frame()[y * V::WIDTH + x]; }
@@ -517,7 +520,7 @@ TEST(a_surface_shows_from_the_vertical_blank_after_its_registers)
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
     // A scroll wraps at the surface's width: HSCROLL 1,014 is 374 into a 640-wide surface, so its column 10
     // shows at x 640 - 374 + 10.
-    reg16(s.c, V::LAYER0 + V::HSCROLL, 1014);
+    reg16(s.c, layer(V::LAYER0, V::HSCROLL), 1014);
     vblank(s.c);
     vblank(s.c);
     CHECK_EQ(s.pixel(10 + 640 - 374, 20), raster::rgba(0xFFF));
@@ -528,19 +531,19 @@ TEST(the_latch_surfbad_and_handle_0)
     Shown s;
     vblank(s.c);
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
-    reg16(s.c, V::LAYER0 + V::MAP, 9); // no such handle
+    reg16(s.c, layer(V::LAYER0, V::MAP), 9); // no such handle
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0); // not until the latch
     vblank(s.c);
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, V::ST_SURFBAD);
-    reg16(s.c, V::LAYER0 + V::MAP, 1); // the palette: not an I8 640 x 480 surface
+    reg16(s.c, layer(V::LAYER0, V::MAP), 1); // the palette: not an I8 640 x 480 surface
     vblank(s.c);
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, V::ST_SURFBAD);
-    reg16(s.c, V::LAYER0 + V::MAP, 0); // none: nothing shows, nothing wrong
+    reg16(s.c, layer(V::LAYER0, V::MAP), 0); // none: nothing shows, nothing wrong
     vblank(s.c);
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
     vblank(s.c);
     CHECK_EQ(s.pixel(0, 0), raster::rgba(0x000));
-    reg16(s.c, V::LAYER0 + V::MAP, 9);
+    reg16(s.c, layer(V::LAYER0, V::MAP), 9);
     s.c.write(V::CTRL, V::DISPLAY); // the layer off: its handle isn't in use
     vblank(s.c);
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
@@ -600,9 +603,9 @@ namespace
             CHECK(c.handle_write(3, 2 * stride, diag));
             reg16(this->c, V::PAL, 1);
             c.write(V::BORDER, 3);
-            c.write(V::LAYER0 + V::CONFIG, type);
-            reg16(this->c, V::LAYER0 + V::MAP, 2);
-            reg16(this->c, V::LAYER0 + V::TILE, 3);
+            c.write(layer(V::LAYER0, V::CONFIG), type);
+            reg16(this->c, layer(V::LAYER0, V::MAP), 2);
+            reg16(this->c, layer(V::LAYER0, V::TILE), 3);
             c.write(V::CTRL, V::DISPLAY | V::LAYER0_ON);
         }
         void alloc(uint16_t h, uint32_t size)
@@ -611,10 +614,10 @@ namespace
         }
         void shape(uint8_t w, uint8_t h, uint8_t cl, uint8_t rw)
         {
-            c.write(V::LAYER0 + V::CELLW, w);
-            c.write(V::LAYER0 + V::CELLH, h);
-            c.write(V::LAYER0 + V::COLS, cl);
-            c.write(V::LAYER0 + V::ROWS, rw);
+            c.write(layer(V::LAYER0, V::CELLW), w);
+            c.write(layer(V::LAYER0, V::CELLH), h);
+            c.write(layer(V::LAYER0, V::COLS), cl);
+            c.write(layer(V::LAYER0, V::ROWS), rw);
         }
         /// Cell (col, row) shows code `code` in white on red.
         void cell(unsigned col, unsigned row, uint8_t code)
@@ -670,8 +673,8 @@ TEST(the_text_layers_0_is_todays_layer_exactly)
         TextShown t(type, 8, 16, cols, 30);
         for (unsigned i = 0; i < cols * 30; i += 7)
             CHECK(t.c.handle_write(2, i * 2, {uint8_t(1 + i % 2), uint8_t(i)}));
-        reg16(t.c, V::LAYER0 + V::HSCROLL, 1000);
-        reg16(t.c, V::LAYER0 + V::VSCROLL, 999);
+        reg16(t.c, layer(V::LAYER0, V::HSCROLL), 1000);
+        reg16(t.c, layer(V::LAYER0, V::VSCROLL), 999);
         t.show();
         CHECK(!t.surfbad());
         const std::vector<uint32_t> zero(t.c.frame(), t.c.frame() + V::WIDTH * V::HEIGHT);
@@ -799,7 +802,7 @@ TEST(an_out_of_range_shape_shows_nothing_and_sets_surfbad)
     CHECK_EQ(edge.pixel(0, 0), WHITE);
     // A layer that isn't text ignores them.
     Shown s;
-    s.c.write(V::LAYER0 + V::CELLW, 3);
+    s.c.write(layer(V::LAYER0, V::CELLW), 3);
     vblank(s.c);
     CHECK_EQ(s.c.peek(V::STATUS) & V::ST_SURFBAD, 0);
 }
@@ -812,7 +815,7 @@ TEST(the_text_layers_cells_latch_at_the_vertical_blank_with_map_and_tile)
     CHECK_EQ(t.pixel(0, 8), BLACK); // 8 x 16 cells: line 8 is row 0's, and cell (0, 0) is transparent
     // Each register shows its value at once, and the picture takes it at the next vertical blank.
     t.shape(8, 8, 0, 0);
-    CHECK_EQ(t.c.peek(V::LAYER0 + V::CELLH), 8);
+    CHECK_EQ(t.c.peek(layer(V::LAYER0, V::CELLH)), 8);
     t.c.advance_to(t.c.now() + V::DOT.time_of(800 * 100)); // into the frame
     vblank(t.c); // this frame was drawn before the latch
     CHECK_EQ(t.pixel(0, 8), BLACK);
@@ -827,8 +830,8 @@ TEST(the_text_layer_scrolls_wrapping_at_its_last_row_and_column)
     TextShown t(V::TEXT80, 6, 11, 106, 43);
     t.shape(6, 11, 0, 0);
     t.cell(0, 0, 2);
-    reg16(t.c, V::LAYER0 + V::VSCROLL, 11); // a row up: row 0 comes in at the bottom, above the border
-    reg16(t.c, V::LAYER0 + V::HSCROLL, 6);  // a column left: column 0 at the right
+    reg16(t.c, layer(V::LAYER0, V::VSCROLL), 11); // a row up: row 0 comes in at the bottom, above the border
+    reg16(t.c, layer(V::LAYER0, V::HSCROLL), 6);  // a column left: column 0 at the right
     t.show();
     CHECK(t.diag_at(630, 462));
     CHECK_EQ(t.pixel(0, 473), BLUE);
@@ -840,10 +843,10 @@ TEST(the_text_layer_scrolls_wrapping_at_its_last_row_and_column)
     r.show();
     CHECK(r.diag_at(40, 0));
     CHECK_EQ(r.pixel(0, 160), BLUE);
-    reg16(r.c, V::LAYER0 + V::VSCROLL, 16);
+    reg16(r.c, layer(V::LAYER0, V::VSCROLL), 16);
     r.show();
     CHECK(r.diag_at(40, 144)); // row 0 under row 9
-    reg16(r.c, V::LAYER0 + V::VSCROLL, 160);
+    reg16(r.c, layer(V::LAYER0, V::VSCROLL), 160);
     r.show();
     CHECK(r.diag_at(40, 0)); // the extent: back where it began
 }
@@ -1245,7 +1248,7 @@ TEST(a_320_wide_picture_on_a_wide_bitmap_256_fills_the_640_edge_to_edge)
     CHECK_EQ(at(c, 638, 201), RED);
     CHECK_EQ(at(c, 637, 200), BLACK);
     // HSCROLL wraps at the surface's 320: 319 puts its last column at the left edge, its first after it.
-    reg16(c, V::LAYER0 + V::HSCROLL, 319);
+    reg16(c, layer(V::LAYER0, V::HSCROLL), 319);
     k.show();
     CHECK_EQ(at(c, 0, 200), RED);
     CHECK_EQ(at(c, 2, 200), RED);
@@ -1460,22 +1463,22 @@ TEST(the_cursor_follows_a_scroll_and_isnt_drawn_off_the_layer)
     CHECK(lines_are(t, 0, 0, 6, 0, 10, WHITE));
     CHECK_EQ(t.pixel(6, 0), BLACK);
     // A row up and a column left: the cell, and its cursor, at the bottom right, above and left of the border.
-    reg16(t.c, V::LAYER0 + V::VSCROLL, 11);
-    reg16(t.c, V::LAYER0 + V::HSCROLL, 6);
+    reg16(t.c, layer(V::LAYER0, V::VSCROLL), 11);
+    reg16(t.c, layer(V::LAYER0, V::HSCROLL), 6);
     t.show();
     CHECK(lines_are(t, 630, 462, 6, 0, 10, WHITE));
     CHECK_EQ(t.pixel(0, 0), BLACK);
     CHECK_EQ(t.pixel(636, 462), BLUE);
     // A scroll that isn't a whole cell: the cursor moves with its cell, a pixel at a time, cut at the top.
-    reg16(t.c, V::LAYER0 + V::VSCROLL, 5);
-    reg16(t.c, V::LAYER0 + V::HSCROLL, 0);
+    reg16(t.c, layer(V::LAYER0, V::VSCROLL), 5);
+    reg16(t.c, layer(V::LAYER0, V::HSCROLL), 0);
     t.show();
     CHECK(lines_are(t, 0, 0, 6, 0, 5, WHITE));
     CHECK_EQ(t.pixel(0, 6), BLACK);
     CHECK(lines_are(t, 0, 468, 6, 0, 4, WHITE)); // its first 5 lines, wrapped round to the bottom row
     CHECK_EQ(t.pixel(0, 473), BLUE);
     // The last column: the cursor ends where its cell does, never into the border.
-    reg16(t.c, V::LAYER0 + V::VSCROLL, 0);
+    reg16(t.c, layer(V::LAYER0, V::VSCROLL), 0);
     reg16(t.c, V::CURX, 105);
     t.show();
     CHECK(lines_are(t, 630, 0, 6, 0, 10, WHITE));

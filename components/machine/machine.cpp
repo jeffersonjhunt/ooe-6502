@@ -120,10 +120,13 @@ namespace ooe::emu
             const std::string &type = w[0];
             if (type == "cpu")
             {
-                if (w.size() == 3 && w[2] == "name=cpu1") // the dual-816 card's CPU 1, after CPU 0's line
+                if ((w.size() == 3 || w.size() == 4) && w[2] == "name=cpu1") // the dual-816 card's CPU 1, after CPU 0's
                 {
                     if (w[1] != "w65c816s" || m->cpu_ != "w65c816s" || !cpu_line || m->cpu1_line_)
                         return fail("cpu w65c816s name=cpu1: want it once, after 'cpu w65c816s' (CPU 0's)");
+                    if (w.size() == 4 && w[3] != "lock=card" && w[3] != "lock=address")
+                        return fail("cpu w65c816s name=cpu1: want lock=card (the card's rule) or lock=address");
+                    m->cpu1_lock_by_address_ = w.size() == 4 && w[3] == "lock=address";
                     m->cpu1_line_ = lineno;
                     m->cpu1_ = options.cpu1; // fitted only with the switch on
                     continue;

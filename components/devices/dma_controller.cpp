@@ -25,6 +25,7 @@ namespace ooe::emu
 
     void DmaController::reset()
     {
+        maybe_armed_ = true;
         ch_ = {};
         for (unsigned n = 0; n < CHANNELS; ++n)
             ch_[n].card = CARD_RESET[n];
@@ -532,6 +533,7 @@ namespace ooe::emu
     void DmaController::write(uint32_t offset, uint8_t data)
     {
         wrote_ = true; // revision 5: what this write arms starts after it, at the next turn
+        maybe_armed_ = true;
         offset &= 0x7F;
         const unsigned reg = offset & 0x0F;
         if (reg <= CARD)

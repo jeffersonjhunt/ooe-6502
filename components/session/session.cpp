@@ -158,6 +158,11 @@ namespace ooe::emu
             cpu816 = std::make_unique<Cpu65816>(machine->bus());
             if (machine->cpu1()) // the dual-816 card's CPU 1, fitted
                 pair = std::make_unique<CpuPair>(*cpu816, machine->bus());
+            if (pair)
+            {
+                pair->set_exact(pair_exact_);
+                pair->set_lock_by_address(machine->cpu1_lock_by_address()); // the file's lock=address
+            }
         }
         else
             cpu = std::make_unique<Cpu6502>(machine->bus(), machine->cpu() == "w65c02s" ? Cpu6502::Model::W65C02S
@@ -912,12 +917,16 @@ namespace ooe::emu
             bus.set_dma_observer(card_);
             bus.set_grant_observer(recorder_.get());
         }
+        // The tee, or its one observer straight (issue 123's C3); none with nobody watching.
+        CycleObserver *const watch = observers_.single() ? observers_.single()
+                                     : observers_.empty() ? nullptr
+                                                          : &observers_;
         if (cpu_)
-            cpu_->set_observer(&observers_);
+            cpu_->set_observer(watch);
         else
-            cpu816_->set_observer(&observers_);
+            cpu816_->set_observer(watch);
         if (pair_)
-            pair_->set_observer(&observers_); // CPU 1's cycles too, BusCycle::STATUS_CPU1 set
+            pair_->set_observer(watch); // CPU 1's cycles too, BusCycle::STATUS_CPU1 set
         if (auto *m = dynamic_cast<MachineObserver *>(caller))
             m->attach(bus, machine_->cpu(), [this] {
                 MachineObserver::CpuState st;

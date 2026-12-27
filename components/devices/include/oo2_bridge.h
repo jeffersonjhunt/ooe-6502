@@ -6,7 +6,7 @@
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
  *        (ID $D6), the dual-816 card's.
- * @version 0.12.0
+ * @version 0.13.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -196,6 +196,7 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "backplane_bridge.h"
@@ -344,6 +345,8 @@ namespace ooe::emu
         }
         /// Apple IIe mode's $C000 page's lines: `offset` from $C000.
         std::pair<uint32_t, uint8_t> page_lines(uint32_t offset, bool write) const override;
+        /// (issue 123's C2) Every route but Apple IIe mode's, whose map follows the IIe's switches, is a page's.
+        bool route_cacheable() const override { return !apple(); }
         uint8_t memory_select(Master master) const override
         {
             return master == Master::Cpu ? MODULE : master == Master::Dma ? DMA_MODULE : EXTERNAL_MODULE;
@@ -468,7 +471,11 @@ namespace ooe::emu
             /// Stage 7: the timebase's.
             TimebaseFault timebase{TimebaseFault::None};
         };
-        void set_faults(const Faults &f) { faults_ = f; }
+        void set_faults(const Faults &f)
+        {
+            faults_ = f;
+            route_changed(); // the bank latch's and the flash pages' stuck bits
+        }
         const Faults &faults() const { return faults_; }
 
         /// Test-only (0.8.0): /IRQ pulled once, the poll seeing ID `id` (0-$E) interrupting, or no card for
@@ -541,6 +548,24 @@ namespace ooe::emu
         /// The backplane's cards interrupting now, and the CPU card's own lines: ID 8 (DMA) and ID D (the reader's
         /// tick), bit n for ID n.
         void lines_now(uint16_t &cards, uint16_t &own) const;
+        /// DMA's line (the CPU card's own ID 8), as lines_now() gives it, without the cards'.
+        bool dma_line() const;
+        /// The decoder's mappings with a wired IRQ, by module, listed once (wire()) so that each IRQ check walks only
+        /// them (ooe-6502 issue 123, C1). Mappings are only ever added: the list is made again when there are more.
+        struct Wired
+        {
+            const Device *device;
+            uint8_t module;
+        };
+        void wire() const
+        {
+            if (decoder_->mappings().size() != wired_from_)
+                rewire();
+        }
+        void rewire() const;
+        mutable std::vector<Wired> wired_;
+        mutable std::vector<const Device *> dma_wired_; ///< those on DMA's ID (not the bridge's own)
+        mutable size_t wired_from_{~size_t{0}};       ///< the count of mappings they were listed from
         /// Revision 6: the live poll's view of the cards at bus cycle `cycle` (live_).
         uint16_t live(uint64_t cycle) const;
         Decoder *decoder_{nullptr};

@@ -10,6 +10,7 @@ namespace ooe::emu
 {
     void Oo2Bridge::reset()
     {
+        route_changed(); // the shadow, the flash's pages, MONSEL, the private page, Apple IIe mode
         poweron_ = fresh_; // a bridge is new at power-on (the Session builds the machine again)
         fresh_ = false;
         shadow_ = !bootsel_;
@@ -29,6 +30,7 @@ namespace ooe::emu
 
     void Oo2Bridge::reset_pulse()
     {
+        route_changed();
         if (!apple())
         {
             reset(); // native mode's /RESET pulse (Ctrl-Reset): as a hard reset, as before Apple IIe mode
@@ -94,26 +96,52 @@ namespace ooe::emu
         live_at_ = 0;
     }
 
+    void Oo2Bridge::rewire() const
+    {
+        const std::vector<Mapping> &maps = decoder_->mappings();
+        wired_.clear();
+        dma_wired_.clear();
+        for (const Mapping &m : maps)
+        {
+            if (!m.irq_wired || m.module >= MODULE_IDS)
+                continue;
+            wired_.push_back(Wired{m.device, m.module});
+            if (m.device != this && m.module == DMA_MODULE)
+                dma_wired_.push_back(m.device);
+        }
+        wired_from_ = maps.size();
+    }
+
+    bool Oo2Bridge::dma_line() const
+    {
+        if (!decoder_)
+            return false;
+        wire();
+        for (const Device *d : dma_wired_)
+            if (d->irq())
+                return true;
+        return false;
+    }
+
     void Oo2Bridge::lines_now(uint16_t &cards, uint16_t &own) const
     {
         cards = own = 0;
         if (!decoder_)
             return;
-        for (const Mapping &m : decoder_->mappings())
+        wire();
+        for (const Wired &w : wired_)
         {
-            if (!m.irq_wired || m.module >= MODULE_IDS)
-                continue;
-            if (m.device == this)
+            if (w.device == this)
             {
                 if (clock_.tick_irq(reader_))
                     own = static_cast<uint16_t>(own | 1u << MODULE);
             }
-            else if (m.device->irq())
+            else if (w.device->irq())
             {
-                if (m.module == DMA_MODULE)
+                if (w.module == DMA_MODULE)
                     own = static_cast<uint16_t>(own | 1u << DMA_MODULE);
                 else
-                    cards = static_cast<uint16_t>(cards | 1u << m.module);
+                    cards = static_cast<uint16_t>(cards | 1u << w.module);
             }
         }
 #ifdef EMU_FAULT_HOOKS
@@ -380,9 +408,7 @@ namespace ooe::emu
         if (cpu == 0 && raised_ == IV_SPURIOUS)
             return true; // a raised IRQ no card answers
 #endif
-        uint16_t cards = 0, own = 0;
-        lines_now(cards, own);
-        if ((own & 1u << DMA_MODULE) && target(DMA_MODULE) == cpu)
+        if (target(DMA_MODULE) == cpu && dma_line())
             return true;
         if (queue_.held(cpu, cycle)) // a poll due after this CPU's I/O access: the cards held off
             return false;
@@ -396,15 +422,14 @@ namespace ooe::emu
     void Oo2Bridge::cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const
     {
         // cpu_irq()'s rule for each CPU, the lines looked at once.
-        uint16_t cards = 0, own = 0;
-        lines_now(cards, own);
+        const bool dma = dma_line();
         bool looked = false;
         uint16_t seen = 0;
         bool *const line[CPUS] = {&cpu0, &cpu1};
         for (unsigned cpu = 0; cpu < CPUS; ++cpu)
         {
             bool &l = *line[cpu];
-            l = ipi_[cpu] || clock_.tick_irq(cpu) || ((own & 1u << DMA_MODULE) && target(DMA_MODULE) == cpu);
+            l = ipi_[cpu] || clock_.tick_irq(cpu) || (dma && target(DMA_MODULE) == cpu);
 #ifdef EMU_FAULT_HOOKS
             l = l || (cpu == 0 && raised_ == IV_SPURIOUS);
 #endif
@@ -524,6 +549,7 @@ namespace ooe::emu
 
     void Oo2Bridge::write(uint32_t offset, uint8_t data)
     {
+        route_changed(); // any register: BOOTCTL, ROMPG, ROMCTL, MODE, MONSEL and PRIVPG among them
         if (clock_register(offset))
         {
 #ifdef EMU_FAULT_HOOKS

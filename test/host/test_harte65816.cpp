@@ -5,6 +5,10 @@
  *
  *   test_harte65816 native       every opcode from native-mode states (harte65816/65816/<op>.n.txt)
  *   test_harte65816 emulation    every opcode from emulation-mode states (<op>.e.txt)
+ *   test_harte65816 MODE resumable   the same, each step() made by the dual-816 pair's resumable compilation of the
+ *                                    instructions (testing::step_resumable()), paused before every cycle: CTest's
+ *                                    harte_resumable_core_MODE (ooe-6502 issue 123). Guards a fault in one opcode's
+ *                                    coroutine, on any of the compilers that build it, that the pair's programs miss.
  *
  * Each case is one instruction from a random state in a flat 16 MB of RAM: set the registers and RAM, step()
  * once, then compare the registers (PC, S, C, X, Y, P, DBR, D, PBR, E), the RAM, and every cycle: its address
@@ -181,6 +185,10 @@ namespace
     }
 
     /// Run one case; on a mismatch, describe the first difference in `why`.
+    bool resumable = false; ///< argv's `resumable`
+
+    unsigned step(Cpu65816 &c) { return resumable ? testing::step_resumable(c) : c.step(); }
+
     bool run_case(FlatBus16 &bus, const State &init, const State &want, const std::vector<Cycle> &cycles,
                   std::string &why)
     {
@@ -193,15 +201,15 @@ namespace
         bus.touched.clear();
 
         const uint8_t op = bus.at(static_cast<uint32_t>(init.regs.pbr) << 16 | init.regs.pc);
-        uint64_t took = c.step();
+        uint64_t took = step(c);
         if (op == 0x44 || op == 0x54) // a block move: to the end, as Harte's case runs it
             for (int i = 0; i < 70000 && c.regs().pc == init.regs.pc && c.regs().pbr == init.regs.pbr; ++i)
-                took += c.step();
+                took += step(c);
         if (op == 0xCB || op == 0xDB)
         {
             // WAI and STP: Harte's cases end with a cycle of the chip waiting, no address and no pins; here that is
             // step()'s idle cycle, which no observer sees (as Cpu6502's).
-            took += c.step();
+            took += step(c);
             rec.log.push_back({-1, -1, 0});
         }
 
@@ -262,11 +270,13 @@ namespace
 
 int main(int argc, char **argv)
 {
-    if (argc != 2 || (std::strcmp(argv[1], "native") != 0 && std::strcmp(argv[1], "emulation") != 0))
+    if ((argc != 2 && argc != 3) || (std::strcmp(argv[1], "native") != 0 && std::strcmp(argv[1], "emulation") != 0) ||
+        (argc == 3 && std::strcmp(argv[2], "resumable") != 0))
     {
-        std::printf("usage: test_harte65816 native|emulation\n");
+        std::printf("usage: test_harte65816 native|emulation [resumable]\n");
         return 2;
     }
+    resumable = argc == 3;
     const char mode = argv[1][0] == 'n' ? 'n' : 'e';
 
     const std::string dir = EMU_FIXTURE_DIR "/harte65816/65816";
@@ -358,7 +368,7 @@ int main(int argc, char **argv)
                     dir.c_str(), opcodes, argv[1]);
         return 1;
     }
-    std::printf("\n65816 %s: %d opcodes, %ld cases: %d opcode(s) / %ld case(s) failed\n", argv[1], opcodes, cases,
-                failed_opcodes, failed_cases);
+    std::printf("\n65816 %s%s: %d opcodes, %ld cases: %d opcode(s) / %ld case(s) failed\n", argv[1],
+                resumable ? " (resumable)" : "", opcodes, cases, failed_opcodes, failed_cases);
     return failed_opcodes == 0 ? 0 : 1;
 }

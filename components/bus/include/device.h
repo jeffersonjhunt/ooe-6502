@@ -4,7 +4,7 @@
  * @file device.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A chip on the bus: addressed by offset within its mapping.
- * @version 0.9.0
+ * @version 0.10.0
  * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -91,6 +91,10 @@ namespace ooe::emu
         /// running through it, their own controllers unaffected; one that
         /// stops for it says so here.
         virtual void bus_reset() {}
+
+        /// (ooe-6502 issue 123's C2) The device is plain memory, its bytes these (size() of them), read and written
+        /// as they are with nothing else done: the decoder's page cache reaches them in place. Default: none.
+        virtual uint8_t *direct() { return nullptr; }
 
         /// Interrupt output, active high. Only reaches the CPU if the mapping wires it.
         virtual bool irq() const { return false; }

@@ -3,14 +3,15 @@
 #   cmake --preset dev && cmake --build --preset dev && ctest --preset dev
 #
 # One project builds everything with the house flags (pinled's: the full
-# warning set as errors, C++17). The `dev` preset adds ASan/UBSan, which the
+# warning set as errors, C++20; the test API's headers stay C++17, as its
+# consumers build them: test_api_consumer). The `dev` preset adds ASan/UBSan, which the
 # tests rely on (test_app_tty uses LeakSanitizer to catch leaks at exit);
 # `release` is the optimised build to actually run.
 
 cmake_minimum_required(VERSION 3.19) # file(CONFIGURE) with a `<` in CONTENT, SOURCE_DIR read from an INTERFACE library
 project(emu CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20) # ooe-6502 issue 123: C++20 (the owner, 2026-12-27)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)

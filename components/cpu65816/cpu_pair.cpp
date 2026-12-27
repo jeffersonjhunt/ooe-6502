@@ -6,6 +6,8 @@
 
 #include "cpu_pair.h"
 
+#include "cpu65816_resumable.h"
+
 namespace ooe::emu
 {
     namespace
@@ -26,6 +28,8 @@ namespace ooe::emu
         cpu1_.set_bus(port_[1]);
         cpu1_.set_cpu(1);
         cpu1_.idle_to(cpu0_.cycles());
+        for (unsigned k = 0; k < CPUS; ++k)
+            fast_[k] = std::make_unique<Resumable816>(*this, k, port_[k]);
         bus_.set_lock_holder(this);
     }
 
@@ -41,13 +45,15 @@ namespace ooe::emu
         observer_ = observer;
         cpu0_.set_observer(observer ? &port_[0] : nullptr);
         cpu1_.set_observer(observer ? &port_[1] : nullptr);
+        for (unsigned k = 0; k < CPUS; ++k)
+            fast_[k]->set_observer(observer ? &port_[k] : nullptr); // an instruction under way sees it from now
     }
 
     bool CpuPair::runnable(unsigned n) const
     {
         if (n != 1)
             return cpu0_.state() == Cpu65816::State::Running;
-        return started_ && (!(bus_.cpu1_control() & NorthBridge::CPU1_PARK) || !at_boundary(1)) &&
+        return started_ && (!at_boundary(1) || !(bus_.cpu1_control() & NorthBridge::CPU1_PARK)) &&
                cpu1_.state() == Cpu65816::State::Running;
     }
 
@@ -67,7 +73,7 @@ namespace ooe::emu
         const bool r0 = runnable(0), r1 = runnable(1);
         // The cycle that starts first, on the timeline at the picked speed (R118-9), CPU 0's on a tie.
         if (r0 && r1)
-            return tick(0, pos(0)) <= tick(1, pos(1)) ? 0u : 1u;
+            return first();
         return r1 && !r0 ? 1u : 0u; // neither: CPU 0's idle cycle moves time
     }
 
@@ -93,17 +99,22 @@ namespace ooe::emu
             letting1_ = false;
             if (holder_ == 1)
                 holder_ = NOBODY;
+            held_[1].n = 0;
         }
     }
 
     void CpuPair::release(unsigned k)
     {
-        if (holder_ != k)
+        if (holder_ != k && !held_[k].n)
             return;
         if (k == 1 && interleaving_)
             letting1_ = true; // free when its last write lands, in CPU 0's next cycle
         else
-            holder_ = NOBODY;
+        {
+            if (holder_ == k)
+                holder_ = NOBODY;
+            held_[k].n = 0;
+        }
     }
 
     // The decoder's calls are named (bus_.Decoder::...), not virtual: the pair always has a Decoder.
@@ -121,6 +132,7 @@ namespace ooe::emu
             if (k == 1 && interleaving_ && bus_.memory_write_long(addr, status))
             {
                 // Section 4: it lands after CPU 0's next read, which reads what was there.
+                shadow_where_ = bus_.memory_where_long(addr, status, true); // the byte it holds (admit())
                 shadow_old_ = bus_.peek_long(addr);
                 bus_.Decoder::write_cycle(addr, data, status);
                 shadow_ = true;
@@ -179,19 +191,27 @@ namespace ooe::emu
             p.count += 1 + m.waits;
             return m.data;
         }
-        // A new cycle. A read's or a write's pins say whether the lock this core holds is let go: its last locked write
-        // was made. An idle cycle carries no pins here (Bus::idle()): inside a read-modify-write it is locked, and it
-        // is never refused.
-        const bool locked = kind != Kind::Idle && (status & BusCycle::STATUS_MLB) != 0;
-        if (holder_ == k && !locked && kind != Kind::Idle)
-            release(k);
-        const uint64_t at = p.count + p.stall;
-        const uint64_t t = tick(k, at);
-        if (k == 0 ? t > p.limit : t >= p.limit)
+        uint8_t v = 0;
+        if (!attempt(k, kind, addr, data, status, p.count, false, v))
         {
-            p.stopped = true; // the other core's cycle comes first
+            p.stopped = true; // the other core's cycle comes first, or the lock refused it
             return 0;
         }
+        p.log.push_back(Made{kind, v, p.abort, p.waits});
+        ++p.index;
+        p.count += 1 + p.waits;
+        return v;
+    }
+
+    bool CpuPair::admit(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t count, bool vector,
+                        uint8_t &v)
+    {
+        Port &p = port_[k];
+        // A new cycle (later() has let go of a lock its pins no longer hold: a read's or a write's pins say whether its
+        // last locked write was made). An idle cycle carries no pins here (Bus::idle()): inside a read-modify-write it
+        // is locked, and it is never refused.
+        const bool locked = kind != Kind::Idle && (status & BusCycle::STATUS_MLB) != 0;
+        const uint64_t at = count + p.stall;
         const unsigned o = 1 - k;
         // CPU 1's write lands in CPU 0's cycle after its read and before its write.
         if (k == 0 && kind == Kind::Write && (shadow_ || letting1_))
@@ -199,7 +219,17 @@ namespace ooe::emu
         if (k == 1 && (shadow_ || letting1_))
             land1(); // by its own next cycle
         bool refused = false;
-        if (holder_ == o)
+        uint32_t where = Decoder::NOT_MEMORY; // the lock by address's: the memory this cycle reaches
+        if (by_address_)
+        {
+            if (kind != Kind::Idle && (locked || kind == Kind::Write) && (locked || held_[o].n))
+            {
+                bus_.select_cpu(k, at);
+                where = bus_.memory_where_long(addr, status, kind == Kind::Write);
+            }
+            refused = where != Decoder::NOT_MEMORY && held_[o].has(where);
+        }
+        else if (holder_ == o)
         {
             if (locked)
                 refused = true;
@@ -211,23 +241,42 @@ namespace ooe::emu
         }
         else if (holder_ == NOBODY && locked && last_holder_ == k && waiting_[o])
             refused = true; // fair: the other waited for it
+        if (!refused && k == 0 && locked && shadow_)
+        {
+            // CPU 1's pending write holds its byte until it lands (issue 125, oo-2's corrected rule): CPU 0's locked
+            // cycle to it waits a cycle, in which the write lands, so a read-modify-write never reads the old value
+            // and writes it back over CPU 1's (a lock's STZ release lost under the other's TSB).
+            bus_.select_cpu(0, at);
+            refused = bus_.memory_where_long(addr, status, kind == Kind::Write) == shadow_where_;
+        }
         if (refused)
         {
             // RDY: the cycle repeats a cycle later, counted as waiting.
             waiting_[k] = true;
             ++p.stall;
-            p.stopped = true;
             if (k == 0 && (shadow_ || letting1_))
                 land1(); // CPU 0's cycle came, held
-            return 0;
+            return false;
         }
         waiting_[k] = false;
-        if (locked && holder_ == NOBODY)
+        if (by_address_)
+        {
+            if (locked && where != Decoder::NOT_MEMORY)
+            {
+                held_[k].add(where);
+                last_holder_ = k;
+            }
+        }
+        else if (locked && holder_ == NOBODY)
         {
             holder_ = k;
             last_holder_ = k;
         }
-        uint8_t v = make(k, kind, addr, data, status, at);
+        if (vector)
+            bus_.vector_pull(true); // VPB for this cycle alone (the replay's core sets it through its port)
+        v = make(k, kind, addr, data, status, at);
+        if (vector)
+            bus_.vector_pull(false);
         if (k == 0 && kind == Kind::Read && shadow_ && bus_.last_access().physical == shadow_physical_ &&
             bus_.last_access().module == shadow_module_)
             v = shadow_old_; // CPU 1's write hadn't landed
@@ -238,10 +287,7 @@ namespace ooe::emu
         p.waits = waits;
         p.abort = bus_.Decoder::take_abort();
         p.fresh = true;
-        p.log.push_back(Made{kind, v, p.abort, waits});
-        ++p.index;
-        p.count += 1 + waits;
-        return v;
+        return true;
     }
 
     bool CpuPair::run(unsigned k, uint64_t limit)
@@ -259,6 +305,7 @@ namespace ooe::emu
         p.running = true;
         p.stopped = false;
         p.limit = limit;
+        p.by_other = false; // the replay's rule is the ticks'
         p.index = 0;
         p.count = p.snap.cycles;
         c.step();
@@ -271,9 +318,76 @@ namespace ooe::emu
             return false;
         }
         p.log.clear();
-        if (holder_ == k)
+        if (holder_ == k || held_[k].n)
             release(k); // its last cycle the locked write: the next instruction's fetch is not locked
         return true;
+    }
+
+    bool CpuPair::run_fast(unsigned k, uint64_t limit)
+    {
+        Port &p = port_[k];
+        Resumable816 &r = *fast_[k];
+        Cpu65816 &c = core(k);
+        // Changed from outside part-way (a reset, the registers set): what it made stands, the rest is dropped, as
+        // run()'s. Nothing outside the pair runs inside one step(), so once a step is enough.
+        if (r.active() && !checked_[k])
+        {
+            checked_[k] = true;
+            if (!same(c.snapshot(), p.snap))
+            {
+                if (mid_[k])
+                    p.stall = 0;
+                drop_fast(k);
+            }
+        }
+        if (!r.active() && c.state() != Cpu65816::State::Running)
+        {
+            // Changed to WAI or STP from outside: its idle cycle, as run() makes it, by the ticks.
+            return run(k, limit != NO_LIMIT && p.by_other ? tick(1 - k, p.other) : limit);
+        }
+        p.limit = limit;
+        if (limit == NO_LIMIT)
+            p.by_other = false;
+        bool whole = false;
+        if (!r.active())
+        {
+            p.snap = c.snapshot();
+            whole = r.begin(c);
+        }
+        else
+        {
+            const Resumable816::Pending &q = r.pending();
+            uint8_t v = 0;
+            // Part-way, its turn is first()'s, by the same rule on the same counts (p.pos and p.other), and later() let
+            // go of its lock when it paused: the lock's half alone. Before its first cycle, the whole rule.
+            const auto kind = static_cast<Kind>(q.kind);
+            if (mid_[k] && p.by_other ? !admit(k, kind, q.addr, q.data, q.status, q.count, q.vector, v)
+                                      : !attempt(k, kind, q.addr, q.data, q.status, q.count, q.vector, v))
+            {
+                p.pos = q.count + p.stall;
+                return false;
+            }
+            whole = r.resume(v);
+        }
+        p.fresh = false;
+        if (!whole)
+        {
+            // Paused before a cycle: where it starts, for the rule.
+            mid_[k] = r.made_any();
+            p.pos = r.pending().count + p.stall;
+            return false;
+        }
+        c.restore(r.snapshot());
+        drop_fast(k);
+        if (holder_ == k || held_[k].n)
+            release(k); // its last cycle the locked write: the next instruction's fetch is not locked
+        return true;
+    }
+
+    void CpuPair::drop_fast(unsigned k)
+    {
+        fast_[k]->drop();
+        mid_[k] = false;
     }
 
     void CpuPair::follow_run1()
@@ -288,8 +402,10 @@ namespace ooe::emu
                 land1();
             port_[1].log.clear();
             port_[1].stall = 0;
+            drop_fast(1);
             if (holder_ == 1)
                 holder_ = NOBODY;
+            held_[1].n = 0;
             waiting_[1] = false;
             started_ = false;
             return;
@@ -300,6 +416,7 @@ namespace ooe::emu
         started_ = true;
         port_[1].log.clear();
         port_[1].stall = 0;
+        drop_fast(1);
         cpu1_.idle_to(cpu0_.cycles());
         select(1);
         cpu1_.reset();
@@ -340,6 +457,13 @@ namespace ooe::emu
 
     CpuPair::Turn CpuPair::step()
     {
+        if (want_exact_ != exact_ && at_boundary(0) && at_boundary(1))
+        {
+            exact_ = want_exact_; // set_exact(): between instructions, so neither way has one under way
+            drop_fast(0);
+            drop_fast(1);
+        }
+        checked_[0] = checked_[1] = false;
         follow_run1();
         for (;;)
         {
@@ -355,6 +479,28 @@ namespace ooe::emu
             interleaving_ = r0 && r1;
             unsigned n = r0 ? 0u : 1u;
             uint64_t limit = NO_LIMIT;
+            if (interleaving_ && !exact_)
+            {
+                // The resumable cores, in turn, a cycle or more each, until one's instruction is whole. The limit is
+                // the other's next cycle, by count where that is the rule (later()). Nothing that runnable() reads
+                // changes in here but PARK1, by CPU 0's write, for CPU 1 between instructions: the loop above's check.
+                for (n = first();; n = first())
+                {
+                    Port &p = port_[n];
+                    p.by_other = true;
+                    p.other = pos(1 - n);
+                    const uint64_t start = core(n).cycles();
+                    if (run_fast(n, 0))
+                    {
+                        Turn t{n, static_cast<unsigned>(core(n).cycles() - start)};
+                        boundary(n);
+                        return t;
+                    }
+                    if (!mid_[1] && !runnable(1))
+                        break;
+                }
+                continue;
+            }
             if (interleaving_)
             {
                 n = next();
@@ -366,6 +512,7 @@ namespace ooe::emu
                     land1(); // CPU 0's cycles come on, idle
                 if (holder_ != NOBODY && holder_ != n)
                     holder_ = NOBODY; // its holder is between instructions now
+                held_[1 - n].n = 0;
                 if (at_boundary(n))
                 {
                     // One core running: its instruction whole, straight to the decoder.
@@ -376,7 +523,7 @@ namespace ooe::emu
                 }
             }
             const uint64_t start = port_[n].log.empty() ? core(n).cycles() : port_[n].snap.cycles;
-            if (run(n, limit))
+            if (run_mode(n, limit))
             {
                 Turn t{n, static_cast<unsigned>(core(n).cycles() - start)};
                 boundary(n);
@@ -390,10 +537,11 @@ namespace ooe::emu
         n %= CPUS;
         if (at_boundary(n))
             return;
+        checked_[0] = checked_[1] = false;
         interleaving_ = false;
         if (shadow_ || letting1_)
             land1();
-        if (run(n, NO_LIMIT))
+        if (run_mode(n, NO_LIMIT))
             boundary(n);
     }
 
@@ -404,7 +552,10 @@ namespace ooe::emu
             p.log.clear();
             p.stall = 0;
         }
+        drop_fast(0);
+        drop_fast(1);
         holder_ = last_holder_ = NOBODY;
+        held_[0].n = held_[1].n = 0;
         waiting_[0] = waiting_[1] = false;
         shadow_ = letting1_ = false;
         interleaving_ = false;
