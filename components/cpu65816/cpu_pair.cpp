@@ -104,6 +104,8 @@ namespace ooe::emu
             holder_ = NOBODY;
     }
 
+    // The decoder's calls are named (bus_.Decoder::...), not virtual: the pair always has a Decoder.
+
     uint8_t CpuPair::make(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t at)
     {
         bus_.select_cpu(k, at);
@@ -111,23 +113,23 @@ namespace ooe::emu
         switch (kind)
         {
         case Kind::Read:
-            v = bus_.read_cycle(addr, status);
+            v = bus_.Decoder::read_cycle(addr, status);
             break;
         case Kind::Write:
             if (k == 1 && interleaving_ && bus_.memory_write_long(addr, status))
             {
                 // Section 4: it lands after CPU 0's next read, which reads what was there.
                 shadow_old_ = bus_.peek_long(addr);
-                bus_.write_cycle(addr, data, status);
+                bus_.Decoder::write_cycle(addr, data, status);
                 shadow_ = true;
                 shadow_physical_ = bus_.last_access().physical;
                 shadow_module_ = bus_.last_access().module;
                 return v;
             }
-            bus_.write_cycle(addr, data, status);
+            bus_.Decoder::write_cycle(addr, data, status);
             break;
         case Kind::Idle:
-            bus_.idle();
+            bus_.Decoder::idle();
             break;
         }
         return v;
@@ -148,17 +150,17 @@ namespace ooe::emu
             switch (kind)
             {
             case Kind::Read:
-                v = bus_.read_cycle(addr, status);
+                v = bus_.Decoder::read_cycle(addr, status);
                 break;
             case Kind::Write:
-                bus_.write_cycle(addr, data, status);
+                bus_.Decoder::write_cycle(addr, data, status);
                 break;
             case Kind::Idle:
-                bus_.idle();
+                bus_.Decoder::idle();
                 break;
             }
-            p.waits = bus_.wait_states();
-            p.abort = bus_.take_abort();
+            p.waits = bus_.Decoder::wait_states();
+            p.abort = bus_.Decoder::take_abort();
             p.fresh = true;
             return v;
         }
@@ -229,10 +231,10 @@ namespace ooe::emu
             v = shadow_old_; // CPU 1's write hadn't landed
         if (k == 0 && (shadow_ || letting1_))
             land1();
-        const unsigned waits = bus_.wait_states() + p.stall;
+        const unsigned waits = bus_.Decoder::wait_states() + p.stall;
         p.stall = 0;
         p.waits = waits;
-        p.abort = bus_.take_abort();
+        p.abort = bus_.Decoder::take_abort();
         p.fresh = true;
         p.log.push_back(Made{kind, v, p.abort, waits});
         ++p.index;

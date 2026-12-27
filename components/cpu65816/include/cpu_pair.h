@@ -158,15 +158,35 @@ namespace ooe::emu
             uint8_t read_long(uint32_t addr) override { return pair_.bus_.read_long(addr); }
             void write_long(uint32_t addr, uint8_t data) override { pair_.bus_.write_long(addr, data); }
             uint8_t peek_long(uint32_t addr) const override { return pair_.bus_.peek_long(addr); }
+            // Straight to the decoder, inline, when nothing of the pair's is between (one core running).
             uint8_t read_cycle(uint32_t addr, uint8_t status) override
             {
-                return pair_.cycle(cpu_, Kind::Read, addr, 0, status);
+                if (!straight())
+                    return pair_.cycle(cpu_, Kind::Read, addr, 0, status);
+                const uint8_t v = pair_.bus_.Decoder::read_cycle(addr, status);
+                answered();
+                return v;
             }
             void write_cycle(uint32_t addr, uint8_t data, uint8_t status) override
             {
-                (void)pair_.cycle(cpu_, Kind::Write, addr, data, status);
+                if (!straight())
+                {
+                    (void)pair_.cycle(cpu_, Kind::Write, addr, data, status);
+                    return;
+                }
+                pair_.bus_.Decoder::write_cycle(addr, data, status);
+                answered();
             }
-            void idle() override { (void)pair_.cycle(cpu_, Kind::Idle, 0, 0, 0); }
+            void idle() override
+            {
+                if (!straight())
+                {
+                    (void)pair_.cycle(cpu_, Kind::Idle, 0, 0, 0);
+                    return;
+                }
+                pair_.bus_.Decoder::idle();
+                answered();
+            }
             void vector_pull(bool active) override { pair_.bus_.vector_pull(active); }
             unsigned wait_states() const override { return waits; }
             bool take_abort() override
@@ -179,6 +199,17 @@ namespace ooe::emu
             {
                 if (fresh && pair_.observer_)
                     pair_.observer_->on_cycle(c);
+            }
+
+            bool straight() const
+            {
+                return !running && !pair_.shadow_ && !pair_.letting1_ && pair_.bus_.cpu() == cpu_;
+            }
+            void answered()
+            {
+                waits = pair_.bus_.Decoder::wait_states();
+                abort = pair_.bus_.Decoder::take_abort();
+                fresh = true;
             }
 
             // The answer to the core's latest cycle.
