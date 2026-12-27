@@ -38,8 +38,9 @@ namespace ooe::emu
 
     namespace resumable
     {
-        /// A frame's memory: the core's arena (`owner`), else the heap. Freed in reverse, so the arena is a stack.
-        void *frame_alloc(Resumable816 &owner, std::size_t n);
+        /// A frame's memory: the arena of the core running now (Resumable816::begin() or resume() on this thread),
+        /// else the heap. Freed in reverse, so the arena is a stack.
+        void *frame_alloc(std::size_t n);
         void frame_free(void *p, std::size_t n) noexcept;
 
         struct PromiseBase
@@ -61,9 +62,10 @@ namespace ooe::emu
             Final final_suspend() noexcept { return {}; }
             void unhandled_exception() noexcept { std::terminate(); }
 
-            // A member coroutine's frame: its object (the core) comes first.
-            template <class... A>
-            static void *operator new(std::size_t n, Resumable816 &owner, A &&...) { return frame_alloc(owner, n); }
+            // The usual pair, not one taking the core (GCC 14's -Wmismatched-new-delete takes a coroutine's
+            // operator new(size, core&, args...) beside operator delete(void*, size) for a mismatch): the core is the
+            // one running (frame_alloc()).
+            static void *operator new(std::size_t n) { return frame_alloc(n); }
             static void operator delete(void *p, std::size_t n) noexcept { frame_free(p, n); }
         };
 
@@ -171,7 +173,7 @@ namespace ooe::emu
         static constexpr std::size_t ARENA = 64 * 1024;
 
     private:
-        friend void *resumable::frame_alloc(Resumable816 &, std::size_t);
+        friend void *resumable::frame_alloc(std::size_t);
         friend void resumable::frame_free(void *, std::size_t) noexcept;
 
         enum Post : uint8_t

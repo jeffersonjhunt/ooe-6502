@@ -23,17 +23,21 @@ namespace ooe::emu
             };
             constexpr std::size_t ALIGN = alignof(std::max_align_t);
             constexpr std::size_t HEAD = (sizeof(Head) + ALIGN - 1) / ALIGN * ALIGN;
+
+            /// The core whose instruction runs now: set by begin() and resume(), which are where frames start.
+            thread_local Resumable816 *running = nullptr;
         } // namespace
 
-        void *frame_alloc(Resumable816 &owner, std::size_t n)
+        void *frame_alloc(std::size_t n)
         {
             const std::size_t bytes = HEAD + (n + ALIGN - 1) / ALIGN * ALIGN;
             unsigned char *p = nullptr;
-            if (owner.top_ + bytes <= Resumable816::ARENA)
+            Resumable816 *const owner = running;
+            if (owner && owner->top_ + bytes <= Resumable816::ARENA)
             {
-                p = owner.arena_ + owner.top_;
-                owner.top_ += bytes;
-                new (p) Head{&owner, bytes};
+                p = owner->arena_ + owner->top_;
+                owner->top_ += bytes;
+                new (p) Head{owner, bytes};
             }
             else
             {
@@ -63,6 +67,7 @@ namespace ooe::emu
     {
         drop();
         static_cast<Cpu65816 &>(*this) = core; // its registers, count, pins, bus (the pair's port) and observer
+        resumable::running = this;
         root_ = instruction();
         root_.handle().resume();
         return root_.handle().done();
@@ -75,6 +80,7 @@ namespace ooe::emu
         c->value = v;
         made_any_ = true;
         const std::coroutine_handle<> h = std::exchange(waiting_, {});
+        resumable::running = this; // its frames from here are its arena's
         h.resume();
         return root_.handle().done();
     }
