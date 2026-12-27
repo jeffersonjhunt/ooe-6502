@@ -292,6 +292,20 @@ export interface TraceRow {
   write: boolean;
   sync: boolean;
   vpb: boolean;
+  /** The dual-816 card's CPU that made the cycle, 0 or 1: only with CPU 1 fitted (ooe-6502 issue 114); absent otherwise. */
+  cpuNo?: number;
+}
+
+/** CPU 1 as a frame finds it (FrameState.cpu1): the dual-816 card's second CPU, when it is fitted. */
+export interface Cpu1State {
+  /** Out of reset: RUN1 set and its reset made. */
+  started: boolean;
+  /** Running, in WAI, stopped (STP), or held in reset (RUN1 clear). */
+  state: "running" | "waiting" | "stopped" | "held";
+  /** Its own cycle count. */
+  cycles: number;
+  /** Its registers: only while watchRegisters(true). */
+  regs816: Registers816 | null;
 }
 
 /**
@@ -355,6 +369,8 @@ export interface FrameState {
   regs: Registers | null;
   /** The same on a 65C816 machine (the OO-2), where `regs` is a 6502's set at its defaults; absent or null elsewhere. */
   regs816?: Registers816 | null;
+  /** The dual-816 card's CPU 1, while it is fitted (setCpu1(true) and a machine file with its line); absent or null otherwise. */
+  cpu1?: Cpu1State | null;
   /**
    * Only while watchVideo(true), with a video card, and only when it has
    * finished a frame since the last FrameState: draw it, keep it if needed.
@@ -418,7 +434,19 @@ export interface MachinePort {
    * `hz`: the machine's own CPU clock in whole Hz, native mode's (what setClock("native") runs at); `speeds`: the
    * speeds the toolbar offers, in the machine's order (DEFAULT_SPEEDS unless its file says), "native" always among them.
    */
-  connect(): Promise<{ machine: string; bios?: string; hz: number; speeds: Clock[] }>;
+  connect(): Promise<{ machine: string; bios?: string; hz: number; speeds: Clock[]; cpu1Socket?: boolean }>;
+  /**
+   * The dual-816 card's CPU 1 switch (ooe-6502 issue 114): on, the next power on fits the machine file's CPU 1 line, if
+   * it has one (connect()'s `cpu1Socket`); off, the default, the socket is empty. Set before connect(), it is the
+   * first power on's.
+   */
+  setCpu1(on: boolean): void;
+  /**
+   * The debugger's step of CPU `cpu` (0 or 1) while the panel is halted: CONT's one instruction at a time until that CPU
+   * has made one, the other running what the two CPUs' rule gives it meanwhile. A CPU that can't run, or a machine with
+   * one CPU, gets CONT's one instruction.
+   */
+  stepCpu(cpu: number): void;
   /** Stop the frame loop and let go of the backend. */
   close(): void;
 

@@ -17,6 +17,7 @@ Everything in the port is something the real board can also do:
 | Card registers | `cardRead`, `cardWrite` | the card's SPI header, which the ESP32 plugs into |
 | Serial | `sendSerial`, `FrameState.serialOut` | the serial card |
 | Inspection | `readMemory`, `physical`, `resolve`, `setTrace`, `readTrace`, `FrameState.lights`, `FrameState.regs` | memory and the latched cycle over SPI; the lamps; the bus spy's trace |
+| The dual-816 card's CPU 1 | `setCpu1`, `stepCpu`, `FrameState.cpu1`, `TraceRow.cpuNo`, `connect()`'s `cpu1Socket` | CPU 1 fitted in its socket (taking effect at the next power on); with the panel halted, CONT until the chosen CPU has made an instruction; its registers (an emulator's only, as `FrameState.regs`); the CPU of each traced cycle (ooe-6502 issue 114) |
 | Video | `watchVideo`, `FrameState.video`, `FrameState.videoCard` | the video card's VGA output (a capture device, for the board); its CTRL and layer 0's setup, read without a bus cycle, so the page can tell a program's picture from the BIOS's text screen |
 | USB | `sendKey`, `stopTyping`, `sendMouse`, `mouseAbsolute` | the USB card's keyboard and mouse (the board: a USB keyboard and mouse plugged into it) |
 | Joysticks | `setJoystick` (`caps.joysticks`) | the serial card's two DE-9 joystick ports (the board: joysticks plugged into them; a backend without the ports says `joysticks: false`) |

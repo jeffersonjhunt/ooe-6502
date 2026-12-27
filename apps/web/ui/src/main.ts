@@ -68,7 +68,7 @@ import { catalog as makeCatalog, catalogBase } from "./ui/catalog";
 import { drawer, OVERLAY } from "./ui/drawer";
 import { fitWidth } from "./ui/fit";
 import { machineSource, ScreenFollow, type Screen } from "./ui/screen";
-import { phosphorPicker, settingsPanel, type SettingsSection } from "./ui/settings";
+import { cpu1Row, phosphorPicker, settingsPanel, type SettingsSection } from "./ui/settings";
 import { statusStrip } from "./ui/status-strip";
 import { Speaker } from "./audio/speaker";
 import { MACHINE } from "./machine";
@@ -452,6 +452,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     open: (from) => openSettings("roms", from),
     catalog: cat?.button,
   }) : null;
+  const cpu1 = MACHINE.cpuBits === 24 ? cpu1Row(port) : null; // the OO-2's: the dual-816 card's CPU 1 (ooe-6502 issue 114)
   const settings = settingsPanel({
     roms: [...(bios ? [bios.element] : []), ...(appleRoms ? [appleRoms.element] : [])],
     drives: drives.map((d) => d.element),
@@ -460,6 +461,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     joysticks: sticks.element,
     controllers: sticks.controllers,
     phosphor,
+    cpu1: cpu1?.element,
   });
   settings.show("joysticks", ROWS.joysticks && port.caps.joysticks); // false until the machine is open
   settings.show("controllers", ROWS.joysticks && port.caps.joysticks);
@@ -589,6 +591,7 @@ function start(root: HTMLElement, port: MachinePort): void {
     .connect()
     .then(async (opened) => {
       bios?.connected(opened.bios);
+      cpu1?.connected(opened.cpu1Socket ?? false);
       bar.nativeClock(opened.hz); // the machine file's clock
       nativeHz = opened.hz;
       bar.setSpeeds(opened.speeds); // and its speeds (its `speeds` line, else 1.02 MHz, Native and Max)

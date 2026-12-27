@@ -47,7 +47,7 @@ export function debuggerPane(port: MachinePort, options: { wide?: boolean; debug
   const wide = options.wide ?? false;
   const clock = options.now ?? (() => performance.now());
   const bps = new Breakpoints(port, wide);
-  const regs = registersView(wide ? "65816" : "6502");
+  const regs = registersView(wide ? "65816" : "6502", (cpu) => port.stepCpu(cpu));
   const trace = traceView(wide);
   const bpv = breakpointsView(bps);
   const devs = wide ? oo2DevicesView(port) : devicesView(port);

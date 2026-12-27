@@ -577,6 +577,39 @@ namespace ooe::emu
 
     Session::RunResult Session::run_one() { return pair_ ? run_pair(*pair_, 1, true) : run(1); }
 
+    unsigned Session::watched_cpu() const
+    {
+        const Oo2Bridge *b = cards_.oo2;
+        return b && b->monsel() == Oo2Bridge::MONSEL_CPU1 ? 1u : 0u;
+    }
+
+    Session::RunResult Session::step_cpu(unsigned cpu)
+    {
+        if (!pair_)
+            return step_one();
+        // The other core runs what the rule gives it meanwhile; a core that can't run (held, parked, in WAI or STP)
+        // gets the one instruction of whichever core the rule picks, as CONT does.
+        RunResult all;
+        for (unsigned i = 0; i < STEP_CPU_LIMIT; ++i)
+        {
+            const uint64_t before = turns_;
+            const bool can = pair_->runnable(cpu);
+            const RunResult r = step_one();
+            all.cycles += r.cycles;
+            all.why = r.why;
+            if (turns_ == before || r.why == Stop::Stopped || !can || last_turn_ == cpu)
+                break;
+        }
+        return all;
+    }
+
+    Session::RunResult Session::step_one()
+    {
+        if (card_ && card_->halted())
+            card_->press(ConsoleCard::CONT); // the one instruction CONT lets through
+        return run_one();
+    }
+
     Session::RunResult Session::run_pair(CpuPair &pair, uint64_t budget, bool one)
     {
         RunResult r;
@@ -598,22 +631,34 @@ namespace ooe::emu
             if (!(step_wait_ && waiting)) // as run_core()'s, for CPU 0
             {
                 step_wait_ = false;
-                const uint32_t pc0 = static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc;
-                // The card halts both CPUs. Its compare is CPU 0's (MONSEL's choice is issue 114's), so it is asked
-                // while CPU 0 is between instructions and may start one in this step (issue 115: the cores interleave,
-                // so CPU 0's can start inside a step CPU 1's cycle begins); otherwise only while halted, for a CONT's
-                // one step.
-                const bool ask0 = pair.at_boundary(0) && (n == 0 || pair.runnable(0));
-                const bool may_run = !card_ || ((ask0 || card_->halted()) ? card_->may_run_long(pc0) : true);
+                // The card halts both CPUs. Its compare sees the fetches of MONSEL's CPU (ooe-6502 issue 114; CPU 0's
+                // while MONSEL names none, as before), so it is asked while that CPU is between instructions and may
+                // start one in this step (issue 115: the cores interleave, so its instruction can start inside a step
+                // the other's cycle begins), with its PC and the bus that CPU's for the ask; otherwise only while
+                // halted, for a CONT's one step.
+                const unsigned w = watched_cpu();
+                const Registers816 &rw = pair.core(w).regs();
+                const uint32_t pc = static_cast<uint32_t>(rw.pbr) << 16 | rw.pc;
+                const bool watched = pair.at_boundary(w) && (n == w || pair.runnable(w));
+                bool may_run = true;
+                if (card_ && (watched || card_->halted()))
+                {
+                    if (w == 1 && watched)
+                        bus.select_cpu(1, pair.core(1).cycles()); // CPU 1's view of its fetch (MONSEL's copies)
+                    may_run = card_->may_run_long(pc);
+                }
                 if (!may_run)
                 {
+                    pair.home();
                     r.why = Stop::Halted;
                     break;
                 }
                 step_wait_ = waiting && card_ && card_->halted(); // CONT's one instruction, on a CPU in WAI
             }
-            pair.step(); // each core's IRQ sampled after its own instruction, a waiting one woken
+            const CpuPair::Turn turn = pair.step(); // each core's IRQ sampled after its own instruction, a waiting one woken
             pair.home(); // what follows is CPU 0's
+            last_turn_ = turn.cpu;
+            ++turns_;
             UsbCard *usb = cards_.usb;
             if (bus.take_reset() || (usb && usb->take_reset())) // entering Apple II mode, Ctrl-Reset
             {
@@ -882,6 +927,11 @@ namespace ooe::emu
                     st.p = cpu816_->regs().p;
                 }
                 return st;
+            });
+        if (auto *m = dynamic_cast<MachineObserver *>(caller); m && pair_)
+            m->attach_cpu1([this] { // the dual-816 card's CPU 1 (ooe-6502 issue 114)
+                const Cpu65816 &c = pair_->core(1);
+                return MachineObserver::CpuState{c.cycles(), c.regs().s, c.regs().p};
             });
     }
 

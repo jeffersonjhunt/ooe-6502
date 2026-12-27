@@ -20,6 +20,11 @@ namespace ooe::emu
     {
         /// Steps up to this many are shown one instruction per line.
         constexpr unsigned SHOW_EACH_STEP = 32;
+        /// A step of one CPU by the pair, counted in instructions (turns), not cycles: the CPU asked for runs within
+        /// an instruction of the other's, so this only ends a step the rule could never give. A CPU whose count got
+        /// far ahead in one cycle (a long DMA take, a slow card's /WAIT) could need more of the other's instructions
+        /// than this; the step then ends without it having moved, and the next `s` goes on.
+        constexpr unsigned STEP_LIMIT = 64;
 
         const char HELP[] =
             "r  run                 leave the debugger and run\n"
@@ -33,6 +38,7 @@ namespace ooe::emu
             "d  delete ADDR|all     remove breakpoints\n"
             "t  trace on|off        pause or resume the bus trace\n"
             "   reset               run the CPU's reset sequence (devices keep their state)\n"
+            "   cpu [0|1]           with the dual-816 card's CPU 1: show or select the CPU the rest see and step\n"
             "q  quit                end the emulator\n"
             "Addresses are 24 bits: hex ($ optional, up to 6 digits), BB:AAAA, or labels; `$` forces hex.\n"
             "Values are hex; counts decimal.\n";
@@ -102,11 +108,19 @@ namespace ooe::emu
         return "halted (" + why + ")\n" + status();
     }
 
-    std::string Debugger816::status() const { return status65816(cpu_, bus_, &symbols_); }
+    std::string Debugger816::status() const
+    {
+        const std::string s = status65816(core(), bus_, &symbols_);
+        if (!pair_)
+            return s;
+        // CPU 1 before RUN1, or after a reset: its registers are the ones it had (R120-9).
+        const bool held = selected_ == 1 && !pair_->started();
+        return "CPU " + std::to_string(selected_) + (held ? " (held in reset, RUN1 clear): " : ": ") + s;
+    }
 
     std::string Debugger816::line_at(uint32_t at, unsigned *length) const
     {
-        const Disassembly d = disassemble65816(bus_, at, cpu_.m8(), cpu_.x8(), &symbols_);
+        const Disassembly d = disassemble65816(bus_, at, core().m8(), core().x8(), &symbols_);
         std::string bytes;
         for (unsigned i = 0; i < d.length; ++i) // the bytes wrap within the bank, as the CPU fetches them
             bytes += format("%02X ", bus_.peek_long((at & 0xFF0000) | static_cast<uint16_t>(at + i)));
@@ -125,7 +139,7 @@ namespace ooe::emu
         for (unsigned i = 0; i < count; ++i)
         {
             const uint32_t at = pc();
-            if (i > 0 && cpu_.state() == Cpu65816::State::Running && breaks_.count(at))
+            if (i > 0 && core().state() == Cpu65816::State::Running && breaks_.count(at))
             {
                 out += "break at " + long_text(at) + format(" after %u instruction(s)\n", i);
                 break;
@@ -137,9 +151,9 @@ namespace ooe::emu
             }
             if (count <= SHOW_EACH_STEP)
                 out += line_at(at);
-            if (run_one_)
+            if (pair_)
             {
-                run_one_();
+                step_pair();
                 continue;
             }
             cpu_.step();
@@ -150,6 +164,26 @@ namespace ooe::emu
         }
         stop_pc_ = pc();
         return out + status();
+    }
+
+    void Debugger816::step_pair()
+    {
+        // The pair until the selected CPU has made its instruction, the other running what the rule gives it
+        // meanwhile. A CPU that can't run gets one step of the pair: CPU 0 in WAI is brought level by CPU 1's, or makes
+        // its own idle cycle (R118-4).
+        // Who ran is the Turn step() returns (R120-2), and whether the CPU asked for can run is read on each try:
+        // the other's instruction may park it or clear RUN1.
+        const unsigned want = selected_;
+        for (unsigned tries = 0; tries < STEP_LIMIT; ++tries)
+        {
+            const bool can = pair_->runnable(want);
+            const CpuPair::Turn t = pair_->step();
+            pair_->home();
+            if (after_pair_)
+                after_pair_();
+            if (t.cpu == want || !can)
+                break;
+        }
     }
 
     std::string Debugger816::fetch(uint32_t addr, unsigned count, bool physical) const
@@ -188,7 +222,7 @@ namespace ooe::emu
 
     std::string Debugger816::set_registers(const std::vector<std::string> &settings)
     {
-        Registers816 r = cpu_.regs();
+        Registers816 r = core().regs();
         for (const std::string &w : settings)
         {
             const size_t eq = w.find('=');
@@ -216,7 +250,7 @@ namespace ooe::emu
             else
                 return "bad register setting '" + w + "' (want e.g. C=1234, P=30, E=0 or PC=FF:1000)\n";
         }
-        cpu_.set_regs(r); // the widths as E and P say (emulation mode forces SH, XH and YH)
+        core().set_regs(r); // the widths as E and P say (emulation mode forces SH, XH and YH)
         return status();
     }
 
@@ -266,7 +300,7 @@ namespace ooe::emu
         if (cmd == "r" || cmd == "run")
         {
             halted_ = false;
-            skip_armed_ = cpu_.state() == Cpu65816::State::Running;
+            skip_armed_ = core().state() == Cpu65816::State::Running;
             return "running\n";
         }
         if (cmd == "q" || cmd == "quit")
@@ -302,7 +336,7 @@ namespace ooe::emu
                     return "bad byte '" + w[i] + "'\n";
                 bytes.push_back(static_cast<uint8_t>(v));
             }
-            const uint8_t pins = static_cast<uint8_t>(BusCycle::STATUS_VDA | (cpu_.emulation() ? BusCycle::STATUS_E : 0));
+            const uint8_t pins = static_cast<uint8_t>(BusCycle::STATUS_VDA | (core().emulation() ? BusCycle::STATUS_E : 0));
             for (size_t i = 0; i < bytes.size(); ++i)
                 bus_.write_cycle((addr + static_cast<uint32_t>(i)) & 0xFFFFFF, bytes[i], pins);
             bus_.take_abort(); // a guarded store from here is dropped; it aborts no instruction
@@ -351,10 +385,27 @@ namespace ooe::emu
             return std::string("trace ") + (trace_->enabled() ? "on" : "off") + ", " +
                    std::to_string(trace_->lines()) + " cycles written\n";
         }
+        if (cmd == "cpu")
+        {
+            if (!pair_)
+                return w.size() == 1 ? "one CPU: CPU 0 (no CPU 1 fitted)\n" : "no CPU 1 fitted (--cpu1)\n";
+            if (w.size() == 2 && (w[1] == "0" || w[1] == "1"))
+            {
+                selected_ = w[1] == "1" ? 1u : 0u;
+                stop_pc_ = pc();
+            }
+            else if (w.size() != 1)
+                return bad;
+            return status();
+        }
         if (cmd == "reset")
         {
+            if (pair_)
+                pair_->home(); // the reset's cycles are CPU 0's
             bus_.reset();
             cpu_.reset();
+            if (pair_)
+                pair_->reset(); // CPUCTL cleared: CPU 1 held in reset
             return status();
         }
         return "unknown command '" + cmd + "'; 'h' for help\n";

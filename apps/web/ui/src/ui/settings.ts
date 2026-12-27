@@ -8,14 +8,18 @@
  * section with nothing to show on this machine (no SD card, say) hides.
  * Joysticks and Controllers, headings and all, are hidden until the machine
  * is open and has the ports (show(), from main.ts with caps.joysticks).
+ *
+ * The OO-2's page has a CPU card section too (ooe-6502 issue 114): CPU 1, the dual-816 card's second CPU, Off (the
+ * default) or On, kept, taking effect at the next power on (cpu1Row()).
  */
 
 import { BEST_IN } from "./browser";
 import { PHOSPHORS, type Phosphor } from "../crt/crt";
 import { MACHINE, type MachineProfile } from "../machine";
+import type { MachinePort } from "../port/machine-port";
 import { h, prefs, segmented } from "./dom";
 
-export type SettingsSection = "roms" | "disk" | "sd" | "sound" | "joysticks" | "controllers" | "display" | "about";
+export type SettingsSection = "roms" | "disk" | "sd" | "sound" | "joysticks" | "controllers" | "cpu" | "display" | "about";
 
 /** Colour, P1, P3 or P4, remembered; `onPick` hears the kept one at once. */
 export function phosphorPicker(onPick: (p: Phosphor) => void): HTMLElement {
@@ -37,6 +41,36 @@ export function phosphorPicker(onPick: (p: Phosphor) => void): HTMLElement {
   );
   onPick(phosphor);
   return seg.element;
+}
+
+/**
+ * The CPU card's row: CPU 1 Off or On, remembered (prefs "cpu1"), the port's switch set at once (before connect(): the
+ * first power on's). It takes effect at the next power on. connected(socket) says, under it, whether this machine's file
+ * has CPU 1's line: without one the socket stays empty whatever the switch says.
+ */
+export function cpu1Row(port: Pick<MachinePort, "setCpu1">) {
+  const on = prefs.get("cpu1") === "on";
+  port.setCpu1(on);
+  const note = h("p", { class: "row-note", role: "status", "data-testid": "cpu1-note" }, "Takes effect at the next power on.");
+  const seg = segmented<"off" | "on">(
+    "CPU 1",
+    [
+      { value: "off", text: "Off", title: "One CPU, as the card ships (the default)" },
+      { value: "on", text: "On", title: "The dual-816 card's second CPU fitted" },
+    ],
+    on ? "on" : "off",
+    (v) => {
+      prefs.set("cpu1", v);
+      port.setCpu1(v === "on");
+    },
+  );
+  let socketNote = "";
+  const element = h("div", { class: "rows", "data-testid": "cpu1-row" }, h("div", { class: "row plain" }, h("span", { class: "name" }, "CPU 1"), seg.element), note);
+  const connected = (socket: boolean) => {
+    socketNote = socket ? "" : " This machine's file has no CPU 1 line, so the socket stays empty.";
+    note.textContent = `The dual-816 card's second CPU. Takes effect at the next power on.${socketNote}`;
+  };
+  return { element, connected };
 }
 
 const link = (href: string, text: string) => h("a", { href, target: "_blank", rel: "noopener" }, text);
@@ -121,6 +155,8 @@ export interface SettingsParts {
   joysticks: HTMLElement;
   controllers: HTMLElement;
   phosphor: HTMLElement;
+  /** The CPU card's row (cpu1Row()): the OO-2's; none, and the section hides. */
+  cpu1?: HTMLElement;
 }
 
 export function settingsPanel(parts: SettingsParts) {
@@ -145,10 +181,12 @@ export function settingsPanel(parts: SettingsParts) {
       section("sound", "Sound", parts.sound),
       section("joysticks", "Joysticks", parts.joysticks),
       section("controllers", "Controllers", parts.controllers),
+      section("cpu", "CPU card", ...(parts.cpu1 ? [parts.cpu1] : [])),
       section("display", "Display", h("div", { class: "row plain" }, h("span", { class: "name" }, "Phosphor"), parts.phosphor)),
       section("about", "About", credits()),
     ),
   );
+  sections.cpu.hidden = !parts.cpu1;
   sections.joysticks.hidden = true; // until the machine says it has them
   sections.controllers.hidden = true;
   /** The heading to show and focus for a section. */

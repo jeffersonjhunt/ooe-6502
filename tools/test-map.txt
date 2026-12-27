@@ -57,7 +57,7 @@ test/host/test_time.h                           all
 components/cpu65816/                            cpu65816 debug web
 
 # --- the debugger and the bus trace ------------------------------------------------------------------
-components/debug/                               debug web
+components/debug/                               debug web test_cpu1
 tools/trace_diff.py                             debug
 
 # --- the devices: one label each -----------------------------------------------------------------------

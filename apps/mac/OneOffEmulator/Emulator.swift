@@ -100,6 +100,17 @@ final class Emulator: ObservableObject {
     @Published var crt = Crt.startsOn {
         didSet { UserDefaults.standard.set(crt, forKey: Crt.defaultsKey) }
     }
+    /// Settings ▸ Machine: the dual-816 card's CPU 1 (ooe-6502 issue 114), off by default, kept in UserDefaults (not
+    /// under the UI tests' OOE_SUPPORT_DIR). It takes effect at the next power on, or the next machine opened: a
+    /// machine whose file has CPU 1's line fits it then.
+    @Published var cpu1 = Emulator.cpu1Kept && UserDefaults.standard.bool(forKey: Emulator.cpu1Key) {
+        didSet {
+            if Self.cpu1Kept { UserDefaults.standard.set(cpu1, forKey: Self.cpu1Key) }
+            machine.setCpu1(cpu1)
+        }
+    }
+    nonisolated static let cpu1Key = "cpu1"
+    nonisolated private static var cpu1Kept: Bool { (ProcessInfo.processInfo.environment["OOE_SUPPORT_DIR"] ?? "").isEmpty }
     /// Settings ▸ Keyboard: the Command shortcuts sent to the machine as Control keys (OOEKit's CommandKeyMap), kept
     /// in UserDefaults. OOE_CMD_KEYS ("1" on, "0" off, for the UI tests) starts from the defaults with the master
     /// switch so, and keeps nothing.
@@ -230,6 +241,7 @@ final class Emulator: ObservableObject {
         waitingForCard = false
         oodosInUse = nil
         do {
+            machine.setCpu1(cpu1) // the dual-816 card's CPU 1, if the file has its line
             try machine.open(machine: choice.file, rom: choice.rom, symbols: choice.symbols)
         } catch {
             failure = "Cannot open \(choice.title): \(error)"
@@ -471,6 +483,20 @@ final class Emulator: ObservableObject {
         paused = on
         last = CACurrentMediaTime() // no catching up on the time it was paused
         if !on { speaker.clear() }
+    }
+
+    /// The debugger's Step of CPU `cpu` with the dual-816 card's CPU 1 fitted (ooe-6502 issue 114): the panel halted
+    /// (or, without one, the frame loop paused), then CONT's instructions until that CPU has made one.
+    func stepCpu(_ cpu: Int) {
+        guard powered else { return }
+        if hasPanel {
+            guard !panel.locked else { return }
+            setPanelSwitches { $0.halt = true; $0.busCycle = false }
+        } else {
+            setPaused(true)
+        }
+        machine.stepCpu(cpu)
+        drain()
     }
 
     /// The debugger's Step on a machine without a panel: paused, then one instruction (a budget of one cycle).

@@ -6,8 +6,8 @@
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
  *        (ID $D6), the dual-816 card's.
- * @version 0.11.0
- * @date 2026-12-26
+ * @version 0.12.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -186,6 +186,10 @@
  * CPU 1's reset vector fetch, $00FFFC-$00FFFD, is answered with START1 (no wait state, never on the backplane), and
  * its first byte sets SEEN. CPU 1's I/O and aperture reads take 4 cycles where CPU 0's take 2 (CPU1_READ_WAIT more
  * wait states), its writes as CPU 0's.
+ *
+ * A CPU's internal cycles (0.12.0, ooe-6502 issue 114): on revision 6, in native and Apple IIe mode alike, they
+ * never reach the backplane either (internal_shown()), so with MONSEL 0 the front panel's lights show no cycle of a CPU running in
+ * RAM, and with MONSEL 1 or 2 they show that CPU's accesses alone, as its copies.
  */
 
 #include <array>
@@ -376,6 +380,9 @@ namespace ooe::emu
             clock_.set_reader(reader_);
         }
         unsigned reader() const { return reader_; }
+        /// Revision 6, in native and Apple IIe mode alike: a CPU's internal cycle never leaves the CPU card (ooe-6502
+        /// issue 114; R120-4).
+        bool internal_shown() const override { return revision_ != REVISION_6; }
         /// Revision 6: RUN1 and PARK1 (NorthBridge::CPU1_RUN, CPU1_PARK, the same bits as CPUCTL's), for CpuPair.
         uint8_t cpu1_control() const override { return static_cast<uint8_t>(cpuctl_ & (CPU_RUN1 | CPU_PARK1)); }
 

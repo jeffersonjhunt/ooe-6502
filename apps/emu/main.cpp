@@ -73,8 +73,9 @@
  * - --cpu1 fits the dual-816 card's CPU 1: a machine file's second `cpu`
  *   line (`cpu w65c816s name=cpu1`, behind `northbridge oo2 rev=6`), and
  *   both CPUs run, cycle by cycle (cpu_pair.h). Without it
- *   the socket is empty (oo-2's D4; off by default, Q3). The debugger shows
- *   and steps CPU 0 (a selected CPU is ooe-6502 issue 114's).
+ *   the socket is empty (oo-2's D4; off by default, Q3). The debugger's
+ *   `cpu 0|1` selects the CPU it shows and steps, its prompt naming it, and
+ *   --trace's lines name their CPU (ooe-6502 issue 114).
  */
 
 #include <algorithm>
@@ -367,6 +368,8 @@ namespace
         std::unique_ptr<CpuPair> pair; // the dual-816 card's CPU 1, fitted (--cpu1 and the file's line)
         if (machine.cpu1())
         {
+            if (trace)
+                trace->set_cpu1(true); // each line names its CPU
             pair = std::make_unique<CpuPair>(cpu, machine.bus());
             if (!observers.empty())
                 pair->set_observer(&observers);
@@ -398,6 +401,7 @@ namespace
             Terminal terminal(console);
             Emulator816 emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.find<ConsoleCard>());
             emulator.set_pair(pair.get());
+            emulator.set_bridge(machine.find<Oo2Bridge>());
             emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
             Headless headless(settings.headless, machine.bus(), machine.find<UsbCard>());
             add_headless_commands(debugger, machine, headless, terminal);

@@ -4,7 +4,7 @@
  * @file emulator.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The run loop: keyboard, a slice of cycles, devices, IRQ, screen.
- * @version 0.10.0
+ * @version 0.11.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -43,11 +43,13 @@
  *
  * The dual-816 card's CPU 1 (0.9.0, ooe-6502 issue 113; --cpu1): given a CpuPair (set_pair()), a slice runs both
  * cores by its rule (cpu_pair.h), the pair sampling each core's IRQ, and the slice's cycles, the pacing and the
- * debugger's breakpoints are CPU 0's. The Console card halts both; its compare is asked before CPU 0's instructions.
- * The debugger shows and steps CPU 0 alone, as before; a selected CPU is issue 114's (E5). Without a pair the loop
- * is as before. 0.10.0 (issue 115): the pair interleaves the cores cycle by cycle, so the breakpoints and the card's
- * compare are asked while CPU 0 is between instructions and may start one, the step runs until CPU 0's instruction is
- * whole, and an NMI waits for it (CpuPair::finish()).
+ * debugger's breakpoints are its selected CPU's (Debugger816's `cpu 0|1`, 0.10.0, ooe-6502 issue 114), and so are its
+ * views and its step, by the pair (Debugger816::set_pair()); the prompt names the CPU. The Console card halts both;
+ * its compare is asked before the instructions of the CPU MONSEL names (CPU 0's while it names none). Without a pair
+ * the loop is as before.
+ * 0.11.0 (issue 115): the pair interleaves the cores cycle by cycle, so the breakpoints and the card's compare are
+ * asked while the CPU they watch is between instructions and may start one, a step runs until the stepped CPU's
+ * instruction is whole, and an NMI waits for CPU 0's (CpuPair::finish()).
  */
 
 #include <csignal>
@@ -63,6 +65,7 @@
 #include "debugger.h"
 #include "debugger816.h"
 #include "decoder.h"
+#include "oo2_bridge.h"
 #include "terminal.h"
 
 namespace ooe::emu
@@ -101,6 +104,8 @@ namespace ooe::emu
         void on_slice(std::function<bool()> f) { slice_ = std::move(f); }
         /// The dual-816 card's two cores, CPU 0 this loop's `cpu` (not owned; nullptr: one CPU). A 65816's only.
         void set_pair(CpuPair *pair) { pair_ = pair; }
+        /// The OO-2's north bridge, for MONSEL (not owned; nullptr: none).
+        void set_bridge(const Oo2Bridge *bridge) { bridge_ = bridge; }
         /// Run until Ctrl-C, the debugger's quit, end of input at its
         /// prompt, `signals.quit` becoming true, or on_slice()'s false.
         void run(RunSignals &signals);
@@ -112,8 +117,6 @@ namespace ooe::emu
         void run_slice();
         /// The same with the pair: both cores, CPU 0's breakpoints and the card's compare before CPU 0's instructions.
         void run_pair_slice();
-        /// The debugger's step with the pair: both cores until CPU 0 has made one instruction (R118-4).
-        void step_pair_once();
         /// After every instruction, run or stepped: IRQ (unless the pair sampled it: `irq` false), resets, the card's
         /// NMI and START.
         void after_step(bool irq = true);
@@ -122,6 +125,20 @@ namespace ooe::emu
         bool halted() const { return debugger_.halted(); }
         bool quit_asked() const { return debugger_.quit(); }
         std::string command(const std::string &line) { return debugger_.command(line); }
+        /// The debugger's prompt: with the pair, it names the selected CPU.
+        std::string prompt() const
+        {
+            if constexpr (std::is_same_v<Cpu, Cpu65816>)
+                return debugger_.prompt();
+            else
+                return "debug> ";
+        }
+        /// The CPU whose fetches the Console card's compare sees: MONSEL's on the dual-816 card, else CPU 0.
+        unsigned watched_cpu() const
+        {
+            const Oo2Bridge *b = bridge_;
+            return b && b->monsel() == Oo2Bridge::MONSEL_CPU1 ? 1u : 0u;
+        }
         /// Where the next opcode is fetched, as the debugger's breakpoints name it: PC, or PBR and PC.
         auto break_pc() const
         {
@@ -141,6 +158,7 @@ namespace ooe::emu
         std::function<bool()> slice_;
         ConsoleCard *card_;
         CpuPair *pair_{nullptr};
+        const Oo2Bridge *bridge_{nullptr};
         bool stop_reported_{false};
     };
 
