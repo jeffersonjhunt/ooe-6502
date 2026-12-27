@@ -283,6 +283,13 @@ set_tests_properties(test_oo2_kit_15 PROPERTIES TIMEOUT 600)
 emu_add_test(test_oo2_kit_15_carried)
 target_link_libraries(test_oo2_kit_15_carried PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_15_carried PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
+# The OO-2's kit oo2/0.16 (oo-2 issue 56, Dual-816 R1): BIOS 0.16 on the dual-816 card's machine file (north bridge
+# revision 6, DMA revision 5, CPU 1's line fitted by the switch): the diagnostics with CPU 1 off and on, NB9's "not
+# fitted", and CPU 1 stopped on the way to the monitor. Each diagnostics case is a whole quick run.
+emu_add_test(test_oo2_kit_16)
+target_link_libraries(test_oo2_kit_16 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_16 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.16")
+set_tests_properties(test_oo2_kit_16 PROPERTIES TIMEOUT 600)
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -645,6 +652,7 @@ set(EMU_TEST_LABELS
     test_oo2_apple              "oo2 cpu65816 machine iie disk2 dma dp video usb"
     test_oo2_kit_15             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
     test_oo2_kit_15_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
+    test_oo2_kit_16             "oo2 cpu65816 machine bridge flash dma dp video sound sd serial via console usb disk2"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"
