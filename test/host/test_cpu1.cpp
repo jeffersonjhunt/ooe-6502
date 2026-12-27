@@ -12,7 +12,8 @@
  *
  * - cpu1_inc_lock: two CPUs add to one counter with INC, 15,000 times each, and the total is 30,000. Guards MLB's lock
  *   (a read-modify-write that another CPU's cycles split loses counts). Under E4's whole instructions it can't fail:
- *   it guards issue 115's interleave, a cycle at a time.
+ *   it guards issue 115's interleave, a cycle at a time. CPU 0's loop is a NOP longer than CPU 1's, so the two drift
+ *   and their INCs overlap (fails with the pair's lock rule removed).
  * - cpu1_dma_waits_lock: while CPU 1 holds the lock (INC's read to its write), DMA revision 5's write to the same RAM
  *   waits, so the write is never lost under INC's, with CPU 0 running its own INC, which locks and ends, beside it.
  *   Guards DMA's RAM writes ignoring CPU 1's lock (fails with the lock never seen: no copy's write stands). One lock
@@ -182,10 +183,14 @@ namespace
 
 TEST(cpu1_inc_lock)
 {
-    // INC $4000, 16 bits: one locked read-modify-write.
+    // INC $4000, 16 bits: one locked read-modify-write. CPU 0's loop has a NOP more than CPU 1's (issue 115), so the two
+    // drift against each other and their INCs meet: in step, cycle for cycle, they never would, lock or none.
+    constexpr uint16_t CPU0_LOOP = 0x2800;
     const std::vector<uint8_t> loop =
         count_loop({0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)});
-    Dual m(start_cpu1(CPU1_START), loop, {{COUNTER, {0, 0, 0, 0}}}); // CPU 0 runs the loop too, once CPU 1 is going
+    const std::vector<uint8_t> loop0 =
+        count_loop({0xEA, 0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)}); // nop; inc
+    Dual m(start_cpu1(CPU0_LOOP), loop, {{COUNTER, {0, 0, 0, 0}}, {CPU0_LOOP, loop0}}); // CPU 0's, once CPU 1 is going
     REQUIRE(m.ok);
     REQUIRE(m.rig.run_until([&](const Rig &) { return m.word(DONE) == 2; }, ms(200), cpu_cycles(1000)));
     CHECK(m.rig.cpu1_started());
