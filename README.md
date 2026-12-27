@@ -405,7 +405,7 @@ components/
 machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/;
                w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1-M5 with its test ROM, test/host/roms/oo2proof.s)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
-oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.15 the newest), each with its MANIFEST
+oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.16 the newest, the dual-816 card's), each with its MANIFEST
 ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's header, test vectors and GW-BASIC's data
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player

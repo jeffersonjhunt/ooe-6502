@@ -5,6 +5,12 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+Kit `oo2/0.16`, the dual-816 CPU card's (oo-2 issue 56, Dual-816 R1): oo-2's machine file with `northbridge oo2
+rev=6`, `dma ... rev=5` and CPU 1's line (fitted only with the CPU 1 switch on, off by default), and BIOS 0.16, which
+takes the card's `$D6` and `$85`, tests CPU 1 in its diagnostics (NB9: "not fitted" with the switch off) and stops CPU
+1 on its way to the monitor and at a cold start. Its suite is `test_oo2_kit_16`. The latest-kit suites, the web page
+and the Mac app stay where they are until their own move.
+
 Bitmap 256's WIDE, for a 320-wide picture across the whole screen, and BANK surfaces (ooe-6502 issue 79, oo-2 issue
 36). Kit
 `oo2/0.15` (BIOS 0.15, 0.14's code) has the video card's firmware 1.1 (`fw=1.1` on its `dpvideo` line). On it, CONFIG
