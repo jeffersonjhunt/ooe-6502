@@ -171,13 +171,19 @@ namespace ooe::emu
                     r.flags |= Route::POLL;
             }
             else
+            {
                 r.flags |= Route::BP_IO;
+                if (reader_ == 1 && !write)
+                    r.wait = static_cast<uint8_t>(r.wait + CPU1_READ_WAIT); // 4 cycles to CPU 0's 2
+            }
             return r;
         }
         case Space::Memory:
             if (off >= TOPMB) // the aperture
             {
                 r.flags |= Route::BP_APERTURE;
+                if (reader_ == 1 && !write)
+                    r.wait = static_cast<uint8_t>(r.wait + CPU1_READ_WAIT);
                 return r;
             }
             break;
@@ -193,7 +199,18 @@ namespace ooe::emu
         if (revision_ == REVISION)
             return route_v5(cpu_addr, status, vector_pull, write);
         if (reader_ == 1)
-            cpu_addr = cpu1_address(cpu_addr & (PHYSICAL_SPACE - 1)); // the private page: CPU 1's alone
+        {
+            // CPU 1's reset vector: START1, which the FPGA gives in place of a read (SEEN, vector_fetch_long()).
+            const uint32_t a = cpu_addr & (PHYSICAL_SPACE - 1);
+            if (vector_pull && !write && !apple() && (a == RESET_VECTOR || a == RESET_VECTOR + 1u))
+            {
+                Route r{NOWHERE, false, 0};
+                r.flags = Route::DRIVEN | Route::HIDDEN;
+                r.data = static_cast<uint8_t>(a == RESET_VECTOR ? start1_ : start1_ >> 8);
+                return r;
+            }
+            cpu_addr = cpu1_address(a); // the private page: CPU 1's alone
+        }
         return mark(route_v5(cpu_addr, status, vector_pull, write), write);
     }
 
@@ -291,6 +308,11 @@ namespace ooe::emu
         (void)last_write;
         const bool native = !(status & BusCycle::STATUS_E);
         const auto a = static_cast<uint16_t>(addr);
+        if (revision_ == REVISION_6 && reader_ == 1 && a == RESET_VECTOR)
+        {
+            cpu1_seen(); // CPU 1 fetched its reset vector: START1, route_long()'s
+            return;
+        }
         if (native && a == IRQ_VECTOR)
         {
             if (decoder_)

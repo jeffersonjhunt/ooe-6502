@@ -4,8 +4,8 @@
  * @file bus_cycle.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One bus cycle as the CPU's pins show it, and things that watch them.
- * @version 0.5.0
- * @date 2026-12-17
+ * @version 0.6.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -66,6 +66,8 @@ namespace ooe::emu
         static constexpr uint8_t STATUS_M = 0x08;     ///< MX shows M: 8-bit memory and accumulator
         static constexpr uint8_t STATUS_X = 0x10;     ///< MX shows X: 8-bit index registers
         static constexpr uint8_t STATUS_MLB = 0x20;   ///< memory lock: a read-modify-write's cycles
+        /// Not a pin: the dual-816 card's CPU 1 made the cycle (Cpu65816::set_cpu(); 0.6.0). CPU 0's leave it clear.
+        static constexpr uint8_t STATUS_CPU1 = 0x40;
         static constexpr uint8_t STATUS_65816 = 0x80; ///< the other bits are a 65816's pins
 
         static constexpr uint8_t MASTER_GRANT = 1;  ///< the arbiter's external grant cycle

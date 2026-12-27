@@ -170,6 +170,7 @@ namespace ooe::test_api
         Session::Config config{machine, rom, labels};
         config.observer = observer_;
         config.ooap = ooap_;
+        config.cpu1 = cpu1_;
         auto s = Session::create(config, error);
         if (!s)
         {
@@ -648,6 +649,32 @@ namespace ooe::test_api
         if (!at)
             return fail("no label " + name);
         return break_at_long(*at, limit, when);
+    }
+
+    bool Rig::break_at_long(unsigned cpu, uint32_t addr, const Duration &limit,
+                            const std::function<bool(const Rig &)> &when)
+    {
+        if (cpu == 0)
+            return break_at_long(addr, limit, when);
+        const uint64_t end = session_->cycles() + limit.at(cpu_hz());
+        auto there = [&] {
+            const auto &r = session_->regs816(cpu);
+            return session_->cpu1_started() && !session_->waiting(cpu) &&
+                   (static_cast<uint32_t>(r.pbr) << 16 | r.pc) == (addr & 0xFFFFFF) && (!when || when(*this));
+        };
+        while (session_->cycles() < end && !there())
+            if (session_->run_one().why != Session::Stop::Budget)
+                break; // halted or stopped: no further
+        return there();
+    }
+
+    bool Rig::break_at_long(unsigned cpu, const std::string &name, const Duration &limit,
+                            const std::function<bool(const Rig &)> &when)
+    {
+        const std::optional<uint32_t> at = label_long(name);
+        if (!at)
+            return fail("no label " + name);
+        return break_at_long(cpu, *at, limit, when);
     }
     // ---- faults for the diagnostics (0.8.0) ------------------------------------------------------------------
 

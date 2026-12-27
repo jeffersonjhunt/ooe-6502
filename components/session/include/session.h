@@ -4,8 +4,8 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.8.0
- * @date 2026-12-19
+ * @version 0.9.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -60,6 +60,15 @@
  * (BusCycle::master, as the trace sees them). It stays on through power_cycle() and set_cartridge(): each machine
  * built gets it again, before its reset. A MachineObserver (bus_cycle.h; the cycle profiler) is also told of each
  * machine (attach()) and of its going (detach()). With none, nothing on the run loop's path changes.
+ *
+ * The dual-816 card's CPU 1 (0.9.0, ooe-6502 issue 113): with Config::cpu1 on and a machine file that has CPU 1's line
+ * (Machine::cpu1()), the Session runs both cores by a CpuPair (cpu_pair.h), whole instructions by its rule, in
+ * run_pair(); without, run_core() steps the one core exactly as before. The machine's time is CPU 0's count: a budget,
+ * the service of the console and cycles() are CPU 0's. Each core's /IRQ is sampled by the pair; CPU 0 alone takes the
+ * NMIs, the Apple IIe mode's pulse and START, as before, and a reset holds CPU 1 in reset (CPUCTL cleared). The Console
+ * card halts both: its address compare is asked only before CPU 0's instructions (its MONSEL's choice is issue 114's),
+ * and a CONT while halted lets one instruction through, of whichever core the rule picks. The per-CPU calls,
+ * regs816(cpu), cycles(cpu), waiting(cpu) and stopped(cpu), and run_one(), are additive; the others mean CPU 0.
  */
 
 #include <array>
@@ -77,6 +86,7 @@
 #include "console_card.h"
 #include "cpu6502.h"
 #include "cpu65816.h"
+#include "cpu_pair.h"
 #include "disk2_card.h"
 #include "dma_controller.h"
 #include "dp_sound.h"
@@ -112,6 +122,9 @@ namespace ooe::emu
             /// The OO-AP switch (MachineOptions::ooap): a machine file's `ooap` line fitted, at every build, power
             /// cycles included. Off by default: the card's module is empty.
             bool ooap{false};
+            /// The dual-816 card's CPU 1 switch (MachineOptions::cpu1): a machine file's second `cpu` line fitted, at
+            /// every build, power cycles included. Off by default: the socket is empty (SEEN stays 0).
+            bool cpu1{false};
             /// A caller's observer from the first machine's reset on (set_observer()), or nullptr. Not owned.
             CycleObserver *observer{nullptr};
         };
@@ -137,13 +150,15 @@ namespace ooe::emu
             uint16_t cpu{0};      ///< the CPU's address
             uint8_t data{0};
             uint8_t module{NO_MODULE};
-            uint8_t flags{0};     ///< TRACE_WRITE, TRACE_SYNC, TRACE_VPB
+            uint8_t flags{0};     ///< TRACE_WRITE, TRACE_SYNC, TRACE_VPB (and the rest below)
             uint8_t bank{0};      ///< A16-A23 of the CPU's address: a 65816's bank byte; 0 on a 6502
         };
         static constexpr uint8_t TRACE_WRITE = 0x01, TRACE_SYNC = 0x02, TRACE_VPB = 0x04;
         /// The OO-2's external grant (M5): the arbiter's grant cycle; an external master's cycle (BE low), and of
         /// those, the take and the idle cycle, which select nothing (TRACE_IDLE).
         static constexpr uint8_t TRACE_GRANT = 0x08, TRACE_MASTER = 0x10, TRACE_IDLE = 0x20;
+        /// The dual-816 card's CPU 1 made the cycle (BusCycle::STATUS_CPU1; 0.9.0). Never set with CPU 1 not fitted.
+        static constexpr uint8_t TRACE_CPU1 = 0x40;
 
         /// Build the machine and reset it. @return nullptr with `error` on failure
         static std::unique_ptr<Session> create(const Config &config, std::string &error);
@@ -154,6 +169,9 @@ namespace ooe::emu
 
         /// Run up to `budget` cycles.
         RunResult run(uint64_t budget);
+        /// One instruction: with CPU 1 fitted, of the core the pair's rule picks (CPU 1's don't move cycles()); else
+        /// run(1). For a break on either core.
+        RunResult run_one();
 
         /// The keyswitch from OFF to RUN: a new machine from the same files
         /// (RAM forgets), the panel's switches as they were, a cold start. The system
@@ -284,6 +302,25 @@ namespace ooe::emu
         bool waiting() const
         {
             return cpu_ ? cpu_->state() == Cpu6502::State::Waiting : cpu816_->state() == Cpu65816::State::Waiting;
+        }
+        /// The dual-816 card's CPU 1 is fitted (Config::cpu1 and the machine file's line): the Session runs a CpuPair.
+        bool cpu1_fitted() const { return pair_ != nullptr; }
+        /// CPU 1 is out of reset (RUN1 set and its reset made); false with none fitted.
+        bool cpu1_started() const { return pair_ && pair_->started(); }
+        /// CPU `cpu`'s registers, count, WAI and STP: 0 the calls above; 1 CPU 1's, at their defaults (0, false) with
+        /// none fitted.
+        const Registers816 &regs816(unsigned cpu) const
+        {
+            return cpu == 1 ? (pair_ ? pair_->core(1).regs() : NO_REGS816) : regs816();
+        }
+        uint64_t cycles(unsigned cpu) const { return cpu == 1 ? (pair_ ? pair_->core(1).cycles() : 0) : cycles(); }
+        bool waiting(unsigned cpu) const
+        {
+            return cpu == 1 ? pair_ && pair_->core(1).state() == Cpu65816::State::Waiting : waiting();
+        }
+        bool stopped(unsigned cpu) const
+        {
+            return cpu == 1 ? pair_ && pair_->core(1).state() == Cpu65816::State::Stopped : stopped();
         }
         /// A 24-bit address as the CPU would read it now (Decoder::peek_long(): the north bridge's map, the OO-2's
         /// boot shadow included), no bus cycle taken.
@@ -460,6 +497,8 @@ namespace ooe::emu
         /// The run loop, over either core.
         template <typename Cpu>
         RunResult run_core(Cpu &cpu, uint64_t budget);
+        /// The run loop with CPU 1 fitted: run_core()'s, around CpuPair::step(); `one`: a single step.
+        RunResult run_pair(CpuPair &pair, uint64_t budget, bool one = false);
         /// Build everything from config_, with the system flash's kept bytes as the running machine has them;
         /// `new_cartridge`: but image 0 and set 0 from config_'s files (none: erased), as a first
         /// build does too; either records their bytes in row_.
@@ -486,6 +525,9 @@ namespace ooe::emu
         std::unique_ptr<Console> console_;
         std::unique_ptr<Cpu6502> cpu_;      ///< the CPU of a 6502 machine, else nullptr
         std::unique_ptr<Cpu65816> cpu816_;  ///< the CPU of a 65816 machine, else nullptr
+        /// The dual-816 card's two cores (cpu816_ and CPU 1) when CPU 1 is fitted, else nullptr. After cpu816_ and
+        /// machine_, so it goes first.
+        std::unique_ptr<CpuPair> pair_;
         ConsoleCard *card_{nullptr};
         /// A step (CONT while halted) was let through to a CPU in WAI: the run goes on, not asking the card, until
         /// an interrupt ends the WAI; then the card, still halted, stops it on the next instruction.

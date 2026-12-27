@@ -70,7 +70,12 @@ namespace ooe::emu
             if (!handle_key(terminal_.poll_key()))
                 break;
             if (!halted())
-                run_slice();
+            {
+                if (pair_)
+                    run_pair_slice(); // the dual-816 card's two cores
+                else
+                    run_slice();
+            }
             terminal_.update_screen();
             if (slice_ && !slice_())
                 break;
@@ -117,6 +122,43 @@ namespace ooe::emu
     }
 
     template <typename Cpu>
+    void BasicEmulator<Cpu>::run_pair_slice()
+    {
+        if constexpr (std::is_same_v<Cpu, Cpu65816>)
+        {
+            const uint64_t start = cpu_.cycles();
+            while (cpu_.cycles() - start < SLICE_CYCLES)
+            {
+                if (cpu_.state() == Cpu::State::Stopped && !pair_->runnable(1))
+                    break; // CPU 0 stopped, CPU 1 not running: reported below
+                const unsigned n = pair_->next();
+                if (n == 0 && debugger_.check(break_pc()))
+                {
+                    terminal_.write("\n" + debugger_.halt("break"));
+                    break;
+                }
+                if (card_ && (n == 0 || card_->halted()) && !card_->may_run_long(break_pc()))
+                {
+                    terminal_.write("\n" + debugger_.halt("panel"));
+                    break;
+                }
+                pair_->step();
+                pair_->home(); // the rest, and the debugger, are CPU 0's
+                after_step(false);
+            }
+            // STP on CPU 0 with CPU 1 not running stops the clock, as run_slice() says.
+            const bool stopped = cpu_.state() == Cpu::State::Stopped && !pair_->runnable(1);
+            if (stopped && !stop_reported_ && !halted())
+            {
+                stop_reported_ = true;
+                terminal_.write("\n" + debugger_.halt("STP"));
+            }
+            else if (!stopped)
+                stop_reported_ = false;
+        }
+    }
+
+    template <typename Cpu>
     void BasicEmulator<Cpu>::run_slice()
     {
         unsigned ran = 0;
@@ -152,17 +194,19 @@ namespace ooe::emu
     }
 
     template <typename Cpu>
-    void BasicEmulator<Cpu>::after_step()
+    void BasicEmulator<Cpu>::after_step(bool irq)
     {
         // Level-sensitive, sampled after every instruction (devices keep
         // time in lockstep, so a timer fires at the right instruction).
         // irq() does nothing while I is set, except end a WAI.
-        if (bus_.irq())
+        if (irq && bus_.irq())
             cpu_.irq();
         if (bus_.take_reset()) // the north bridge entering Apple II mode
         {
             bus_.pulse_reset();
             cpu_.reset();
+            if (pair_)
+                pair_->reset(); // CPUCTL cleared: CPU 1 held in reset
         }
         if (card_ && card_->take_nmi())
             cpu_.nmi();
@@ -170,6 +214,8 @@ namespace ooe::emu
         {
             bus_.reset(); // START: the hard reset, through the north bridge
             cpu_.reset();
+            if (pair_)
+                pair_->reset();
         }
     }
 

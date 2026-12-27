@@ -44,7 +44,7 @@
  * What a bus master asks for goes after what is queued too: take() for DMA revision 5's backplane takes (E3,
  * ooe-6502 issue 112) and the external grant, which the decoder drains before it grants (the Console card's).
  *
- * Two CPUs are kept apart in the hold and in an entry's owner; only CPU 0 makes cycles until ooe-6502 issue 114.
+ * Two CPUs are kept apart in the hold and in an entry's owner (CPU 1's cycles from ooe-6502 issue 113, CpuPair).
  */
 
 #include <array>

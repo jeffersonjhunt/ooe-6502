@@ -13,7 +13,7 @@
  *            [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...
  *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]
  *            [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS] [--end-on-eof]
- *            [--screen-text FILE] [--ooap] [rom]
+ *            [--screen-text FILE] [--ooap] [--cpu1] [rom]
  *
  * The machine defaults to the built-in Apple-1 (machines/apple1.machine);
  * `rom` replaces its first ROM image (default ./ibasic.rom); without it, a machine file's images are found
@@ -70,6 +70,11 @@
  * - --ooap fits the OO-2's OO-AP, the optional math card: a machine file's
  *   `ooap` line (kit oo2/0.15's at module 5). Without it the line is read
  *   and its module left empty (the owner, 2026-12-06: off by default).
+ * - --cpu1 fits the dual-816 card's CPU 1: a machine file's second `cpu`
+ *   line (`cpu w65c816s name=cpu1`, behind `northbridge oo2 rev=6`), and
+ *   both CPUs run, a whole instruction at a time (cpu_pair.h). Without it
+ *   the socket is empty (oo-2's D4; off by default, Q3). The debugger shows
+ *   and steps CPU 0 (a selected CPU is ooe-6502 issue 114's).
  */
 
 #include <algorithm>
@@ -160,7 +165,7 @@ namespace
                              "                [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...\n"
                              "                [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]\n"
                              "                [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS]\n"
-                             "                [--end-on-eof] [--screen-text FILE] [--ooap] [rom]\n");
+                             "                [--end-on-eof] [--screen-text FILE] [--ooap] [--cpu1] [rom]\n");
         return 2;
     }
 
@@ -359,6 +364,13 @@ namespace
             observers.add(card);
         if (!observers.empty())
             cpu.set_observer(&observers);
+        std::unique_ptr<CpuPair> pair; // the dual-816 card's CPU 1, fitted (--cpu1 and the file's line)
+        if (machine.cpu1())
+        {
+            pair = std::make_unique<CpuPair>(cpu, machine.bus());
+            if (!observers.empty())
+                pair->set_observer(&observers);
+        }
 
         Debugger816 debugger(cpu, machine.bus(), symbols, trace.get());
         if (const Oo2Bridge *bridge = machine.find<Oo2Bridge>())
@@ -385,6 +397,7 @@ namespace
             machine.bus().set_cpu_rate(settings.clock_hz);
             Terminal terminal(console);
             Emulator816 emulator(cpu, machine.bus(), terminal, debugger, settings.clock_hz, machine.find<ConsoleCard>());
+            emulator.set_pair(pair.get());
             emulator.on_clock_change([&machine](uint32_t hz) { machine.bus().set_cpu_rate(hz); });
             Headless headless(settings.headless, machine.bus(), machine.find<UsbCard>());
             add_headless_commands(debugger, machine, headless, terminal);
@@ -394,6 +407,8 @@ namespace
                 on_signal(sig);
             machine.bus().reset();
             cpu.reset();
+            if (pair)
+                pair->reset(); // CPU 1 held in reset until RUN1
             EMU_LOGI(TAG, "%s from $%02X:%04X at %u Hz", machine.cpu().c_str(), cpu.regs().pbr, cpu.regs().pc,
                      settings.clock_hz);
             if (settings.start_halted)
@@ -610,6 +625,8 @@ int main(int argc, char *argv[])
             settings.headless.end_on_eof = true;
         else if (opt == "--ooap")
             options.ooap = true; // the OO-AP fitted: off by default
+        else if (opt == "--cpu1")
+            options.cpu1 = true; // the dual-816 card's CPU 1 fitted: off by default
         else if (opt == "--apple-rom" || opt == "--apple-chars")
         {
             std::string list = argv[++i];

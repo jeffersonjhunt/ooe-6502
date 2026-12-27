@@ -4,8 +4,8 @@
  * @file cpu65816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The WDC W65C816S, native and emulation modes, bus-cycle accurate.
- * @version 0.3.1
- * @date 2026-12-03
+ * @version 0.4.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -43,6 +43,11 @@
  * instruction isn't run, and its address is what's pushed. MVN and MVP move a byte an
  * execution and step PC back until the count runs out, so an interrupt comes between bytes and RTI resumes the
  * move.
+ *
+ * Two cores on one bus (0.4.0, the dual-816 card's CPU 1, ooe-6502 issue 113; CpuPair, cpu_pair.h): set_cpu() names the
+ * core, so an observer sees CPU 1's cycles with BusCycle::STATUS_CPU1 (the bus is told by the decoder, not by a pin);
+ * idle_to() brings a core that isn't run (waiting, stopped, parked, held in reset) level with the other, its idle
+ * cycles counted with no bus cycle. CPU 0 never calls either, so its cycles are as before.
  */
 
 #include <cstdint>
@@ -128,6 +133,15 @@ namespace ooe::emu
         bool x8() const { return regs_.e || (regs_.p & FLAG_X) != 0; }
         /// Watch every cycle (not owned; nullptr to stop).
         void set_observer(CycleObserver *observer) { observer_ = observer; }
+        /// The dual-816 card's: this core is CPU `n` (0 or 1); CPU 1's cycles show BusCycle::STATUS_CPU1 to the
+        /// observer. Default CPU 0.
+        void set_cpu(unsigned n) { cpu_pin_ = n == 1 ? BusCycle::STATUS_CPU1 : uint8_t{0}; }
+        /// The count up to `cycle`, as idle cycles no bus sees (a core not run while the other runs). Never back.
+        void idle_to(uint64_t cycle)
+        {
+            if (cycle > cycles_)
+                cycles_ = cycle;
+        }
 
     private:
         /// An effective address: A0-A23, and whether its next byte wraps within bank 0 (direct page and stack
@@ -237,5 +251,6 @@ namespace ooe::emu
         bool lock_{false}; ///< MLB: a read-modify-write's cycles
         bool vpb_{false};  ///< VPB: a vector's bytes
         bool abort_pin_{false}; ///< ABORTB was pulled in a cycle of the instruction under way
+        uint8_t cpu_pin_{0};    ///< set_cpu()'s: BusCycle::STATUS_CPU1 on CPU 1, for the observer
     };
 } // namespace ooe::emu

@@ -639,7 +639,20 @@ namespace ooe::emu
         }
     }
 
-    bool Decoder::irq()
+    void Decoder::select_cpu(unsigned cpu, uint64_t now)
+    {
+        cpu %= 2;
+        if (cpu != cpu_)
+        {
+            cpu_status_[cpu_] = status_;
+            status_ = cpu_status_[cpu];
+            cpu_ = cpu;
+            bridge_->set_reader(cpu);
+        }
+        now_ = now;
+    }
+
+    bool Decoder::irq(unsigned cpu)
     {
         check_clock();
         const Tick t = timeline_.tick_of(now_);
@@ -666,7 +679,9 @@ namespace ooe::emu
             }
         }
         if (queue_) // the OO-2's revision 6: the bridge routes the cards' interrupts, and holds them
-            return bridge_->cpu_irq(0, now_);
+            return bridge_->cpu_irq(cpu, now_);
+        if (cpu != 0)
+            return false; // the wires are CPU 0's
         for (const Device *d : irq_wired_)
         {
             if (d->irq())

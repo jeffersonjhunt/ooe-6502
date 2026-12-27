@@ -197,6 +197,62 @@ if (fetchAt >= 0) {
 }
 m.delete();
 
+// The dual-816 card's two CPUs (ooe-6502 issue 113, E1's measurement), with OOE_MEASURE=1 only: the embedded machine
+// made the card's (north bridge revision 6, DMA revision 5, CPU 1's line, started from RAM), each CPU running E1's
+// loop on its own data (a load, an add and a store, indexed; a locked 16-bit INC; a JSR to a direct-page read and RTS;
+// two INY, a compare and branches), 60 one-frame budgets. "one CPU" is the same with the switch off: CPU 0 alone.
+if (measuring) {
+  const text = oo2.FS.readFile("/machines/oo-2.machine", { encoding: "utf8" })
+    .replace("name=flash  bios.rom", "name=flash  /roms/bios.rom")
+    .replace("northbridge  oo2  rng_chip=locked", "northbridge  oo2  rev=6  bootsel  rng_chip=locked")
+    .replace("name=dma  irq  rev=4", "name=dma  irq  rev=5")
+    .replace("cpu          w65c816s\n", "cpu          w65c816s\ncpu          w65c816s  name=cpu1\n");
+  oo2.FS.writeFile("/machines/dual.machine", text);
+  const lo = (v) => v & 0xff, hi = (v) => (v >> 8) & 0xff;
+  // A CPU's loop at `at`, its data at `data`, its direct page `dp` and stack `stack`.
+  const loop = (at, data, dp, stack) => {
+    const v = [0x18, 0xfb, 0xc2, 0x30, 0xa2, lo(stack), hi(stack), 0x9a, 0xa9, lo(dp), hi(dp), 0x5b]; // clc xce rep ldx txs lda tcd
+    const top = at + v.length;
+    v.push(0xa0, 0x00, 0x00); // ldy #0
+    const inner = at + v.length;
+    v.push(0xb9, lo(data), hi(data), 0x69, 0x01, 0x00, 0x99, lo(data), hi(data)); // lda data,y; adc #1; sta data,y
+    v.push(0xee, lo(data + 0x100), hi(data + 0x100)); // inc: locked, 16 bits
+    const sub = at + v.length + 3 + 2 + 3 + 2 + 2;
+    v.push(0x20, lo(sub), hi(sub), 0xc8, 0xc8, 0xc0, 0x40, 0x00); // jsr sub; iny; iny; cpy #$40
+    v.push(0xd0, lo(inner - (at + v.length + 2)), 0x80, lo(top - (at + v.length + 4))); // bne inner; bra top
+    v.push(0xa5, 0x10, 0x60); // sub: lda $10; rts
+    return v;
+  };
+  const NB = 0xf8d000;
+  const store = (a, n) => [0xa9, n, 0x8f, lo(a), hi(a), (a >> 16) & 0xff];
+  const cpu0 = [...store(NB + 0x42, 0x00), ...store(NB + 0x43, 0x30), ...store(NB + 0x41, 0x01), 0x4c, 0x00, 0x40];
+  for (const cpu1 of [false, true]) {
+    const d = new oo2.Machine();
+    d.setCpu1(cpu1);
+    if (!d.open("/machines/dual.machine", "/roms/bios.rom", "/roms/bios.rom.lbl")) {
+      console.log(`speed: the dual-816 machine doesn't open: ${d.error()}`);
+      break;
+    }
+    const put = (at, bytes) => bytes.forEach((b, i) => d.writePhysical(at + i, b));
+    put(0x2000, cpu0);
+    put(0x4000, loop(0x4000, 0x6000, 0x0000, 0x01ff)); // CPU 0's
+    put(0x3000, loop(0x3000, 0x7000, 0x0100, 0x02ff)); // CPU 1's
+    put(0xfffc, [0x00, 0x20]);
+    d.start();
+    d.run(FRAME); // started, CPU 1 running
+    const c0 = d.cycles(), c1 = d.cycles1();
+    const t = now();
+    for (let i = 0; i < 60; ++i) d.run(FRAME);
+    const s = (now() - t) / 1000;
+    const per = (n) => n / s / 1e6;
+    const each = per(d.cycles() - c0), other = per(d.cycles1() - c1);
+    console.log(cpu1
+      ? `speed: two busy CPUs, ${each.toFixed(1)} and ${other.toFixed(1)} MHz emulated each (${(each / MHZ).toFixed(2)} and ${(other / MHZ).toFixed(2)} times real time)`
+      : `speed: one CPU on the dual-816 machine, ${each.toFixed(1)} MHz emulated (${(each / MHZ).toFixed(2)} times real time)`);
+    d.delete();
+  }
+}
+
 for (const f of failures) console.log(`FAIL ${f}`);
 console.log(`${failures.length ? "NOT OK" : "ok"}: ${failures.length} failure(s)`);
 process.exit(failures.length ? 1 : 0);

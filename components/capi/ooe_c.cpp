@@ -45,6 +45,7 @@ struct ooe_machine
     std::string voices;            ///< ooe_sound_device_state()'s
     std::string sid_name, sid_author, sid_released, sid_warnings; ///< ooe_sid_info_state()'s
     bool ooap{false};              ///< ooe_set_ooap()'s, for the next ooe_open()
+    bool cpu1{false};              ///< ooe_set_cpu1()'s, for the next ooe_open()
 };
 
 namespace
@@ -113,6 +114,7 @@ bool ooe_open(ooe_machine *m, const char *machine, const char *rom, const char *
         auto device = std::make_shared<std::random_device>();
         config.rng_source = [device] { return static_cast<uint8_t>((*device)()); };
         config.ooap = m->ooap;
+        config.cpu1 = m->cpu1;
         m->session = Session::create(config, m->error);
         return m->session != nullptr;
     });
@@ -150,6 +152,14 @@ void ooe_set_ooap(ooe_machine *m, bool on)
 }
 
 bool ooe_ooap(const ooe_machine *m) { return m && m->ooap; }
+
+void ooe_set_cpu1(ooe_machine *m, bool on)
+{
+    if (m)
+        m->cpu1 = on;
+}
+
+bool ooe_cpu1(const ooe_machine *m) { return m && m->cpu1; }
 
 /* --- the Console card ---------------------------------------------------------------------------------- */
 
@@ -374,6 +384,14 @@ ooe_registers816 ooe_regs816(const ooe_machine *m)
     static constexpr Registers816 DEFAULTS{};
     const Session *s = open(m);
     const Registers816 &r = s ? s->regs816() : DEFAULTS;
+    return ooe_registers816{static_cast<uint32_t>(r.pbr) << 16 | r.pc, r.a, r.x, r.y, r.s, r.d, r.dbr, r.pbr, r.p, r.e};
+}
+
+ooe_registers816 ooe_regs816_cpu(const ooe_machine *m, unsigned cpu)
+{
+    static constexpr Registers816 DEFAULTS{};
+    const Session *s = open(m);
+    const Registers816 &r = s ? s->regs816(cpu) : DEFAULTS;
     return ooe_registers816{static_cast<uint32_t>(r.pbr) << 16 | r.pc, r.a, r.x, r.y, r.s, r.d, r.dbr, r.pbr, r.p, r.e};
 }
 

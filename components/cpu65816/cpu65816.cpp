@@ -42,7 +42,7 @@ namespace ooe::emu
         {
             BusCycle c{cycles_, static_cast<uint16_t>(addr), v, false, pins == (VDA | VPA), vpb_};
             c.bank = static_cast<uint8_t>(addr >> 16);
-            c.status = static_cast<uint8_t>(BusCycle::STATUS_65816 | pins | (regs_.e ? BusCycle::STATUS_E : 0) |
+            c.status = static_cast<uint8_t>(BusCycle::STATUS_65816 | cpu_pin_ | pins | (regs_.e ? BusCycle::STATUS_E : 0) |
                                             (m8() ? BusCycle::STATUS_M : 0) | (x8() ? BusCycle::STATUS_X : 0) |
                                             (lock_ ? BusCycle::STATUS_MLB : 0));
             observer_->on_cycle(c);
@@ -65,7 +65,7 @@ namespace ooe::emu
         {
             BusCycle c{cycles_, static_cast<uint16_t>(addr), data, true, false, vpb_};
             c.bank = static_cast<uint8_t>(addr >> 16);
-            c.status = static_cast<uint8_t>(BusCycle::STATUS_65816 | pins | (regs_.e ? BusCycle::STATUS_E : 0) |
+            c.status = static_cast<uint8_t>(BusCycle::STATUS_65816 | cpu_pin_ | pins | (regs_.e ? BusCycle::STATUS_E : 0) |
                                             (m8() ? BusCycle::STATUS_M : 0) | (x8() ? BusCycle::STATUS_X : 0) |
                                             (lock_ ? BusCycle::STATUS_MLB : 0));
             observer_->on_cycle(c);
@@ -83,7 +83,7 @@ namespace ooe::emu
         {
             BusCycle c{cycles_, static_cast<uint16_t>(addr), 0, false, false, false};
             c.bank = static_cast<uint8_t>(addr >> 16);
-            c.status = static_cast<uint8_t>(BusCycle::STATUS_65816 | (regs_.e ? BusCycle::STATUS_E : 0) |
+            c.status = static_cast<uint8_t>(BusCycle::STATUS_65816 | cpu_pin_ | (regs_.e ? BusCycle::STATUS_E : 0) |
                                             (m8() ? BusCycle::STATUS_M : 0) | (x8() ? BusCycle::STATUS_X : 0) |
                                             (lock_ ? BusCycle::STATUS_MLB : 0));
             observer_->on_cycle(c);

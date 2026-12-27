@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.25.0
+ * @version 0.26.0
  * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -92,6 +92,11 @@
  *   states from the queue (posted writes, reads after what is queued, the poll's wait, MONSEL's copies), and
  *   irq() asks the bridge for CPU 0's /IRQ (NorthBridge::cpu_irq()). last_shown() says whether the CPU's last
  *   cycle reached the backplane, for the Console card.
+ * - Two CPUs (0.26.0, the dual-816 card's CPU 1, ooe-6502 issue 113): CpuPair (cpu_pair.h) runs them a whole
+ *   instruction at a time on one decoder. select_cpu() says which makes the cycles from there: its time and its last
+ *   pins come back, the other's are kept, and the bridge is told (NorthBridge::set_reader()), so its copies of the
+ *   registers, the private page and the queue's per-CPU state are that CPU's. irq(cpu) is that CPU's /IRQ. A machine
+ *   with one CPU never calls them: cpu() stays 0, and every path is CPU 0's as before.
  * - Apple IIe mode's $C000 page (the OO-2's, 0.23.0): its bridge maps it in
  *   Space::Io past the 64 KB of blocks, and gives the lines each address's
  *   cycle carries (NorthBridge::page_lines(): $00C0xx and the card that
@@ -455,6 +460,13 @@ namespace ooe::emu
         /// With a backplane(): the backplane's /IRQ is low, a card on it asserting (not the CPU card's own sources),
         /// so the poll is due after an I/O access. Default: high.
         virtual bool backplane_irq() const { return false; }
+        /// Two CPUs (the dual-816 card's): the CPU making the cycles from now, 0 or 1 (Decoder::select_cpu()), for
+        /// the bridge's copies of its registers for each CPU and the private page. Default: one CPU, nothing kept.
+        virtual void set_reader(unsigned cpu) { (void)cpu; }
+        /// CPUCTL's hold on CPU 1 (the dual-816 card's): CPU1_RUN, RUN1 (out of reset), and CPU1_PARK, PARK1 (stopped
+        /// at its next boundary). Default: 0, CPU 1 held in reset.
+        static constexpr uint8_t CPU1_RUN = 0x01, CPU1_PARK = 0x02;
+        virtual uint8_t cpu1_control() const { return 0; }
     };
 
     struct Mapping
@@ -495,6 +507,13 @@ namespace ooe::emu
             (void)cycle;
             (void)m;
             return take_bus(bus);
+        }
+        /// An alongside master's work up to bus cycle `until`, between the CPUs' cycles (CpuPair's, after each
+        /// instruction), for the CPU now making cycles (Decoder::cpu()). Default: nothing to do.
+        virtual void catch_up(Decoder &bus, uint64_t until)
+        {
+            (void)bus;
+            (void)until;
         }
     };
 
@@ -768,8 +787,27 @@ namespace ooe::emu
         const Access &last_access() const { return last_; }
 
         /// Catch up the timed devices without events, and the scheduled ones whose event is due, then: is any
-        /// device with a wired IRQ asserting it? Takes a change of the bridge's clock first.
-        bool irq();
+        /// device with a wired IRQ asserting it? Takes a change of the bridge's clock first. On the OO-2's revision 6,
+        /// the CPU now making cycles's /IRQ (irq(cpu())).
+        bool irq() { return irq(cpu_); }
+        /// The same catch-up, then CPU `cpu`'s /IRQ (NorthBridge::cpu_irq() with a backplane queue; without one the
+        /// wires, which are CPU 0's alone).
+        bool irq(unsigned cpu);
+
+        // Two CPUs (CpuPair, cpu_pair.h). One CPU never calls these: cpu() is 0 throughout.
+        /// The CPU making the cycles from here, `cpu` (0 or 1), whose time is `now` (its own count): its last pins
+        /// back, the other's time and pins kept, and the bridge told (NorthBridge::set_reader()).
+        void select_cpu(unsigned cpu, uint64_t now);
+        /// The CPU making the cycles: 0, or 1 after select_cpu(1).
+        unsigned cpu() const { return cpu_; }
+        /// The bridge's hold on CPU 1 (NorthBridge::cpu1_control()).
+        uint8_t cpu1_control() const { return bridge_->cpu1_control(); }
+        /// The alongside master's work up to now() (BusMaster::catch_up()), between instructions.
+        void catch_up_master()
+        {
+            if (master_ && alongside_)
+                master_->catch_up(*this, now_);
+        }
         /// Catch every timed device up to now().
         void sync();
         /// Bus cycles so far: accesses plus idle cycles.
@@ -951,5 +989,7 @@ namespace ooe::emu
         std::vector<size_t> dreq_wired_;  ///< per distinct device wired to /DREQ: its first such mapping
         std::array<int, MODULE_IDS> dreq_module_; ///< per module ID: the wired mapping answering it, or -1
         uint64_t now_{0};
+        unsigned cpu_{0};                     ///< select_cpu()'s: the CPU making the cycles
+        std::array<uint8_t, 2> cpu_status_{0x05, 0x05}; ///< each CPU's pins, kept while the other makes the cycles
     };
 } // namespace ooe::emu

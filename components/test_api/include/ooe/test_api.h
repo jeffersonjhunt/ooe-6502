@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.15.0
- * @date 2026-12-23
+ * @version 0.16.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -50,7 +50,11 @@
  * every later load() and power_cycle(), so a suite can run a kit with the optional card fitted. 0.15.0 (additive) the
  * waits on a condition (ooe-6502 issue 85): run_until(), wait_for_screen(), wait_frame(), dp_ready() and dp_reply().
  * Each runs until what a test waits for has happened, and its limit, in the machine's time, only bounds a failure:
- * a test waits on the machine, never on a guess at how long it takes.
+ * a test waits on the machine, never on a guess at how long it takes. 0.16.0 (additive) the dual-816 card's CPU 1
+ * (ooe-6502 issue 113): set_cpu1(), its switch (Session::Config::cpu1), off by default, for every later load() and
+ * power_cycle(); cpu1_fitted() and cpu1_started(); and CPU 1's registers, count and WAI beside CPU 0's, regs816(cpu),
+ * cycles(cpu) and waiting(cpu), and its breaks, break_at_long(cpu, ...), at the same labels (one ROM). The calls without
+ * a CPU mean CPU 0, as before.
  */
 
 #include "ooe/test_time.h"
@@ -138,6 +142,11 @@ namespace ooe::test_api
         /// load() or load_kit(), and the loaded machine's power_cycle() keeps the switch it was loaded with.
         void set_ooap(bool on) { ooap_ = on; }
         bool ooap() const { return ooap_; }
+        /// (0.16.0) The dual-816 card's CPU 1 switch (Session::Config::cpu1; oo-2's D4, off by default, Q3): with it on,
+        /// a machine file's second `cpu` line is fitted and both CPUs run. It takes effect at the next load() or
+        /// load_kit(), and the loaded machine's power_cycle() keeps the switch it was loaded with.
+        void set_cpu1(bool on) { cpu1_ = on; }
+        bool cpu1() const { return cpu1_; }
 
         // ---- time --------------------------------------------------------------------------------------------
 
@@ -320,6 +329,22 @@ namespace ooe::test_api
         const ooe::emu::Registers816 &regs816() const { return session_->regs816(); }
         /// STP: only a reset gets out.
         bool stopped() const { return session_->stopped(); }
+        /// (0.16.0) The dual-816 card's CPU 1 is fitted (set_cpu1() and the file's line), and out of reset (RUN1 set).
+        bool cpu1_fitted() const { return session_->cpu1_fitted(); }
+        bool cpu1_started() const { return session_->cpu1_started(); }
+        /// (0.16.0) CPU `cpu`'s registers, count and WAI: 0 CPU 0's (regs816(), cycles(), as above); 1 CPU 1's, at their
+        /// defaults when it isn't fitted.
+        const ooe::emu::Registers816 &regs816(unsigned cpu) const { return session_->regs816(cpu); }
+        uint64_t cycles(unsigned cpu) const { return session_->cycles(cpu); }
+        bool waiting(unsigned cpu) const { return session_->waiting(cpu); }
+        /// (0.16.0) A 65816 break on CPU `cpu`: run an instruction at a time (Session::run_one(), of whichever core the
+        /// two CPUs' rule picks), at most `limit` of the machine's time (CPU 0's), until CPU `cpu` is about to fetch at
+        /// `addr` (and `when`, if given, holds). CPU 1 must have started. @return whether it got there
+        bool break_at_long(unsigned cpu, uint32_t addr, const Duration &limit,
+                           const std::function<bool(const Rig &)> &when = {});
+        /// The same at a label. @return false, with error(), for a label that isn't one
+        bool break_at_long(unsigned cpu, const std::string &name, const Duration &limit,
+                           const std::function<bool(const Rig &)> &when = {});
 
         // ---- faults for the diagnostics (0.8.0) ------------------------------------------------------------------
         //
@@ -465,6 +490,7 @@ namespace ooe::test_api
         std::unique_ptr<Session> session_;
         ooe::emu::CycleObserver *observer_{nullptr}; ///< set_observer()'s, for each machine
         bool ooap_{false}; ///< set_ooap()'s, for each load()
+        bool cpu1_{false}; ///< set_cpu1()'s, for each load()
         std::string output_; ///< taken from the session, not yet by take_output()
         std::map<uint8_t, std::vector<ooe::emu::DpCard::Event>> kept_; ///< dp_reply()'s other events, by module
         Labels labels_;

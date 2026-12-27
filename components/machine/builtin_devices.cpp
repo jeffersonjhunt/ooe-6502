@@ -986,6 +986,11 @@ namespace ooe::emu
                 return ctx.origin + ": console rev=2: wants 'cpu w65c816s' (its grant is the OO-2's CPU card's)";
             // North bridge revision 6 builds with the kit's DMA, revision 4, or none; dma rev=5 is the dual-816
             // card's and checks for revision 6 when its line is made (ooe-6502 issue 112).
+            // CPU 1's line is the dual-816 card's: only behind revision 6 (ooe-6502 issue 113).
+            if (const int at = ctx.machine.cpu1_line(); at)
+                if (const Oo2Bridge *b = ctx.machine.find<Oo2Bridge>(); !b || b->revision() != Oo2Bridge::REVISION_6)
+                    return ctx.origin + ":" + std::to_string(at) +
+                           ": cpu w65c816s name=cpu1: wants 'northbridge oo2 rev=6' (the dual-816 card's)";
             return {};
         });
         // Disk II PROMs need the card.
