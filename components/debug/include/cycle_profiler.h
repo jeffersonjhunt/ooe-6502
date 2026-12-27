@@ -4,8 +4,8 @@
  * @file cycle_profiler.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Where a run's CPU cycles go, counted exactly on the bus: by instruction, call and interrupt.
- * @version 0.1.0
- * @date 2026-12-17
+ * @version 0.2.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -37,6 +37,13 @@
  * The counts by address are a two-level table (a page of 256 instructions for each A23-A8 that runs, made when it
  * first does), so an instruction costs an indexed add and a read of S and P; calls and interrupts a hash lookup each.
  * A machine with no profiler pays nothing.
+ *
+ * The dual-816 card's CPU 1 (0.2.0, ooe-6502 issue 114): each CPU has its own count. The cycles CPU 1 makes
+ * (BusCycle::STATUS_CPU1) never reach CPU 0's: they go to a profile of CPU 1's own (cpu1()), made when the run loop
+ * tells of CPU 1 (attach_cpu1()), with CPU 1's count, S and P read as CPU 0's are, so neither CPU's cycle numbers are
+ * taken from the other's (the two counts are apart, and CPU 1's may be behind CPU 0's by an instruction). What bus
+ * masters take is split the same way: each CPU's `dma` is what they took inside its own cycles. write() adds CPU 1's
+ * totals as a `cpu1` line (docs/PROFILE.md). With one CPU nothing of this is reached.
  */
 
 #include "bus_cycle.h"
@@ -85,6 +92,8 @@ namespace ooe::emu
 
         void attach(const Decoder &bus, const std::string &cpu, ReadCpu read) override;
         void detach() override;
+        /// (0.2.0) CPU 1 is fitted: its cycles are counted in cpu1()'s profile, read by `read`.
+        void attach_cpu1(ReadCpu read) override;
         void on_cycle(const BusCycle &c) override;
 
         /// Count the cycles since the last one seen, up to the CPU's count now: those a WAI or STP idled at the end
@@ -111,6 +120,9 @@ namespace ooe::emu
         /// Interrupts through `vector` (its low byte's address) to `handler`.
         Edge interrupt(uint32_t vector, uint32_t handler) const;
         IrqOff irq_off() const;
+        /// (0.2.0) CPU 1's profile, as this one is CPU 0's: nullptr until a machine with CPU 1 fitted is watched.
+        /// Its counts are kept, as these are, until clear().
+        const CycleProfiler *cpu1() const { return cpu1_.get(); }
 
     private:
         static constexpr uint32_t PENDING = 0xFFFFFFFF; ///< a frame's callee or handler, not run yet
@@ -157,6 +169,8 @@ namespace ooe::emu
         void close_all();
         void ring_add(uint32_t cycles, bool write);
         void irq_flag(bool set, uint32_t address, uint64_t now);
+        /// `n` cycles bus masters took inside the other CPU's cycle: not this CPU's.
+        void skip_stolen(uint64_t n);
         static uint64_t key(uint32_t a, uint32_t b) { return static_cast<uint64_t>(a) << 32 | b; }
 
         const Decoder *bus_{nullptr};
@@ -190,5 +204,9 @@ namespace ooe::emu
         uint64_t off_since_{0};
         uint32_t off_from_{0};
         IrqOff longest_{};
+
+        std::unique_ptr<CycleProfiler> cpu1_; ///< CPU 1's (attach_cpu1()), or none
+        bool cpu1_on_{false};                 ///< the machine watched now has CPU 1
+        bool second_{false};                  ///< this is CPU 1's profile: its cycles are its own
     };
 } // namespace ooe::emu

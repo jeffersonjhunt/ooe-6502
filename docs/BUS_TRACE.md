@@ -34,6 +34,11 @@ separated by single spaces:
 | 5 | signals | two characters: `S` if SYNC is high (an opcode fetch) else `-`, then `V` if VPB is low (a vector read) else `-` |
 | 6 | module | PS3..PS0 as one hex digit, or `-` if the access selects no module |
 
+**With the dual-816 card's CPU 1 fitted** (`--cpu1` and a machine file with its line), a comment line says so and
+each line has a seventh field: the CPU that made the cycle, `0` or `1`. The cycle number is then that CPU's own
+count, so each CPU's numbers go forward; the two CPUs' lines interleave an instruction at a time, as the emulator
+runs them. Without CPU 1 a line has six fields, as ever.
+
 Any field except the cycle may be `?` for "not captured". It matches
 anything in a diff, so a spy that cannot see PS0..PS3, or a build that
 leaves SYNC unwired, still diffs on the rest.

@@ -7,6 +7,9 @@
  *
  * On a 65C816 machine (the OO-2, W4) the CPU's address is 24 bits, shown as bank:address ("FF:04B5"), the physical
  * address six digits, and the I/O cycles are the CPU's $F80000-$F8FFFF (bank $F8), each 4 KB block a module's.
+ *
+ * With the dual-816 card's CPU 1 fitted (a row's cpuNo, ooe-6502 issue 114) a first column names the CPU of each cycle,
+ * and its cycle is that CPU's own count.
  */
 
 import type { TraceRow } from "../port/machine-port";
@@ -28,20 +31,10 @@ export function cpuText(row: TraceRow, wide = false): string {
 
 export function traceView(wide = false) {
   const body = h("tbody", { "data-testid": "trace-rows" });
-  const scroller = h(
-    "div",
-    { class: "trace" },
-    h(
-      "table",
-      {},
-      h(
-        "thead",
-        {},
-        h("tr", {}, ...["cycle", "phys", "cpu", "data", "r/w", "sig"].map((t) => h("th", {}, t))),
-      ),
-      body,
-    ),
-  );
+  const heads = (two: boolean) => [...(two ? ["cpu#"] : []), "cycle", "phys", "cpu", "data", "r/w", "sig"].map((t) => h("th", {}, t));
+  const headRow = h("tr", {}, ...heads(false));
+  let two = false; // the CPU column: CPU 1 fitted
+  const scroller = h("div", { class: "trace" }, h("table", {}, h("thead", {}, headRow), body));
   const element = h(
     "div",
     { class: "sec" },
@@ -51,6 +44,11 @@ export function traceView(wide = false) {
 
   const show = (rows: TraceRow[]) => {
     const atBottom = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
+    const fitted = rows.length > 0 && rows[0].cpuNo !== undefined;
+    if (fitted !== two) {
+      two = fitted;
+      headRow.replaceChildren(...heads(two));
+    }
     body.replaceChildren(
       ...rows.map((r, i) => {
         const io = isIo(r, wide);
@@ -61,6 +59,7 @@ export function traceView(wide = false) {
         return h(
           "tr",
           { class: cls || undefined },
+          ...(two ? [h("td", {}, String(r.cpuNo ?? 0))] : []),
           h("td", {}, String(r.cycle)),
           h("td", {}, hex(r.physical, wide ? 6 : 5)),
           h("td", {}, cpuText(r, wide)),

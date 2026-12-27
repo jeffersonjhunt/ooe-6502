@@ -268,6 +268,29 @@ public final class Machine {
         return Registers816(pc: r.pc, c: r.c, x: r.x, y: r.y, s: r.s, d: r.d, dbr: r.dbr, pbr: r.pbr, p: r.p, e: r.e)
     }
 
+    // MARK: the dual-816 card's CPU 1 (C API 0.12.0, 0.13.0; ooe-6502 issues 113, 114)
+
+    /// The CPU 1 switch: for the next open(), and the open machine's next powerCycle(). Off by default.
+    public func setCpu1(_ on: Bool) { ooe_set_cpu1(m, on) }
+    /// The machine file has CPU 1's line (fitted or not).
+    public var cpu1Socket: Bool { ooe_cpu1_socket(m) }
+    /// CPU 1 is fitted (the switch on when the machine was built).
+    public var cpu1Fitted: Bool { ooe_cpu1_fitted(m) }
+    /// CPU 1 is out of reset (RUN1).
+    public var cpu1Started: Bool { ooe_cpu1_started(m) }
+    /// CPU `cpu`'s registers: 0 registers816's, 1 CPU 1's (at the defaults without one).
+    public func registers816(cpu: Int) -> Registers816 {
+        let r = ooe_regs816_cpu(m, UInt32(cpu & 1))
+        return Registers816(pc: r.pc, c: r.c, x: r.x, y: r.y, s: r.s, d: r.d, dbr: r.dbr, pbr: r.pbr, p: r.p, e: r.e)
+    }
+    /// CPU `cpu`'s own cycle count: 0 cycles's, 1 CPU 1's (0 without one).
+    public func cycles(cpu: Int) -> UInt64 { ooe_cycles_cpu(m, UInt32(cpu & 1)) }
+    /// What CPU `cpu` is doing.
+    public func cpuState(_ cpu: Int) -> CpuState { CpuState(rawValue: Int32(ooe_cpu_state(m, UInt32(cpu & 1)))) ?? .held }
+    /// The debugger's step of CPU `cpu`: with the panel halted, CONT's instructions until that CPU has made one.
+    @discardableResult
+    public func stepCpu(_ cpu: Int) -> StopReason { StopReason(rawValue: Int32(ooe_step_cpu(m, UInt32(cpu & 1)))) ?? .budget }
+
     /// A byte at a 24-bit address as the CPU would read it now, with no bus cycle.
     public func peekLong(_ addr: UInt32) -> UInt8 { ooe_peek_long(m, addr & 0xFF_FFFF) }
 
@@ -447,6 +470,11 @@ public struct Registers816: Equatable, Sendable {
     public var x8: Bool { e || p & 0x10 != 0 }
 }
 
+/// What a CPU is doing (ooe_cpu_state()): running, in WAI, stopped (STP), or held in reset (CPU 1 not started).
+public enum CpuState: Int32, Sendable {
+    case running = 0, waiting = 1, stopped = 2, held = 3
+}
+
 /// One bus cycle of the trace ring (docs/BUS_TRACE.md's terms).
 public struct TraceRow: Equatable, Sendable {
     public var cycle: UInt64
@@ -462,6 +490,8 @@ public struct TraceRow: Equatable, Sendable {
     public var write: Bool { flags & 1 != 0 }
     public var sync: Bool { flags & 2 != 0 }
     public var vpb: Bool { flags & 4 != 0 }
+    /// The dual-816 card's CPU that made the cycle (C API 0.13.0's OOE_TRACE_CPU1): 0 or 1.
+    public var cpuNo: Int { flags & 0x40 != 0 ? 1 : 0 }
     /// A cycle in the I/O hole ($C000-$C7FF), where `module` names the card.
     public var io: Bool { cpu >= 0xC000 && cpu < 0xC800 }
 }

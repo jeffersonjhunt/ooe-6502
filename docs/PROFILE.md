@@ -38,6 +38,7 @@ A23-A0 (a 6502's bank is `00`); an opcode is two.
 | `entry` | cycles | of `total`, the hardware interrupts' and resets' own sequences, from their first cycle to their last vector read |
 | `interrupt` | cycles | of `total`, the cycles inside interrupts: their entries, their handlers' instructions and what those call (the sum of the `X` lines) |
 | `irqoff` | cycles, from, to | the longest stretch with interrupts off (P's I flag set): from the start of the first instruction run with I set to the start of the first run with it clear again, DMA included; `from` and `to` are those two instructions, `to` is `-` if the run ended with I still set. `0 - -` if I was never set |
+| `cpu1` | cycles, dma, entry, interrupt | only with the dual-816 card's CPU 1 fitted: CPU 1's own `total`, `dma`, `entry` and `interrupt`, counted apart from CPU 0's (whose the other lines are) |
 | `I` | address, opcode, executions, cycles | one instruction: the opcode last fetched there, how many times it ran, and its cycles (below) |
 | `C` | site, callee, calls, cycles | calls from the instruction at `site` to the code at `callee`: how many, and the callee's inclusive cycles (below) |
 | `X` | vector, handler, count, cycles | hardware interrupts through `vector` (its low byte's address, `00FFEE` for a native IRQ) whose handler's first instruction is at `handler`: how many were taken and their inclusive cycles (below) |

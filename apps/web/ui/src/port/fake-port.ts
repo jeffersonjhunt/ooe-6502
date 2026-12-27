@@ -120,6 +120,12 @@ export class FakePort implements MachinePort {
   setPower(on: boolean): void {
     this.calls.push(["setPower", on]);
   }
+  setCpu1(on: boolean): void {
+    this.calls.push(["setCpu1", on]);
+  }
+  stepCpu(cpu: number): void {
+    this.calls.push(["stepCpu", cpu]);
+  }
   setSwitches(swr: number): void {
     this.calls.push(["setSwitches", swr]);
   }

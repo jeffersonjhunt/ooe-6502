@@ -29,6 +29,13 @@
  * and the aperture (an aperture byte goes to the card's memory), with no bus cycle, no device catch-up, and neither the
  * boot shadow nor the private page; for putting a program in RAM, as a test does.
  *
+ * CPU 1 in the page (ooe-6502 issue 114): setCpu1(on) with a machine open also sets the switch for its next power
+ * cycle (Session::set_cpu1()), as the page's Settings does; cpu1Socket() says whether the machine file has CPU 1's line,
+ * cpu1Fitted() and cpu1Started() whether it is fitted and out of reset; regs816Cpu(cpu) is either CPU's registers
+ * (regs816()'s for 0), cpuState(cpu) 0 running, 1 in WAI, 2 in STP, 3 held in reset or not fitted; stepCpu(cpu) is the
+ * debugger's step of either CPU (Session::step_cpu(): with the card halted, CONT's instructions until that CPU has made
+ * one), its why as run()'s. A trace row's flags have bit 6 (64) for a cycle of CPU 1's.
+ *
  * speeds() is the toolbar's list, in the machine's order: its file's `speeds` line, else the default (1,020,484,
  * "native", "max"); each entry a clock in Hz, "native" or "max", as the page's Clock is.
  *
@@ -272,7 +279,32 @@ namespace
             return session_ != nullptr;
         }
         bool is_open() const { return session_ != nullptr; }
-        void set_cpu1(bool on) { cpu1_ = on; }
+        void set_cpu1(bool on)
+        {
+            cpu1_ = on;
+            if (session_)
+                session_->set_cpu1(on); // at its next power cycle
+        }
+        bool cpu1_socket() const { return session_->cpu1_socket(); }
+        bool cpu1_fitted() const { return session_->cpu1_fitted(); }
+        bool cpu1_started() const { return session_->cpu1_started(); }
+        Regs816 regs816_cpu(unsigned cpu) const
+        {
+            const Registers816 &r = session_->regs816(cpu);
+            return Regs816{r.pc, r.pbr, r.a, r.x, r.y, r.s, r.d, r.dbr, r.p, r.e};
+        }
+        unsigned cpu_state(unsigned cpu) const
+        {
+            if (cpu == 1 && !session_->cpu1_started())
+                return 3;
+            return session_->stopped(cpu) ? 2u : session_->waiting(cpu) ? 1u : 0u;
+        }
+        int step_cpu(unsigned cpu)
+        {
+            const Session::RunResult r = session_->step_cpu(cpu);
+            last_cycles_ = static_cast<double>(r.cycles);
+            return static_cast<int>(r.why);
+        }
         double cycles1() const { return static_cast<double>(session_->cycles(1)); }
         void write_physical(unsigned addr, unsigned data)
         {
@@ -947,6 +979,12 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("setCpu1", &WebMachine::set_cpu1)
         .function("cycles1", &WebMachine::cycles1)
         .function("writePhysical", &WebMachine::write_physical)
+        .function("cpu1Socket", &WebMachine::cpu1_socket)
+        .function("cpu1Fitted", &WebMachine::cpu1_fitted)
+        .function("cpu1Started", &WebMachine::cpu1_started)
+        .function("regs816Cpu", &WebMachine::regs816_cpu)
+        .function("cpuState", &WebMachine::cpu_state)
+        .function("stepCpu", &WebMachine::step_cpu)
         .function("error", &WebMachine::error)
         .function("run", &WebMachine::run)
         .function("lastCycles", &WebMachine::last_cycles)

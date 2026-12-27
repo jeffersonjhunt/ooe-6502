@@ -4,8 +4,8 @@
  * @file bus_cycle.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One bus cycle as the CPU's pins show it, and things that watch them.
- * @version 0.6.0
- * @date 2026-12-26
+ * @version 0.7.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -19,7 +19,9 @@
  * A MachineObserver is a caller's observer on a whole machine, which a run loop (Session::set_observer()) keeps on
  * every machine it builds: it is told of each one before its first cycle, with its bus (for the cycles bus masters
  * take, Decoder::stolen_cycles()) and a way to read the CPU's count, S and P between cycles. The cycle profiler
- * (components/debug, cycle_profiler.h) is one.
+ * (components/debug, cycle_profiler.h) is one. With the dual-816 card's CPU 1 fitted (0.7.0, ooe-6502 issue 114) it
+ * is told of CPU 1 too (attach_cpu1(), after attach()), whose cycles come with BusCycle::STATUS_CPU1 set and its own
+ * count in BusCycle::cycle; an observer that doesn't override it is told nothing more.
  *
  * A bus master's word cycle (step B4's WIDE: D0-D15, at an even address)
  * is one BusCycle: `word` set, `data` the even byte (D0-D7) and
@@ -126,5 +128,9 @@ namespace ooe::emu
         virtual void attach(const Decoder &bus, const std::string &cpu, ReadCpu read) = 0;
         /// The machine is going, or the observer is taken off it: forget what attach() gave.
         virtual void detach() = 0;
+        /// (0.7.0) The machine attach() gave has the dual-816 card's CPU 1 fitted: `read` is its state, as attach()'s
+        /// is CPU 0's, valid until detach(). Called after attach(), before the machine's first cycle; never for a
+        /// machine with one CPU. By default nothing is kept.
+        virtual void attach_cpu1(ReadCpu read) { (void)read; }
     };
 } // namespace ooe::emu

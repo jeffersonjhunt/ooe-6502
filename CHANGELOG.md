@@ -59,6 +59,18 @@ CPU 0 has made its instruction, so CPU 1 keeps pace. With CPU 0 in STP the machi
 WAI, its tick or an IPI still wakes it. A speed change while CPU 1 is behind keeps its cycles' times. The test API is
 0.16.0, the C API 0.12.0.
 
+CPU 1 in the debugger and the apps (ooe-6502 issue 114). The web page's Settings (the OO-2's, a CPU card section) and
+the Mac app's Settings ▸ Machine have a CPU 1 switch, off by default and kept, which takes effect at the next power on
+on a machine whose file has CPU 1's line (the kits the page and the app carry have none yet: the setting says so). With
+CPU 1 fitted, the debugger's CPU tab picks CPU 0 or CPU 1 for its registers, listing and Step (the other CPU runs
+meanwhile), says what CPU 1 is doing, and the trace names each cycle's CPU; the emulator's debugger has `cpu 0|1`,
+its prompt naming the CPU, and its breakpoints are the selected CPU's. `--trace` lines get a seventh field, the CPU,
+with each CPU's own cycle numbers (docs/BUS_TRACE.md), and the cycle profiler counts each CPU apart, CPU 1's in a
+`cpu1` line (docs/PROFILE.md), where CPU 1's cycles had been counted as CPU 0's and its total could wrap. On the
+dual-816 card's north bridge the Console card's compare and lights follow MONSEL's CPU, and a CPU's internal cycles
+stay off the backplane, so MONSEL 0 shows no RAM cycle on the lights. The C API is 0.13.0 (`ooe_set_cpu1()` now also
+sets the open machine's next power cycle).
+
 The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
 `wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
 

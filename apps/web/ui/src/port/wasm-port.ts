@@ -38,11 +38,16 @@
  * "io" covers `ioSize` bytes ($0000-$FFFF there, the OO-2's $F80000 up); the lights carry A20-A23 and TOPRAM (37,
  * not 32); CTRL and SPLASH are read by videoCtrl() and videoSplash(), whichever video card it has. For the debugger
  * (W4): FrameState.regs816, the trace's bank (a fifth word a row), and physical() and resolve() at 24 bits.
+ *
+ * The dual-816 card's CPU 1 (ooe-6502 issue 114): setCpu1() is its switch (the core's, taking effect at the next power
+ * on), FrameState.cpu1 its state while it is fitted, stepCpu() the debugger's step of either CPU, and a trace row's
+ * cpuNo the CPU that made it.
  */
 
 import type {
   AppleState,
   ClockState,
+  Cpu1State,
   Cartridge,
   Clock,
   DiskFormat,
@@ -88,6 +93,17 @@ export interface CoreMachine {
   regs816(): Registers816;
   /** A 24-bit read as the CPU would make it now, with no bus cycle (W1's: either CPU). */
   peekLong(addr: number): number;
+  /** The dual-816 card's CPU 1 (ooe-6502 issues 113, 114): its switch, for open() and the next power cycle. */
+  setCpu1(on: boolean): void;
+  cpu1Socket(): boolean;
+  cpu1Fitted(): boolean;
+  cpu1Started(): boolean;
+  cycles1(): number;
+  regs816Cpu(cpu: number): Registers816;
+  /** 0 running, 1 in WAI, 2 in STP, 3 held in reset (or not fitted). */
+  cpuState(cpu: number): number;
+  /** The debugger's step of either CPU: run()'s why. */
+  stepCpu(cpu: number): number;
   /** What A0-A23 carry for a 24-bit address (W4's: a 65C816's). */
   physicalLong(addr: number): number;
   /** A label or 24-bit hex to its address, or -1 (W4's). */
@@ -311,6 +327,7 @@ export class WasmPort implements MachinePort {
   private powered = true;
   private lightsOn = false;
   private regsOn = false;
+  private cpu1On = false;
   private videoOn = false;
   private videoSeen = -1;
   private audioRate = 0;
@@ -341,7 +358,7 @@ export class WasmPort implements MachinePort {
     this.powered = options.powered ?? true;
   }
 
-  async connect(): Promise<{ machine: string; bios?: string; hz: number; speeds: Clock[] }> {
+  async connect(): Promise<{ machine: string; bios?: string; hz: number; speeds: Clock[]; cpu1Socket?: boolean }> {
     const core = await this.load();
     let rom = this.files.rom;
     let symbols = this.files.symbols;
@@ -352,6 +369,7 @@ export class WasmPort implements MachinePort {
       symbols = "";
     }
     const m = new core.Machine();
+    m.setCpu1(this.cpu1On);
     if (!m.open(this.files.machine, rom, symbols)) {
       const why = m.error();
       m.delete();
@@ -372,7 +390,28 @@ export class WasmPort implements MachinePort {
     } catch {
       /* no version to show: fine */
     }
-    return { machine: this.files.machine, bios, hz: m.nativeHz(), speeds: m.speeds() };
+    return { machine: this.files.machine, bios, hz: m.nativeHz(), speeds: m.speeds(), cpu1Socket: this.wide && m.cpu1Socket() };
+  }
+
+  setCpu1(on: boolean): void {
+    this.cpu1On = on;
+    this.m?.setCpu1(on); // the machine open keeps what it was built with until its next power cycle
+  }
+
+  stepCpu(cpu: number): void {
+    if (this.powered) this.m?.stepCpu(cpu);
+  }
+
+  /** CPU 1 as the frame finds it: null unless it is fitted. */
+  private readCpu1(m: CoreMachine): Cpu1State | null {
+    if (!this.wide || !this.powered || !m.cpu1Fitted()) return null;
+    const states = ["running", "waiting", "stopped", "held"] as const;
+    return {
+      started: m.cpu1Started(),
+      state: states[m.cpuState(1)] ?? "held",
+      cycles: m.cycles1(),
+      regs816: this.regsOn ? m.regs816Cpu(1) : null,
+    };
   }
 
   close(): void {
@@ -466,7 +505,7 @@ export class WasmPort implements MachinePort {
       serialOut: out,
       lights: this.lightsOn && this.powered ? this.readLights(m) : null,
       regs: this.regsOn && this.powered ? m.regs() : null,
-      ...(this.wide ? { regs816: this.regsOn && this.powered ? m.regs816() : null } : {}),
+      ...(this.wide ? { regs816: this.regsOn && this.powered ? m.regs816() : null, cpu1: this.readCpu1(m) } : {}),
       video: this.videoOn && this.powered ? this.readVideo(m) : null,
       audio: this.audioRate && this.powered ? new Float32Array(m.takeAudio()) : null, // copied out of the module's memory
     };
@@ -896,6 +935,7 @@ export class WasmPort implements MachinePort {
     const w = this.machine.trace(max);
     const rows: TraceRow[] = [];
     const words = this.wide ? 5 : 4; // a 65C816's bank is a fifth word
+    const fitted = this.wide && this.machine.cpu1Fitted();
     for (let i = 0; i < w.length; i += words) {
       const flags = w[i + 3] >>> 24;
       const row: TraceRow = {
@@ -909,6 +949,7 @@ export class WasmPort implements MachinePort {
         vpb: (flags & 4) !== 0,
       };
       if (this.wide) row.bank = w[i + 4] & 0xff;
+      if (fitted) row.cpuNo = flags & 0x40 ? 1 : 0; // the dual-816 card's CPU 1 (ooe-6502 issue 114)
       rows.push(row);
     }
     return rows;

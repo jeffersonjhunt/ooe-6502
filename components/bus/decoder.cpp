@@ -158,7 +158,7 @@ namespace ooe::emu
         last_stolen_ = last_wait_;
         stolen_cycles_ += last_wait_;
         last_granted_ = granting_;
-        last_flags_ = 0;
+        last_flags_ = queue_ && !bridge_->internal_shown() ? Route::HIDDEN : 0; // revision 6: on the CPU card only
         ++now_;
     }
 
