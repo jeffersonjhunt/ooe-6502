@@ -26,10 +26,12 @@ namespace ooe::emu
         cpu1_.set_bus(port_[1]);
         cpu1_.set_cpu(1);
         cpu1_.idle_to(cpu0_.cycles());
+        bus_.set_lock_holder(this);
     }
 
     CpuPair::~CpuPair()
     {
+        bus_.set_lock_holder(nullptr);
         cpu0_.set_bus(bus_);
         cpu0_.set_observer(observer_);
     }
@@ -278,8 +280,18 @@ namespace ooe::emu
     {
         if (!(bus_.cpu1_control() & NorthBridge::CPU1_RUN))
         {
-            if (at_boundary(1))
-                started_ = false; // held in reset from this boundary
+            if (!started_)
+                return;
+            // Held in reset from its next cycle boundary (R122-5): what it made of an instruction stands, the rest is
+            // dropped, its last write landed and its lock freed, so neither CPU 0 nor DMA waits on it (R122-1).
+            if (shadow_ || letting1_)
+                land1();
+            port_[1].log.clear();
+            port_[1].stall = 0;
+            if (holder_ == 1)
+                holder_ = NOBODY;
+            waiting_[1] = false;
+            started_ = false;
             return;
         }
         if (started_)

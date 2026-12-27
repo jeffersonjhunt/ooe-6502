@@ -151,9 +151,9 @@ namespace ooe::emu
     void Decoder::idle()
     {
         granting_ = 0;
-        // The OO-2's arbiter (grant_external(), decoder_long.cpp): an external master first, outside the CPU's lock.
+        // The OO-2's arbiter (grant_external(), decoder_long.cpp): an external master first, outside either CPU's lock.
         const unsigned external =
-            external_ && !(status_ & BusCycle::STATUS_MLB) && external_->bus_request() ? grant_external(true) : 0;
+            external_ && !(status_ & BusCycle::STATUS_MLB) && !other_locked() && external_->bus_request() ? grant_external(true) : 0;
         last_wait_ = external + (master_ ? master_->take_bus(*this) : 0);
         last_stolen_ = last_wait_;
         stolen_cycles_ += last_wait_;

@@ -70,8 +70,8 @@ namespace ooe::emu
     {
         granting_ = 0;
         unsigned stolen = 0;
-        // The arbiter: an external master asking by RDY first, outside the CPU's lock; then the DMA controller.
-        if (external_ && !(status_ & BusCycle::STATUS_MLB) && external_->bus_request())
+        // The arbiter: an external master asking by RDY first, outside either CPU's lock; then the DMA controller.
+        if (external_ && !(status_ & BusCycle::STATUS_MLB) && !other_locked() && external_->bus_request())
             stolen = grant_external(true);
         if (master_ && !alongside_)
             stolen += master_->take_bus(*this);

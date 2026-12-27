@@ -58,7 +58,9 @@
  *   so its terminal count is seen. NMI is CPU 0's alone: the run loop's, after finish(0).
  * - **Starting CPU 1** (oo-2's hw/design.md, "Starting CPU 1"): at the first boundary after RUN1 is set, CPU 1 is put
  *   level with CPU 0 and reset; its reset vector fetch is the bridge's START1, which sets SEEN. RUN1 cleared holds it in
- *   reset again from its next boundary; PARK1 stops it at its next boundary and resumes it where it was. A /RESET of the
+ *   reset again from its next cycle boundary (what it made of its instruction stands, the rest is dropped, its lock
+ *   freed, so a 16-bit store can be cut between its bytes, as the spec warns); PARK1 stops it at its next instruction
+ *   boundary and resumes it where it was. A /RESET of the
  *   machine (reset()) clears CPUCTL, so CPU 1 is held.
  */
 
@@ -70,7 +72,7 @@
 
 namespace ooe::emu
 {
-    class CpuPair
+    class CpuPair final : public Decoder::LockHolder
     {
     public:
         static constexpr unsigned CPUS = 2;
@@ -89,7 +91,7 @@ namespace ooe::emu
         /// held in reset until RUN1. Both must outlive the pair. CPU 0 makes its cycles through the pair's port from
         /// here (Cpu65816::set_bus()); the pair's destructor gives it the bus back.
         CpuPair(Cpu65816 &cpu0, Decoder &bus);
-        ~CpuPair();
+        ~CpuPair() override;
         CpuPair(const CpuPair &) = delete;
         CpuPair &operator=(const CpuPair &) = delete;
 
@@ -128,6 +130,10 @@ namespace ooe::emu
         /// Watch both cores' cycles (CPU 1's with BusCycle::STATUS_CPU1 set), each cycle once as it reaches the bus.
         /// Not owned; nullptr to stop. (0.2.0: CPU 0's as well, through its port; set it here, not on the core.)
         void set_observer(CycleObserver *observer);
+        /// (0.2.0) CPU `cpu` holds the lock: part-way through its locked instruction, by the lock rule (CPU 1's until its
+        /// last write lands). The bus asks it (Decoder::set_lock_holder()) for the DMA controller and the external grant,
+        /// so a CPU that has stopped (parked, held in reset, in WAI or STP) holds neither.
+        bool holds_lock(unsigned cpu) const override { return holder_ == cpu; }
 
     private:
         static constexpr unsigned NOBODY = CPUS;

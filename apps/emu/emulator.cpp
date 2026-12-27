@@ -151,15 +151,26 @@ namespace ooe::emu
                 const Registers816 &rw = pair_->core(w).regs();
                 const uint32_t pc = static_cast<uint32_t>(rw.pbr) << 16 | rw.pc;
                 const bool watched = pair_->at_boundary(w) && (n == w || pair_->runnable(w));
-                if (card_ && (watched || card_->halted()))
+                // Asked again where it let that CPU through, before the CPU has moved (the step made only the other's
+                // instruction), the answer stands, so the card's one-shot skip is used by the instruction it is for
+                // (R122-4).
+                const bool again = watched && w == let_cpu_ && pair_->core(w).cycles() == let_cycles_ && pc == let_pc_;
+                if (card_ && !again && (watched || card_->halted()))
                 {
                     if (w == 1 && watched)
                         bus_.select_cpu(1, pair_->core(1).cycles()); // between its instructions: its own count
+                    let_cpu_ = CpuPair::CPUS;
                     if (!card_->may_run_long(pc))
                     {
                         pair_->home();
                         terminal_.write("\n" + debugger_.halt("panel"));
                         break;
+                    }
+                    if (watched)
+                    {
+                        let_cpu_ = w;
+                        let_cycles_ = pair_->core(w).cycles();
+                        let_pc_ = pc;
                     }
                 }
                 pair_->step();

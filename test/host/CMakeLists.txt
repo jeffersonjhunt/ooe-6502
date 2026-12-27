@@ -356,6 +356,8 @@ target_compile_definitions(test_nb_rev6 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DI
 emu_add_test(test_cpu1)
 target_link_libraries(test_cpu1 PRIVATE emu_test_api emu_debug65816)
 target_compile_definitions(test_cpu1 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
+# cpu1_repeatable alone: 79-84 s of 120 under the sanitizers on a quiet host (R122-7); room for a loaded one.
+set_tests_properties(test_cpu1_cpu1_repeatable PROPERTIES TIMEOUT 300)
 # The test API's raised IRQs (0.11.0: spurious_irq(), module_irq()), seen by a hand-written program on the kit's
 # machine.
 emu_add_test(test_oo2_irq)

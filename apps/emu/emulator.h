@@ -160,6 +160,11 @@ namespace ooe::emu
         CpuPair *pair_{nullptr};
         const Oo2Bridge *bridge_{nullptr};
         bool stop_reported_{false};
+        // Where the Console card last let the watched CPU start an instruction (R122-4): its CPU (CpuPair::CPUS for
+        // none), count and fetch.
+        unsigned let_cpu_{2};
+        uint64_t let_cycles_{0};
+        uint32_t let_pc_{0};
     };
 
     using Emulator = BasicEmulator<Cpu6502>;

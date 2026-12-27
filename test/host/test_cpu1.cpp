@@ -26,6 +26,11 @@
  * - cpu1_lock_held_across_cpu0 (issue 115): with the cores interleaved, CPU 0 letting its own lock go while CPU 1 is
  *   part-way through its locked INC doesn't let go of CPU 1's: DMA revision 5's write to the counter still waits.
  *   Guards one CPU's lock clearing the other's (fails with one lock flag shared by the two CPUs in DMA).
+ * - cpu1_dma_after_stop (R122-1): CPU 1 stopped just after a locked INC, parked or held in reset by RUN1 cleared,
+ *   holds no lock: a RAM-to-RAM DMA copy after it finishes. Guards DMA waiting for ever on a stopped CPU 1 (its lock
+ *   taken from its last cycle's MLB).
+ * - cpu0_reads_before_cpu1_write_lands (R122-3): inside instructions, CPU 0's read in its cycle right after CPU 1's
+ *   write to the same place gets the old value, as section 4 orders them. Guards that order being lost.
  * - cpu1_ipi_wakes_wai: an IPI wakes CPU 1 from WAI, and so does one sent just before the WAI. Guards a lost wake-up.
  * - cpu1_switch_off: with the switch off, the machine boots to the monitor's prompt and SEEN stays 0 after RUN1 is
  *   set; with it on, the same file gives SEEN 1. Guards the single-CPU machine.
@@ -348,6 +353,112 @@ TEST(cpu1_lock_held_across_cpu0)
         stood += m.rig.peek_physical(KEPT + i) == 0x80;
     CHECK_EQ(stood, ROUNDS);
     CHECK(m.word(OWN) != 0); // CPU 0's INC ran
+}
+
+TEST(cpu1_dma_after_stop)
+{
+    // CPU 1 runs locked INCs, 32 in a row, without end, so it stops just after one's locked write. CPU 0 lets it run a
+    // while, then stops it (PARK1, waiting for PARKED; or RUN1 cleared), then has DMA copy two bytes RAM to RAM and
+    // waits for the terminal count. Guards DMA's RAM writes held for ever on a CPU that has stopped (R122-1: the lock
+    // seen from its last cycle's MLB, which no later cycle of its clears).
+    using D = DmaController;
+    constexpr uint32_t DMA = 0xF88000, COUNT = 0x004000, SOURCE = 0x005000, DEST = 0x005100, FINISHED = 0x004300;
+    const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+    const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+    const auto hi = [](uint32_t a) { return static_cast<uint8_t>(a >> 16); };
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0xC2, 0x30}; // clc; xce; rep #$30
+    for (unsigned i = 0; i < 32; ++i)
+        cpu1 += {0xEE, lo(COUNT), mid(COUNT)};          // inc COUNT (16 bits, locked)
+    cpu1 += {0x80, static_cast<uint8_t>(-(32 * 3 + 2))}; // bra to the first
+    for (const bool park : {true, false})
+    {
+        std::printf("  CPU 1 %s\n", park ? "parked" : "held in reset (RUN1 cleared)");
+        std::vector<uint8_t> cpu0 = start_cpu1(0);
+        const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+        cpu0[cpu0.size() - 2] = lo(main0); // its jmp: to what follows
+        cpu0[cpu0.size() - 1] = mid(main0);
+        cpu0 += {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20};    // clc; xce; rep #$10; sep #$20: A 8 bits, X and Y 16
+        cpu0 += {0xA2, 0xD0, 0x07, 0xCA, 0xD0, 0xFD};    // ldx #2000; dex; bne: CPU 1 in its INCs
+        cpu0 += store(NB + B::CPUCTL, park ? B::CPU_RUN1 | B::CPU_PARK1 : 0);
+        if (park) // lda CPUCTL; and #PARKED; beq back
+            cpu0 += {0xAF, lo(NB + B::CPUCTL), mid(NB + B::CPUCTL), hi(NB + B::CPUCTL), 0x29, B::CPU_PARKED, 0xF0, 0xF8};
+        cpu0 += store(DMA + D::CONTROL, 0x71); // on, no burst limit
+        cpu0 += store(DMA + D::CARD, D::CARD_NONE);
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            cpu0 += store(DMA + D::ADDR + i, static_cast<uint8_t>(SOURCE >> 8 * i));
+            cpu0 += store(DMA + D::DEST + i, static_cast<uint8_t>(DEST >> 8 * i));
+        }
+        cpu0 += store(DMA + D::COUNT, 0x02);
+        cpu0 += store(DMA + D::COUNT + 1, 0x00);
+        cpu0 += store(DMA + D::MODE, D::MEM_TO_MEM);
+        cpu0 += store(DMA + D::CTRL, D::ENABLE | D::REQ);
+        cpu0 += {0xAF, lo(DMA + D::STATUS), mid(DMA + D::STATUS), hi(DMA + D::STATUS), 0x29, 0x01, 0xF0, 0xF8};
+        cpu0 += store(FINISHED, 0x01);
+        cpu0 += {0xDB}; // stp
+        Dual m(cpu0, cpu1, {{COUNT, {0, 0}}, {SOURCE, {0x5A, 0xA5}}, {DEST, {0, 0}}, {FINISHED, {0}}});
+        REQUIRE(m.ok);
+        CHECK(m.rig.run_until([](const Rig &r) { return r.peek_physical(FINISHED) == 1; }, ms(20)));
+        CHECK_EQ(m.word(DEST), 0xA55A);
+        CHECK(m.word(COUNT) != 0); // CPU 1's INCs ran
+    }
+}
+
+TEST(cpu0_reads_before_cpu1_write_lands)
+{
+    // CPU 1 stores a new value to a flag over and over (inc a; sta; bra: 9 cycles); CPU 0 reads it over and over
+    // (lda; bra: 7), so the two drift and CPU 0's read falls in every place against CPU 1's write. Where CPU 0's read
+    // is its cycle right after CPU 1's write (the next in the bus's order), it gets what was there before: section 4,
+    // CPU 0's read first, then CPU 1's write lands. Guards that order inside instructions being lost (the write
+    // landing at once).
+    constexpr uint32_t FLAG = 0x004000;
+    struct Seen
+    {
+        bool cpu1, write, flag; // CPU 1's, a write, the flag's
+        uint8_t data;
+    };
+    struct Watch final : CycleObserver
+    {
+        std::vector<Seen> seen; // every CPU cycle, in the bus's order
+        void on_cycle(const BusCycle &c) override
+        {
+            if (!c.dma)
+                seen.push_back({(c.status & BusCycle::STATUS_CPU1) != 0, c.write,
+                                c.addr == static_cast<uint16_t>(FLAG) && c.bank == 0, c.data});
+        }
+    } watch;
+    const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+    const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = lo(main0); // its jmp: to what follows
+    cpu0[cpu0.size() - 1] = mid(main0);
+    cpu0 += {0xAD, lo(FLAG), mid(FLAG), 0x80, 0xFB}; // lda FLAG; bra back
+    const std::vector<uint8_t> cpu1 = {0x1A, 0x8D, lo(FLAG), mid(FLAG), 0x80, 0xFA}; // inc a; sta FLAG; bra back
+    Dual m(cpu0, cpu1, {{FLAG, {0}}}, &watch);
+    REQUIRE(m.ok);
+    m.rig.run_for(ms(2));
+    m.rig.set_observer(nullptr);
+    CHECK(m.rig.cpu1_started());
+    unsigned next_reads = 0, old_seen = 0;
+    uint8_t value = 0; // the flag's, as written
+    for (size_t i = 0; i + 1 < watch.seen.size(); ++i)
+    {
+        const Seen &a = watch.seen[i];
+        if (!a.flag || !a.write)
+            continue;
+        const uint8_t before = value;
+        value = a.data;
+        const Seen &b = watch.seen[i + 1];
+        if (a.cpu1 && b.flag && !b.cpu1 && !b.write)
+        {
+            ++next_reads;
+            old_seen += b.data == before;
+        }
+    }
+    std::printf("  CPU 0 read the flag in its cycle right after CPU 1's write %u times\n", next_reads);
+    REQUIRE(next_reads > 0);
+    CHECK_EQ(old_seen, next_reads);
 }
 
 TEST(cpu1_ipi_wakes_wai)

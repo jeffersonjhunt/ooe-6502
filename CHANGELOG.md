@@ -75,7 +75,10 @@ The dual-816 card's two CPUs share the bus cycle by cycle (ooe-6502 issue 115), 
 model (oo-2's hw/design.md, "The dual-816 card in the emulator"): the cycle that starts first is made first, CPU 1's
 cycle 16 master ticks after CPU 0's, and the order holds inside instructions. CPU 1 can see a 16-bit word CPU 0 is
 writing half-written, as the card would. While one CPU holds the lock (MLB), the other's locked cycles and writes to
-memory wait, and DMA revision 5's writes to RAM wait for either CPU's. With CPU 1 off, or idle (in WAI, parked, held),
+memory wait, and DMA revision 5's writes to RAM and the Console card's grant wait for either CPU's; a CPU that has
+stopped (parked, held in reset) holds none. Clearing RUN1 stops CPU 1 at its next cycle, so a 16-bit store of its can be
+cut between its bytes, as the spec warns. A breakpoint left by a continue, in the debugger or the Console card, doesn't
+stop again before its CPU has moved. With CPU 1 off, or idle (in WAI, parked, held),
 the machine runs as before. A CPU part-way through an instruction shows the registers of its start until it is whole;
 the test API's `break_at_long(1, ...)` stops only between CPU 1's instructions (test API 0.16.1).
 

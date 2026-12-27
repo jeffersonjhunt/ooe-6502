@@ -563,6 +563,11 @@ namespace ooe::emu
         /// machine_, so it goes first.
         std::unique_ptr<CpuPair> pair_;
         unsigned last_turn_{0}; ///< the core run_pair() last stepped
+        // Where the Console card last let the watched CPU start an instruction (R122-4): its CPU (CpuPair::CPUS for
+        // none), count and fetch.
+        unsigned let_cpu_{2};
+        uint64_t let_cycles_{0};
+        uint32_t let_pc_{0};
         uint64_t turns_{0};     ///< run_pair()'s steps, for step_cpu() to see one was made
         ConsoleCard *card_{nullptr};
         /// A step (CONT while halted) was let through to a CPU in WAI: the run goes on, not asking the card, until
