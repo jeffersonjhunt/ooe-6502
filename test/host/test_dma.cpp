@@ -1763,12 +1763,18 @@ namespace
     };
 } // namespace
 
+// The most a CPU's cycle waits for one burst of the rigs' channel (BURST 2): its four fly-by cycles, and the takeover
+// cycle and poll before them. A bound from the design's "BURST limits the wait", not a measured count.
+constexpr uint64_t BURST_BOUND = 4 + 2;
+
 TEST(dma5_io_read_during_burst)
 {
     // A card's demand transfer of 16 bytes with BURST 2 (four transfers a burst), and the CPU's I/O read of the
     // card's register while the first burst holds the backplane. Guards two users on the backplane: the read waits
     // for the burst's end, then reads the card as the burst left it (12 bytes still to go), and the transfer goes on
-    // after it to the end, every byte in place. The CPU's RAM cycles never wait.
+    // after it to the end, every byte in place. The CPU's RAM cycles never wait. And BURST bounds the wait: no more
+    // than a burst's cycles past the read's own, so a CPU made to wait twice (by the controller and again by the
+    // queue) fails.
     BurstRig r;
     REQUIRE(r.ok);
     uint8_t v = 0;
@@ -1779,7 +1785,8 @@ TEST(dma5_io_read_during_burst)
     const uint64_t io = r.cycles(0xF87000, v);
     std::printf("  the I/O read took %llu cycles during the burst, %llu on a free backplane\n",
                 static_cast<unsigned long long>(io), static_cast<unsigned long long>(free));
-    CHECK(io > free); // it waited for the burst
+    CHECK(io > free);                      // it waited for the burst
+    CHECK(io <= free + BURST_BOUND);       // once, and no longer than a burst
     CHECK_EQ(v, 12);  // and read the card after the burst's four transfers, before the next burst
     r.finish();
 }
@@ -1787,8 +1794,10 @@ TEST(dma5_io_read_during_burst)
 TEST(dma5_poll_during_burst)
 {
     // As dma5_io_read_during_burst, with the CPU reading the live interrupt poll (the bridge's IRQH) while the first
-    // burst holds the backplane. Guards the poll as a backplane cycle (/IACK low): it waits for the burst's end, and
-    // the burst is cut there for it, the card still holding 12 bytes after the read.
+    // burst holds the backplane. The poll's read makes no backplane cycle of its own, but waits for what is queued,
+    // the burst included, as a backplane read does (a fly-by can clear a card's request). Guards that wait: it ends
+    // at the burst's end, the card still holding 12 bytes after the read, and no later than a burst's cycles past the
+    // read's own, so a double wait fails.
     BurstRig r;
     REQUIRE(r.ok);
     constexpr uint32_t IRQH = 0xF8D000 + 0x09;
@@ -1801,6 +1810,7 @@ TEST(dma5_poll_during_burst)
     std::printf("  the poll took %llu cycles during the burst, %llu on a free backplane\n",
                 static_cast<unsigned long long>(poll), static_cast<unsigned long long>(free));
     CHECK(poll > free);                    // it waited for the burst
+    CHECK(poll <= free + BURST_BOUND);     // once, and no longer than a burst
     CHECK_EQ(r.card.fifo.size(), size_t{12}); // which ended at its four transfers
     r.finish();
 }

@@ -139,9 +139,12 @@
  *   cycle and poll as now, then up to BURST's transfers a burst. Its cycles go through north bridge revision 6's
  *   queue (backplane_queue.h: take(), busy_until()), after what is queued when they ask; inside a take, the CPUs get
  *   the backplane between bursts, with no new takeover or poll. A CPU's backplane cycle (the route's BP_IO,
- *   BP_APERTURE, POLL or COPY: a card's register, the aperture, the interrupt poll, MONSEL's copy) during a burst
- *   lets the burst finish, and the queue makes it wait for it, so BURST bounds the wait. The CPU card's own blocks
- *   (this controller's, the bridge's) never reach the backplane.
+ *   BP_APERTURE or COPY: a card's register, the aperture, MONSEL's copy) during a burst lets the burst finish, and
+ *   the queue makes it wait for it, so BURST bounds the wait. A read of the interrupt poll (POLL) makes no backplane
+ *   cycle of its own but waits for what is queued in the same way, the burst included. A take that a register write
+ *   arms asks the queue after that write. Channels are arbitrated only between takes, as on revision 4: a higher
+ *   channel's request waits for the take under way. The CPU card's own blocks (this controller's, the bridge's)
+ *   never reach the backplane.
  * - **The flash** (ASPACE's FLASH) has one user at a time: a take reading it holds it, and the CPU's flash reads wait
  *   for its burst as for the backplane's.
  * - **Channel 7's mirror** is the bridge's, inside the CPU card: no backplane, and its four bytes go as two word
@@ -410,6 +413,7 @@ namespace ooe::emu
         bool clock_set_{false};  ///< clock_ is set (from the first turn after /RESET)
         unsigned credit_{CREDIT_MAX};
         uint64_t flash_free_{0}; ///< the flash is free from this bus cycle
+        bool wrote_{false};      ///< a register write since the last turn: a take starts no sooner than the next
         bool locked_{false};     ///< the CPU's latest cycle was locked (MLB)
         std::vector<uint8_t> ram_maps_; ///< by mapping: 1 a `ram` line's, 0 not, as of is_ram()'s last look
 #ifdef EMU_FAULT_HOOKS

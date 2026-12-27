@@ -531,6 +531,7 @@ namespace ooe::emu
 
     void DmaController::write(uint32_t offset, uint8_t data)
     {
+        wrote_ = true; // revision 5: what this write arms starts after it, at the next turn
         offset &= 0x7F;
         const unsigned reg = offset & 0x0F;
         if (reg <= CARD)

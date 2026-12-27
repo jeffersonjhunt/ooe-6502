@@ -494,7 +494,7 @@ namespace ooe::emu
         registry.add(plain<Acia6551>("acia6551"));
 
         // The DMA controller (dma_controller.h): it takes the bus from the CPU. `rev=4` the OO-2's (ASPACE, DSPACE,
-        // /TOPRAM, the flash), `rev=5` the dual-816 card's (alongside the CPU; only with `northbridge oo2 rev=6`, which wants it), else
+        // /TOPRAM, the flash), `rev=5` the dual-816 card's (alongside the CPU; only with `northbridge oo2 rev=6`), else
         // revision 3, the OO-1's.
         {
             DeviceType t;
@@ -984,14 +984,8 @@ namespace ooe::emu
             if (const ConsoleCard *c = ctx.machine.find<ConsoleCard>(); c && c->revision() == 2 &&
                                                                         ctx.machine.cpu() != "w65c816s")
                 return ctx.origin + ": console rev=2: wants 'cpu w65c816s' (its grant is the OO-2's CPU card's)";
-            // The dual-816 card's chipset is one FPGA: its bridge, revision 6, and its DMA controller, revision 5,
-            // come together (ooe-6502 issue 112). dma rev=5 checks its own side when its line is made.
-            if (const Oo2Bridge *nb = ctx.machine.find<Oo2Bridge>(); nb && nb->revision() == Oo2Bridge::REVISION_6)
-            {
-                const DmaController *dma = ctx.machine.find<DmaController>();
-                if (!dma || dma->revision() != 5)
-                    return ctx.origin + ": northbridge oo2 rev=6: wants 'dma ... rev=5' (the dual-816 card's)";
-            }
+            // North bridge revision 6 builds with the kit's DMA, revision 4, or none; dma rev=5 is the dual-816
+            // card's and checks for revision 6 when its line is made (ooe-6502 issue 112).
             return {};
         });
         // Disk II PROMs need the card.

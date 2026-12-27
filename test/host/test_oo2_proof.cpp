@@ -1109,13 +1109,14 @@ TEST(the_machine_files_rev_words)
     const std::string bridge = "northbridge oo2\n";
     CHECK_EQ(build_error(bridge + "dma 8000-807F space=io rev=4\n"), "");
     CHECK_EQ(build_error(bridge + "sd 7000-707F space=io drq rev=2\n"), "");
-    // The dual-816 card's pair (issue 112): bridge revision 6 with DMA revision 5, and neither without the other.
+    // The dual-816 card's DMA (issue 112): revision 5 only under bridge revision 6, which also builds with the kit's
+    // revision 4, or with no DMA line.
     const std::string rev6 = "northbridge oo2 rev=6\n";
     CHECK_EQ(build_error(rev6 + "dma 8000-807F space=io rev=5\n"), "");
+    CHECK_EQ(build_error(rev6 + "dma 8000-807F space=io rev=4\n"), "");
+    CHECK_EQ(build_error(rev6), "");
     CHECK(build_error(bridge + "dma 8000-807F space=io rev=5\n").find("rev=5 is the dual-816 card's") !=
           std::string::npos);
-    CHECK(build_error(rev6 + "dma 8000-807F space=io rev=4\n").find("wants 'dma ... rev=5'") != std::string::npos);
-    CHECK(build_error(rev6).find("wants 'dma ... rev=5'") != std::string::npos);
     CHECK(build_error(bridge + "dma 8000-807F space=io rev=6\n").find("rev= wants 3 or 4 or 5") != std::string::npos);
     CHECK(build_error(bridge + "sd 7000-707F space=io rev=3\n").find("rev= wants 1 or 2") != std::string::npos);
     // Another line's rev= is still an unknown option (test_video_rev2's video and usb), saying who takes one.

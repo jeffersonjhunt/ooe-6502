@@ -138,8 +138,7 @@
  *                                              ASPACE and DSPACE, /TOPRAM and the flash by DMA (M3); without
  *                                              it, revision 3, the OO-1's
  *   dma ... rev=5                              revision 5, ID $85, the dual-816 card's: its transfers run alongside
- *                                              the CPU (dma_controller.h); only with `northbridge oo2 rev=6`,
- *                                              which wants it
+ *                                              the CPU (dma_controller.h); only with `northbridge oo2 rev=6`
  *   sd ... rev=2                               the SD card's revision 2, ID $72 (sd_card.h): DATAW and word
  *                                              grants (M3); without it, revision 1, the OO-1's
  *

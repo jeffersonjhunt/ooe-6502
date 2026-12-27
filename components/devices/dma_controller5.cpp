@@ -46,6 +46,7 @@ namespace ooe::emu
         credit_ = CREDIT_MAX;
         flash_free_ = 0;
         locked_ = false;
+        wrote_ = false;
     }
 
     bool DmaController::is_ram(const Decoder &bus, const Mapping &m)
@@ -464,17 +465,22 @@ namespace ooe::emu
         }
         if (!mirror_looked_)
             find_mirror(bus);
+        if (wrote_ && !take_.on)
+            idle_to(t); // a take the write armed asks the queue after the write's cycle, not during it
+        wrote_ = false;
         run5(bus, t, locked);
         if (!cycle)
             return 0; // an idle cycle needs nothing
-        // A backplane cycle (revision 6's route flags: a card's register, the aperture, the live poll, MONSEL's copy)
-        // during a burst: the burst runs to its end first, and the bridge's queue, which the burst has marked busy,
-        // makes the CPU wait for it (Decoder::queued_waits()), so it waits once.
+        // A backplane cycle (revision 6's route flags: a card's register, the aperture, MONSEL's copy), or a read of
+        // the live poll, which makes no backplane cycle but waits for what is queued, during a burst: the burst runs to
+        // its end first, and the bridge's queue, which the burst has marked busy, makes the CPU wait for it
+        // (Decoder::queued_waits()), so it waits once.
         if (cycle->flags & (Route::BP_IO | Route::BP_APERTURE | Route::POLL | Route::COPY))
         {
             if (take_.on && !take_.between && take_.backplane)
                 finish_burst5(bus, locked);
-            return 0;
+            if (space_of(cycle->where) != Space::Rom)
+                return 0; // a COPY-flagged flash read (MONSEL) still keeps the flash's rule, below
         }
         if (space_of(cycle->where) != Space::Rom)
             return 0; // the RAM, and the CPU card's own blocks: never a wait
