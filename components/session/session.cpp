@@ -588,9 +588,9 @@ namespace ooe::emu
         {
             if (card_ && card_->take_start())
                 reset(); // START: through the north bridge, as the reset button
-            if (cpu.state() == Cpu65816::State::Stopped && !pair.runnable(1))
+            if (cpu.state() == Cpu65816::State::Stopped && !pair.cpu1_alive())
             {
-                r.why = Stop::Stopped; // CPU 0 stopped, and CPU 1 not running to move time
+                r.why = Stop::Stopped; // CPU 0 stopped, and CPU 1 neither running nor able to wake to move time
                 break;
             }
             const unsigned n = pair.next();

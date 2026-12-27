@@ -362,6 +362,8 @@ namespace ooe::emu
         /// Revision 6: CPU `cpu`'s /IRQ ("Interrupts on the dual-816 card"): its own IPI, its own tick, DMA's ID
         /// if ROUTE sends it there, or a backplane card's ROUTE sends it there while no hold is on.
         bool cpu_irq(unsigned cpu, uint64_t cycle) const override;
+        /// Both CPUs' cpu_irq() at `cycle`, the cards' lines and the live poll read once for the two (R118-1).
+        void cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const override;
         /// Revision 6: a card on the backplane pulls /IRQ (whichever CPU ROUTE sends it to), so a poll is due after
         /// an I/O access (the poll only while /IRQ is low: the owner, 2026-12-26).
         bool backplane_irq() const override;

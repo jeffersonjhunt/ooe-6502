@@ -22,6 +22,12 @@ namespace ooe::emu
                cpu1_.state() == Cpu65816::State::Running;
     }
 
+    bool CpuPair::cpu1_alive() const
+    {
+        return runnable(1) || (started_ && !(bus_.cpu1_control() & NorthBridge::CPU1_PARK) &&
+                               cpu1_.state() == Cpu65816::State::Waiting);
+    }
+
     unsigned CpuPair::next() const
     {
         const bool r0 = runnable(0), r1 = runnable(1);
@@ -68,24 +74,31 @@ namespace ooe::emu
         Turn t{n, core(n).step()};
         // Each core's /IRQ after its own instruction, as one CPU's run loop samples it; DMA first, for its count.
         bus_.catch_up_master();
-        if (bus_.irq(n))
-            core(n).irq();
         const unsigned k = 1 - n;
-        if (k == 0 || started_)
+        // The other, not stepped, woken from WAI by its line, sampled with this core's at this instruction's end, the
+        // devices caught up once for both (R118-1). Parked or held in reset, it isn't woken; it is brought level.
+        const bool wakeable = (k == 0 || started_) && !(k == 1 && (bus_.cpu1_control() & NorthBridge::CPU1_PARK)) &&
+                              core(k).state() == Cpu65816::State::Waiting;
+        bool line_n = false, line_k = false;
+        if (wakeable)
         {
-            // The other, not stepped: level, and woken from WAI by its line. Parked or held, it isn't woken.
-            const bool parked = k == 1 && (bus_.cpu1_control() & NorthBridge::CPU1_PARK);
-            if (!parked && core(k).state() == Cpu65816::State::Waiting && bus_.irq(k))
-            {
-                core(k).idle_to(core(n).cycles());
-                select(k);
-                core(k).irq();
-            }
-            else
-                level(k, n);
+            bool l0 = false, l1 = false;
+            bus_.irq_both(l0, l1);
+            line_n = n == 0 ? l0 : l1;
+            line_k = n == 0 ? l1 : l0;
         }
         else
-            level(k, n); // CPU 1 held in reset keeps time with CPU 0
+            line_n = bus_.irq(n);
+        if (line_n)
+            core(n).irq();
+        if (line_k)
+        {
+            core(k).idle_to(core(n).cycles());
+            select(k);
+            core(k).irq();
+        }
+        else
+            level(k, n);
         follow_run1();
         return t;
     }

@@ -457,6 +457,12 @@ namespace ooe::emu
             (void)cycle;
             return false;
         }
+        /// Both CPUs' /IRQ at `cycle` in one look (CpuPair, R118-1: the devices' lines read once, not once a CPU).
+        virtual void cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const
+        {
+            cpu0 = cpu_irq(0, cycle);
+            cpu1 = cpu_irq(1, cycle);
+        }
         /// With a backplane(): the backplane's /IRQ is low, a card on it asserting (not the CPU card's own sources),
         /// so the poll is due after an I/O access. Default: high.
         virtual bool backplane_irq() const { return false; }
@@ -793,6 +799,9 @@ namespace ooe::emu
         /// The same catch-up, then CPU `cpu`'s /IRQ (NorthBridge::cpu_irq() with a backplane queue; without one the
         /// wires, which are CPU 0's alone).
         bool irq(unsigned cpu);
+        /// The same catch-up once, then both CPUs' /IRQ (CpuPair with a core in WAI, R118-1); without a backplane
+        /// queue CPU 0's wires and CPU 1's none.
+        void irq_both(bool &cpu0, bool &cpu1);
 
         // Two CPUs (CpuPair, cpu_pair.h). One CPU never calls these: cpu() is 0 throughout.
         /// The CPU making the cycles from here, `cpu` (0 or 1), whose time is `now` (its own count): its last pins
@@ -988,6 +997,7 @@ namespace ooe::emu
         std::vector<Device *> irq_wired_; ///< distinct devices with an IRQ wire
         std::vector<size_t> dreq_wired_;  ///< per distinct device wired to /DREQ: its first such mapping
         std::array<int, MODULE_IDS> dreq_module_; ///< per module ID: the wired mapping answering it, or -1
+        void catch_up_irq(); ///< irq()'s catch-up: the clock, the timed devices, the due events
         uint64_t now_{0};
         unsigned cpu_{0};                     ///< select_cpu()'s: the CPU making the cycles
         std::array<uint8_t, 2> cpu_status_{0x05, 0x05}; ///< each CPU's pins, kept while the other makes the cycles

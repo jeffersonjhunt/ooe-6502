@@ -48,7 +48,10 @@ PARK1 holds it, and the two CPUs share the bus a whole instruction at a time, in
 wakes a WAI, a locked read-modify-write (INC, DEC, ASL, LSR, ROL, ROR, TSB, TRB on memory) is never split, CPU 1's
 I/O and aperture reads take 4 cycles, and DMA revision 5 runs beside both. The test API's `regs816(cpu)`,
 `cycles(cpu)`, `waiting(cpu)`, `cpu1_started()` and `break_at_long(cpu, ...)`, and the C API's `ooe_regs816_cpu()`,
-read either CPU. The debugger and the apps show CPU 0 (issue 114). The test API is 0.16.0, the C API 0.12.0.
+read either CPU. The debugger and the apps show CPU 0 (issue 114); the emulator's step (`s`) runs both CPUs until
+CPU 0 has made its instruction, so CPU 1 keeps pace. With CPU 0 in STP the machine stops only if CPU 1 can't run: in
+WAI, its tick or an IPI still wakes it. A speed change while CPU 1 is behind keeps its cycles' times. The test API is
+0.16.0, the C API 0.12.0.
 
 The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
 `wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.

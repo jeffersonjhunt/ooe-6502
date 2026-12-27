@@ -393,6 +393,33 @@ namespace ooe::emu
         return false;
     }
 
+    void Oo2Bridge::cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const
+    {
+        // cpu_irq()'s rule for each CPU, the lines looked at once.
+        uint16_t cards = 0, own = 0;
+        lines_now(cards, own);
+        bool looked = false;
+        uint16_t seen = 0;
+        bool *const line[CPUS] = {&cpu0, &cpu1};
+        for (unsigned cpu = 0; cpu < CPUS; ++cpu)
+        {
+            bool &l = *line[cpu];
+            l = ipi_[cpu] || clock_.tick_irq(cpu) || ((own & 1u << DMA_MODULE) && target(DMA_MODULE) == cpu);
+#ifdef EMU_FAULT_HOOKS
+            l = l || (cpu == 0 && raised_ == IV_SPURIOUS);
+#endif
+            if (l || queue_.held(cpu, cycle))
+                continue;
+            if (!looked)
+            {
+                seen = live(cycle);
+                looked = true;
+            }
+            for (uint8_t id = 1; id < MODULE_IDS && !l; ++id)
+                l = (seen >> id & 1u) && target(id) == cpu;
+        }
+    }
+
     bool Oo2Bridge::backplane_irq() const
     {
         uint16_t cards = 0, own = 0;

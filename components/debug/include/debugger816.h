@@ -4,8 +4,8 @@
  * @file debugger816.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The line-command debugger for a W65C816S: its step, its registers, its disassembly, 24-bit breakpoints.
- * @version 0.1.0
- * @date 2026-12-03
+ * @version 0.2.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -85,6 +85,10 @@ namespace ooe::emu
 
         /// What the run loop does after each instruction, so a step does the same.
         void on_step(std::function<void()> f) { after_step_ = std::move(f); }
+        /// (0.2.0) How a step runs the CPU's one instruction, in place of its step() and on_step()'s: the dual-816
+        /// card's pair (ooe-6502 issue 113) runs both cores until CPU 0 has made one, so CPU 1 keeps pace. None:
+        /// step().
+        void on_run_one(std::function<void()> f) { run_one_ = std::move(f); }
         /// Polled during a long step: true (Ctrl-C) cuts it short.
         void on_interrupt(std::function<bool()> f) { interrupted_ = std::move(f); }
         /// A command `name` showing what `show` returns; `help` its line in the help, ending in '\n'.
@@ -131,6 +135,7 @@ namespace ooe::emu
         bool skip_armed_{false}; ///< resumed: don't break at stop_pc_ first
         uint32_t stop_pc_{0};    ///< where it last halted or stepped to
         std::function<void()> after_step_;
+        std::function<void()> run_one_; ///< on_run_one()'s, or none
         std::function<bool()> interrupted_;
         struct View
         {

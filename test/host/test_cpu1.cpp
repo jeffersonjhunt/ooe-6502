@@ -10,7 +10,14 @@
  * from it (`bootsel`), CPU 0 starting CPU 1 by START1 and RUN1 as the spec's start does.
  *
  * - cpu1_inc_lock: two CPUs add to one counter with INC, 15,000 times each, and the total is 30,000. Guards MLB's lock
- *   (a read-modify-write that another CPU's cycles split loses counts).
+ *   (a read-modify-write that another CPU's cycles split loses counts). Under E4's whole instructions it can't fail:
+ *   it guards issue 115's interleave, a cycle at a time.
+ * - cpu1_dma_waits_lock: while CPU 1 holds the lock (INC's read to its write), DMA revision 5's write to the same RAM
+ *   waits, so the write is never lost under INC's, with CPU 0 running its own INC, which locks and ends, beside it.
+ *   Guards DMA's RAM writes ignoring CPU 1's lock (fails with the lock never seen: no copy's write stands). One lock
+ *   flag shared by the two CPUs passes it under E4's whole instructions: no cycle of CPU 0's falls inside CPU 1's
+ *   locked instruction, so the shared flag can only hold a DMA write a cycle longer, never release CPU 1's lock; the
+ *   copy a CPU (R117-5) is for issue 115's interleave.
  * - cpu1_ipi_wakes_wai: an IPI wakes CPU 1 from WAI, and so does one sent just before the WAI. Guards a lost wake-up.
  * - cpu1_switch_off: with the switch off, the machine boots to the monitor's prompt and SEEN stays 0 after RUN1 is
  *   set; with it on, the same file gives SEEN 1. Guards the single-CPU machine.
@@ -23,6 +30,7 @@
 #include "scratch.h"
 #include "test_support.h"
 
+#include "dma_controller.h"
 #include "oo2_bridge.h"
 #include "ooe/test_api.h"
 
@@ -149,6 +157,59 @@ TEST(cpu1_inc_lock)
     REQUIRE(m.rig.run_until([&](const Rig &) { return m.word(DONE) == 2; }, ms(200), cpu_cycles(1000)));
     CHECK(m.rig.cpu1_started());
     CHECK_EQ(m.word(COUNTER), 30000);
+}
+
+TEST(cpu1_dma_waits_lock)
+{
+    // CPU 1 adds to a counter with INC, without end. CPU 0 sets the counter to 0, has DMA copy $8000 over it (RAM to
+    // RAM), runs its own INC on another word a while (longer each round, so the copy lands at a new place in CPU 1's
+    // loop), and keeps the counter's high byte once the copy is done: $80 if the copy's write stood, 0 if INC's
+    // write took it back. 24 rounds.
+    using D = DmaController;
+    constexpr uint32_t DMA = 0xF88000, SOURCE = 0x005000, OWN = 0x004100, KEPT = 0x004200;
+    constexpr unsigned ROUNDS = 24;
+    const auto lo = [](uint32_t a) { return static_cast<uint8_t>(a); };
+    const auto mid = [](uint32_t a) { return static_cast<uint8_t>(a >> 8); };
+    std::vector<uint8_t> cpu1 = {0x18, 0xFB, 0xC2, 0x30}; // clc; xce; rep #$30
+    cpu1 += {0xEE, lo(COUNTER), mid(COUNTER), 0x80, 0xFB}; // inc COUNTER (16 bits, locked); bra back
+    std::vector<uint8_t> cpu0 = start_cpu1(0);
+    const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+    cpu0[cpu0.size() - 2] = lo(main0); // its jmp: to what follows
+    cpu0[cpu0.size() - 1] = mid(main0);
+    cpu0 += {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20}; // clc; xce; rep #$10; sep #$20: A 8 bits, X and Y 16
+    cpu0 += store(DMA + D::CONTROL, 0x71);        // on, no burst limit
+    cpu0 += store(DMA + D::CARD, D::CARD_NONE);
+    cpu0 += {0xA0, 0x00, 0x00}; // ldy #0: the round
+    const size_t round = cpu0.size();
+    cpu0 += store(COUNTER, 0x00);
+    cpu0 += store(COUNTER + 1, 0x00);
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        cpu0 += store(DMA + D::ADDR + i, static_cast<uint8_t>(SOURCE >> 8 * i));
+        cpu0 += store(DMA + D::DEST + i, static_cast<uint8_t>(COUNTER >> 8 * i));
+    }
+    cpu0 += store(DMA + D::COUNT, 0x02);
+    cpu0 += store(DMA + D::COUNT + 1, 0x00);
+    cpu0 += store(DMA + D::MODE, D::MEM_TO_MEM);
+    cpu0 += {0xBB}; // tyx: this round's wait
+    cpu0 += store(DMA + D::CTRL, D::ENABLE | D::REQ);
+    cpu0 += {0xEE, lo(OWN), mid(OWN), 0xCA, 0x10, 0xFA}; // inc OWN (locked); dex; bpl
+    cpu0 += {0xAF, lo(DMA + D::STATUS), mid(DMA + D::STATUS), static_cast<uint8_t>(DMA >> 16), 0x29, 0x01, 0xF0, 0xF8};
+    cpu0 += store(DMA + D::STATUS, 0x01); // the terminal count seen: cleared
+    cpu0 += {0xAD, lo(COUNTER + 1), mid(COUNTER + 1), 0x99, lo(KEPT), mid(KEPT)}; // lda COUNTER+1; sta KEPT,y
+    cpu0 += {0xC8, 0xC0, lo(ROUNDS), mid(ROUNDS)};                               // iny; cpy #ROUNDS
+    const auto back = static_cast<int>(round) - static_cast<int>(cpu0.size() + 5);
+    cpu0 += {0xF0, 0x03, 0x82, static_cast<uint8_t>(back), static_cast<uint8_t>(back >> 8)}; // beq +3; brl round
+    cpu0 += {0xDB};                                                                         // stp
+    Dual m(cpu0, cpu1, {{COUNTER, {0x00, 0x00}}, {SOURCE, {0x00, 0x80}}});
+    REQUIRE(m.ok);
+    REQUIRE(m.rig.run_until([](const Rig &r) { return r.stopped(); }, ms(100), cpu_cycles(1000)));
+    CHECK(m.rig.cpu1_started());
+    unsigned stood = 0;
+    for (unsigned i = 0; i < ROUNDS; ++i)
+        stood += m.rig.peek_physical(KEPT + i) == 0x80;
+    CHECK_EQ(stood, ROUNDS);
+    CHECK(m.word(OWN) != 0); // CPU 0's own INC ran
 }
 
 TEST(cpu1_ipi_wakes_wai)

@@ -56,7 +56,8 @@ namespace ooe::emu
         /// CPU 1's cycle n starts this many master ticks after CPU 0's (oo-2's hw/design.md, the reference model).
         static constexpr uint64_t CPU1_TICKS = 16;
 
-        /// One step: the core that ran (or idled) and its cycles, its interrupt entry's included.
+        /// One step: the core that ran (or idled) and the cycles of that instruction (Cpu65816::step()'s); an
+        /// interrupt entry that follows it, on either core, isn't counted here.
         struct Turn
         {
             unsigned cpu{0};
@@ -78,6 +79,10 @@ namespace ooe::emu
         bool started() const { return started_; }
         /// CPU `n` would be stepped: running (not in WAI or STP), and for CPU 1 started and not parked.
         bool runnable(unsigned n) const;
+        /// CPU 1 can still run, so time must move: runnable, or started, not parked and in WAI, where its tick, an IPI
+        /// or a card's interrupt routed to it can wake it (R118-5). With CPU 0 in STP the machine stops only without
+        /// this.
+        bool cpu1_alive() const;
         /// The core step() runs next.
         unsigned next() const;
         /// One instruction on the core the rule picks (an idle cycle of CPU 0's when neither can run), then each core's

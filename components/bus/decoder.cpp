@@ -652,7 +652,8 @@ namespace ooe::emu
         now_ = now;
     }
 
-    bool Decoder::irq(unsigned cpu)
+    // Inlined in both callers, so irq(), once an instruction on every machine, costs what it did as one function.
+    [[gnu::always_inline]] inline void Decoder::catch_up_irq()
     {
         check_clock();
         const Tick t = timeline_.tick_of(now_);
@@ -678,6 +679,25 @@ namespace ooe::emu
                 schedule(i);
             }
         }
+    }
+
+    void Decoder::irq_both(bool &cpu0, bool &cpu1)
+    {
+        catch_up_irq();
+        if (queue_)
+        {
+            bridge_->cpu_irqs(now_, cpu0, cpu1);
+            return;
+        }
+        cpu0 = false;
+        cpu1 = false;
+        for (const Device *d : irq_wired_)
+            cpu0 = cpu0 || d->irq();
+    }
+
+    bool Decoder::irq(unsigned cpu)
+    {
+        catch_up_irq();
         if (queue_) // the OO-2's revision 6: the bridge routes the cards' interrupts, and holds them
             return bridge_->cpu_irq(cpu, now_);
         if (cpu != 0)

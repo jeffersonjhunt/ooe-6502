@@ -200,7 +200,9 @@ m.delete();
 // The dual-816 card's two CPUs (ooe-6502 issue 113, E1's measurement), with OOE_MEASURE=1 only: the embedded machine
 // made the card's (north bridge revision 6, DMA revision 5, CPU 1's line, started from RAM), each CPU running E1's
 // loop on its own data (a load, an add and a store, indexed; a locked 16-bit INC; a JSR to a direct-page read and RTS;
-// two INY, a compare and branches), 60 one-frame budgets. "one CPU" is the same with the switch off: CPU 0 alone.
+// two INY, a compare and branches), 60 one-frame budgets. CPU 1 four ways beside CPU 0's loop: the switch off (CPU 0
+// alone, run_core() on revision 6: the machine, not CPU 1, against the prompt's figure on the kit's revision 5); fitted
+// and never started; started and in WAI, where OODOS keeps an idle CPU 1; and busy with the loop of its own (R118-3).
 if (measuring) {
   const text = oo2.FS.readFile("/machines/oo-2.machine", { encoding: "utf8" })
     .replace("name=flash  bios.rom", "name=flash  /roms/bios.rom")
@@ -225,30 +227,41 @@ if (measuring) {
   };
   const NB = 0xf8d000;
   const store = (a, n) => [0xa9, n, 0x8f, lo(a), hi(a), (a >> 16) & 0xff];
-  const cpu0 = [...store(NB + 0x42, 0x00), ...store(NB + 0x43, 0x30), ...store(NB + 0x41, 0x01), 0x4c, 0x00, 0x40];
-  for (const cpu1 of [false, true]) {
+  // CPU 0's start: START1, then RUN1 when CPU 1 is to start, then its loop.
+  const start = (run1) => [
+    ...store(NB + 0x42, 0x00), ...store(NB + 0x43, 0x30), ...(run1 ? store(NB + 0x41, 0x01) : []), 0x4c, 0x00, 0x40,
+  ];
+  const WAI = [0x18, 0xfb, 0x78, 0xcb, 0x80, 0xfd]; // clc; xce; sei; wai; bra to the WAI
+  const cases = [
+    { name: "switch off", cpu1: false, run1: true, code: WAI },
+    { name: "fitted, never started", cpu1: true, run1: false, code: WAI },
+    { name: "started, in WAI", cpu1: true, run1: true, code: WAI },
+    { name: "two busy CPUs", cpu1: true, run1: true, code: null },
+  ];
+  for (const c of cases) {
     const d = new oo2.Machine();
-    d.setCpu1(cpu1);
+    d.setCpu1(c.cpu1);
     if (!d.open("/machines/dual.machine", "/roms/bios.rom", "/roms/bios.rom.lbl")) {
       console.log(`speed: the dual-816 machine doesn't open: ${d.error()}`);
       break;
     }
     const put = (at, bytes) => bytes.forEach((b, i) => d.writePhysical(at + i, b));
-    put(0x2000, cpu0);
+    put(0x2000, start(c.run1));
     put(0x4000, loop(0x4000, 0x6000, 0x0000, 0x01ff)); // CPU 0's
-    put(0x3000, loop(0x3000, 0x7000, 0x0100, 0x02ff)); // CPU 1's
+    put(0x3000, c.code ?? loop(0x3000, 0x7000, 0x0100, 0x02ff)); // CPU 1's
     put(0xfffc, [0x00, 0x20]);
     d.start();
-    d.run(FRAME); // started, CPU 1 running
+    d.run(FRAME); // CPU 1 started (or not), and settled
     const c0 = d.cycles(), c1 = d.cycles1();
     const t = now();
     for (let i = 0; i < 60; ++i) d.run(FRAME);
     const s = (now() - t) / 1000;
     const per = (n) => n / s / 1e6;
     const each = per(d.cycles() - c0), other = per(d.cycles1() - c1);
-    console.log(cpu1
-      ? `speed: two busy CPUs, ${each.toFixed(1)} and ${other.toFixed(1)} MHz emulated each (${(each / MHZ).toFixed(2)} and ${(other / MHZ).toFixed(2)} times real time)`
-      : `speed: one CPU on the dual-816 machine, ${each.toFixed(1)} MHz emulated (${(each / MHZ).toFixed(2)} times real time)`);
+    const mhz = (v) => `${v.toFixed(1)} MHz emulated (${(v / MHZ).toFixed(2)} times real time)`;
+    console.log(c.code
+      ? `speed: dual-816, ${c.name}: CPU 0 ${mhz(each)}`
+      : `speed: dual-816, ${c.name}: CPU 0 ${mhz(each)}, CPU 1 ${mhz(other)}`);
     d.delete();
   }
 }

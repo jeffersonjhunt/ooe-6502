@@ -110,6 +110,8 @@ namespace ooe::emu
         void run_slice();
         /// The same with the pair: both cores, CPU 0's breakpoints and the card's compare before CPU 0's instructions.
         void run_pair_slice();
+        /// The debugger's step with the pair: both cores until CPU 0 has made one instruction (R118-4).
+        void step_pair_once();
         /// After every instruction, run or stepped: IRQ (unless the pair sampled it: `irq` false), resets, the card's
         /// NMI and START.
         void after_step(bool irq = true);

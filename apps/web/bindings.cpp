@@ -24,8 +24,10 @@
  * now, with no bus cycle.
  *
  * The dual-816 card's CPU 1 (ooe-6502 issue 113): setCpu1(on) before open() fits a machine file's second `cpu` line
- * (off by default, as the Session's); cycles1() is CPU 1's count, 0 with none. writePhysical(addr, byte) stores at
- * A0-A23 with no bus cycle (a program put in RAM, as a test's).
+ * (off by default, as the Session's); cycles1() is CPU 1's count, 0 with none. writePhysical(addr, byte) is
+ * Session::write_physical(): a device write at A0-A23 in the memory space, which reaches the RAM, the flash's range
+ * and the aperture (an aperture byte goes to the card's memory), with no bus cycle, no device catch-up, and neither the
+ * boot shadow nor the private page; for putting a program in RAM, as a test does.
  *
  * speeds() is the toolbar's list, in the machine's order: its file's `speeds` line, else the default (1,020,484,
  * "native", "max"); each entry a clock in Hz, "native" or "max", as the page's Clock is.
