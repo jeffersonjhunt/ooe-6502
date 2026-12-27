@@ -1329,7 +1329,7 @@ namespace
     /// both 8 bits. CPU 0's TSB comes `delay` cycles after its setup; CPU 1's STZ after a fixed 40 NOPs.
     Release release(int shape, int delay, bool exact, bool by_address)
     {
-        constexpr uint16_t LOCK = 0x4000, RESULT = 0x4010, RELEASE_AT = 0x2800;
+        constexpr uint16_t LOCK = 0x4000, RESULT = 0x4010, DONE1 = 0x4012, RELEASE_AT = 0x2800;
         const uint8_t byte = shape == 0 ? 0x00 : 0x01; // TSB's
         std::vector<uint8_t> cpu1 = {0x18, 0xFB};       // clc; xce
         if (shape == 2)
@@ -1337,7 +1337,8 @@ namespace
         else
             cpu1 += {0xC2, 0x30}; // rep #$30: A 16 bits
         cpu1.insert(cpu1.end(), 40, 0xEA);
-        cpu1 += {0x9C, static_cast<uint8_t>(shape == 2 ? 0x01 : 0x00), static_cast<uint8_t>(LOCK >> 8), 0xDB}; // stz; stp
+        cpu1 += {0x9C, static_cast<uint8_t>(shape == 2 ? 0x01 : 0x00), static_cast<uint8_t>(LOCK >> 8)}; // stz
+        cpu1 += {0x9C, static_cast<uint8_t>(DONE1), static_cast<uint8_t>(DONE1 >> 8), 0xDB}; // stz DONE1 (unlocked); stp
         std::vector<uint8_t> cpu0 = {0x18, 0xFB, 0xC2, 0x30};
         if (shape == 0)
             cpu0 += {0xA9, 0x01, 0x80}; // lda #$8001 (16 bits)
@@ -1367,12 +1368,13 @@ namespace
                     tsb = c.cycle;
             }
         } fetches;
-        Dual m(start_cpu1(RELEASE_AT), cpu1, {{LOCK, {0x02, 0x80}}, {RESULT, {0, 0}}, {RELEASE_AT, cpu0}}, &fetches, exact,
-               by_address);
+        Dual m(start_cpu1(RELEASE_AT), cpu1, {{LOCK, {0x02, 0x80}}, {RESULT, {0, 0}}, {DONE1, {0xFF, 0xFF}}, {RELEASE_AT, cpu0}},
+               &fetches, exact, by_address);
         Release out;
         if (!m.ok)
             return out;
-        m.rig.run_for(ms(2));
+        // Until both are done: CPU 0's result stored, and CPU 1 past its STZ (DONE1 cleared after it).
+        m.rig.run_until([&](const Rig &) { return m.word(RESULT) != 0 && m.word(DONE1) != 0xFFFF; }, ms(2), cpu_cycles(500));
         out.offset = static_cast<long>(fetches.tsb) - static_cast<long>(fetches.stz);
         const uint16_t w = m.word(LOCK);
         const bool free = shape == 0 ? w == 0 : (w >> 8) == 0;
