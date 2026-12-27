@@ -196,6 +196,7 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "backplane_bridge.h"
@@ -541,6 +542,24 @@ namespace ooe::emu
         /// The backplane's cards interrupting now, and the CPU card's own lines: ID 8 (DMA) and ID D (the reader's
         /// tick), bit n for ID n.
         void lines_now(uint16_t &cards, uint16_t &own) const;
+        /// DMA's line (the CPU card's own ID 8), as lines_now() gives it, without the cards'.
+        bool dma_line() const;
+        /// The decoder's mappings with a wired IRQ, by module, listed once (wire()) so that each IRQ check walks only
+        /// them (ooe-6502 issue 123, C1). Mappings are only ever added: the list is made again when there are more.
+        struct Wired
+        {
+            const Device *device;
+            uint8_t module;
+        };
+        void wire() const
+        {
+            if (decoder_->mappings().size() != wired_from_)
+                rewire();
+        }
+        void rewire() const;
+        mutable std::vector<Wired> wired_;
+        mutable std::vector<const Device *> dma_wired_; ///< those on DMA's ID (not the bridge's own)
+        mutable size_t wired_from_{~size_t{0}};       ///< the count of mappings they were listed from
         /// Revision 6: the live poll's view of the cards at bus cycle `cycle` (live_).
         uint16_t live(uint64_t cycle) const;
         Decoder *decoder_{nullptr};
