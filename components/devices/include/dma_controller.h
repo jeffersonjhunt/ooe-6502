@@ -3,9 +3,10 @@
 /**
  * @file dma_controller.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
- * @brief The backplane's DMA controller (module ID 8): revision 3, the OO-1's, and revision 4, the OO-2's.
- * @version 0.8.0
- * @date 2026-12-03
+ * @brief The backplane's DMA controller (module ID 8): revision 3, the OO-1's, revision 4, the OO-2's, and revision 5,
+ *        the dual-816 card's.
+ * @version 0.9.0
+ * @date 2026-12-26
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -125,6 +126,34 @@
  * controller, so a grant never falls inside a take, and the master's cycles are all made, RDY released, before the
  * controller polls again. The bus spy, the other external master, isn't modelled.
  *
+ * Revision 5, the dual-816 card's (`dma ... rev=5`, 0.9.0; oo-2's hw/design.md, "Revision 5: alongside the CPUs", and
+ * "The RAM on the dual-816 card"): revision 4's registers and values, ID $85, and transfers that run while the CPU
+ * runs. The controller keeps a clock of its own and catches it up before each of the CPU's cycles (share_bus(),
+ * dma_controller5.cpp), so the CPU never stops for it but to wait for what it holds:
+ *
+ * - **The CPU card's RAM** is reached in DMA's slots, by the credit rule: one access a CPU cycle on average, up to two
+ *   banked while idle, so a RAM-to-RAM transfer is two cycles (a word with WIDE, as revision 4's) and uses no
+ *   backplane, no takeover and no poll. DMA's writes to RAM wait while the CPU holds the lock (MLB); its reads don't.
+ *   A `ram` mapping is the CPU card's RAM; the aperture, the cards and anything unmapped are the backplane's.
+ * - **The backplane:** a fly-by, and a copy's aperture side, are backplane cycles, as revision 4's: a take's takeover
+ *   cycle and poll as now, then up to BURST's transfers a burst. Its cycles go through north bridge revision 6's
+ *   queue (backplane_queue.h: take(), busy_until()), after what is queued when they ask; inside a take, the CPUs get
+ *   the backplane between bursts, with no new takeover or poll. A CPU's backplane cycle (the route's BP_IO,
+ *   BP_APERTURE or COPY: a card's register, the aperture, MONSEL's copy) during a burst lets the burst finish, and
+ *   the queue makes it wait for it, so BURST bounds the wait. A read of the interrupt poll (POLL) makes no backplane
+ *   cycle of its own but waits for what is queued in the same way, the burst included. A take that a register write
+ *   arms asks the queue after that write. Channels are arbitrated only between takes, as on revision 4: a higher
+ *   channel's request waits for the take under way. The CPU card's own blocks (this controller's, the bridge's)
+ *   never reach the backplane.
+ * - **The flash** (ASPACE's FLASH) has one user at a time: a take reading it holds it, and the CPU's flash reads wait
+ *   for its burst as for the backplane's.
+ * - **Channel 7's mirror** is the bridge's, inside the CPU card: no backplane, and its four bytes go as two word
+ *   writes, by WIDE's rule (from an odd ADDR, a byte, a word and a byte), with no promise that they land together.
+ *
+ * The whole-instruction interleave (oo-2's Q2 (b)): the controller catches up at the CPU's cycles, so its work lands
+ * between them in order. Revision 5 comes only with the bridge's revision 6 (`northbridge oo2 rev=6`), whose queue
+ * it needs.
+ *
  * The diagnostics' faults (0.8.0; oo-2's hw/design.md, "Fault injection for the diagnostics", stage 8): test-only
  * hooks in the testhooks variant alone (EMU_FAULT_HOOKS), set_faults() with a Faults record, all off by default:
  * a channel's register bit stuck, ASPACE's and DSPACE's RAM bit ignored (/TOPRAM never pulled), and a channel whose
@@ -133,6 +162,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "emu_build_config.h" // EMU_FAULT_HOOKS, by the variant (cmake/variants.cmake)
 #include "decoder.h"
@@ -156,6 +186,7 @@ namespace ooe::emu
         static constexpr uint8_t MODULE = 0x8;
         static constexpr uint8_t ID = MODULE << 4 | 3; ///< +$7F: type (module ID) and revision 3, the OO-1's
         static constexpr uint8_t ID_V4 = MODULE << 4 | 4; ///< revision 4's, the OO-2's
+        static constexpr uint8_t ID_V5 = MODULE << 4 | 5; ///< revision 5's, the dual-816 card's
         static constexpr unsigned HOLD_OFF = 64; ///< cycles with no poll after a poll that granted nothing
 
         enum Reg : uint8_t
@@ -196,10 +227,12 @@ namespace ooe::emu
         static constexpr unsigned MIRROR_CHANNEL = 7;  ///< the channel on the bridge's internal line
         static constexpr uint8_t MIRROR_MODULE = 0xD;  ///< CARD's MODULE for it: the north bridge
 
-        /// `revision` 3 (the OO-1's) or 4 (the OO-2's, with ASPACE and DSPACE).
-        explicit DmaController(unsigned revision = 3) : rev4_(revision >= 4) { reset(); }
-        /// 3 or 4.
-        unsigned revision() const { return rev4_ ? 4u : 3u; }
+        static constexpr unsigned CREDIT_MAX = 2; ///< revision 5: RAM accesses banked while idle
+
+        /// `revision` 3 (the OO-1's), 4 (the OO-2's, with ASPACE and DSPACE) or 5 (the dual-816 card's: alongside).
+        explicit DmaController(unsigned revision = 3) : rev4_(revision >= 4), rev5_(revision >= 5) { reset(); }
+        /// 3, 4 or 5.
+        unsigned revision() const { return rev5_ ? 5u : rev4_ ? 4u : 3u; }
 
         /// Kept for the machine's wiring: the controller reaches the bus, and the cards on /DREQ
         /// (Decoder::dreq()), through the decoder take_bus() is given.
@@ -214,6 +247,14 @@ namespace ooe::emu
 
         // BusMaster
         unsigned take_bus(Decoder &bus) override;
+        /// Revision 5 runs alongside the CPU.
+        bool alongside() const override { return rev5_; }
+        /// Revision 5: catch up to now(), a burst on the backplane to its end if `cycle` needs it (the queue makes the
+        /// CPU wait for it), then the cycles the CPU waits for the flash (the backplane's: none, the queue's).
+        unsigned share_bus(Decoder &bus, const Route &cycle, const Mapping *m) override
+        {
+            return turn5(bus, &cycle, m);
+        }
         /// /RESET (Decoder::reset() and pulse_reset(), Apple II mode's too): every channel, CARD at
         /// its reset value, STATUS, REQ, CONTROL $70 and the hold-off.
         void reset() override;
@@ -290,7 +331,68 @@ namespace ooe::emu
         static uint8_t byte_of(uint32_t v, unsigned i) { return static_cast<uint8_t>(v >> (8 * i)); }
         static void set_byte(uint32_t &v, unsigned i, uint8_t b);
 
+        /// The arming: the enabled channels software started (or the mirror's request), and those that wait on a
+        /// card's request.
+        void armed(uint8_t &started, uint8_t &waiting) const;
+        /// /DREQ low with no hold-off running (the hold-off ended, by time or by /DREQ high and low again).
+        bool poll_due(Decoder &bus);
+        /// After a poll cycle: REQ latched by channel, and returned.
+        uint8_t polled(const Decoder &bus);
+        /// A poll that granted nothing, at bus cycle `first`: no poll for HOLD_OFF cycles.
+        void hold_off(uint64_t first);
+
+        // Revision 5 (dma_controller5.cpp).
+        /// Where a cycle goes, for what it holds and waits for.
+        enum class Side : uint8_t
+        {
+            Ram,       ///< the CPU card's RAM: DMA's slots
+            Flash,     ///< the CPU card's flash, on the FPGA's local bus
+            Local,     ///< the CPU card's own blocks (this controller's, the bridge's): no backplane
+            Backplane, ///< a card, the aperture, the interrupt poll, nothing
+        };
+        /// The take under way: one channel, from its takeover (if it needs one) to its end.
+        struct Take
+        {
+            bool on{false};
+            uint8_t n{0};
+            bool backplane{false}; ///< it holds the backplane (its takeover, poll and cycles are there)
+            bool flash{false};     ///< it reads the flash
+            uint32_t left{0};      ///< transfers left in this burst
+            bool between{false};   ///< a burst done, the next not begun: the CPUs' turn
+        };
+        /// The CPU's (`cycle` nullptr: an idle cycle) turn: catch up, then its wait. @return cycles
+        unsigned turn5(Decoder &bus, const Route *cycle, const Mapping *m);
+        void reset5();
+        /// The controller's clock up to bus cycle `until`: takes and transfers; `locked`, the CPU held the lock.
+        void run5(Decoder &bus, uint64_t until, bool locked);
+        /// A take's start at clock_: arbitration, and the takeover and poll if it needs them. @return a take
+        bool start5(Decoder &bus);
+        /// One transfer of the take. @return false when blocked (a RAM write under the lock): nothing done
+        bool step5(Decoder &bus, bool locked);
+        /// The take's burst to its end (the CPU waits for it).
+        void finish_burst5(Decoder &bus, bool locked);
+        /// Channel `n`'s next transfer's sides, for what it holds: backplane, flash.
+        void holds5(Decoder &bus, unsigned n, bool &backplane, bool &flash);
+        /// Where a route goes, mapping `m` its answer.
+        Side side_of(const Decoder &bus, const Route &r, const Mapping *m);
+        /// Mapping `m` is a `ram` line's.
+        bool is_ram(const Decoder &bus, const Mapping &m);
+        /// A backplane cycle asked at bus cycle `at`: its start, after what the bridge's queue holds.
+        static uint64_t bp_take(Decoder &bus, uint64_t at);
+        /// The backplane busy to bus cycle `end` with the controller's cycles.
+        static void bp_hold(Decoder &bus, uint64_t end);
+        /// Idle, or blocked, up to `until`: the credit banks, to CREDIT_MAX.
+        void idle_to(uint64_t until);
+        /// `k` RAM accesses and `busy` cycles elsewhere from clock_: the cycles they take by the credit, which
+        /// they spend. @return cycles
+        uint64_t spend(unsigned k, uint64_t busy);
+        /// The transfer limit of a burst on channel `c`: 1 for a single fly-by, else BURST's.
+        uint32_t burst_limit(const Channel &c) const;
+        /// Terminal count on channel `n`: STATUS, REQ, AUTO or ENABLE off.
+        void terminal(unsigned n);
+
         bool rev4_;            ///< revision 4: ASPACE, DSPACE, the routed cycles, ID $84
+        bool rev5_;            ///< revision 5: alongside the CPU, ID $85
         bool a6_stuck_{false}; ///< set_fault_a6_stuck()
         std::array<Channel, CHANNELS> ch_{};
         uint8_t tc_{0};      ///< STATUS: terminal count, by channel
@@ -305,6 +407,15 @@ namespace ooe::emu
         bool mirror_looked_{false};
         MirrorSource *mirror_{nullptr};
         Device *mirror_device_{nullptr};
+        // Revision 5's state.
+        Take take_{};
+        uint64_t clock_{0};      ///< the controller's own clock: bus cycles done
+        bool clock_set_{false};  ///< clock_ is set (from the first turn after /RESET)
+        unsigned credit_{CREDIT_MAX};
+        uint64_t flash_free_{0}; ///< the flash is free from this bus cycle
+        bool wrote_{false};      ///< a register write since the last turn: a take starts no sooner than the next
+        bool locked_{false};     ///< the CPU's latest cycle was locked (MLB)
+        std::vector<uint8_t> ram_maps_; ///< by mapping: 1 a `ram` line's, 0 not, as of is_ram()'s last look
 #ifdef EMU_FAULT_HOOKS
         /// The stuck register's bits put in its channel (set_faults(), each write to it, /RESET).
         void stick();

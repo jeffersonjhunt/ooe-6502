@@ -32,6 +32,14 @@ backplane, exactly, and survives the /RESET pulse into Apple IIe mode; the Conso
 carries, and its grant waits for the queue to drain. With no CPU 1, setting RUN1 leaves SEEN at 0. Without `rev=`, revision 5, as every kit's file has it,
 unchanged.
 
+The DMA controller's revision 5, the dual-816 card's (ooe-6502 issue 112): `dma ... rev=5` gives ID `$85` and
+transfers that run while the CPU runs, only under `northbridge oo2 rev=6` (which still builds with revision 4). A copy from RAM to RAM uses no
+backplane and takes as long as before, one RAM access a CPU cycle. A fly-by or an aperture transfer holds the
+backplane, not the CPU: its takes go through the bridge's queue after what is queued, and a CPU cycle on the backplane
+(an I/O or aperture access) or a read of the interrupt poll during a burst waits for the burst to end, so BURST limits
+the wait; a take that a register write arms starts after that write.
+Channel 7's mirror is written as two word writes. Revision 4, and every kit, is unchanged.
+
 The test API 0.15.0 (ooe-6502 issue 85, additive) waits on a condition: `run_until()`, `wait_for_screen()`,
 `wait_frame()`, `dp_ready()` and `dp_reply()`, each failing with `error()` naming the wait and its limit.
 

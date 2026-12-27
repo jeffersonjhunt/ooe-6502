@@ -8,7 +8,8 @@
  * drops with ABORTB (Route::abort). A file of their own so that decoder.cpp, the 6502's hot path, is
  * compiled as it was. A bus master's routed cycles (DMA revision 4's spaces, NorthBridge::master_route()) and
  * /TOPRAM's reach for tools are here too, for the same reason: the OO-1's DMA cycles stay decoder.cpp's. So is the
- * OO-2's external grant (grant_external()), which only a 65816's cycles make.
+ * OO-2's external grant (grant_external()), which only a 65816's cycles make, and DMA revision 5's turn
+ * (BusMaster::share_bus()) and slots (slot_read() and the rest), which only the dual-816 card's 65816 has.
  */
 
 #include "decoder.h"
@@ -63,12 +64,21 @@ namespace ooe::emu
         // The arbiter: an external master asking by RDY first, outside the CPU's lock; then the DMA controller.
         if (external_ && !(status_ & BusCycle::STATUS_MLB) && external_->bus_request())
             stolen = grant_external(true);
-        stolen += master_ ? master_->take_bus(*this) : 0;
+        if (master_ && !alongside_)
+            stolen += master_->take_bus(*this);
         last_granted_ = granting_;
         if (vector_pull_ && !write && (addr & 0xFF0000) == 0)
             bridge_->vector_fetch_long(addr, status_, last_cpu_write_); // as access() does, with the pins
         r = bridge_->route_long(addr, status_, vector_pull_, write);
         const Mapping *m = r.driven() ? nullptr : find(r.where);
+        // DMA revision 5: offered the routed cycle; it runs a burst under way to its end, and the queue below makes
+        // the CPU wait for it.
+        if (alongside_)
+        {
+            const unsigned held = master_->share_bus(*this, r, m);
+            now_ += held; // RDY low for them
+            stolen += held;
+        }
         const unsigned card_wait = m ? m->wait : 0u;
         // The bridge's own, then a card's /WAIT; on revision 6 a backplane cycle's go through its queue.
         const unsigned waits = queue_ && (r.flags & Route::QUEUED) ? queued_waits(r, card_wait, write)
@@ -248,6 +258,34 @@ namespace ooe::emu
         if (m)
             catch_up(*m);
         return m;
+    }
+
+    uint8_t Decoder::slot_read(const Route &r)
+    {
+        const Mapping *m = mapping_of(r);
+        return m ? m->device->read(device_offset(*m, r.where)) : UNMAPPED_READ;
+    }
+
+    void Decoder::slot_write(const Route &r, uint8_t data)
+    {
+        const Mapping *m = mapping_of(r);
+        if (m && r.writable)
+            m->device->write(device_offset(*m, r.where), data);
+    }
+
+    uint16_t Decoder::slot_read_word(const Route &r)
+    {
+        assert(!(r.where & 1));
+        const Mapping *m = mapping_of(r);
+        return m ? read_word(*m, r.where) : UNMAPPED_WORD;
+    }
+
+    void Decoder::slot_write_word(const Route &r, uint16_t data)
+    {
+        assert(!(r.where & 1));
+        const Mapping *m = mapping_of(r);
+        if (m && r.writable)
+            write_word(*m, r.where, data);
     }
 
     unsigned Decoder::dma_read(const Route &r, uint8_t &data)
