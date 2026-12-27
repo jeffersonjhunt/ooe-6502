@@ -22,6 +22,11 @@
 // card works Halt, Step and Run as the OO-1's, and its 24-bit comparator takes the breakpoints: labels and 24-bit
 // CPU addresses, kept as the OO-2's own list. The trace's rows are the C API's long ones (0.5.0): the physical
 // address A0-A23 and the CPU's as bank:address (bb:aaaa); an I/O cycle is one in the OO-2's blocks, $F80000-$F8FFFF.
+//
+// The dual-816 card's CPU 1 (C API 0.13.0, ooe-6502 issue 114): while it is fitted, CPU 0 and CPU 1 (`dbg-cpu`) pick
+// the CPU the registers and the listing show and Step steps (the Emulator's stepCpu(): CONT's instructions until that
+// CPU has made one, the other running meanwhile); a line says what CPU 1 is doing (`dbg-cpu1-state`), and the trace
+// has a first column, the CPU of each cycle, whose cycle is that CPU's own count.
 
 import AppKit
 import OOEKit
@@ -72,6 +77,13 @@ final class DebuggerModel: ObservableObject {
     @Published var listingAt816: UInt32?
     @Published var memoryAt816: UInt32 = 0x00_0200
     @Published private(set) var cycles: UInt64 = 0
+    /// The dual-816 card's CPU 1 is fitted: the CPU picker shows.
+    @Published private(set) var cpu1Fitted = false
+    /// The CPU the registers, the listing and Step are: 0, or 1 while CPU 1 is fitted.
+    @Published var cpu = 0 {
+        didSet { listingAt816 = nil; refresh() }
+    }
+    @Published private(set) var cpu1State = ""
     @Published private(set) var state = "off"
     @Published private(set) var hit: String?
     @Published private(set) var lines: [DisassemblyLine] = []
@@ -161,9 +173,16 @@ final class DebuggerModel: ObservableObject {
 
     private func refresh816() {
         registers = nil
-        let r = machine.registers816
+        let fitted = machine.cpu1Fitted
+        if fitted != cpu1Fitted { cpu1Fitted = fitted }
+        if !fitted && cpu != 0 { cpu = 0 } // CPU 1 gone with a power cycle: CPU 0's again
+        let r = cpu == 1 ? machine.registers816(cpu: 1) : machine.registers816
         if r != registers816 { registers816 = r }
-        cycles = machine.cycles
+        let words: [CpuState: String] = [.running: "running", .waiting: "waiting (WAI)", .stopped: "stopped (STP)",
+                                         .held: "held in reset (RUN1 clear)"]
+        let note = fitted ? "CPU 1 \(words[machine.cpuState(1)] ?? "")" : ""
+        if note != cpu1State { cpu1State = note }
+        cycles = cpu == 1 ? machine.cycles(cpu: 1) : machine.cycles
         hit = emulator.breakpointsHere ? Breakpoints.hit(machine).map { h in
             "Breakpoint: \(hex(h.physical, 6)) \(h.stat & 1 != 0 ? "fetch" : h.stat & 2 != 0 ? "read" : "write"), data \(hex(h.data, 2))"
         } : nil
@@ -221,6 +240,12 @@ final class DebuggerModel: ObservableObject {
     }
 
     func step() {
+        if emulator.is65816 && cpu1Fitted { // either CPU, by the pair
+            Breakpoints.clearHit(machine)
+            emulator.stepCpu(cpu)
+            refresh()
+            return
+        }
         guard emulator.hasPanel else {
             emulator.stepInstruction()
             refresh()
@@ -344,7 +369,7 @@ struct DebuggerWindow: View {
                 Button("Halt") { model.halt() }
                     .accessibilityIdentifier("dbg-halt")
                     .help(emulator.hasPanel ? "The HALT switch down" : "The frame loop stops running the machine (no Console card)")
-                Button("Step") { model.step() }
+                Button(model.cpu1Fitted ? "Step CPU \(model.cpu)" : "Step") { model.step() }
                     .accessibilityIdentifier("dbg-step")
                     .keyboardShortcut(.downArrow, modifiers: [.command])
                     .help(emulator.hasPanel ? "One instruction: S INST, then CONT (⌘↓)" : "One instruction (⌘↓)")
@@ -390,6 +415,19 @@ struct DebuggerWindow: View {
 
     private var cpu: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if model.cpu1Fitted {
+                HStack(spacing: 12) {
+                    Picker("", selection: $model.cpu) {
+                        Text("CPU 0").tag(0)
+                        Text("CPU 1").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 160)
+                    .accessibilityIdentifier("dbg-cpu")
+                    Text(model.cpu1State).foregroundStyle(.secondary).accessibilityIdentifier("dbg-cpu1-state")
+                }
+            }
             if let r = model.registers816 {
                 registers816(r)
             } else if let r = model.registers {
@@ -595,6 +633,7 @@ struct DebuggerWindow: View {
     private var trace: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
+                if model.cpu1Fitted { Text("cpu#").frame(width: 40, alignment: .leading) }
                 ForEach(["cycle", "phys", "cpu", "data", "r/w", "sig"], id: \.self) { h in
                     Text(h).frame(width: h == "cycle" ? 130 : h == "sig" ? 150 : h == "cpu" && emulator.is65816 ? 70 : 60, alignment: .leading)
                 }
@@ -622,6 +661,7 @@ struct DebuggerWindow: View {
         let signals = [r.sync ? "SYNC" : "", r.vpb ? "VPB" : "", module].filter { !$0.isEmpty }.joined(separator: " ")
         let color: Color = io ? .teal : r.sync ? .primary : .secondary
         return HStack(spacing: 0) {
+            if model.cpu1Fitted { Text(String(r.cpuNo)).frame(width: 40, alignment: .leading) }
             Text(String(r.cycle)).frame(width: 130, alignment: .leading)
             Text(hex(r.physical, wide ? 6 : 5)).frame(width: 60, alignment: .leading)
             Text(cpu).frame(width: wide ? 70 : 60, alignment: .leading)

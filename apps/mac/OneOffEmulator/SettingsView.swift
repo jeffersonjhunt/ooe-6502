@@ -22,6 +22,10 @@
 // `controller-pressed` (the line under it: what the card has pressed), `remap-<button>` (`remap-east`) and
 // `controller-reset`.
 
+//
+// The Machine pane (ooe-6502 issue 114): CPU 1, the dual-816 card's second CPU, off by default (Emulator.cpu1), and
+// whether the machine open has its socket. It takes effect at the next power on. Identifier: `cpu1-switch`.
+
 import OOEKit
 import SwiftUI
 
@@ -36,6 +40,9 @@ struct SettingsView: View {
             ControllersSettings(pads: emulator.pads)
                 .frame(width: 720, height: 640)
                 .tabItem { Label("Controllers", systemImage: "gamecontroller") }
+            MachineSettings(emulator: emulator)
+                .frame(width: 520, height: 240)
+                .tabItem { Label("Machine", systemImage: "cpu") }
         }
     }
 }
@@ -352,5 +359,31 @@ struct PadPicture: View {
         }
         .frame(width: w, height: h)
         .position(x: x, y: y)
+    }
+}
+
+/// The Machine pane: the dual-816 card's CPU 1.
+struct MachineSettings: View {
+    @ObservedObject var emulator: Emulator
+
+    var body: some View {
+        Form {
+            Section("CPU card") {
+                Toggle("CPU 1", isOn: $emulator.cpu1)
+                    .accessibilityIdentifier("cpu1-switch")
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding(12)
+    }
+
+    /// What the switch does, and whether this machine's file has the socket.
+    private var note: String {
+        let what = "The dual-816 card's second CPU, off by default. It takes effect at the next power on."
+        guard emulator.machine.isOpen else { return what }
+        if !emulator.is65816 { return what + " This machine has a 6502: no CPU 1." }
+        if !emulator.machine.cpu1Socket { return what + " This machine's file has no CPU 1 line, so the socket stays empty." }
+        return what + (emulator.machine.cpu1Fitted ? " Fitted now." : " Not fitted now.")
     }
 }

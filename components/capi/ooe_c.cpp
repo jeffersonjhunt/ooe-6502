@@ -155,8 +155,11 @@ bool ooe_ooap(const ooe_machine *m) { return m && m->ooap; }
 
 void ooe_set_cpu1(ooe_machine *m, bool on)
 {
-    if (m)
-        m->cpu1 = on;
+    if (!m)
+        return;
+    m->cpu1 = on;
+    if (Session *s = open(m))
+        s->set_cpu1(on); // at its next power cycle (0.13.0)
 }
 
 bool ooe_cpu1(const ooe_machine *m) { return m && m->cpu1; }
@@ -393,6 +396,48 @@ ooe_registers816 ooe_regs816_cpu(const ooe_machine *m, unsigned cpu)
     const Session *s = open(m);
     const Registers816 &r = s ? s->regs816(cpu) : DEFAULTS;
     return ooe_registers816{static_cast<uint32_t>(r.pbr) << 16 | r.pc, r.a, r.x, r.y, r.s, r.d, r.dbr, r.pbr, r.p, r.e};
+}
+
+bool ooe_cpu1_socket(const ooe_machine *m)
+{
+    const Session *s = open(m);
+    return s && s->cpu1_socket();
+}
+
+bool ooe_cpu1_fitted(const ooe_machine *m)
+{
+    const Session *s = open(m);
+    return s && s->cpu1_fitted();
+}
+
+bool ooe_cpu1_started(const ooe_machine *m)
+{
+    const Session *s = open(m);
+    return s && s->cpu1_started();
+}
+
+int ooe_cpu_state(const ooe_machine *m, unsigned cpu)
+{
+    const Session *s = open(m);
+    if (!s || (cpu == 1 && !s->cpu1_started()))
+        return OOE_CPU_HELD;
+    return s->stopped(cpu) ? OOE_CPU_STOPPED : s->waiting(cpu) ? OOE_CPU_WAITING : OOE_CPU_RUNNING;
+}
+
+uint64_t ooe_cycles_cpu(const ooe_machine *m, unsigned cpu)
+{
+    const Session *s = open(m);
+    return s ? s->cycles(cpu) : 0;
+}
+
+int ooe_step_cpu(ooe_machine *m, unsigned cpu)
+{
+    Session *s = open(m);
+    if (!s)
+        return OOE_STOP_BUDGET;
+    const Session::RunResult r = s->step_cpu(cpu);
+    m->last_cycles = r.cycles;
+    return static_cast<int>(r.why);
 }
 
 uint8_t ooe_peek_long(const ooe_machine *m, uint32_t addr)

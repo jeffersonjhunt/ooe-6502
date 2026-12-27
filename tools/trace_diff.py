@@ -8,7 +8,8 @@ Cycles are compared relative to each trace's first line (after --from), so a
 capture and an emulator run need not start counting at the same number, but
 a gap (WAI, STP) must be the same length in both. A field of `?` is "not
 captured" and matches anything. Addresses are five or six hex digits (A0-A23,
-at least five) and compare as numbers, so 0FFFC and 00FFFC are the same.
+at least five) and compare as numbers, so 0FFFC and 00FFFC are the same. A
+seventh field, the CPU of a dual-816 trace, is read and not compared.
 
 Exit status: 0 if the traces agree for the length of the shorter one, 1 at
 the first difference, 2 if a trace is malformed or --from is never reached.
@@ -37,6 +38,8 @@ def read_trace(path):
             if not line or line.startswith("#"):
                 continue
             fields = line.split(" ")
+            if len(fields) == 7 and fields[6] in ("0", "1", "?"):
+                fields = fields[:6]  # the dual-816 card's CPU column: not compared
             if len(fields) != 6 or not fields[0].isdigit() or not well_formed(fields):
                 raise TraceError(f"{path}:{n}: not a trace line: '{line}'")
             records.append((n, fields))

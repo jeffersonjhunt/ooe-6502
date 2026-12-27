@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.12.0
- * @date 2026-12-26
+ * @version 0.13.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -74,6 +74,11 @@
  * 0.12.0 added ooe_set_cpu1() and ooe_cpu1(), at the end of the machine's group: the dual-816 card's CPU 1 switch, set
  * before ooe_open() as the OO-AP's is (oo-2's D4; off by default, Q3; ooe-6502 issue 113); and ooe_regs816_cpu(), at
  * the end of the 65816's group: either CPU's registers. Additions only: every 0.11 call is as it was, and means CPU 0.
+ *
+ * 0.13.0 added, at the end of the 65816's group, ooe_cpu1_socket(), ooe_cpu1_fitted(), ooe_cpu1_started(),
+ * ooe_cpu_state(), ooe_cycles_cpu() and ooe_step_cpu(): CPU 1 in a debugger (ooe-6502 issue 114); and OOE_TRACE_CPU1, a trace row's flag
+ * for a cycle of CPU 1's. ooe_set_cpu1() now also sets the switch for the open machine's next ooe_power_cycle(), as a
+ * setting does (0.12.0's wasn't yet in a release). Additions only otherwise: every 0.12 call is as it was.
  */
 
 #include <stdbool.h>
@@ -85,7 +90,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 12
+#define OOE_C_VERSION_MINOR 13
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
@@ -173,7 +178,8 @@ typedef struct ooe_registers816
     bool e; /**< emulation mode */
 } ooe_registers816;
 
-/** One bus cycle of the trace ring. flags: 1 a write, 2 SYNC, 4 VPB. */
+/** One bus cycle of the trace ring. flags: 1 a write, 2 SYNC, 4 VPB; OOE_TRACE_CPU1 (0.13.0) a cycle of CPU 1's. */
+#define OOE_TRACE_CPU1 0x40
 typedef struct ooe_trace_row
 {
     uint64_t cycle;
@@ -273,8 +279,9 @@ bool ooe_ooap(const ooe_machine *m);
 /**
  * The dual-816 card's CPU 1 switch (0.12.0): on, the next ooe_open() fits a machine file's second `cpu` line (`cpu
  * w65c816s name=cpu1`, behind `northbridge oo2 rev=6`), and the two CPUs run; off, the default, the socket is empty,
- * which software can't tell from a card without CPU 1. A machine already open keeps the switch it was opened with,
- * through ooe_power_cycle() too, until the next ooe_open(). ooe_cpu1() says how the switch is set now.
+ * which software can't tell from a card without CPU 1. A machine already open keeps what it was built with until its
+ * next ooe_power_cycle(), which takes the switch as it is then: a setting, taking effect at the next power on (0.13.0;
+ * 0.12.0's kept the open's through power cycles). ooe_cpu1() says how the switch is set now.
  */
 void ooe_set_cpu1(ooe_machine *m, bool on);
 bool ooe_cpu1(const ooe_machine *m);
@@ -357,6 +364,28 @@ ooe_registers816 ooe_regs816(const ooe_machine *m);
 /** CPU `cpu`'s registers (0.12.0): 0 ooe_regs816()'s; 1 the dual-816 card's CPU 1's, a set at the defaults when it
  *  isn't fitted. */
 ooe_registers816 ooe_regs816_cpu(const ooe_machine *m, unsigned cpu);
+/** (0.13.0) The machine file has the dual-816 card's CPU 1 line (fitted or not), it is fitted (the switch on at the
+ *  machine's build), and CPU 1 is out of reset (RUN1). False without a machine. */
+bool ooe_cpu1_socket(const ooe_machine *m);
+bool ooe_cpu1_fitted(const ooe_machine *m);
+bool ooe_cpu1_started(const ooe_machine *m);
+/** ooe_cpu_state()'s: CPU `cpu` runs, waits in WAI, is stopped (STP), or is held in reset (CPU 1 not started, or not
+ *  fitted). */
+enum
+{
+    OOE_CPU_RUNNING = 0,
+    OOE_CPU_WAITING = 1,
+    OOE_CPU_STOPPED = 2,
+    OOE_CPU_HELD = 3,
+};
+int ooe_cpu_state(const ooe_machine *m, unsigned cpu);
+/** (0.13.0) CPU `cpu`'s own cycle count: 0 ooe_cycles()'s; 1 CPU 1's, 0 when it isn't fitted. */
+uint64_t ooe_cycles_cpu(const ooe_machine *m, unsigned cpu);
+/** (0.13.0) A debugger's step of CPU `cpu` (0 or 1): with the Console card halted, CONT's one instruction at a time
+ *  until that CPU has made one, the other running what the two CPUs' rule gives it meanwhile; a CPU that can't run,
+ *  or a machine with one CPU, gets one instruction of whichever runs next. ooe_last_cycles() is CPU 0's cycles.
+ *  @return OOE_STOP_* */
+int ooe_step_cpu(ooe_machine *m, unsigned cpu);
 /** A 24-bit address as the CPU would read it now (the north bridge's map, the OO-2's boot shadow too), with no
  *  bus cycle. On a 6502 machine, bits 16-23 aren't decoded. */
 uint8_t ooe_peek_long(const ooe_machine *m, uint32_t addr);
