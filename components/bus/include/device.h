@@ -92,6 +92,10 @@ namespace ooe::emu
         /// stops for it says so here.
         virtual void bus_reset() {}
 
+        /// (ooe-6502 issue 123's C2) The device is plain memory, its bytes these (size() of them), read and written
+        /// as they are with nothing else done: the decoder's page cache reaches them in place. Default: none.
+        virtual uint8_t *direct() { return nullptr; }
+
         /// Interrupt output, active high. Only reaches the CPU if the mapping wires it.
         virtual bool irq() const { return false; }
 

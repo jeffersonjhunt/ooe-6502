@@ -39,6 +39,7 @@ namespace ooe::emu
 
         /// The bytes, for a card that keeps a snooped copy of them (the video card).
         const uint8_t *data() const { return mem_.data(); }
+        uint8_t *direct() override { return mem_.data(); }
 
     private:
         std::vector<uint8_t> mem_;

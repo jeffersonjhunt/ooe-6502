@@ -10,6 +10,7 @@ namespace ooe::emu
 {
     void Oo2Bridge::reset()
     {
+        route_changed(); // the shadow, the flash's pages, MONSEL, the private page, Apple IIe mode
         poweron_ = fresh_; // a bridge is new at power-on (the Session builds the machine again)
         fresh_ = false;
         shadow_ = !bootsel_;
@@ -29,6 +30,7 @@ namespace ooe::emu
 
     void Oo2Bridge::reset_pulse()
     {
+        route_changed();
         if (!apple())
         {
             reset(); // native mode's /RESET pulse (Ctrl-Reset): as a hard reset, as before Apple IIe mode
@@ -547,6 +549,7 @@ namespace ooe::emu
 
     void Oo2Bridge::write(uint32_t offset, uint8_t data)
     {
+        route_changed(); // any register: BOOTCTL, ROMPG, ROMCTL, MODE, MONSEL and PRIVPG among them
         if (clock_register(offset))
         {
 #ifdef EMU_FAULT_HOOKS

@@ -66,6 +66,64 @@ namespace ooe::emu
         return lines_long(addr, r, find(r.where));
     }
 
+    bool Decoder::page_whole(const Mapping *m, uint32_t base) const
+    {
+        if (!m || m->first > base || m->last < base + 0xFF)
+            return false;
+        const Mapping *const end = mappings_.data() + mappings_.size();
+        for (const Mapping *later = m + 1; later != end; ++later)
+            if (later->first <= base + 0xFF && later->last >= base)
+                return false;
+        return true;
+    }
+
+    const Decoder::PageRoute *Decoder::route_page(uint32_t addr, bool write, Route &r, const Mapping *&m)
+    {
+        if (vector_pull_ || !bridge_->route_cacheable())
+        {
+            r = bridge_->route_long(addr, status_, vector_pull_, write);
+            m = r.driven() ? nullptr : find(r.where);
+            return nullptr;
+        }
+        const uint32_t page = (addr >> 8) & 0xFFFF;
+        const uint8_t low = static_cast<uint8_t>(addr);
+        PageRoute &p = page_routes_[((cpu_ & 1u) * 2 + (write ? 1u : 0u)) * PAGE_ROUTES + (page & (PAGE_ROUTES - 1))];
+        if (p.page == page && p.generation == bridge_->route_generation())
+        {
+            r = p.route;
+            r.where += low;
+            m = p.mapping;
+            return &p;
+        }
+        r = bridge_->route_long(addr, status_, false, write);
+        m = r.driven() ? nullptr : find(r.where);
+        // Kept only where every byte of the page goes the same way: memory or flash, one mapping over all of it.
+        const Space space = space_of(r.where);
+        const uint32_t base = r.where - low;
+        if (!r.driven() && (space == Space::Memory || space == Space::Rom) && page_whole(m, base))
+        {
+            p.page = page;
+            p.generation = bridge_->route_generation();
+            p.mapping = m;
+            p.route = r;
+            p.route.where = base;
+            const Access a = lines_long(addr & ~0xFFu, p.route, m, write);
+            p.memory = space == Space::Memory;
+            p.lines = p.memory ? a.physical : 0;
+            p.module = a.module;
+            // Plain RAM, untimed and with nothing scheduled, the page's bytes one run of the device's own.
+            p.bytes = nullptr;
+            const Slot &s = slots_[slot_of_[static_cast<size_t>(m - mappings_.data())]];
+            if (uint8_t *const d = m->device->direct(); d && !s.timed && !s.scheduled)
+            {
+                const uint32_t first = device_offset(*m, base);
+                if (device_offset(*m, base + 0xFF) == first + 0xFF && first + 0xFFu < m->device->size())
+                    p.bytes = d + first;
+            }
+        }
+        return nullptr;
+    }
+
     const Mapping *Decoder::access_long(uint32_t addr, Route &r, bool write)
     {
         granting_ = 0;
@@ -78,8 +136,9 @@ namespace ooe::emu
         last_granted_ = granting_;
         if (vector_pull_ && !write && (addr & 0xFF0000) == 0)
             bridge_->vector_fetch_long(addr, status_, last_cpu_write_); // as access() does, with the pins
-        r = bridge_->route_long(addr, status_, vector_pull_, write);
-        const Mapping *m = r.driven() ? nullptr : find(r.where);
+        const Mapping *m = nullptr;
+        const PageRoute *const page = route_page(addr, write, r, m);
+        last_page_ = page;
         // DMA revision 5: offered the routed cycle; it runs a burst under way to its end, and the queue below makes
         // the CPU wait for it.
         if (alongside_)
@@ -97,7 +156,8 @@ namespace ooe::emu
         last_wait_ = stolen + waits;
         last_stolen_ = stolen;
         stolen_cycles_ += stolen;
-        last_ = lines_long(addr, r, m, write);
+        last_ = page ? Access{page->memory ? page->lines + (addr & 0xFFu) : addr & (PHYSICAL_SPACE - 1), page->module}
+                     : lines_long(addr, r, m, write);
         return m;
     }
 
@@ -134,6 +194,8 @@ namespace ooe::emu
             return r.data;
         if (!m)
             return UNMAPPED_READ;
+        if (last_page_ && last_page_->bytes)
+            return last_page_->bytes[addr & 0xFFu]; // plain RAM, in place
         const size_t slot = catch_up(*m);
         const uint8_t v = m->device->read(device_offset(*m, r.where));
         if (slots_[slot].scheduled)
@@ -149,6 +211,11 @@ namespace ooe::emu
         if (!m || !r.writable)
         {
             abort_ = abort_ || r.abort(); // a write the bridge drops and answers with ABORTB
+            return;
+        }
+        if (last_page_ && last_page_->bytes)
+        {
+            last_page_->bytes[addr & 0xFFu] = data; // plain RAM, in place
             return;
         }
         const size_t slot = catch_up(*m);

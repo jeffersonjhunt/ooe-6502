@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.28.0
+ * @version 0.29.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -482,6 +482,18 @@ namespace ooe::emu
         /// card see it (Decoder::last_shown()). Default: yes, the CPU's own bus is the backplane. The OO-2's revision 6
         /// says no (ooe-6502 issue 114): its CPUs' cycles stay on the CPU card, but for MONSEL's copies of accesses.
         virtual bool internal_shown() const { return true; }
+        /// (0.29.0, ooe-6502 issue 123's C2) route_long() is, for now, a function of a memory or flash page's address
+        /// (A8-A23), RWB and the CPU making the cycle alone, while route_generation() stands, away from a vector pull:
+        /// the decoder keeps each page's route (Decoder's page cache). Default: no, nothing kept.
+        virtual bool route_cacheable() const { return false; }
+        /// Bumped (route_changed()) whenever anything route_long() reads for a memory or flash page may have changed.
+        uint64_t route_generation() const { return route_generation_; }
+
+    protected:
+        void route_changed() { ++route_generation_; }
+
+    private:
+        uint64_t route_generation_{0};
     };
 
     struct Mapping
@@ -1028,5 +1040,27 @@ namespace ooe::emu
         unsigned cpu_{0};                     ///< select_cpu()'s: the CPU making the cycles
         std::array<uint8_t, 2> cpu_status_{0x05, 0x05}; ///< each CPU's pins, kept while the other makes the cycles
         const LockHolder *lock_holder_{nullptr};       ///< set_lock_holder()'s: the pair, with two CPUs
+        /// (0.29.0, issue 123's C2) A memory or flash page's route as the bridge gave it (route_cacheable()), its
+        /// mapping and its lines, by CPU, RWB and A8-A15; `page` A8-A23, `generation` the bridge's then.
+        struct PageRoute
+        {
+            uint32_t page{~0u};
+            uint64_t generation{0};
+            const Mapping *mapping{nullptr};
+            Route route{};       ///< its byte 0's
+            uint32_t lines{0};   ///< A0-A23 for byte 0, with `memory`; else the CPU's address
+            uint8_t module{0};   ///< PS0-PS3
+            bool memory{false};  ///< Space::Memory (A0-A23 from the route), not the flash
+            uint8_t *bytes{nullptr}; ///< byte 0 of the page in plain RAM (Device::direct()), else nullptr
+        };
+        const PageRoute *last_page_{nullptr}; ///< access_long()'s cycle's page, if from the cache
+        static constexpr size_t PAGE_ROUTES = 256;
+        std::array<PageRoute, 2 * 2 * PAGE_ROUTES> page_routes_{};
+        /// The route of `addr`'s cycle, `write`, from the page cache when it holds it (route_cacheable(), no vector
+        /// pull), else from the bridge, the cache filled when the page is wholly one mapping's memory or flash.
+        /// @return the cached entry it came from, or nullptr
+        const PageRoute *route_page(uint32_t addr, bool write, Route &r, const Mapping *&m);
+        /// `m` alone answers every byte of the page at bus address `base` (no later mapping over any of it).
+        bool page_whole(const Mapping *m, uint32_t base) const;
     };
 } // namespace ooe::emu

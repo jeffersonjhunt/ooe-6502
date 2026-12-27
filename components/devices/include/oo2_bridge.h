@@ -345,6 +345,8 @@ namespace ooe::emu
         }
         /// Apple IIe mode's $C000 page's lines: `offset` from $C000.
         std::pair<uint32_t, uint8_t> page_lines(uint32_t offset, bool write) const override;
+        /// (issue 123's C2) Every route but Apple IIe mode's, whose map follows the IIe's switches, is a page's.
+        bool route_cacheable() const override { return !apple(); }
         uint8_t memory_select(Master master) const override
         {
             return master == Master::Cpu ? MODULE : master == Master::Dma ? DMA_MODULE : EXTERNAL_MODULE;
@@ -469,7 +471,11 @@ namespace ooe::emu
             /// Stage 7: the timebase's.
             TimebaseFault timebase{TimebaseFault::None};
         };
-        void set_faults(const Faults &f) { faults_ = f; }
+        void set_faults(const Faults &f)
+        {
+            faults_ = f;
+            route_changed(); // the bank latch's and the flash pages' stuck bits
+        }
         const Faults &faults() const { return faults_; }
 
         /// Test-only (0.8.0): /IRQ pulled once, the poll seeing ID `id` (0-$E) interrupting, or no card for

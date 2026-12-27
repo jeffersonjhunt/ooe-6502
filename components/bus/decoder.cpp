@@ -443,6 +443,8 @@ namespace ooe::emu
 
     void Decoder::add(const Mapping &m)
     {
+        for (PageRoute &p : page_routes_)
+            p.page = ~0u; // a page may now be another mapping's
         mappings_.push_back(m);
         const uint64_t span = uint64_t{m.last} - m.first + 1;
         mirror_.push_back(m.device->size() && span > m.device->size() ? static_cast<uint32_t>(m.device->size()) : 0);
