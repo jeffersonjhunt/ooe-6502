@@ -142,9 +142,20 @@ namespace ooe::emu
         using Co = resumable::Co<T>;
 
         /// CPU `k`'s, for `pair`, on `bus` (replaced by the core's at each begin()).
-        Resumable816(CpuPair &pair, unsigned k, Bus &bus) : Cpu65816(bus), pair_(pair), k_(k) {}
+        Resumable816(CpuPair &pair, unsigned k, Bus &bus) : Cpu65816(bus), pair_(&pair), k_(k) {}
+        /// With no pair, for testing::step_resumable(): it pauses before every cycle, and step_paused() makes each.
+        explicit Resumable816(Bus &bus) : Cpu65816(bus), pair_(nullptr), k_(0) {}
         Resumable816(const Resumable816 &) = delete;
         Resumable816 &operator=(const Resumable816 &) = delete;
+        /// Its frames freed here, while the arena they are in still lives (members end in reverse: root_ after it).
+        ~Resumable816() { drop(); }
+        /// A core's bus (testing::step_resumable()'s).
+        static Bus &bus_of(Cpu65816 &core) { return *core.bus_; }
+
+        /// (Without a pair.) `core`'s next instruction run as the coroutines, paused before each of its cycles and
+        /// resumed with the cycle made on the core's bus; then `core` given the result. A core not running: its
+        /// step(). @return the cycles, as Cpu65816::step()'s
+        unsigned step_paused(Cpu65816 &core);
 
         /// An instruction is under way (begun, not yet whole or dropped).
         bool active() const { return static_cast<bool>(root_); }
@@ -252,7 +263,7 @@ namespace ooe::emu
         Co<void> block_move(int step);
         Co<void> execute(uint8_t op);
 
-        CpuPair &pair_;
+        CpuPair *pair_; ///< nullptr: no pair (step_paused())
         unsigned k_;
         Co<unsigned> root_;                 ///< the instruction under way
         Cycle *wait_{nullptr};              ///< the cycle it paused before

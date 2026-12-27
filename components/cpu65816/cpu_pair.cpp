@@ -132,6 +132,7 @@ namespace ooe::emu
             if (k == 1 && interleaving_ && bus_.memory_write_long(addr, status))
             {
                 // Section 4: it lands after CPU 0's next read, which reads what was there.
+                shadow_where_ = bus_.memory_where_long(addr, status, true); // the byte it holds (admit())
                 shadow_old_ = bus_.peek_long(addr);
                 bus_.Decoder::write_cycle(addr, data, status);
                 shadow_ = true;
@@ -240,6 +241,14 @@ namespace ooe::emu
         }
         else if (holder_ == NOBODY && locked && last_holder_ == k && waiting_[o])
             refused = true; // fair: the other waited for it
+        if (!refused && k == 0 && locked && shadow_)
+        {
+            // CPU 1's pending write holds its byte until it lands (issue 125, oo-2's corrected rule): CPU 0's locked
+            // cycle to it waits a cycle, in which the write lands, so a read-modify-write never reads the old value
+            // and writes it back over CPU 1's (a lock's STZ release lost under the other's TSB).
+            bus_.select_cpu(0, at);
+            refused = bus_.memory_where_long(addr, status, kind == Kind::Write) == shadow_where_;
+        }
         if (refused)
         {
             // RDY: the cycle repeats a cycle later, counted as waiting.

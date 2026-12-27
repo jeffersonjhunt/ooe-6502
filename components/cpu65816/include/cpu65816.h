@@ -290,4 +290,12 @@ namespace ooe::emu
         bool abort_pin_{false}; ///< ABORTB was pulled in a cycle of the instruction under way
         uint8_t cpu_pin_{0};    ///< set_cpu()'s: BusCycle::STATUS_CPU1 on CPU 1, for the observer
     };
+    namespace testing
+    {
+        /// (0.6.0, for tests: test_harte65816's harte_resumable_core.) `core`'s next instruction run by the dual-816
+        /// pair's resumable compilation of the instructions (CpuPair's, cpu65816_ops.inc as coroutines), paused before
+        /// every cycle and resumed with the cycle made on the core's bus, so each opcode is checked as the pair runs it.
+        /// The core's registers, count, pins and observer are as step() leaves them. @return step()'s
+        unsigned step_resumable(Cpu65816 &core);
+    } // namespace testing
 } // namespace ooe::emu

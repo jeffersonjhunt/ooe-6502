@@ -4,7 +4,7 @@
  * @file memory_devices.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief RAM and ROM chips.
- * @version 0.4.0
+ * @version 0.4.1
  * @date 2026-10-18
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <typeinfo>
 #include <vector>
 
 #include "device.h"
@@ -39,7 +40,9 @@ namespace ooe::emu
 
         /// The bytes, for a card that keeps a snooped copy of them (the video card).
         const uint8_t *data() const { return mem_.data(); }
-        uint8_t *direct() override { return mem_.data(); }
+        /// (0.4.1) Only a Ram itself: a subclass may answer read() and write() its own way, which the decoder's page
+        /// cache (Device::direct()) would go round (review R124-8).
+        uint8_t *direct() override { return typeid(*this) == typeid(Ram) ? mem_.data() : nullptr; }
 
     private:
         std::vector<uint8_t> mem_;

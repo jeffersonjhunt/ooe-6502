@@ -252,6 +252,11 @@ foreach(mode native emulation)
     add_test(NAME test_harte65816_${mode} COMMAND test_harte65816 ${mode})
     emu_entry(test_harte65816 test_harte65816_${mode})
     set_tests_properties(test_harte65816_${mode} PROPERTIES SKIP_RETURN_CODE 77)
+    # The same cases through the dual-816 pair's resumable compilation, paused before every cycle (issue 123's
+    # harte_resumable_core, review R124-1).
+    add_test(NAME harte_resumable_core_${mode} COMMAND test_harte65816 ${mode} resumable)
+    emu_entry(test_harte65816 harte_resumable_core_${mode})
+    set_tests_properties(harte_resumable_core_${mode} PROPERTIES SKIP_RETURN_CODE 77)
 endforeach()
 emu_add_test(test_cpu65816)
 target_compile_definitions(test_cpu65816 PRIVATE

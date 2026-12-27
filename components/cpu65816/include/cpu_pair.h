@@ -152,6 +152,25 @@ namespace ooe::emu
         /// writes and its locked cycles to those bytes (its reads, and everything else, go on). Each CPU may hold its
         /// own at once; a locked cycle that doesn't reach memory (I/O) holds nothing. DMA revision 5 waits, as on the
         /// card, while either CPU holds memory locked. Set before the pair runs.
+        ///
+        /// It is not oo-2 pull request 61's byte rule (hw/design.md's corrected lock, which makes bytes the card's
+        /// rule), and differs from it in eight ways (review R124-3); ooe-6502 issue 125 brings it to that rule:
+        ///   1. The bytes held are added a locked cycle at a time, as reached: an 8-bit form holds only its byte a, a
+        ///      16-bit one a + 1 only from its second read. The rule holds bytes(a), {a, a + 1} (and $000000 after
+        ///      $00FFFF), from the first locked read let through.
+        ///   2. A start is refused only if its one address is held; the rule refuses it if any byte of bytes(a) is.
+        ///   3. So a cycle may be refused part-way through a sequence; by the rule a CPU inside its sequence never waits.
+        ///   4. No fairness: the rule's "the waiter goes first", byte by byte, is not kept.
+        ///   5. DMA: holds_lock() is "any byte held", so DMA revision 5 holds every RAM write while either CPU holds one;
+        ///      the rule holds only DMA's writes to the bytes held.
+        ///   6. I/O: a locked cycle to a card's register holds nothing; the rule refuses the other CPU's locked cycle, or
+        ///      write, to the same I/O address.
+        ///   7. Release at the next unlocked cycle (CPU 1's when its last write lands), where the rule empties the set
+        ///      when the last write reaches RAM: the same in effect.
+        ///   8. The default, lock=card, and this text before 0.3.0's describe the first rule, which PR 61 supersedes.
+        /// The same as the rule: real addresses, after CPU 1's private page; RUN1 cleared empties CPU 1's set; the
+        /// external grant waits on holds_lock(). For BENCH's figures: 1 and 2 make lock=address a little optimistic
+        /// (fewer refusals than the card would make), and 5 makes figures with DMA beside the lock pessimistic.
         void set_lock_by_address(bool on) { by_address_ = on; }
         bool lock_by_address() const { return by_address_; }
 
@@ -368,6 +387,7 @@ namespace ooe::emu
         };
         Held held_[CPUS];
         bool by_address_{false};
+        uint32_t shadow_where_{0}; ///< (0.3.0) the memory CPU 1's pending write reaches (shadow_), held until it lands
         unsigned last_holder_{NOBODY};
         bool waiting_[CPUS]{}; ///< refused by the lock, to repeat
         bool checked_[CPUS]{}; ///< (0.3.0) the resumable core's instruction checked against its core in this step()

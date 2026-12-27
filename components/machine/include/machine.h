@@ -124,7 +124,9 @@
  * machine is the same, and SEEN stays 0. (0.19.0) The line may end `lock=address`, an emulator's option for measuring
  * (OODOS BENCH, oodos issue 261; ooe-6502 issue 123), not the card's: the lock then refuses the other CPU only its
  * cycles to the bytes locked (cpu1_lock_by_address(), CpuPair::set_lock_by_address()). `lock=card`, the default, is
- * the card's rule.
+ * the card's first rule. Neither is yet oo-2 pull request 61's corrected rule (bytes held, which makes them the card's
+ * rule): CpuPair::set_lock_by_address() lists lock=address's eight differences from it (review R124-3), and ooe-6502
+ * issue 125 brings the emulator to it.
  *
  * The OO-2's words (its M1; oo-2's hw/design.md, "`oo-2.machine`"), each meaning nothing new to the OO-1 kit's
  * lines:

@@ -6,6 +6,8 @@
 
 #include "cpu65816_resumable.h"
 
+#include <memory>
+
 #include "cpu65816_detail.h"
 #include "cpu_pair.h"
 
@@ -85,6 +87,51 @@ namespace ooe::emu
         return root_.handle().done();
     }
 
+    unsigned Resumable816::step_paused(Cpu65816 &core)
+    {
+        if (core.state() != State::Running)
+            return core.step();
+        const uint64_t start = core.cycles();
+        bool whole = begin(core);
+        while (!whole)
+        {
+            // The cycle it paused before, made as Cpu65816's read(), write(), io() and vector_read() make it.
+            const Pending q = pending();
+            uint8_t v = q.data;
+            if (q.vector)
+                bus_->vector_pull(true);
+            switch (static_cast<CpuPair::Kind>(q.kind))
+            {
+            case CpuPair::Kind::Read:
+                v = bus_->read_cycle(q.addr, q.status);
+                break;
+            case CpuPair::Kind::Write:
+                bus_->write_cycle(q.addr, q.data, q.status);
+                break;
+            case CpuPair::Kind::Idle:
+                bus_->idle();
+                break;
+            }
+            if (q.vector)
+                bus_->vector_pull(false);
+            whole = resume(v);
+        }
+        core.restore(snapshot());
+        drop();
+        return static_cast<unsigned>(core.cycles() - start);
+    }
+
+    namespace testing
+    {
+        unsigned step_resumable(Cpu65816 &core)
+        {
+            thread_local std::unique_ptr<Resumable816> r; // one arena, kept: begin() takes the core's bus and all
+            if (!r)
+                r = std::make_unique<Resumable816>(Resumable816::bus_of(core));
+            return r->step_paused(core);
+        }
+    } // namespace testing
+
     void Resumable816::drop()
     {
         root_ = Co<unsigned>(); // its frames, and those of the calls it was inside
@@ -112,8 +159,8 @@ namespace ooe::emu
             status = static_cast<uint8_t>(c.pins | (regs_.e ? BusCycle::STATUS_E : 0) | (lock_ ? BusCycle::STATUS_MLB : 0));
         }
         uint8_t v = 0;
-        if (pair_.later(k_, kind, status, cycles_ - 1) ||
-            !pair_.admit(k_, kind, addr, data, status, cycles_ - 1, c.vector, v))
+        if (!pair_ || pair_->later(k_, kind, status, cycles_ - 1) ||
+            !pair_->admit(k_, kind, addr, data, status, cycles_ - 1, c.vector, v))
         {
             // The other CPU's cycle first, or the lock: paused before this one.
             c.pending = Pending{static_cast<uint8_t>(kind), addr, data, status, c.vector, cycles_ - 1};
@@ -126,13 +173,23 @@ namespace ooe::emu
 
     uint8_t Resumable816::end_cycle(Cycle &c)
     {
-        // The port's answer, as its wait_states() and take_abort() give it (bus_ is the port: begin()).
-        CpuPair::Port &p = pair_.port_[k_];
-        cycles_ += p.waits;
-        if (p.abort)
+        // The port's answer, as its wait_states() and take_abort() give it (bus_ is the port: begin()). Without a
+        // pair, the bus's own.
+        CpuPair::Port *const p = pair_ ? &pair_->port_[k_] : nullptr;
+        if (p)
         {
-            p.abort = false;
-            abort_pin_ = true;
+            cycles_ += p->waits;
+            if (p->abort)
+            {
+                p->abort = false;
+                abort_pin_ = true;
+            }
+        }
+        else
+        {
+            cycles_ += bus_->wait_states();
+            if (bus_->take_abort())
+                abort_pin_ = true;
         }
         if (c.vector)
             vpb_ = true; // Cpu65816::vector_read()'s VPB, for its one cycle
@@ -158,8 +215,10 @@ namespace ooe::emu
                 break;
             }
             b.bank = static_cast<uint8_t>(c.addr >> 16);
-            if (p.fresh && pair_.observer_)
-                pair_.observer_->on_cycle(b); // the port's on_cycle(), without the call through it
+            if (!p)
+                observer_->on_cycle(b);
+            else if (p->fresh && pair_->observer_)
+                pair_->observer_->on_cycle(b); // the port's on_cycle(), without the call through it
         }
         if (c.vector)
             vpb_ = false;
