@@ -81,7 +81,8 @@
  * 0's instruction to be whole (CpuPair::finish()).
  * 0.12.0 (issue 123): the pair's cores resume part-way through an instruction (CpuPair 0.3.0), in the same order.
  * The testhooks variant's set_pair_exact() picks E6's replay, for the tests that compare the two. A machine file's
- * `lock=address` on CPU 1's line is passed to the pair (CpuPair::set_lock_by_address()). All additive.
+ * CPU 1's line's lock (by bytes unless it ends `lock=card`) is passed to the pair (CpuPair::set_lock_by_address()).
+ * All additive.
  */
 
 #include <array>
