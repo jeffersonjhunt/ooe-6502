@@ -334,6 +334,30 @@ namespace ooe::emu
         static int cooked(uint8_t usage, uint8_t mods, bool caps);
 
     private:
+        /// (issue 126) A host's call (a key, the mouse, a pad), from its start to its end: the card caught up to now
+        /// first and its next event asked again after (Device::catch_up_self(), reschedule()), so any host sees its
+        /// timing as before. Once however the calls nest, and not inside advance_to() (its own reports' keys).
+        class HostCall
+        {
+        public:
+            explicit HostCall(UsbCard &c) : c_(c)
+            {
+                if (c_.host_depth_++ == 0)
+                    c_.catch_up_self();
+            }
+            ~HostCall()
+            {
+                if (--c_.host_depth_ == 0)
+                    c_.reschedule();
+            }
+            HostCall(const HostCall &) = delete;
+            HostCall &operator=(const HostCall &) = delete;
+
+        private:
+            UsbCard &c_;
+        };
+        unsigned host_depth_{0};
+
         void push_event(uint8_t usage, uint8_t flags);
         uint8_t pop_event();
         void strobe(uint8_t ascii);

@@ -276,6 +276,7 @@ namespace ooe::emu
 
     void UartChannel::set_cable(bool connected)
     {
+        const HostCall call(host_, *depth_);
         const uint8_t before = msr_lines();
         cable_ = connected;
         cts_ = dsr_ = dcd_ = connected;
@@ -285,6 +286,7 @@ namespace ooe::emu
 
     void UartChannel::set_line(bool &line, bool on)
     {
+        const HostCall call(host_, *depth_);
         const uint8_t before = msr_lines();
         line = on;
         lines_changed(before);
@@ -308,6 +310,7 @@ namespace ooe::emu
 
     bool UartChannel::receive(uint8_t byte, uint8_t errors)
     {
+        const HostCall call(host_, *depth_);
         if ((mcr_ & MCR_LOOP) || rx_.size() >= depth() || !rts())
             return false;
         arrive(byte, errors);
@@ -316,6 +319,7 @@ namespace ooe::emu
 
     void UartChannel::send_paced(const std::string &bytes, timebase::Tick ticks_per_byte, bool honour_rts)
     {
+        const HostCall call(host_, *depth_);
         if (paced_.empty() && !paced_on_)
         {
             paced_period_ = ticks_per_byte;
@@ -457,6 +461,7 @@ namespace ooe::emu
 
     void ParallelPort::attach(std::function<void(uint8_t)> sink, timebase::Tick busy_ticks, timebase::Tick ack_ticks)
     {
+        const HostCall call(host_, *depth_);
         sink_ = std::move(sink);
         busy_ticks_ = std::max<timebase::Tick>(busy_ticks, 1);
         ack_ticks_ = std::max<timebase::Tick>(ack_ticks, 1);

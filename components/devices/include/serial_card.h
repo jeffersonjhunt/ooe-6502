@@ -51,9 +51,12 @@
 
 namespace ooe::emu
 {
-    class SerialCard : public Device
+    class SerialCard : public Device, private ChipHost
     {
     public:
+        SerialCard() { chip_.set_host(this); }
+        SerialCard(const SerialCard &) = delete;
+        SerialCard &operator=(const SerialCard &) = delete;
         static constexpr uint8_t MODULE = 0x6;
         static constexpr uint8_t ID = 0x61;
         static constexpr unsigned WAIT = 1; ///< the line's /WAIT unless it says otherwise
@@ -89,6 +92,14 @@ namespace ooe::emu
         ParallelPort &lpt() { return chip_.lpt(); }
 
     private:
+        /// (issue 126) A host's call into the chip: caught up first, its next event asked again after.
+        void host_call(bool before) const override
+        {
+            if (before)
+                catch_up_self();
+            else
+                reschedule();
+        }
         uint8_t source() const { return dmastream_ ? dmasel3_ : dmasel1_; }
         uint8_t intstat() const;
 

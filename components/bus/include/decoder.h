@@ -851,7 +851,8 @@ namespace ooe::emu
         void host_changed();
         /// (0.32.0) The run loop calls bring_host_fed() before the host's turn and host_changed() after it (the
         /// Session's, the desktop app's): irq() may keep its answers (irq_changed()). Off by default: a caller that
-        /// changes a device directly and asks irq() at once sees the change, as before.
+        /// changes a device directly and asks irq() at once sees the change, as before. Off, the cards the host feeds
+        /// (Device::fed_by_host()) are caught up at every check, as before (issue 126's review, R129-2).
         void set_keep_irq(bool on)
         {
             keep_irq_ = on;

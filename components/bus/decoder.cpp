@@ -690,6 +690,13 @@ namespace ooe::emu
                     irq_changed();
             }
         }
+        if (!keep_irq_)
+        {
+            // (issue 126) Not kept (a host that doesn't say when it has had its turn): the cards the host feeds are
+            // caught up at every check, as before they were scheduled, so their host's calls are timed as before.
+            for (const size_t i : host_fed_)
+                bring(slots_[i], now_, t);
+        }
         if (!events_.empty())
         {
             due_.clear();

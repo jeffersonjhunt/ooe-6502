@@ -154,6 +154,7 @@ namespace ooe::emu
 
     void UsbCard::key(uint8_t usage, bool down)
     {
+        const HostCall call(*this);
         if (down == down_[usage])
             return; // USB reports state; the card sends changes
         down_[usage] = down;
@@ -225,10 +226,15 @@ namespace ooe::emu
         pending_.push_back(c);
     }
 
-    void UsbCard::queue_key(uint8_t usage, bool down) { enqueue({usage, down, Change::PLAIN}); }
+    void UsbCard::queue_key(uint8_t usage, bool down)
+    {
+        const HostCall call(*this);
+        enqueue({usage, down, Change::PLAIN});
+    }
 
     void UsbCard::queue_typed(uint8_t usage, bool shift)
     {
+        const HostCall call(*this);
         const bool letter = usage >= 0x04 && usage <= 0x1D;
         if (letter)
             enqueue({LEFT_SHIFT, true, shift ? Change::CAPITAL : Change::SMALL});
@@ -244,6 +250,7 @@ namespace ooe::emu
 
     void UsbCard::drop_queue()
     {
+        const HostCall call(*this);
         pending_.clear();
         typed_shift_ = false;
         for (unsigned u = 0; u < down_.size(); ++u)
@@ -273,6 +280,7 @@ namespace ooe::emu
 
     void UsbCard::mouse_move(int dx, int dy)
     {
+        const HostCall call(*this);
         if (!dx && !dy)
             return;
         sum_x_ += dx;
@@ -284,6 +292,7 @@ namespace ooe::emu
 
     void UsbCard::mouse_to(int x, int y)
     {
+        const HostCall call(*this);
         if (!(mctrl_ & ABSOLUTE))
         {
             // Relative: the movement is the host's pointer's move from its last point. MAXX and MAXY are
@@ -332,6 +341,7 @@ namespace ooe::emu
 
     void UsbCard::mouse_buttons(uint8_t buttons)
     {
+        const HostCall call(*this);
         buttons &= 0x1F;
         if (buttons_.empty())
         {
@@ -362,6 +372,7 @@ namespace ooe::emu
 
     void UsbCard::mouse_wheel(int steps)
     {
+        const HostCall call(*this);
         if (!steps)
             return;
         sum_wheel_ += steps;
@@ -370,12 +381,14 @@ namespace ooe::emu
 
     void UsbCard::set_paddle(unsigned n, uint8_t value)
     {
+        const HostCall call(*this);
         if (n < paddles_.size())
             paddles_[n] = value;
     }
 
     void UsbCard::set_game_buttons(uint8_t buttons)
     {
+        const HostCall call(*this);
         buttons &= 0x07;
         if (buttons != game_buttons_)
             isr_ |= IRQ_GAME;
@@ -397,6 +410,7 @@ namespace ooe::emu
 
     void UsbCard::connect_pad(unsigned n)
     {
+        const HostCall call(*this);
         if (!gamepads() || n >= PADS_MAX || (pads_in_ & (1u << n)))
             return;
         pads_in_ = static_cast<uint8_t>(pads_in_ | 1u << n);
@@ -406,6 +420,7 @@ namespace ooe::emu
 
     void UsbCard::unplug_pad(unsigned n)
     {
+        const HostCall call(*this);
         if (!gamepads() || n >= PADS_MAX || !(pads_in_ & (1u << n)))
             return;
         pads_in_ = static_cast<uint8_t>(pads_in_ & ~(1u << n));
@@ -417,6 +432,7 @@ namespace ooe::emu
 
     void UsbCard::set_pad(unsigned n, uint16_t pressed)
     {
+        const HostCall call(*this);
         if (!gamepads() || n >= PADS_MAX || !(pads_in_ & (1u << n)))
             return;
         pressed &= PAD_ALL;
@@ -449,6 +465,8 @@ namespace ooe::emu
 
     void UsbCard::advance_to(timebase::Tick t)
     {
+        ++host_depth_; // its own reports reach key(): not a host's call
+        struct Out { unsigned &d; ~Out() { --d; } } out{host_depth_};
         if (t > now_)
             now_ = t;
         // A typed letter's Shift that isn't needed takes no report: the next change goes in its place.

@@ -22,8 +22,12 @@ debuggers' steps say so). On the OO-2's revision 6 it is kept only until the bac
 free again. A card caught up at every check (the sound card's firmware) changes it only when its own interrupt does.
 The serial card and the USB card now say when their next event is (the scheduler's), so neither is caught up at every
 check; the host's calls into them take their time as the run left them (Device::fed_by_host(),
-Decoder::bring_host_fed()). A machine whose DMA is revision 4 keeps nothing, as before. What every machine does is
-unchanged; it costs fewer host instructions (the figures are in the pull request, not pinned).
+Decoder::bring_host_fed()), and each host call into them (a byte, a line, a key, the mouse, a pad) catches the card
+up first and asks its next event again after, as the SD card's insert() does. A host that doesn't turn keeping on
+(Decoder::set_keep_irq()) has both cards caught up at every check, as before. Session::irq() (the panel's lamp,
+`ooe_irq()`, the page's `irq()`) answers fresh after a host's change. A machine whose DMA is revision 4 keeps nothing,
+as before. What every machine does is unchanged; it costs fewer host instructions (the figures are in the pull
+request, not pinned).
 
 The dual-816 card's lock is now by bytes, oo-2's rule (ooe-6502 issue 125; oo-2's hw/design.md, "The lock"), and is the
 default. A locked instruction holds the two bytes its first locked read names (and `$000000` after `$00FFFF`), from that
