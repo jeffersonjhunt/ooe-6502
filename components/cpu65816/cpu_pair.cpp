@@ -132,6 +132,7 @@ namespace ooe::emu
         // direct-page word's wrap), from the CPU's own address.
         Bytes b;
         addr &= 0xFFFFFFu;
+        // By the read route: under the boot shadow and Apple IIe mode's map, reads and writes can go apart (R128-5).
         b.add(key(k, addr, status, at, false));
         b.add(key(k, (addr + 1) & 0xFFFFFFu, status, at, false));
         if (addr == 0x00FFFFu)
@@ -259,7 +260,9 @@ namespace ooe::emu
                 }
                 else if (starts.meets(waiting_on_[o]))
                 {
-                    refused = true; // the waiter goes first; this refusal makes no waiter
+                    // The waiter goes first; this refusal makes no waiter. Never reached in the emulator: the waiter
+                    // retries at its next cycle, and the holder can't start again within 3 cycles (R128-2).
+                    refused = true;
                     waiting_on_[k].n = 0;
                 }
             }

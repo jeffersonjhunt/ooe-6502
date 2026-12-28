@@ -102,13 +102,17 @@
  *   the INC's window. Fails with the other CPU's RAM write to a held byte let through.
  * - lock_start_refused_on_held_second_byte: CPU 1's 8-bit INC of X - 1 (its start names X - 1 and X) beside CPU 0's of
  *   X: the windows never overlap, and starts were refused. Fails with a start checked on its own address alone.
- * - lock_waiter_goes_first: both CPUs INC one word; a start that waited is the next window on the word, never the
- *   holder's again. Fails with the holder let in before the waiter.
+ * - lock_pair_at_page_edge_and_wrap (R128-4): CPU 1's word at the last byte before its private page holds its second
+ *   byte switched: CPU 0's write to the unswitched byte goes ahead, to the switched one never inside. Fails with the
+ *   second byte unswitched. And a word at $00FFFF holds $000000 too: fails without the wrap's byte.
  * - locked_io_register_is_held: TSB and TRB by both CPUs on one register of the CPU card's (DMA channel 0's ADDR): the
  *   windows never overlap. Fails with a locked cycle to an I/O address holding nothing.
  * - dma_write_waits_only_for_held_bytes: a DMA copy ends at the same cycle beside CPU 1's INC on other bytes as beside
  *   WAI, and later beside an INC on its bytes. Fails with DMA's writes held for the whole locked instruction (the first
  *   rule), or not held for the bytes.
+ * - dma_write_survives_lone_cpu_lock (R128-1): CPU 1 in WAI, CPU 0 alone TSBs the byte a DMA copy writes last, over
+ *   16 phases: the copy's byte survives every one. Fails with DMA asking the pair for held bytes while one core runs
+ *   straight to the decoder (none held): DMA's write lost under the TSB's.
  *
  * - cpu1_stz_release_against_cpu0_tsb (ooe-6502 issue 125, oo-2 pull request 61's R61-1): CPU 1 releases a lock with
  *   STZ while CPU 0 takes it with TSB (OODOS's KUNLOCK and KLOCK, and ilk_drop and ilk_take), swept over every relative
@@ -1384,10 +1388,10 @@ namespace
         v += {0x80, static_cast<uint8_t>(-static_cast<int>(v.size() + 2 - loop))};
         return v;
     }
-    /// CPU 0's `cpu0` and CPU 1's `cpu1` loops (CPU 0's from $2800, once CPU 1 is going), run 2 ms on both pair modes,
-    /// each run's windows given to `check`.
+    /// CPU 0's `cpu0` and CPU 1's `cpu1` loops (CPU 0's from $2800, once CPU 1 is going, after `before`), run 2 ms on
+    /// both pair modes, each run's windows given to `check`.
     void both_modes(const std::vector<uint8_t> &cpu0, const std::vector<uint8_t> &cpu1, const Data &data,
-                    const std::function<void(const Windows &)> &check)
+                    const std::function<void(const Windows &)> &check, const std::vector<uint8_t> &before = {})
     {
         constexpr uint16_t AT0 = 0x2800;
         for (const bool exact : {false, true})
@@ -1395,7 +1399,9 @@ namespace
             Windows w;
             Data all = data;
             all.push_back({AT0, cpu0});
-            Dual m(start_cpu1(AT0), cpu1, all, &w, exact);
+            std::vector<uint8_t> start = before; // CPU 0's, before it starts CPU 1
+            start += start_cpu1(AT0);
+            Dual m(start, cpu1, all, &w, exact);
             REQUIRE(m.ok);
             m.rig.run_for(ms(2));
             std::printf("  %s: %zu windows, %zu plain writes\n", exact ? "exact" : "fast", w.done.size(),
@@ -1477,26 +1483,38 @@ TEST(lock_start_refused_on_held_second_byte)
                });
 }
 
-TEST(lock_waiter_goes_first)
+TEST(lock_pair_at_page_edge_and_wrap)
 {
-    // Both CPUs INC one word (16 bits) without end, CPU 1's loop a NOP longer. A start that waited (refused while the
-    // other held the word) is the next window on the word: the holder never starts again before it.
-    constexpr uint32_t X = 0x4500;
-    both_modes(forever({0xC2, 0x20, 0xEE, lo8(X), hi8(X), 0xE2, 0x20}, 0),
-               forever({0xC2, 0x20, 0xEE, lo8(X), hi8(X), 0xE2, 0x20}, 1), {{X, {0, 0}}}, [](const Windows &w) {
-                   unsigned waited = 0, holder_first = 0;
-                   for (size_t i = 1; i < w.done.size(); ++i)
-                   {
-                       const Windows::Window &x = w.done[i];
-                       if (!x.waited)
-                           continue;
-                       ++waited;
-                       // The window before it in the stream: the other CPU's, the hold it waited for.
-                       holder_first += w.done[i - 1].cpu == x.cpu;
-                   }
-                   CHECK(waited > 0);
-                   CHECK_EQ(holder_first, 0u);
-                   CHECK_EQ(w.overlaps(), 0u);
+    // CPU 0's plain writes inside CPU 1's windows on the word at `a`, to `to`.
+    const auto inside = [](const Windows &w, uint32_t a, uint32_t to) {
+        unsigned n = 0;
+        for (const Windows::Window &x : w.done)
+            for (const Windows::Write &v : w.writes)
+                n += x.cpu == 1 && x.a == a && v.cpu == 0 && v.a == to && x.first <= v.at && v.at <= x.last;
+        return n;
+    };
+    // (a) CPU 1's private page at P = $4800, so its $4800 is $4900 in RAM. CPU 1 INCs the word at $47FF (16 bits)
+    // without end: it holds $47FF and its $4800, which is $4900. CPU 0 writes $4800 (a byte CPU 1 doesn't touch) and
+    // $4900 (CPU 1's second byte) without end: its writes to $4800 land inside CPU 1's windows, to $4900 never. Fails
+    // with the second byte held as $4800 (unswitched): the one inside, the other never.
+    {
+        std::vector<uint8_t> privpg = store(NB + B::PRIVPGL, 0x49); // A8-A15 $48, bit 0 ON
+        privpg += store(NB + B::PRIVPGH, 0x00);
+        both_modes(forever({0xA9, 0x11, 0x8D, 0x00, 0x48, 0x8D, 0x00, 0x49}, 0),
+                   forever({0xC2, 0x20, 0xEE, 0xFF, 0x47, 0xE2, 0x20}, 1), {{0x47FF, {0}}, {0x4800, {0, 0}}, {0x4900, {0}}},
+                   [&](const Windows &w) {
+                       CHECK(inside(w, 0x47FF, 0x4800) > 0);
+                       CHECK_EQ(inside(w, 0x47FF, 0x4900), 0u);
+                   },
+                   privpg);
+    }
+    // (b) CPU 1 INCs the word at $00FFFF (16 bits) without end: it holds $00FFFF, $010000 and the wrap's $000000. CPU 0
+    // writes $000000 and $000002 without end: its writes to $000002 land inside CPU 1's windows, to $000000 never. Fails
+    // without the wrap's byte.
+    both_modes(forever({0xA9, 0x22, 0x8D, 0x00, 0x00, 0x8D, 0x02, 0x00}, 0),
+               forever({0xC2, 0x20, 0xEE, 0xFF, 0xFF, 0xE2, 0x20}, 1), {}, [&](const Windows &w) {
+                   CHECK(inside(w, 0x00FFFF, 0x000002) > 0);
+                   CHECK_EQ(inside(w, 0x00FFFF, 0x000000), 0u);
                });
 }
 
@@ -1570,6 +1588,49 @@ TEST(dma_write_waits_only_for_held_bytes)
         later = later || inside > alone;
     }
     CHECK(later);
+}
+
+TEST(dma_write_survives_lone_cpu_lock)
+{
+    // CPU 1 in WAI, so CPU 0 runs alone (straight to the decoder, not through the pair's turns): CPU 0 starts a DMA copy
+    // of 64 bytes of $A5 (RAM to RAM), then TSBs $40 into the byte the copy writes last, without end, `pad` NOPs after
+    // each, swept over 16 phases. DMA's write waits for each TSB (the MLB rule, a lone core's): the byte ends $E5 every
+    // phase. It fails with DMA asking the pair for held bytes when one core runs straight (none are held): the TSB's
+    // write lands over DMA's, and the byte is left $40.
+    using D = DmaController;
+    constexpr uint32_t DMA = 0xF88000, SOURCE = 0x5000, DEST = 0x5100, LAST = DEST + 63;
+    const std::vector<uint8_t> wai = {0x78, 0xCB, 0x80, 0xFD};
+    for (unsigned pad = 0; pad < 16; ++pad)
+    {
+        std::vector<uint8_t> cpu0 = start_cpu1(0);
+        const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+        cpu0[cpu0.size() - 2] = lo8(main0);
+        cpu0[cpu0.size() - 1] = hi8(main0);
+        cpu0 += {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20};
+        cpu0 += store(DMA + D::CONTROL, 0x71);
+        cpu0 += store(DMA + D::CARD, D::CARD_NONE);
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            cpu0 += store(DMA + D::ADDR + i, static_cast<uint8_t>(SOURCE >> 8 * i));
+            cpu0 += store(DMA + D::DEST + i, static_cast<uint8_t>(DEST >> 8 * i));
+        }
+        cpu0 += store(DMA + D::COUNT, 64);
+        cpu0 += store(DMA + D::COUNT + 1, 0x00);
+        cpu0 += store(DMA + D::MODE, D::MEM_TO_MEM);
+        cpu0 += store(DMA + D::CTRL, D::ENABLE | D::REQ);
+        const size_t loop = cpu0.size();
+        cpu0 += {0xA9, 0x40, 0x0C, lo8(LAST), hi8(LAST)}; // lda #$40; tsb LAST
+        cpu0.insert(cpu0.end(), pad, 0xEA);
+        cpu0 += {0x80, static_cast<uint8_t>(-static_cast<int>(cpu0.size() + 2 - loop))};
+        Dual m(cpu0, wai, {{SOURCE, std::vector<uint8_t>(64, 0xA5)}, {DEST, std::vector<uint8_t>(64, 0)}});
+        REQUIRE(m.ok);
+        const DmaController *dma = m.rig.session().machine().find<DmaController>();
+        REQUIRE(dma != nullptr);
+        REQUIRE(m.rig.run_until([&](const Rig &) { return (dma->peek(D::STATUS) & 1) != 0; }, ms(2), cpu_cycles(1)));
+        m.rig.run_for(cpu_cycles(200)); // a TSB or more after the copy's last write
+        CHECK_EQ(m.rig.peek_physical(DEST), 0xA5);
+        CHECK_EQ(m.rig.peek_physical(LAST), 0xE5);
+    }
 }
 
 // ---- a lock's STZ release against the other CPU's TSB (ooe-6502 issue 125) -------------------------------------------
