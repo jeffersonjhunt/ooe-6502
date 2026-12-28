@@ -75,29 +75,16 @@ namespace ooe::emu
         return root_.handle().done();
     }
 
-    std::coroutine_handle<> Resumable816::give(uint8_t v)
+    bool Resumable816::resume(uint8_t v)
     {
         Cycle *c = wait_;
         wait_ = nullptr;
         c->value = v;
         made_any_ = true;
+        const std::coroutine_handle<> h = std::exchange(waiting_, {});
         resumable::running = this; // its frames from here are its arena's
-        return std::exchange(waiting_, {});
-    }
-
-    bool Resumable816::resume(uint8_t v)
-    {
-        give(v).resume();
+        h.resume();
         return root_.handle().done();
-    }
-
-    std::coroutine_handle<> Resumable816::after_pause() noexcept
-    {
-        uint8_t v = 0;
-        if (pair_ && by_turn_)
-            if (Resumable816 *o = pair_->hand_over(k_, v))
-                return o->give(v); // its cycle made by the pair
-        return std::noop_coroutine();
     }
 
     unsigned Resumable816::step_paused(Cpu65816 &core)
@@ -172,8 +159,8 @@ namespace ooe::emu
             status = static_cast<uint8_t>(c.pins | (regs_.e ? BusCycle::STATUS_E : 0) | (lock_ ? BusCycle::STATUS_MLB : 0));
         }
         uint8_t v = 0;
-        by_turn_ = !pair_ || pair_->later(k_, kind, status, cycles_ - 1);
-        if (by_turn_ || !pair_->admit(k_, kind, addr, data, status, cycles_ - 1, c.vector, v))
+        if (!pair_ || pair_->later(k_, kind, status, cycles_ - 1) ||
+            !pair_->admit(k_, kind, addr, data, status, cycles_ - 1, c.vector, v))
         {
             // The other CPU's cycle first, or the lock: paused before this one.
             c.pending = Pending{static_cast<uint8_t>(kind), addr, data, status, c.vector, cycles_ - 1};

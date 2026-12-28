@@ -4,7 +4,7 @@
  * @file cpu_pair.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The dual-816 card's two W65C816S on one bus, interleaved cycle by cycle.
- * @version 0.5.0
+ * @version 0.4.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -333,16 +333,8 @@ namespace ooe::emu
         uint8_t make(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t at);
         /// CPU `k`'s instruction run from its snapshot to `limit`: true when it is whole.
         bool run(unsigned k, uint64_t limit);
-        /// (0.3.0) The same by the resumable core: begun or continued from its paused cycle. True when an
-        /// instruction is whole: (0.5.0) core `k`'s, or, with both interleaved, the other's, handed the turn
-        /// (hand_over()); done_ says whose.
+        /// (0.3.0) The same by the resumable core: begun or continued from its paused cycle. True when it is whole.
         bool run_fast(unsigned k, uint64_t limit);
-        /// (0.5.0, issue 126) Core `k`'s resumable instruction paused before a cycle the other core's comes first
-        /// for: the other's paused cycle made here, as the fast loop's next run_fast() would make it, and that
-        /// core to go on at once from its coroutine (a direct hand-over, the loop not gone back to); nullptr where
-        /// the loop decides (the other between instructions, not yet checked in this step, its cycle refused).
-        /// `v`: the made cycle's data.
-        Resumable816 *hand_over(unsigned k, uint8_t &v);
         bool run_mode(unsigned k, uint64_t limit) { return exact_ ? run(k, limit) : run_fast(k, limit); }
         /// CPU `k`'s instruction under way by the resumable core dropped (a reset, RUN1 cleared, a mode change).
         void drop_fast(unsigned k);
@@ -431,9 +423,6 @@ namespace ooe::emu
         unsigned last_holder_{NOBODY};
         bool waiting_[CPUS]{}; ///< refused by the lock, to repeat
         bool checked_[CPUS]{}; ///< (0.3.0) the resumable core's instruction checked against its core in this step()
-        /// (0.5.0, issue 126) The core whose coroutine ran last in run_fast()'s chain of hand-overs (hand_over()).
-        unsigned runner_{0};
-        Turn done_{}; ///< (0.5.0) run_fast()'s: the core whose instruction came whole, and its cycles
         bool letting1_{false}; ///< CPU 1's lock is let go when its last write lands
         // CPU 1's last write to memory, until it lands: CPU 0's read of the same place before then reads `old`.
         bool shadow_{false};
