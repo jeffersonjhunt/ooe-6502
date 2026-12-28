@@ -4,7 +4,7 @@
  * @file serial_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The serial card (module 6): a TL16C552A, its CPLD's registers, and a link to its VIA.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-11-28
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -72,6 +72,11 @@ namespace ooe::emu
         bool irq() const override { return chip_.com(0).irq() || chip_.com(1).irq() || chip_.lpt().irq(); }
         bool timed() const override { return true; }
         void advance_to(timebase::Tick t) override { chip_.advance_to(t); }
+        /// (issue 126) Scheduled: the chip says when it next changes with no access (Tl16c552a::next_event()), and
+        /// the host's calls (the terminal's keys, paced bytes, the lines) take its time as the run left it.
+        bool scheduled() const override { return true; }
+        timebase::Tick next_event() const override { return chip_.next_event(); }
+        bool fed_by_host() const override { return true; }
         bool drq() const override;
         uint8_t dack_read(bool tc) override;
         void dack_write(uint8_t data, bool tc) override;

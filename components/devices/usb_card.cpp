@@ -425,6 +425,28 @@ namespace ooe::emu
         pads_[n] = pressed;
     }
 
+    timebase::Tick UsbCard::next_event() const
+    {
+        // advance_to()'s three, each at its time (or at the next tick, if due already): a change queued, when it
+        // may be reported and the machine has taken the last character (or TAKE_MS has passed); a button change, when
+        // the last is done with; the held key's next repeat.
+        const auto at = [this](timebase::Tick t) { return std::max(t, now_ + 1); };
+        timebase::Tick e = NO_EVENT;
+        if (!pending_.empty())
+        {
+            timebase::Tick t = next_report_;
+            if (waiting_to_be_taken())
+                t = std::max(t, strobed_at_ + ms(TAKE_MS));
+            e = std::min(e, at(t));
+        }
+        if (!buttons_.empty())
+            e = std::min(e, buttons_free() ? now_ + 1
+                                           : at(std::min(buttons_seen_ ? next_buttons_ : NO_EVENT, buttons_deadline_)));
+        if (held_ && down_[held_])
+            e = std::min(e, at(next_repeat_));
+        return e;
+    }
+
     void UsbCard::advance_to(timebase::Tick t)
     {
         if (t > now_)

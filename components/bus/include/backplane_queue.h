@@ -4,7 +4,7 @@
  * @file backplane_queue.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The dual-816 card's backplane: its write queue, its order, the poll after an I/O access and the /IRQ hold.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-26
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -121,6 +121,8 @@ namespace ooe::emu
         /// The backplane cards' interrupts held off CPU `cpu`'s /IRQ at bus cycle `n`: a poll is due after its last
         /// I/O access.
         bool held(unsigned cpu, uint64_t n) const { return n < hold_[cpu % CPUS]; }
+        /// The bus cycle CPU `cpu`'s hold ends (held() false from it on).
+        uint64_t hold_end(unsigned cpu) const { return hold_[cpu % CPUS]; }
 
         /// A bus master's take asked at `n`, `cycles` long: it goes after what is queued. @return its first cycle
         uint64_t take(uint64_t n, uint64_t cycles)

@@ -4,7 +4,7 @@
  * @file usb_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's USB card (module ID B): keyboard, mouse, game port and speaker.
- * @version 0.5.1
+ * @version 0.6.0
  * @date 2026-12-10
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -320,6 +320,11 @@ namespace ooe::emu
         bool irq() const override { return (isr_ & ien_ & irq_mask_) != 0; }
         bool timed() const override { return true; }
         void advance_to(timebase::Tick t) override;
+        /// (issue 126) Scheduled: the next report, button change or repeat advance_to() would make with no access;
+        /// the host's calls (keys, the mouse, the pads) take its time as the run left it.
+        bool scheduled() const override { return true; }
+        timebase::Tick next_event() const override;
+        bool fed_by_host() const override { return true; }
         bool drq() const override { return fifo_count_ != 0; }
         uint8_t dack_read(bool tc) override;
 

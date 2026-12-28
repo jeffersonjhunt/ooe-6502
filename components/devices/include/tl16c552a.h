@@ -4,7 +4,7 @@
  * @file tl16c552a.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief TL16C552A: two 16550-class UARTs and a parallel port, the serial card's chip.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-11-28
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -103,6 +103,7 @@
  * and a received byte's format checked against LCR's.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -114,6 +115,9 @@
 
 namespace ooe::emu
 {
+    /// next_event()'s answer for a part waiting on nothing (Device::NO_EVENT's value).
+    inline constexpr timebase::Tick CHIP_NO_EVENT = UINT64_MAX;
+
     /// One of the TL16C552A's two 16550-class UARTs.
     class UartChannel : public SerialLine
     {
@@ -143,6 +147,9 @@ namespace ooe::emu
         void reset();
         /// Time has reached master tick `t` (the card's catch-up).
         void advance_to(timebase::Tick t);
+        /// (issue 126) The first tick at which advance_to() would change something with no access: a character
+        /// shifted out, a paced byte in (or one to start), the receive timeout; or CHIP_NO_EVENT.
+        timebase::Tick next_event() const;
         timebase::Tick now() const { return now_; }
         /// The crystal, and the unit the chip counts in: a clock is XTAL's ticks_per_cycle() (109,375 / 704
         /// ticks), so a 704th of a tick.
@@ -271,6 +278,8 @@ namespace ooe::emu
         void reset();
         /// Time has reached master tick `t`.
         void advance_to(timebase::Tick t);
+        /// (issue 126) BUSY's or ACK's end, or CHIP_NO_EVENT.
+        timebase::Tick next_event() const;
         timebase::Tick now() const { return now_; }
         /// The ACK interrupt latched and enabled.
         bool irq() const { return irq_latch_ && (control_ & CTRL_IRQEN); }
@@ -333,6 +342,11 @@ namespace ooe::emu
             com1_.advance_to(t);
             com2_.advance_to(t);
             lpt_.advance_to(t);
+        }
+        /// (issue 126) The first of the three's next events.
+        timebase::Tick next_event() const
+        {
+            return std::min({com1_.next_event(), com2_.next_event(), lpt_.next_event()});
         }
         void reset()
         {

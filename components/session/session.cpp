@@ -191,6 +191,7 @@ namespace ooe::emu
         cpu816_ = std::move(cpu816);
         console_ = std::move(console);
         machine_ = std::move(machine);
+        machine_->bus().set_keep_irq(true); // run_core() and run_pair() say when the host has had its turn
         card_ = machine_->find<ConsoleCard>();
         cards_ = Cards{machine_->find<BackplaneBridge>(), machine_->find<VideoCard>(), machine_->find<UsbCard>(),
                        machine_->find<Disk2Card>(),       machine_->find<SoundCard3>(), machine_->find<SdCard>(),
@@ -622,6 +623,7 @@ namespace ooe::emu
         const uint64_t begin = cpu.cycles();
         const uint64_t end = begin + budget;
         Decoder &bus = machine_->bus();
+        bus.host_changed(); // the host's calls since the last run (keys, media, switches)
         while (cpu.cycles() < end)
         {
             if (card_ && card_->take_start())
@@ -689,13 +691,17 @@ namespace ooe::emu
                 cpu.nmi();
             if (cpu.cycles() >= next_service_)
             {
+                bus.bring_host_fed();
                 service();
+                bus.host_changed(); // the console's input
                 next_service_ = cpu.cycles() + SERVICE_CYCLES;
             }
             if (one)
                 break;
         }
+        bus.bring_host_fed(); // as the run leaves them, for the host's calls
         service(); // what the last stretch printed
+        bus.host_changed();
         r.cycles = cpu.cycles() - begin;
         return r;
     }
@@ -707,6 +713,7 @@ namespace ooe::emu
         const uint64_t begin = cpu.cycles();
         const uint64_t end = begin + budget;
         Decoder &bus = machine_->bus();
+        bus.host_changed(); // the host's calls since the last run (keys, media, switches)
         while (cpu.cycles() < end)
         {
             if (card_ && card_->take_start())
@@ -749,11 +756,15 @@ namespace ooe::emu
                 cpu.nmi();
             if (cpu.cycles() >= next_service_)
             {
+                bus.bring_host_fed();
                 service();
+                bus.host_changed(); // the console's input
                 next_service_ = cpu.cycles() + SERVICE_CYCLES;
             }
         }
+        bus.bring_host_fed(); // as the run leaves them, for the host's calls
         service(); // what the last stretch printed
+        bus.host_changed();
         r.cycles = cpu.cycles() - begin;
         return r;
     }

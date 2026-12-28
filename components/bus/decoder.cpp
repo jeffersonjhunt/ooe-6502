@@ -45,6 +45,7 @@ namespace ooe::emu
 
     void Decoder::reset()
     {
+        irq_changed();
         bridge_->reset();
         if (master_)
             master_->reset();
@@ -54,6 +55,7 @@ namespace ooe::emu
 
     void Decoder::pulse_reset()
     {
+        irq_changed();
         bridge_->reset_pulse();
         if (master_)
             master_->reset();
@@ -132,6 +134,7 @@ namespace ooe::emu
 
     void Decoder::reschedule(const Device &device)
     {
+        irq_changed();
         for (size_t i = 0; i < slots_.size(); ++i)
         {
             if (slots_[i].device == &device)
@@ -460,6 +463,8 @@ namespace ooe::emu
                 timed_.push_back(slot);
             if (timed && !scheduled)
                 every_.push_back(slot);
+            if (scheduled && m.device->fed_by_host())
+                host_fed_.push_back(slot);
             schedule(slot);
         }
         slot_of_.push_back(slot);
@@ -480,6 +485,7 @@ namespace ooe::emu
 
     uint32_t Decoder::device_offset(const Mapping &m, uint32_t where) const
     {
+        irq_changed(); // every access to a device's registers comes through here
         const uint32_t off = where - m.first;
         const uint32_t size = mirror_[static_cast<size_t>(&m - mappings_.data())];
         return size ? off % size : off; // a chip decodes its own low lines only
@@ -533,7 +539,10 @@ namespace ooe::emu
         const unsigned stolen = master_ ? master_->take_bus(*this) : 0; // RDY: the master goes first
         last_granted_ = granting_;
         if (vector_pull_ && !write)
-            bridge_->vector_fetch(addr, last_cpu_write_); // VPB: the bridge sees the fetch before it routes it
+        {
+            irq_changed(); // the bridge's acknowledge
+            bridge_->vector_fetch(addr, last_cpu_write_);
+        } // VPB: the bridge sees the fetch before it routes it
         r = route(addr, vector_pull_, write);
         const Mapping *m = find(r.where);
         const unsigned waits = m ? m->wait : 0u; // /WAIT, which the north bridge turns into RDY
@@ -584,6 +593,7 @@ namespace ooe::emu
 
     void Decoder::poke(uint16_t addr, uint8_t data)
     {
+        irq_changed();
         const Route r = route(addr, false, true);
         if (const Mapping *m = find(r.where))
             m->device->poke(device_offset(*m, r.where), data);
@@ -658,9 +668,28 @@ namespace ooe::emu
     [[gnu::always_inline]] inline void Decoder::catch_up_irq()
     {
         check_clock();
+        checked_ = std::max(checked_, now_);
         const Tick t = timeline_.tick_of(now_);
         for (const size_t i : every_)
-            bring(slots_[i], now_, t);
+        {
+            // Caught up at every check (no events: the sound card's firmware). The kept lines stay unless its
+            // interrupt output changed: its catch-up reaches nothing else a line is made from.
+            Slot &s = slots_[i];
+            if (s.synced < now_)
+            {
+                if (!irq_keepable())
+                {
+                    s.device->advance_to(t);
+                    s.synced = now_;
+                    continue;
+                }
+                const bool was = s.device->irq();
+                s.device->advance_to(t);
+                s.synced = now_;
+                if (s.device->irq() != was)
+                    irq_changed();
+            }
+        }
         if (!events_.empty())
         {
             due_.clear();
@@ -683,32 +712,68 @@ namespace ooe::emu
         }
     }
 
+    bool Decoder::keep_irq(unsigned cpu, bool line)
+    {
+        // Kept until something changes it (irq_changed()) or the bridge's time does (irq_steady_until()).
+        irq_line_[cpu] = line;
+        irq_until_[cpu] = queue_ ? bridge_->irq_steady_until(cpu, now_) : UINT64_MAX;
+        irq_kept_[cpu] = irq_keepable();
+        return line;
+    }
+
+    void Decoder::bring_host_fed()
+    {
+        for (const size_t i : host_fed_)
+        {
+            bring(slots_[i], checked_);
+            schedule(i);
+        }
+    }
+
+    void Decoder::host_changed()
+    {
+        irq_changed();
+        for (size_t i = 0; i < slots_.size(); ++i)
+            schedule(i);
+    }
+
     void Decoder::irq_both(bool &cpu0, bool &cpu1)
     {
         catch_up_irq();
-        if (queue_)
+        if (irq_kept_[0] && irq_kept_[1] && now_ < irq_until_[0] && now_ < irq_until_[1])
         {
-            bridge_->cpu_irqs(now_, cpu0, cpu1);
+            cpu0 = irq_line_[0];
+            cpu1 = irq_line_[1];
             return;
         }
-        cpu0 = false;
-        cpu1 = false;
-        for (const Device *d : irq_wired_)
-            cpu0 = cpu0 || d->irq();
+        if (queue_)
+            bridge_->cpu_irqs(now_, cpu0, cpu1);
+        else
+        {
+            cpu0 = false;
+            cpu1 = false;
+            for (const Device *d : irq_wired_)
+                cpu0 = cpu0 || d->irq();
+        }
+        keep_irq(0, cpu0);
+        keep_irq(1, cpu1);
     }
 
     bool Decoder::irq(unsigned cpu)
     {
         catch_up_irq();
+        cpu %= 2;
+        if (irq_kept_[cpu] && now_ < irq_until_[cpu])
+            return irq_line_[cpu];
         if (queue_) // the OO-2's revision 6: the bridge routes the cards' interrupts, and holds them
-            return bridge_->cpu_irq(cpu, now_);
+            return keep_irq(cpu, bridge_->cpu_irq(cpu, now_));
         if (cpu != 0)
-            return false; // the wires are CPU 0's
+            return keep_irq(cpu, false); // the wires are CPU 0's
         for (const Device *d : irq_wired_)
         {
             if (d->irq())
-                return true;
+                return keep_irq(cpu, true);
         }
-        return false;
+        return keep_irq(cpu, false);
     }
 } // namespace ooe::emu

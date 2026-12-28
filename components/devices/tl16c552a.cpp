@@ -325,6 +325,27 @@ namespace ooe::emu
             paced_.push_back(static_cast<uint8_t>(c));
     }
 
+    timebase::Tick UartChannel::next_event() const
+    {
+        // advance_to()'s steps, from now_: a paced byte to start goes at the next advance; else the nearest of the
+        // shift's end, the paced byte's arrival and the timeout, in whole ticks (rounded up, as advance_to() counts).
+        if (!paced_on_ && !paced_.empty() && (!paced_honour_ || rts()))
+            return now_ + 1;
+        uint64_t units = UINT64_MAX;
+        if (shifting_)
+            units = std::min(units, shift_left_);
+        if (paced_on_)
+            units = std::min(units, paced_left_);
+        if (fifos() && !rx_.empty() && !timeout_)
+        {
+            const uint64_t timeout = 4 * char_units();
+            units = std::min(units, timeout > idle_ ? timeout - idle_ : 0);
+        }
+        if (units == UINT64_MAX)
+            return CHIP_NO_EVENT;
+        return now_ + std::max<uint64_t>(1, (units + UNITS_PER_TICK - 1) / UNITS_PER_TICK);
+    }
+
     void UartChannel::advance_to(timebase::Tick t)
     {
         if (t <= now_)
@@ -458,6 +479,15 @@ namespace ooe::emu
     {
         data_ = data;
         strobe();
+    }
+
+    timebase::Tick ParallelPort::next_event() const
+    {
+        if (busy_left_)
+            return now_ + busy_left_;
+        if (ack_left_)
+            return now_ + ack_left_;
+        return CHIP_NO_EVENT;
     }
 
     void ParallelPort::advance_to(timebase::Tick t)

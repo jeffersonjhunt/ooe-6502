@@ -146,7 +146,10 @@ namespace ooe::emu
             stolen += master_->take_bus(*this);
         last_granted_ = granting_;
         if (vector_pull_ && !write && (addr & 0xFF0000) == 0)
+        {
+            irq_changed(); // the bridge's acknowledge
             bridge_->vector_fetch_long(addr, status_, last_cpu_write_); // as access() does, with the pins
+        }
         const Mapping *m = nullptr;
         const PageRoute *const page = route_page(addr, write, r, m);
         last_page_ = page;
@@ -242,6 +245,7 @@ namespace ooe::emu
     {
         if (!external_ || external_held_)
             return 0;
+        irq_changed(); // the external master's cycles, and its card's state
         const uint64_t start = now_;
         if (queue_ && timed && queue_->free_at() > now_)
             now_ = queue_->free_at(); // revision 6: the queue drains before the grant (hw/design.md, proposed S1)
