@@ -1,4 +1,4 @@
-// Emulator.swift — the app's machine: the OO-2 0.14 kit by default, or the OO-1 1.0 kit or a machine file
+// Emulator.swift — the app's machine: the OO-2 0.16 kit by default, or the OO-1 1.0 kit or a machine file
 // (Machines.swift), run a budget of cycles each display frame, as the web page runs it (apps/web/ui/src/port/
 // wasm-port.ts).
 //
@@ -36,7 +36,7 @@
 // The keyboard (ooe-6502 issue 73, the owner 2026-12-20): letters come as the Mac makes them, its own Caps Lock
 // included. The app keeps no Caps Lock, shows no CAPS lamp and never sends the Caps Lock key; a letter goes with
 // Shift when its case differs from the card's own Caps Lock (C API 0.10.0's ooe_usb_caps_lock(): none on the OO-2's
-// firmware 1.2, kit oo2/0.14; on from power-up on the OO-1's card). Machine ▸ Break (⌘.) is the USB keyboard's Pause, OODOS 2.x's Break: twice within a
+// firmware 1.2, from kit oo2/0.14; on from power-up on the OO-1's card). Machine ▸ Break (⌘.) is the USB keyboard's Pause, OODOS 2.x's Break: twice within a
 // second is the ROM's monitor. F15 is Pause too, where a keyboard has one (OOEKit's KeyMap).
 //
 // Machine ▸ Save SD Card As… (either machine) keeps a copy of the card: its changes written to its own file first,

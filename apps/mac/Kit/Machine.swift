@@ -128,7 +128,7 @@ public final class Machine {
     public var usbQueued: UInt32 { ooe_usb_queued(m) }
     public func usbDropKeys() { ooe_usb_drop_keys(m) }
     /// The card's own Caps Lock (C API 0.10.0): on from power-up on the OO-1's card and the OO-2's before firmware 1.2,
-    /// off on firmware 1.2 (kit oo2/0.14), which keeps none; false without the card. The keyboard types a letter with
+    /// off on firmware 1.2 (kit oo2/0.14 on), which keeps none; false without the card. The keyboard types a letter with
     /// Shift when the Mac's character's case differs from it.
     public var usbCapsLock: Bool { ooe_usb_caps_lock(m) }
     /// The keyboard's lights as they show (C API 0.5.0), nil without the card. On the OO-2's card with firmware 1.1 Caps
