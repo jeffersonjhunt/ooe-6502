@@ -1,7 +1,7 @@
 // OOEOO2UITests.swift — the OO-2 driven as a person drives it (docs/plans/oo2-mac.md, M7, M8 and "The latest OODOS"):
-// the app opens the 0.14 kit at launch, its OODOS card is fetched from the site into the run's own support folder and
+// the app opens the 0.16 kit at launch, its OODOS card is fetched from the site into the run's own support folder and
 // checked, and the machine boots the app's own OODOS card to SYSTEM:/>, where VER answers, and File ▸ OO-1 1.0 Kit
-// and OO-2 0.14 Kit switch machines; a pointer naming OODOS 2.3.1 has that card fetched and booted at launch instead; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
+// and OO-2 0.16 Kit switch machines; a pointer naming OODOS 2.3.1 has that card fetched and booted at launch instead; Break (F15, ⌘.) twice is the ROM's monitor; the 65816's debugger
 // halts, steps and runs it, and a 24-bit breakpoint at the ROM's putc stops it when the monitor echoes a key; MKDIR
 // changes the card, which Save SD Card As… copies and Eject writes back to its own file. At the ROM's monitor (a blank
 // card: "boot: no FAT volume on the card"), with no fetch: the front panel's 24 switches and lamps, DEP and EXAM at
@@ -178,13 +178,13 @@ final class OOEOO2UITests: XCTestCase {
         // File has the way to the OO-1, and back.
         menu(app, "File", "OO-1 1.0 Kit")
         XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-1 ") }, main.title)
-        menu(app, "File", "OO-2 0.14 Kit")
+        menu(app, "File", "OO-2 0.16 Kit")
         XCTAssertTrue(eventually(10) { main.title.hasPrefix(self.titled + "OO-2 ") }, main.title)
     }
 
-    /// OOE_UI_CARD's card for kit oo2/0.14 (OOEOO2CardUITests' variable: a path or URL of an `oodos2-<version>.img`
+    /// OOE_UI_CARD's card for kit oo2/0.16 (OOEOO2CardUITests' variable: a path or URL of an `oodos2-<version>.img`
     /// or `.img.gz`, with OOE_UI_CARD_SHA256 its sha256), its image and version; nil with none named.
-    private func cardFor014() throws -> (image: Data, version: String)? {
+    private func cardFor016() throws -> (image: Data, version: String)? {
         let env = ProcessInfo.processInfo.environment
         guard let named = env["OOE_UI_CARD"], !named.isEmpty else { return nil }
         guard let url = named.contains("://") ? URL(string: named) : URL(fileURLWithPath: named) else {
@@ -217,12 +217,12 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     func testAPointerNamingAnotherOODOSHasItsCardBootedAtLaunch() throws {
-        // A pointer of the test's naming another OODOS for the app's kit, oo2/0.14, has that card booted in place of
-        // the app's own. Until OODOS 2.14's card is published (oodos issue 183), the card is OOE_UI_CARD's, one built
-        // from oodos main for 0.14, kept in the support folder's Cards beforehand as a fetched card is kept (so no
-        // fetch: the app's own card's test fetches). Without one, skipped.
-        guard let card = try cardFor014() else {
-            throw XCTSkip("needs OOE_UI_CARD: a card for kit oo2/0.14 until OODOS 2.14's is published")
+        // A pointer of the test's naming another OODOS for the app's kit, oo2/0.16, has that card booted in place of
+        // the app's own. The card is OOE_UI_CARD's (a candidate's, or one built from oodos main for 0.16), kept in the
+        // support folder's Cards beforehand as a fetched card is kept (so no fetch: the app's own card's test fetches).
+        // Without one, skipped.
+        guard let card = try cardFor016() else {
+            throw XCTSkip("needs OOE_UI_CARD: a card for kit oo2/0.16")
         }
         let name = "oodos2-\(card.version).img"
         try FileManager.default.createDirectory(at: cards, withIntermediateDirectories: true)
@@ -231,7 +231,7 @@ final class OOEOO2UITests: XCTestCase {
         let imageSum = SHA256.hash(data: card.image).map { String(format: "%02x", $0) }.joined()
         let pointer = support.appendingPathComponent("latest.json")
         try Data("""
-            {"version": "\(card.version)", "kit": "oo2/0.14",
+            {"version": "\(card.version)", "kit": "oo2/0.16",
              "url": "https://assets.oneoffendeavors.com/oo-2/oodos/\(card.version)/\(name).gz",
              "gzipSha256": "\(gzSum)", "imageSha256": "\(imageSum)"}
             """.utf8).write(to: pointer)
@@ -456,7 +456,7 @@ final class OOEOO2UITests: XCTestCase {
     }
 
     /// A letter typed on the OO-2's screen comes in the Mac's case: Q as $71 with the Mac's Caps Lock off, $51 with it
-    /// on (kit oo2/0.14's card keeps no Caps Lock; the app sends Shift as the Mac's character needs).
+    /// on (kit oo2/0.16's card, firmware 1.2, keeps no Caps Lock; the app sends Shift as the Mac's character needs).
     func testALetterOnTheScreenComesInTheMacsCase() throws {
         let code = NSEvent.modifierFlags.contains(.capsLock) ? "51" : "71"
         let (app, terminal) = try atTheMonitor()

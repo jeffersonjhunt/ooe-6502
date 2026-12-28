@@ -1,4 +1,4 @@
-// OO2WindowTests.swift — the OO-2's window's parts through OOEKit, on kit 0.14 at the ROM's monitor (no card): the
+// OO2WindowTests.swift — the OO-2's window's parts through OOEKit, on kit 0.16 at the ROM's monitor (no card): the
 // C API 0.5.0 wrappers the window reads (lights816()'s A20-A23 and TOPRAM, usbLeds, traceLong()'s bank), the
 // keyboard's letters by the card's own Caps Lock (0.10.0's usbCapsLock) on each kit family,
 // and the 24-bit breakpoints (docs/plans/oo2-mac.md, M8): a label in the ROM's bank stops the machine there, an
@@ -9,7 +9,7 @@ import Testing
 
 @testable import OOEKit
 
-/// Kit 0.14 at its ROM's monitor, with no card.
+/// Kit 0.16 at its ROM's monitor, with no card.
 func oo2AtTheMonitor() throws -> Machine {
     let m = try openedOO2()
     let said = run(m, until: oo2Monitor, frames: 900)
@@ -56,7 +56,7 @@ let consoleCtrl: UInt8 = 0x06, ctrlTopram: UInt8 = 0x10
     #expect(top[36] == 1)
 }
 
-@Test func theMacsCapsLockKeyIsNeverSentAndTheLightIsTheProgramsOnKit014() throws {
+@Test func theMacsCapsLockKeyIsNeverSentAndTheLightIsTheProgramsOnKit016() throws {
     // Firmware 1.2 keeps no Caps Lock (ooe-6502 issue 73): none in the card, its light dark until a program writes
     // LEDS, and the Mac's Caps Lock key (flagsChanged) goes nowhere.
     let m = try oo2AtTheMonitor()
@@ -98,7 +98,7 @@ private func cooked(_ shifts: [Bool], cardCaps: Bool) -> String {
     zip("MixedCase", shifts).map { ch, shift in shift != cardCaps ? ch.uppercased() : ch.lowercased() }.joined()
 }
 
-@Test func mixedCaseComesOutAsTypedOnKit014() throws {
+@Test func mixedCaseComesOutAsTypedOnKit016() throws {
     let m = try openedOO2() // firmware 1.2: no Caps Lock in the card
     #expect(!m.usbCapsLock)
     for shifts in lettersTyped(on: m) { #expect(cooked(shifts, cardCaps: m.usbCapsLock) == "MixedCase") }

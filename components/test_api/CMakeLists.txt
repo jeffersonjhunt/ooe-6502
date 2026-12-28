@@ -46,7 +46,7 @@ endif()
 
 # --- the CMake package (the build tree's) ----------------------------------------------------------------
 export(TARGETS emu_test_api emu_test_time emu_session_testhooks emu_machine_testhooks emu_devices_testhooks
-               emu_minimp3 emu_debug emu_cpu6502 emu_cpu65816 emu_bus emu_timebase emu_log
+               emu_minimp3 emu_debug65816 emu_debug emu_cpu6502 emu_cpu65816 emu_bus emu_timebase emu_log
        NAMESPACE ooe:: FILE "${PROJECT_BINARY_DIR}/ooe-6502Targets.cmake")
 file(CONFIGURE OUTPUT "${PROJECT_BINARY_DIR}/ooe-6502Config.cmake" CONTENT [[# ooe-6502's build tree as a package (components/test_api/CMakeLists.txt). Components: test_api (ooe::test_api).
 foreach(_ooe_c ${ooe-6502_FIND_COMPONENTS})
@@ -71,8 +71,9 @@ endif()
 
 # --- the pkg-config file ----------------------------------------------------------------------------------
 set(emu_pc_libs)
-foreach(t emu_test_api emu_session_testhooks emu_machine_testhooks emu_devices_testhooks emu_debug emu_cpu6502
-          emu_cpu65816 emu_bus emu_minimp3 emu_log) # each before what it needs
+foreach(t emu_test_api emu_session_testhooks emu_machine_testhooks emu_devices_testhooks emu_debug65816 emu_debug
+          emu_cpu6502 emu_cpu65816 emu_bus emu_minimp3 emu_log) # each before what it needs (the session's breakpoints:
+          # emu_debug65816, ooe-6502 issue 127)
     get_target_property(dir ${t} BINARY_DIR) # a single-config build's: the presets' (Makefiles, Ninja)
     file(RELATIVE_PATH dir "${PROJECT_BINARY_DIR}" "${dir}")
     string(APPEND emu_pc_libs " \${builddir}/${dir}/$<TARGET_FILE_NAME:${t}>")

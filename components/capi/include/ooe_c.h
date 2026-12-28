@@ -4,7 +4,7 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.13.0
+ * @version 0.14.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -79,6 +79,12 @@
  * ooe_cpu_state(), ooe_cycles_cpu() and ooe_step_cpu(): CPU 1 in a debugger (ooe-6502 issue 114); and OOE_TRACE_CPU1, a trace row's flag
  * for a cycle of CPU 1's. ooe_set_cpu1() now also sets the switch for the open machine's next ooe_power_cycle(), as a
  * setting does (0.12.0's wasn't yet in a release). Additions only otherwise: every 0.12 call is as it was.
+ *
+ * 0.14.0 added, at the end of the 65816's group, the emulator's own fetch breakpoints (a Debugger816's, as the emu
+ * app's debugger has them; ooe-6502 issue 127): ooe_add_breakpoint(), ooe_remove_breakpoint(),
+ * ooe_clear_breakpoints() and ooe_breakpoint_hit(), for either CPU. On the OO-2's north bridge revision 6 the Console
+ * card's own compare never sees a fetch from the CPU card's RAM or flash unless MONSEL names that CPU, as on the real
+ * card; these do, and halt the card as its compare would. Additions only: every 0.13 call is as it was.
  */
 
 #include <stdbool.h>
@@ -90,7 +96,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 13
+#define OOE_C_VERSION_MINOR 14
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
@@ -401,6 +407,18 @@ unsigned ooe_disassemble_long(const ooe_machine *m, uint32_t addr, bool m8, bool
 const char *ooe_symbol_at_long(const ooe_machine *m, uint32_t addr);
 /** A 24-bit address from "FF1234", "$FF1234", "FF:1234" or a label. @return it, or -1 */
 int32_t ooe_resolve_long(const ooe_machine *m, const char *text);
+/** (0.14.0) The emulator's own fetch breakpoint at A0-A23 `addr` (PBR and PC), asked before each instruction of
+ *  either CPU (CPU 1's too while it is fitted): one that matches halts the Console card there, as its own
+ *  compare does (STATUS's hit, LADDR and LSTAT the fetch's, the physical address the bridge routes it to), and CONT
+ *  runs on past it. Kept through power cycles. @return false on a 6502 machine, one with no Console card, or none */
+bool ooe_add_breakpoint(ooe_machine *m, uint32_t addr);
+/** (0.14.0) @return whether one was armed at `addr` */
+bool ooe_remove_breakpoint(ooe_machine *m, uint32_t addr);
+/** (0.14.0) All of them off. */
+void ooe_clear_breakpoints(ooe_machine *m);
+/** (0.14.0) Halted at one of these breakpoints, the card holding the CPUs since: its PBR:PC in *addr (may be NULL).
+ *  @return the CPU that fetched there (0 or 1), or -1 if not */
+int ooe_breakpoint_hit(const ooe_machine *m, uint32_t *addr);
 
 /* --- the clock --------------------------------------------------------------------------------------- */
 
