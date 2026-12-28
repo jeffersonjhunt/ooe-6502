@@ -21,7 +21,10 @@ read to its last write. The other CPU waits only for those bytes: a start that w
 locked cycle, and the CPU that waited goes first when they are free. A locked instruction on a card's register holds it
 the same way against the other CPU's locked cycles. DMA's writes to RAM wait only for a byte that is held. `lock=address`
 on CPU 1's line names this rule; `lock=card` keeps the first rule, which held off every write of the other CPU's and
-DMA's for the whole locked instruction.
+DMA's for the whole locked instruction. Kit `oo2/0.16` with the CPU 1 switch on now follows the rule by bytes (its CPU 1
+line has no `lock=` word); `lock=card` keeps the old rule there. With one CPU, or only one of the two running (the other
+in WAI, parked, held in reset or stopped), DMA's writes still wait for the whole locked instruction (the MLB rule),
+where the spec has them wait for the held bytes alone: only the timing differs.
 
 Kit `oo2/0.16`, the dual-816 CPU card's (oo-2 issue 56, Dual-816 R1): oo-2's machine file with `northbridge oo2
 rev=6`, `dma ... rev=5` and CPU 1's line (fitted only with the CPU 1 switch on, off by default), and BIOS 0.16, which

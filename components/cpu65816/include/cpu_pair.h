@@ -146,8 +146,10 @@ namespace ooe::emu
         /// last write lands). The bus asks it (Decoder::set_lock_holder()) for the DMA controller and the external grant,
         /// so a CPU that has stopped (parked, held in reset, in WAI or STP) holds neither.
         bool holds_lock(unsigned cpu) const override { return by_address_ ? held_[cpu % CPUS].n != 0 : holder_ == cpu; }
-        /// (0.4.0) The lock by bytes (the default): DMA asks by address (holds_byte()).
-        bool by_bytes() const override { return by_address_; }
+        /// (0.4.0) The lock by bytes (the default), while both cores run through the pair's turns (admit()): DMA asks
+        /// by address (holds_byte()). With one core running (the other in WAI, parked, held in reset or stopped) it
+        /// runs straight to the decoder and no bytes are held, so DMA keeps the MLB rule, as with no pair (R128-1).
+        bool by_bytes() const override { return by_address_ && interleaving_; }
         /// (0.4.0) Either CPU holds the RAM byte at bus address `where` (DMA's question, the lock by bytes).
         bool holds_byte(uint32_t where) const override
         {
@@ -173,9 +175,17 @@ namespace ooe::emu
         ///   - So a CPU inside its sequence never waits, both may hold bytes at once, and no byte is shared.
         ///   - I/O: a locked instruction on a card's register holds its addresses as on RAM.
         ///   - DMA's writes to RAM wait only for a held byte, either byte of a word (by_bytes(), holds_byte(): narrowed
-        ///     DMA, the owner, 2026-12-27); its reads never wait.
+        ///     DMA, the owner, 2026-12-27); its reads never wait. With one CPU (no pair), or one core running, DMA
+        ///     keeps the MLB rule: its writes wait for the whole locked instruction. The spec has them wait for CPU 0's
+        ///     held bytes alone; only the timing differs (R128-3).
         ///   - Clearing RUN1 empties CPU 1's held and waiting bytes; the external grant waits on holds_lock(), a CPU
         ///     inside a sequence.
+        /// The waiter-first line is kept as the spec has it, but the emulator never reaches it: a refused cycle is tried
+        /// again at the CPU's next cycle, and a holder can't start again within 3 cycles (its opcode and operand
+        /// fetches), so the waiter has always gone first (R128-2).
+        /// Held bytes are keyed by their read route. Under the boot shadow (reads from flash, writes to RAM) and
+        /// Apple IIe mode's map, a byte's read and write routes can differ, and a hold may then miss the other CPU's
+        /// write to it (R128-5): no OODOS code locks there.
         /// The emulator's, not the spec's: the compare is made where the cycle is asked for (admit()), and DMA asks
         /// at its catch-up before each CPU cycle, which is the spec's order to within the cycle. Set before the pair
         /// runs.
