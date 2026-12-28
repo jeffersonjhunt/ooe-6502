@@ -11,13 +11,16 @@ and the dual-816 card's CPU 1, which Settings ▸ Machine ▸ CPU 1 fits at the 
 card sees them only as the copies MONSEL asks for, and MONSEL is 0 after a reset, as on the real card. So the front
 panel's lights show no CPU memory cycles unless a program sets MONSEL, and the card's own compare never fires on a fetch
 there. The debugger's fetch breakpoints are now the emulator's own as well (a Debugger816's, as the `emulator` app's
-debugger has them): one in ROM or RAM halts the machine there, the hit read as the card's, on CPU 0 or on the CPU the
-debugger's CPU picker shows. The card's compare stays for what the backplane carries: I/O, reads and writes.
+debugger has them): one in ROM or RAM halts the machine there when either CPU fetches there, the hit read as the
+card's, and the debugger shows the CPU that fetched. The card's compare stays for what the backplane carries: I/O, reads
+and writes, and an NMI breakpoint, which on 0.16 with MONSEL 0 fires only for those (the emulator doesn't raise the NMI
+itself).
 
 The C API 0.14.0 adds those breakpoints (ooe-6502 issue 127): `ooe_add_breakpoint()`, `ooe_remove_breakpoint()`,
-`ooe_clear_breakpoints()`, `ooe_set_breakpoint_cpu()` and `ooe_breakpoint_hit()`, at a 24-bit PBR:PC. One that matches
-halts the Console card as its own compare would (`ConsoleCard::host_break()`), and CONT runs on past it. They are the
-Session's (0.13.0), asked in its run loop before each instruction of their CPU, so the web page could have them too.
+`ooe_clear_breakpoints()` and `ooe_breakpoint_hit()`, at a 24-bit PBR:PC, for either CPU. One that matches halts the
+Console card as its own compare would (`ConsoleCard::host_break()`), `ooe_breakpoint_hit()` names the CPU that fetched,
+and CONT runs on past it. They are the Session's (0.13.0), asked in its run loop before each CPU's instructions at that
+CPU's own boundary, so the web page could have them too.
 Additions only.
 
 Two busy CPUs on the dual-816 card run faster (ooe-6502 issue 123). Each CPU's instruction now pauses before a

@@ -166,7 +166,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
     to them and all; nothing of them is copied to the new card. The subtitle says so the first time, and
     Machine ▸ Insert SD Card… puts an old one in.
   - **Offline, or a pointer that can't be read or isn't a card's:** the newest card kept for the kit goes in (by
-    its record's version: 2.10 after 2.9); with none, the card `oo2-card.json` pins, OODOS 2.14's from 1.6 (2.12's in 1.5, 2.8's in 1.4, 2.4's before; the website's
+    its record's version: 2.10 after 2.9); with none, the card `oo2-card.json` pins, OODOS 2.16's from 1.7 (2.14's in 1.6, 2.12's in 1.5, 2.8's in 1.4, 2.4's before; the website's
     own `apps/web/ui/src/oo2-card.json` names its card, for its own kit), kept or fetched. A card kept by the app
     at 1.1 or before (OODOS 2.2's, for kit 0.11) has no record, so it isn't chosen: it stays in `Cards/`.
   - **A pointer naming a kit the app hasn't got** (a later OODOS for a later kit): the newest card kept for the
@@ -190,7 +190,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   label or a 24-bit CPU address (`putc`, `FF0790`, `FF:0790`), which is BPADDR as it is (the OO-2's bridge puts
   the CPU's A0-A23 on the backplane unchanged outside Apple II mode), with no address refused. A fetch breakpoint
   is the emulator's own too (C API 0.14.0's `ooe_add_breakpoint`, a Debugger816's; ooe-6502 issue 127), asked before
-  each instruction of the CPU the picker shows: on kit 0.16's north bridge (revision 6) the CPU card's RAM and flash
+  each instruction of either CPU (a hit switches the CPU picker to the CPU that fetched there): on kit 0.16's north bridge (revision 6) the CPU card's RAM and flash
   cycles never reach the backplane, and the card sees them only as the copies MONSEL asks for (0 after a reset, as on
   the real card), so its compare alone would never fire there; the emulator's halts the card as the compare would.
   For the same reason, on kit 0.16 **the front panel's lights show no CPU memory cycles** unless a program sets

@@ -293,7 +293,7 @@ public final class Machine {
 
     // MARK: the emulator's own fetch breakpoints (C API 0.14.0; ooe-6502 issue 127)
 
-    /// One at a 24-bit PBR:PC, asked before each instruction of breakpointCpu's CPU: a match halts the Console card
+    /// One at a 24-bit PBR:PC, asked before each instruction of either CPU: a match halts the Console card
     /// there as its own compare does (STATUS's hit, LADDR, LSTAT), where the card's compare can't see the fetch (kit
     /// oo2/0.16's north bridge revision 6 with MONSEL 0, as on the real card). False on the OO-1 or with no card.
     @discardableResult
@@ -301,9 +301,7 @@ public final class Machine {
     @discardableResult
     public func removeBreakpoint(_ addr: UInt32) -> Bool { ooe_remove_breakpoint(m, addr & 0xFF_FFFF) }
     public func clearBreakpoints() { ooe_clear_breakpoints(m) }
-    /// The CPU they are asked before: 0, or 1 with CPU 1 fitted.
-    public func setBreakpointCpu(_ cpu: Int) { ooe_set_breakpoint_cpu(m, UInt32(cpu & 1)) }
-    /// Halted at one of them: its CPU and PBR:PC; nil if not.
+    /// Halted at one of them: the CPU that fetched there and its PBR:PC; nil if not.
     public var breakpointHit: (cpu: Int, addr: UInt32)? {
         var a: UInt32 = 0
         let cpu = ooe_breakpoint_hit(m, &a)

@@ -82,9 +82,9 @@
  *
  * 0.14.0 added, at the end of the 65816's group, the emulator's own fetch breakpoints (a Debugger816's, as the emu
  * app's debugger has them; ooe-6502 issue 127): ooe_add_breakpoint(), ooe_remove_breakpoint(),
- * ooe_clear_breakpoints(), ooe_set_breakpoint_cpu() and ooe_breakpoint_hit(). On the OO-2's north bridge revision 6
- * the Console card's own compare never sees a fetch from the CPU card's RAM or flash unless MONSEL names that CPU, as
- * on the real card; these do, and halt the card as its compare would. Additions only: every 0.13 call is as it was.
+ * ooe_clear_breakpoints() and ooe_breakpoint_hit(), for either CPU. On the OO-2's north bridge revision 6 the Console
+ * card's own compare never sees a fetch from the CPU card's RAM or flash unless MONSEL names that CPU, as on the real
+ * card; these do, and halt the card as its compare would. Additions only: every 0.13 call is as it was.
  */
 
 #include <stdbool.h>
@@ -407,8 +407,8 @@ unsigned ooe_disassemble_long(const ooe_machine *m, uint32_t addr, bool m8, bool
 const char *ooe_symbol_at_long(const ooe_machine *m, uint32_t addr);
 /** A 24-bit address from "FF1234", "$FF1234", "FF:1234" or a label. @return it, or -1 */
 int32_t ooe_resolve_long(const ooe_machine *m, const char *text);
-/** (0.14.0) The emulator's own fetch breakpoint at A0-A23 `addr` (PBR and PC), asked before each instruction of the
- *  CPU ooe_set_breakpoint_cpu() names (CPU 0 by default): one that matches halts the Console card there, as its own
+/** (0.14.0) The emulator's own fetch breakpoint at A0-A23 `addr` (PBR and PC), asked before each instruction of
+ *  either CPU (CPU 1's too while it is fitted): one that matches halts the Console card there, as its own
  *  compare does (STATUS's hit, LADDR and LSTAT the fetch's, the physical address the bridge routes it to), and CONT
  *  runs on past it. Kept through power cycles. @return false on a 6502 machine, one with no Console card, or none */
 bool ooe_add_breakpoint(ooe_machine *m, uint32_t addr);
@@ -416,11 +416,8 @@ bool ooe_add_breakpoint(ooe_machine *m, uint32_t addr);
 bool ooe_remove_breakpoint(ooe_machine *m, uint32_t addr);
 /** (0.14.0) All of them off. */
 void ooe_clear_breakpoints(ooe_machine *m);
-/** (0.14.0) The CPU the breakpoints are asked before: 0, or 1 with CPU 1 fitted (else as 0). Kept through power
- *  cycles. */
-void ooe_set_breakpoint_cpu(ooe_machine *m, unsigned cpu);
 /** (0.14.0) Halted at one of these breakpoints, the card holding the CPUs since: its PBR:PC in *addr (may be NULL).
- *  @return its CPU (0 or 1), or -1 if not */
+ *  @return the CPU that fetched there (0 or 1), or -1 if not */
 int ooe_breakpoint_hit(const ooe_machine *m, uint32_t *addr);
 
 /* --- the clock --------------------------------------------------------------------------------------- */

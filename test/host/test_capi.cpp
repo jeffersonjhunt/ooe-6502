@@ -24,6 +24,10 @@
  * c_api_breakpoint_halts_at_a_rom_address, one armed by ooe_add_breakpoint() at the ROM's putc halting the machine
  * there when the monitor echoes a key, the card's hit and the PC on it, and CONT running on past it. Guards an API
  * that doesn't reach the Session's Debugger816 (the Mac app's breakpoints never firing on 0.16).
+ * c_api_breakpoint_halts_either_cpu_with_cpu1_fitted (R131-3): with CPU 1 fitted, one breakpoint at putc, which both
+ * CPUs run (CPU 0 echoing a command, CPU 1 by BIOS_PUTC in a program CPU 0 starts): each CPU's fetch there halts the
+ * machine, ooe_breakpoint_hit() names the CPU that fetched, and CONT runs on. Guards breakpoints asked for one CPU
+ * only, or a hit that names the wrong CPU.
  */
 
 #include "harness.h"
@@ -756,6 +760,101 @@ TEST(c_api_breakpoint_halts_at_a_rom_address)
     CHECK(ooe_remove_breakpoint(m.get(), static_cast<uint32_t>(putc)));
     CHECK(!ooe_remove_breakpoint(m.get(), static_cast<uint32_t>(putc)));
     CHECK(!ooe_add_breakpoint(nullptr, static_cast<uint32_t>(putc))); // no machine: nothing
+}
+
+TEST(c_api_breakpoint_halts_either_cpu_with_cpu1_fitted)
+{
+    const std::string kit = EMU_OO2_KIT_16;
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    ooe_set_cpu1(m.get(), true);
+    REQUIRE(ooe_open(m.get(), (kit + "/oo-2.machine").c_str(), nullptr, (kit + "/bios.rom.lbl").c_str()));
+    REQUIRE(ooe_cpu1_fitted(m.get()));
+    std::string out;
+    REQUIRE(until(m.get(), out, "monitor: ? for its commands\r\n*", 900));
+
+    // CPU 1's program at $3000 (emulation mode from START1): native, its own stack at $3FFF (by TCS, 8-bit A), then
+    // 'B' by BIOS_PUTC (JSL $FF0008, to putc), then 1 at $3101, and round for ever. CPU 0's at $2000, run by the
+    // monitor's R: START1 $3000, RUN1, and round for ever. Deposited by the monitor before any breakpoint, with no
+    // byte the monitor would take for a command (C2, REP, would be C: a call).
+    struct Deposit
+    {
+        uint32_t at;
+        std::vector<uint8_t> bytes;
+    };
+    const Deposit deposits[] = {
+        {0x3000, {0x18, 0xFB, 0xA9, 0x3F, 0xEB, 0xA9, 0xFF, 0x1B}}, // clc; xce; lda #$3F; xba; lda #$FF; tcs
+        {0x3008, {0xA9, 0x42, 0x22, 0x08, 0x00, 0xFF}},             // lda #'B'; jsl BIOS_PUTC
+        {0x300E, {0xA9, 0x01, 0x8D, 0x01, 0x31, 0x80, 0xFE}},       // lda #1; sta $3101; bra *
+        {0x3101, {0x00}},
+        {0x2000, {0xA9, 0x00, 0x8F, 0x42, 0xD0, 0xF8}}, // lda #0; sta f:START1L
+        {0x2006, {0xA9, 0x30, 0x8F, 0x43, 0xD0, 0xF8}}, // lda #$30; sta f:START1H
+        {0x200C, {0xA9, 0x01, 0x8F, 0x41, 0xD0, 0xF8}}, // lda #RUN1; sta f:CPUCTL
+        {0x2012, {0x80, 0xFE}},                         // bra *
+    };
+    for (const Deposit &d : deposits)
+    {
+        char line[64];
+        int n = std::snprintf(line, sizeof line, "%04X:", static_cast<unsigned>(d.at));
+        for (const uint8_t b : d.bytes)
+            n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), " %02X", b);
+        n += std::snprintf(line + n, sizeof line - static_cast<size_t>(n), "\r");
+        out.clear();
+        ooe_send(m.get(), line, static_cast<size_t>(n));
+        REQUIRE(until(m.get(), out, "\r\n*", 60));
+        for (size_t i = 0; i < d.bytes.size(); ++i)
+            REQUIRE(ooe_peek_long(m.get(), d.at + static_cast<uint32_t>(i)) == d.bytes[i]);
+    }
+    CHECK_EQ(ooe_peek_long(m.get(), 0x003101), 0x00);
+    const int32_t putc = ooe_resolve_long(m.get(), "putc");
+    REQUIRE(putc > 0xFFFFF);
+    REQUIRE(ooe_add_breakpoint(m.get(), static_cast<uint32_t>(putc)));
+
+    // The command's echo is CPU 0's putc; then its program starts CPU 1, whose BIOS_PUTC is CPU 1's. Each halt is at
+    // putc, on the CPU that fetched it, and CONT goes on to the next.
+    const char *const run = "2000 R\r";
+    ooe_send(m.get(), run, std::strlen(run));
+    int hits0 = 0, hits1 = 0;
+    for (int halts = 0; halts < 40 && hits1 == 0; ++halts)
+    {
+        bool halted = false;
+        for (int i = 0; i < 60 && !halted; ++i)
+        {
+            frame(m.get());
+            halted = ooe_halted(m.get());
+        }
+        REQUIRE(halted);
+        uint32_t at = 0;
+        const int cpu = ooe_breakpoint_hit(m.get(), &at);
+        REQUIRE(cpu == 0 || cpu == 1);
+        CHECK_EQ(at, static_cast<uint32_t>(putc));
+        const ooe_registers816 r = ooe_regs816_cpu(m.get(), static_cast<unsigned>(cpu));
+        CHECK_EQ(static_cast<uint32_t>(r.pbr) << 16 | r.pc, static_cast<uint32_t>(putc)); // that CPU is there
+        ++(cpu == 0 ? hits0 : hits1);
+        if (cpu == 0)
+        {
+            ooe_set_panel(m.get(), false, false);
+            ooe_press(m.get(), 0x08); // CONT
+        }
+    }
+    CHECK(hits0 > 0); // CPU 0's echo halted
+    CHECK_EQ(hits1, 1); // and CPU 1's BIOS_PUTC
+    REQUIRE(hits1 == 1);
+    CHECK_EQ(ooe_peek_long(m.get(), 0x003101), 0x00); // CPU 1 held at putc
+
+    // CONT: CPU 1 runs putc and returns, to its 1 at $3101, and no breakpoint holds the machine.
+    ooe_set_panel(m.get(), false, false);
+    ooe_press(m.get(), 0x08);
+    bool done = false;
+    for (int i = 0; i < 60 && !done; ++i)
+    {
+        out += frame(m.get());
+        done = ooe_peek_long(m.get(), 0x003101) == 0x01;
+    }
+    CHECK(done);
+    CHECK(!ooe_halted(m.get()));
+    CHECK_EQ(ooe_breakpoint_hit(m.get(), nullptr), -1);
+    CHECK(out.find('B') != std::string::npos); // CPU 1's putc wrote it
 }
 
 TEST(ooe_usb_caps_lock_is_the_cards_own_on_each_kit)

@@ -491,12 +491,6 @@ void ooe_clear_breakpoints(ooe_machine *m)
         s->clear_breakpoints();
 }
 
-void ooe_set_breakpoint_cpu(ooe_machine *m, unsigned cpu)
-{
-    if (Session *s = open(m))
-        s->set_breakpoint_cpu(cpu);
-}
-
 int ooe_breakpoint_hit(const ooe_machine *m, uint32_t *addr)
 {
     const Session *s = open(m);

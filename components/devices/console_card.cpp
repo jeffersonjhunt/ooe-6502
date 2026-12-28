@@ -189,6 +189,7 @@ namespace ooe::emu
 
     void ConsoleCard::host_break(uint32_t addr)
     {
+        frozen_ = false; // R131-6: this halt's cycle is latched, not one an earlier stop left frozen
         const uint32_t phys = decoder_ ? decoder_->physical_long(addr) : addr;
         const uint8_t data = decoder_ ? decoder_->peek_long(addr) : 0xFF;
         hit(Cycle{phys & addr_mask_, data, static_cast<uint8_t>(L_SYNC | L_RWB)});

@@ -56,7 +56,7 @@ let consoleCtrl: UInt8 = 0x06, ctrlTopram: UInt8 = 0x10
     #expect(top[36] == 1)
 }
 
-@Test func theMacsCapsLockKeyIsNeverSentAndTheLightIsTheProgramsOnKit014() throws {
+@Test func theMacsCapsLockKeyIsNeverSentAndTheLightIsTheProgramsOnKit016() throws {
     // Firmware 1.2 keeps no Caps Lock (ooe-6502 issue 73): none in the card, its light dark until a program writes
     // LEDS, and the Mac's Caps Lock key (flagsChanged) goes nowhere.
     let m = try oo2AtTheMonitor()
