@@ -276,6 +276,7 @@ namespace ooe::emu
 
     void UartChannel::set_cable(bool connected)
     {
+        const HostCall call(host_, *depth_);
         const uint8_t before = msr_lines();
         cable_ = connected;
         cts_ = dsr_ = dcd_ = connected;
@@ -285,6 +286,7 @@ namespace ooe::emu
 
     void UartChannel::set_line(bool &line, bool on)
     {
+        const HostCall call(host_, *depth_);
         const uint8_t before = msr_lines();
         line = on;
         lines_changed(before);
@@ -308,6 +310,7 @@ namespace ooe::emu
 
     bool UartChannel::receive(uint8_t byte, uint8_t errors)
     {
+        const HostCall call(host_, *depth_);
         if ((mcr_ & MCR_LOOP) || rx_.size() >= depth() || !rts())
             return false;
         arrive(byte, errors);
@@ -316,6 +319,7 @@ namespace ooe::emu
 
     void UartChannel::send_paced(const std::string &bytes, timebase::Tick ticks_per_byte, bool honour_rts)
     {
+        const HostCall call(host_, *depth_);
         if (paced_.empty() && !paced_on_)
         {
             paced_period_ = ticks_per_byte;
@@ -323,6 +327,27 @@ namespace ooe::emu
         }
         for (const char c : bytes)
             paced_.push_back(static_cast<uint8_t>(c));
+    }
+
+    timebase::Tick UartChannel::next_event() const
+    {
+        // advance_to()'s steps, from now_: a paced byte to start goes at the next advance; else the nearest of the
+        // shift's end, the paced byte's arrival and the timeout, in whole ticks (rounded up, as advance_to() counts).
+        if (!paced_on_ && !paced_.empty() && (!paced_honour_ || rts()))
+            return now_ + 1;
+        uint64_t units = UINT64_MAX;
+        if (shifting_)
+            units = std::min(units, shift_left_);
+        if (paced_on_)
+            units = std::min(units, paced_left_);
+        if (fifos() && !rx_.empty() && !timeout_)
+        {
+            const uint64_t timeout = 4 * char_units();
+            units = std::min(units, timeout > idle_ ? timeout - idle_ : 0);
+        }
+        if (units == UINT64_MAX)
+            return CHIP_NO_EVENT;
+        return now_ + std::max<uint64_t>(1, (units + UNITS_PER_TICK - 1) / UNITS_PER_TICK);
     }
 
     void UartChannel::advance_to(timebase::Tick t)
@@ -436,6 +461,7 @@ namespace ooe::emu
 
     void ParallelPort::attach(std::function<void(uint8_t)> sink, timebase::Tick busy_ticks, timebase::Tick ack_ticks)
     {
+        const HostCall call(host_, *depth_);
         sink_ = std::move(sink);
         busy_ticks_ = std::max<timebase::Tick>(busy_ticks, 1);
         ack_ticks_ = std::max<timebase::Tick>(ack_ticks, 1);
@@ -458,6 +484,15 @@ namespace ooe::emu
     {
         data_ = data;
         strobe();
+    }
+
+    timebase::Tick ParallelPort::next_event() const
+    {
+        if (busy_left_)
+            return now_ + busy_left_;
+        if (ack_left_)
+            return now_ + ack_left_;
+        return CHIP_NO_EVENT;
     }
 
     void ParallelPort::advance_to(timebase::Tick t)

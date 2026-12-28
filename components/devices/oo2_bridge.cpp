@@ -419,6 +419,17 @@ namespace ooe::emu
         return false;
     }
 
+    uint64_t Oo2Bridge::irq_steady_until(unsigned cpu, uint64_t cycle) const
+    {
+        // cpu_irq()'s answers that time alone moves: the hold's end, and live()'s look again (the backplane free, a
+        // poll's end). Each that is still to come bounds it.
+        uint64_t until = UINT64_MAX;
+        for (const uint64_t at : {queue_.hold_end(cpu), queue_.free_at(), queue_.last_poll()})
+            if (at > cycle && at < until)
+                until = at;
+        return until;
+    }
+
     void Oo2Bridge::cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const
     {
         // cpu_irq()'s rule for each CPU, the lines looked at once.

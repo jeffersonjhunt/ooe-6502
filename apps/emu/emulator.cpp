@@ -27,6 +27,7 @@ namespace ooe::emu
         using clock = std::chrono::steady_clock;
         const volatile std::sig_atomic_t &quit = signals.quit;
         debugger_.on_step([this] { after_step(); });
+        bus_.set_keep_irq(true); // this loop says when the host has had its turn (host_changed(), bring_host_fed())
         if constexpr (std::is_same_v<Cpu, Cpu65816>)
             if (pair_)
                 debugger_.set_pair(pair_, [this] { after_step(false); }); // its step, of the selected CPU
@@ -56,7 +57,9 @@ namespace ooe::emu
                     break; // end of input, or a signal: either way, done
                 signals.interrupt = 0;
                 signals.in_command = 1;
-                const std::string out = command(line);
+                bus_.bring_host_fed();
+                const std::string out = command(line); // a step's IRQ checks come after what it changed
+                bus_.host_changed();
                 signals.in_command = 0;
                 terminal_.write(out);
                 terminal_.update_screen();
@@ -74,10 +77,12 @@ namespace ooe::emu
                 break;
             if (!halted())
             {
+                bus_.host_changed(); // the keys, the script's input, the debugger's commands since the last slice
                 if (pair_)
                     run_pair_slice(); // the dual-816 card's two cores
                 else
                     run_slice();
+                bus_.bring_host_fed(); // as the slice leaves them, for what the host does next
             }
             terminal_.update_screen();
             if (slice_ && !slice_())

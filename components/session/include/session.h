@@ -393,7 +393,12 @@ namespace ooe::emu
         /// The /IRQ line: some device with a wired interrupt is asserting it
         /// (the panel's IRQ lamp). Brings timed devices up to now, which
         /// changes nothing they would not do anyway.
-        bool irq() { return machine_->bus().irq(); }
+        /// (issue 126) Fresh: a host's change to a device since the run (a key, a test's poke) is seen at once.
+        bool irq()
+        {
+            machine_->bus().host_changed();
+            return machine_->bus().irq();
+        }
         uint8_t peek(uint16_t addr) const { return machine_->bus().peek(addr); }
         /// Memory at a physical address (A0-A23) as the CPU card reaches it (Decoder::peek_physical()).
         uint8_t peek_physical(uint32_t physical) const { return machine_->bus().peek_physical(physical); }

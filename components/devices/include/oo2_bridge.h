@@ -6,7 +6,7 @@
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
  *        (ID $D6), the dual-816 card's.
- * @version 0.13.0
+ * @version 0.14.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -369,6 +369,7 @@ namespace ooe::emu
         /// Revision 6: CPU `cpu`'s /IRQ ("Interrupts on the dual-816 card"): its own IPI, its own tick, DMA's ID
         /// if ROUTE sends it there, or a backplane card's ROUTE sends it there while no hold is on.
         bool cpu_irq(unsigned cpu, uint64_t cycle) const override;
+        uint64_t irq_steady_until(unsigned cpu, uint64_t cycle) const override;
         /// Both CPUs' cpu_irq() at `cycle`, the cards' lines and the live poll read once for the two (R118-1).
         void cpu_irqs(uint64_t cycle, bool &cpu0, bool &cpu1) const override;
         /// Revision 6: a card on the backplane pulls /IRQ (whichever CPU ROUTE sends it to), so a poll is due after

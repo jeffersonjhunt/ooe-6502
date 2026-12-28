@@ -435,6 +435,7 @@ namespace ooe::emu
 
     void DmaController::run5(Decoder &bus, uint64_t until, bool locked)
     {
+        bus.irq_changed(); // work under way: its line, and the cards' it serves, may change (issue 126)
         while (clock_ < until)
         {
             if (!take_.on)
