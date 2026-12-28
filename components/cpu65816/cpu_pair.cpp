@@ -391,12 +391,16 @@ namespace ooe::emu
         if (!r.active() && c.state() != Cpu65816::State::Running)
         {
             // Changed to WAI or STP from outside: its idle cycle, as run() makes it, by the ticks.
-            return run(k, limit != NO_LIMIT && p.by_other ? tick(1 - k, p.other) : limit);
+            const uint64_t start = c.cycles();
+            const bool idle = run(k, limit != NO_LIMIT && p.by_other ? tick(1 - k, p.other) : limit);
+            done_ = Turn{k, static_cast<unsigned>(c.cycles() - start)};
+            return idle;
         }
         p.limit = limit;
         if (limit == NO_LIMIT)
             p.by_other = false;
         bool whole = false;
+        runner_ = k;
         if (!r.active())
         {
             p.snap = c.snapshot();
@@ -417,19 +421,67 @@ namespace ooe::emu
             }
             whole = r.resume(v);
         }
-        p.fresh = false;
+        port_[0].fresh = port_[1].fresh = false; // each core's made cycles shown (and a handed core's)
+        // The chain of hand-overs (hand_over()) ended with core j's coroutine: paused before a cycle, or whole.
+        const unsigned j = runner_;
+        Resumable816 &rj = *fast_[j];
+        if (j != k)
+            whole = rj.whole();
         if (!whole)
         {
             // Paused before a cycle: where it starts, for the rule.
-            mid_[k] = r.made_any();
-            p.pos = r.pending().count + p.stall;
+            mid_[j] = rj.made_any();
+            port_[j].pos = rj.pending().count + port_[j].stall;
             return false;
         }
-        c.restore(r.snapshot());
-        drop_fast(k);
-        if (holder_ == k || held_[k].n)
-            release(k); // its last cycle the locked write: the next instruction's fetch is not locked
+        Cpu65816 &cj = core(j);
+        const uint64_t start = cj.cycles(); // its instruction's start: the core shows it until restored
+        cj.restore(rj.snapshot());
+        drop_fast(j);
+        if (holder_ == j || held_[j].n)
+            release(j); // its last cycle the locked write: the next instruction's fetch is not locked
+        done_ = Turn{j, static_cast<unsigned>(cj.cycles() - start)};
         return true;
+    }
+
+    Resumable816 *CpuPair::hand_over(unsigned k, uint8_t &v)
+    {
+        // Core k paused for the other's cycle (later()): where its next starts, as run_fast() keeps it.
+        if (exact_ || !interleaving_)
+            return nullptr;
+        Resumable816 &rk = *fast_[k];
+        mid_[k] = rk.made_any();
+        port_[k].pos = rk.pending().count + port_[k].stall;
+        // The fast loop's next turn, made here: the other core part-way through an instruction this step has seen
+        // (checked_), CPU 1 still runnable or part-way (the loop's own test), and its cycle first (first()).
+        const unsigned o = 1 - k;
+        Resumable816 &ro = *fast_[o];
+        if (!ro.active() || (o == 1 && !mid_[1] && !runnable(1)) || first() != o)
+            return nullptr;
+        if (!checked_[o])
+        {
+            // run_fast()'s check, once a step: changed from outside part-way, the loop drops it.
+            checked_[o] = true;
+            if (!same(core(o).snapshot(), port_[o].snap))
+            {
+                checked_[o] = false;
+                return nullptr;
+            }
+        }
+        Port &p = port_[o];
+        p.by_other = true;
+        p.other = pos(k);
+        p.limit = 0;
+        const Resumable816::Pending &q = ro.pending();
+        const auto kind = static_cast<Kind>(q.kind);
+        if (mid_[o] ? !admit(o, kind, q.addr, q.data, q.status, q.count, q.vector, v)
+                    : !attempt(o, kind, q.addr, q.data, q.status, q.count, q.vector, v))
+        {
+            p.pos = q.count + p.stall;
+            return nullptr;
+        }
+        runner_ = o; // its made cycle fresh: the core's end_cycle() shows it the observers
+        return &ro;
     }
 
     void CpuPair::drop_fast(unsigned k)
@@ -538,12 +590,11 @@ namespace ooe::emu
                     Port &p = port_[n];
                     p.by_other = true;
                     p.other = pos(1 - n);
-                    const uint64_t start = core(n).cycles();
                     if (run_fast(n, 0))
                     {
-                        Turn t{n, static_cast<unsigned>(core(n).cycles() - start)};
-                        boundary(n);
-                        return t;
+                        // Its instruction whole, or the other's, handed the turn on the way (hand_over()).
+                        boundary(done_.cpu);
+                        return done_;
                     }
                     if (!mid_[1] && !runnable(1))
                         break;

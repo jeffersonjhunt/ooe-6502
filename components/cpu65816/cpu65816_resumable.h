@@ -177,6 +177,11 @@ namespace ooe::emu
         const Pending &pending() const { return wait_->pending; }
         /// The pair made the cycle it paused before, which read `v`: run on until whole or paused again. @return whole
         bool resume(uint8_t v);
+        /// (issue 126) The pair made the cycle it paused before, `v` its data: the coroutine to go on with, for a
+        /// hand-over (resume()'s first half).
+        std::coroutine_handle<> give(uint8_t v);
+        /// The instruction begun has come whole (and not yet been dropped).
+        bool whole() const { return root_ && root_.handle().done(); }
         /// The instruction dropped (a reset, a change from outside): nothing of it is kept here.
         void drop();
 
@@ -216,15 +221,19 @@ namespace ooe::emu
             Pending pending{};
 
             bool await_ready() { return r.start_cycle(*this); }
-            void await_suspend(std::coroutine_handle<> h) noexcept
+            std::coroutine_handle<> await_suspend(std::coroutine_handle<> h) noexcept
             {
                 r.wait_ = this;
                 r.waiting_ = h;
+                return r.after_pause(); // (issue 126) the other core's coroutine, handed the turn, or back to the pair
             }
             uint8_t await_resume() { return r.end_cycle(*this); }
         };
         bool start_cycle(Cycle &c);
         uint8_t end_cycle(Cycle &c);
+        /// Paused: what runs next. Paused for the other core's turn, that core's coroutine if the pair hands it
+        /// over (CpuPair::hand_over()); else none, back to begin()'s or resume()'s caller.
+        std::coroutine_handle<> after_pause() noexcept;
 
         // The cycles, hiding Cpu65816's.
         Cycle read(uint32_t addr, uint8_t pins) { return Cycle{*this, addr, 0, pins, Op::Read}; }
@@ -269,6 +278,7 @@ namespace ooe::emu
         Cycle *wait_{nullptr};              ///< the cycle it paused before
         std::coroutine_handle<> waiting_{}; ///< and the coroutine that awaits it
         bool made_any_{false};
+        bool by_turn_{false}; ///< its pause: for the other core's cycle (later()), not the lock's refusal
         std::size_t top_{0}; ///< the arena's used bytes
         alignas(std::max_align_t) unsigned char arena_[ARENA];
     };
