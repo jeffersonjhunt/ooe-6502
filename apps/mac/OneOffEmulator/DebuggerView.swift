@@ -81,7 +81,7 @@ final class DebuggerModel: ObservableObject {
     @Published private(set) var cpu1Fitted = false
     /// The CPU the registers, the listing and Step are: 0, or 1 while CPU 1 is fitted.
     @Published var cpu = 0 {
-        didSet { listingAt816 = nil; refresh() }
+        didSet { listingAt816 = nil; machine.setBreakpointCpu(cpu); refresh() } // the breakpoints' CPU too (issue 127)
     }
     @Published private(set) var cpu1State = ""
     @Published private(set) var state = "off"

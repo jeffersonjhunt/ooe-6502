@@ -187,6 +187,14 @@ namespace ooe::emu
         skip_fetch_ = true; // or it would stop again on the breakpoint it is leaving
     }
 
+    void ConsoleCard::host_break(uint32_t addr)
+    {
+        const uint32_t phys = decoder_ ? decoder_->physical_long(addr) : addr;
+        const uint8_t data = decoder_ ? decoder_->peek_long(addr) : 0xFF;
+        hit(Cycle{phys & addr_mask_, data, static_cast<uint8_t>(L_SYNC | L_RWB)});
+        bp_halt_ = true;
+    }
+
     void ConsoleCard::press(uint8_t keys)
     {
         if (!locked())

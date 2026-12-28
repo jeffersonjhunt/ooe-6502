@@ -9,6 +9,7 @@
 #include "oo2_bridge.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -186,12 +187,14 @@ namespace ooe::emu
             cpu816_->set_observer(nullptr);
         if (pair_)
             pair_->set_observer(nullptr);
+        debugger_.reset(); // the breakpoints' first: it holds the old cores and bus
         pair_ = std::move(pair); // the old pair first: it holds the old core and bus
         cpu_ = std::move(cpu);
         cpu816_ = std::move(cpu816);
         console_ = std::move(console);
         machine_ = std::move(machine);
         card_ = machine_->find<ConsoleCard>();
+        make_debugger();
         cards_ = Cards{machine_->find<BackplaneBridge>(), machine_->find<VideoCard>(), machine_->find<UsbCard>(),
                        machine_->find<Disk2Card>(),       machine_->find<SoundCard3>(), machine_->find<SdCard>(),
                        machine_->find<DmaController>(),   machine_->find<JoystickPorts>(),
@@ -575,6 +578,88 @@ namespace ooe::emu
             rtc.step((behind + (behind < 0 ? -500 : 500)) / 1000); // to the nearest second
     }
 
+    void Session::make_debugger()
+    {
+        bp_hit_ = false;
+        if (!cpu816_ || !card_)
+            return;
+        debugger_ = std::make_unique<Debugger816>(*cpu816_, machine_->bus(), symbols_);
+        debugger_->set_pair(pair_.get());
+        if (bp_cpu_ != 0 && pair_)
+            debugger_->command("cpu " + std::to_string(bp_cpu_));
+        for (const uint32_t a : bp_addrs_)
+            debugger_->add_breakpoint(a);
+    }
+
+    bool Session::add_breakpoint(uint32_t addr)
+    {
+        if (!debugger_)
+            return false;
+        addr &= 0xFFFFFF;
+        if (debugger_->add_breakpoint(addr))
+            bp_addrs_.push_back(addr);
+        return true;
+    }
+
+    bool Session::remove_breakpoint(uint32_t addr)
+    {
+        addr &= 0xFFFFFF;
+        const auto it = std::find(bp_addrs_.begin(), bp_addrs_.end(), addr);
+        if (it == bp_addrs_.end())
+            return false;
+        bp_addrs_.erase(it);
+        if (debugger_)
+        {
+            char text[12];
+            std::snprintf(text, sizeof text, "d $%06X", static_cast<unsigned>(addr));
+            debugger_->command(text);
+        }
+        return true;
+    }
+
+    void Session::clear_breakpoints()
+    {
+        bp_addrs_.clear();
+        if (debugger_)
+            debugger_->command("d all");
+    }
+
+    void Session::set_breakpoint_cpu(unsigned cpu)
+    {
+        bp_cpu_ = cpu ? 1u : 0u;
+        if (debugger_ && pair_)
+            debugger_->command("cpu " + std::to_string(bp_cpu_));
+    }
+
+    bool Session::breakpoint_hit(unsigned &cpu, uint32_t &addr) const
+    {
+        if (!bp_hit_ || !card_ || !card_->halted())
+            return false;
+        cpu = bp_hit_cpu_;
+        addr = bp_hit_pc_;
+        return true;
+    }
+
+    bool Session::debugger_break(uint32_t pc)
+    {
+        if (!debugger_ || !debugger_->any_breakpoints() || card_->halted())
+            return false;
+        if (debugger_->halted())
+        {
+            // The card runs on (CONT, or the HALT switch let go) since the debugger halted it: the debugger too, past
+            // the place it stopped (its run command's skip, as apps/emu's).
+            debugger_->command("r");
+            bp_hit_ = false;
+        }
+        if (!debugger_->check(pc))
+            return false;
+        bp_hit_ = true;
+        bp_hit_cpu_ = debugger_->selected();
+        bp_hit_pc_ = pc;
+        card_->host_break(pc);
+        return true;
+    }
+
     Session::RunResult Session::run(uint64_t budget)
     {
         return cpu_ ? run_core(*cpu_, budget) : pair_ ? run_pair(*pair_, budget) : run_core(*cpu816_, budget);
@@ -641,6 +726,20 @@ namespace ooe::emu
                 // start one in this step (issue 115: the cores interleave, so its instruction can start inside a step
                 // the other's cycle begins), with its PC and the bus that CPU's for the ask; otherwise only while
                 // halted, for a CONT's one step.
+                // The breakpoints' Debugger816 (ooe-6502 issue 127) is asked as apps/emu asks it: while its CPU is
+                // between instructions and may start one in this step.
+                if (debugger_ && debugger_->any_breakpoints())
+                {
+                    const unsigned s = debugger_->selected();
+                    const Registers816 &rs = pair.core(s).regs();
+                    if (pair.at_boundary(s) && (n == s || pair.runnable(s)) &&
+                        debugger_break(static_cast<uint32_t>(rs.pbr) << 16 | rs.pc))
+                    {
+                        pair.home();
+                        r.why = Stop::Halted;
+                        break;
+                    }
+                }
                 const unsigned w = watched_cpu();
                 const Registers816 &rw = pair.core(w).regs();
                 const uint32_t pc = static_cast<uint32_t>(rw.pbr) << 16 | rw.pc;
@@ -722,7 +821,16 @@ namespace ooe::emu
                 step_wait_ = false;
                 bool may_run = true;
                 if constexpr (std::is_same_v<Cpu, Cpu65816>)
-                    may_run = !card_ || card_->may_run_long(static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc);
+                {
+                    const uint32_t pc = static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc;
+                    // The breakpoints' Debugger816 first (ooe-6502 issue 127), then the card.
+                    if (debugger_ && debugger_->any_breakpoints() && debugger_break(pc))
+                    {
+                        r.why = Stop::Halted;
+                        break;
+                    }
+                    may_run = !card_ || card_->may_run_long(pc);
+                }
                 else
                     may_run = !card_ || card_->may_run(cpu.regs().pc);
                 if (!may_run)

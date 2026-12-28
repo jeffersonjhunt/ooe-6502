@@ -291,8 +291,26 @@ public final class Machine {
     @discardableResult
     public func stepCpu(_ cpu: Int) -> StopReason { StopReason(rawValue: Int32(ooe_step_cpu(m, UInt32(cpu & 1)))) ?? .budget }
 
-    /// A byte at a 24-bit address as the CPU would read it now, with no bus cycle.
-    public func peekLong(_ addr: UInt32) -> UInt8 { ooe_peek_long(m, addr & 0xFF_FFFF) }
+    // MARK: the emulator's own fetch breakpoints (C API 0.14.0; ooe-6502 issue 127)
+
+    /// One at a 24-bit PBR:PC, asked before each instruction of breakpointCpu's CPU: a match halts the Console card
+    /// there as its own compare does (STATUS's hit, LADDR, LSTAT), where the card's compare can't see the fetch (kit
+    /// oo2/0.16's north bridge revision 6 with MONSEL 0, as on the real card). False on the OO-1 or with no card.
+    @discardableResult
+    public func addBreakpoint(_ addr: UInt32) -> Bool { ooe_add_breakpoint(m, addr & 0xFF_FFFF) }
+    @discardableResult
+    public func removeBreakpoint(_ addr: UInt32) -> Bool { ooe_remove_breakpoint(m, addr & 0xFF_FFFF) }
+    public func clearBreakpoints() { ooe_clear_breakpoints(m) }
+    /// The CPU they are asked before: 0, or 1 with CPU 1 fitted.
+    public func setBreakpointCpu(_ cpu: Int) { ooe_set_breakpoint_cpu(m, UInt32(cpu & 1)) }
+    /// Halted at one of them: its CPU and PBR:PC; nil if not.
+    public var breakpointHit: (cpu: Int, addr: UInt32)? {
+        var a: UInt32 = 0
+        let cpu = ooe_breakpoint_hit(m, &a)
+        return cpu < 0 ? nil : (Int(cpu), a)
+    }
+
+    /// A byte at a 24-bit address as the CPU would read it now, with no bus cycle._ addr: UInt32) -> UInt8 { ooe_peek_long(m, addr & 0xFF_FFFF) }
 
     /// The 65816 instruction at `addr` (A0-A23) at the widths given, as ca65 source, and its length; nil for none.
     public func disassembleLong(_ addr: UInt32, m8: Bool, x8: Bool) -> (text: String, length: Int)? {

@@ -188,7 +188,13 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   OO-1; a machine file without a Console card has no HALT switch, so there Halt pauses the frame loop, Step runs
   one instruction (a one-cycle budget) and Run goes on. **Breakpoints** go to the OO-2's 24-bit comparator: a
   label or a 24-bit CPU address (`putc`, `FF0790`, `FF:0790`), which is BPADDR as it is (the OO-2's bridge puts
-  the CPU's A0-A23 on the backplane unchanged outside Apple II mode), with no address refused. Each kind of
+  the CPU's A0-A23 on the backplane unchanged outside Apple II mode), with no address refused. A fetch breakpoint
+  is the emulator's own too (C API 0.14.0's `ooe_add_breakpoint`, a Debugger816's; ooe-6502 issue 127), asked before
+  each instruction of the CPU the picker shows: on kit 0.16's north bridge (revision 6) the CPU card's RAM and flash
+  cycles never reach the backplane, and the card sees them only as the copies MONSEL asks for (0 after a reset, as on
+  the real card), so its compare alone would never fire there; the emulator's halts the card as the compare would.
+  For the same reason, on kit 0.16 **the front panel's lights show no CPU memory cycles** unless a program sets
+  MONSEL. Each kind of
   machine keeps its own list (UserDefaults `breakpoints`, the OO-1's as ever, and `breakpoints.oo2`).
   **The trace** (`ooe_trace_long`) shows the CPU's address as `bb:aaaa` and the physical one in six digits; its
   I/O cycles are those in the OO-2's blocks, `$F80000-$F8FFFF`.

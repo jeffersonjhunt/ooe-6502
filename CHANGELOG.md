@@ -5,6 +5,21 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+The Mac app runs the OO-2 on kit `oo2/0.16` (ooe-6502 issue 127), in place of `oo2/0.14`: bitmap 256's WIDE and BANK,
+and the dual-816 card's CPU 1, which Settings ▸ Machine ▸ CPU 1 fits at the next power on. Its own OODOS card is OODOS
+2.16's. On 0.16's north bridge (revision 6) the CPU card's RAM and flash cycles never reach the backplane, so the Console
+card sees them only as the copies MONSEL asks for, and MONSEL is 0 after a reset, as on the real card. So the front
+panel's lights show no CPU memory cycles unless a program sets MONSEL, and the card's own compare never fires on a fetch
+there. The debugger's fetch breakpoints are now the emulator's own as well (a Debugger816's, as the `emulator` app's
+debugger has them): one in ROM or RAM halts the machine there, the hit read as the card's, on CPU 0 or on the CPU the
+debugger's CPU picker shows. The card's compare stays for what the backplane carries: I/O, reads and writes.
+
+The C API 0.14.0 adds those breakpoints (ooe-6502 issue 127): `ooe_add_breakpoint()`, `ooe_remove_breakpoint()`,
+`ooe_clear_breakpoints()`, `ooe_set_breakpoint_cpu()` and `ooe_breakpoint_hit()`, at a 24-bit PBR:PC. One that matches
+halts the Console card as its own compare would (`ConsoleCard::host_break()`), and CONT runs on past it. They are the
+Session's (0.13.0), asked in its run loop before each instruction of their CPU, so the web page could have them too.
+Additions only.
+
 Two busy CPUs on the dual-816 card run faster (ooe-6502 issue 123). Each CPU's instruction now pauses before a
 cycle and goes on from it, in place of E6's replay, and the bus order is the same, cycle for cycle. A machine file's CPU
 1 line may end `lock=address` or `lock=card`, the lock's rule (below: by bytes, now the default).

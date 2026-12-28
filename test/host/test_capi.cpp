@@ -19,7 +19,11 @@
  * ooe_ooap(): the OO-AP switch, off by default, fitting the latest kit's (oo2/0.15's) `ooap` line at the next open.
  * And 0.10.0's ooe_usb_caps_lock(): the card's own Caps Lock, on from power-up on the OO-1 and firmware 1.1, none on
  * firmware 1.2. 0.11.0's ooe_send_break() is a Session's send_break() (test_session holds the break's order and its
- * bit); here, only that a machine not open takes it quietly.
+ * bit); here, only that a machine not open takes it quietly. And 0.14.0's breakpoints (ooe-6502 issue 127), on kit
+ * oo2/0.16 (the north bridge's revision 6, whose ROM fetches the Console card's own compare never sees with MONSEL 0):
+ * c_api_breakpoint_halts_at_a_rom_address, one armed by ooe_add_breakpoint() at the ROM's putc halting the machine
+ * there when the monitor echoes a key, the card's hit and the PC on it, and CONT running on past it. Guards an API
+ * that doesn't reach the Session's Debugger816 (the Mac app's breakpoints never firing on 0.16).
  */
 
 #include "harness.h"
@@ -707,6 +711,51 @@ TEST(ooe_set_ooap_fits_the_oo_ap_at_the_next_open)
 
     ooe_set_ooap(nullptr, true); // no machine: nothing
     CHECK(!ooe_ooap(nullptr));
+}
+
+TEST(c_api_breakpoint_halts_at_a_rom_address)
+{
+    // Kit oo2/0.16 at its ROM's monitor (no card), CPU 1 off: the north bridge's revision 6, MONSEL 0.
+    const std::string kit = EMU_OO2_KIT_16;
+    Machine m(ooe_new());
+    REQUIRE(m != nullptr);
+    REQUIRE(ooe_open(m.get(), (kit + "/oo-2.machine").c_str(), nullptr, (kit + "/bios.rom.lbl").c_str()));
+    std::string out;
+    REQUIRE(until(m.get(), out, "monitor: ? for its commands\r\n*", 900));
+    const int32_t putc = ooe_resolve_long(m.get(), "putc");
+    REQUIRE(putc > 0xFFFFF); // in the ROM's bank, $FF
+
+    CHECK(ooe_add_breakpoint(m.get(), static_cast<uint32_t>(putc)));
+    CHECK_EQ(ooe_breakpoint_hit(m.get(), nullptr), -1);
+    ooe_send(m.get(), "A", 1); // the monitor echoes it through putc
+    bool halted = false;
+    for (int i = 0; i < 60 && !halted; ++i)
+    {
+        out += frame(m.get());
+        halted = ooe_halted(m.get());
+    }
+    REQUIRE(halted);
+    uint32_t at = 0;
+    CHECK_EQ(ooe_breakpoint_hit(m.get(), &at), 0); // CPU 0's
+    CHECK_EQ(at, static_cast<uint32_t>(putc));
+    const ooe_registers816 r = ooe_regs816(m.get());
+    CHECK_EQ(static_cast<uint32_t>(r.pbr) << 16 | r.pc, static_cast<uint32_t>(putc));
+    // The Console card's hit, as its own compare's: STATUS's HIT, LADDR the fetch's, LSTAT's SYNC.
+    CHECK((ooe_card_read(m.get(), 0x0C) & 0x02) != 0);
+    const uint32_t laddr = ooe_card_read(m.get(), 0x10) | ooe_card_read(m.get(), 0x11) << 8 |
+                           static_cast<uint32_t>(ooe_card_read(m.get(), 0x12)) << 16;
+    CHECK_EQ(laddr, static_cast<uint32_t>(putc));
+    CHECK((ooe_card_read(m.get(), 0x14) & 0x01) != 0);
+
+    // CONT runs on past it (the HALT switch at ENABLE): the echo comes, and the hit is over.
+    ooe_set_panel(m.get(), false, false);
+    ooe_press(m.get(), 0x08); // CONT
+    CHECK(until(m.get(), out, "*A", 60));
+    CHECK_EQ(ooe_breakpoint_hit(m.get(), nullptr), -1);
+    CHECK(!ooe_halted(m.get()));
+    CHECK(ooe_remove_breakpoint(m.get(), static_cast<uint32_t>(putc)));
+    CHECK(!ooe_remove_breakpoint(m.get(), static_cast<uint32_t>(putc)));
+    CHECK(!ooe_add_breakpoint(nullptr, static_cast<uint32_t>(putc))); // no machine: nothing
 }
 
 TEST(ooe_usb_caps_lock_is_the_cards_own_on_each_kit)
