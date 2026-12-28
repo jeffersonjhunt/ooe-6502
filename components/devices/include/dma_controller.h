@@ -5,7 +5,7 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's DMA controller (module ID 8): revision 3, the OO-1's, revision 4, the OO-2's, and revision 5,
  *        the dual-816 card's.
- * @version 0.9.2
+ * @version 0.10.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -136,6 +136,9 @@
  *   backplane, no takeover and no poll. DMA's writes to RAM wait while the CPU holds the lock (MLB); its reads don't.
  *   With two CPUs (0.9.1, issue 115), while either holds it, each CPU's lock kept apart; the other CPU's as the pair
  *   holds it (Decoder::lock_holder()), so a CPU that has stopped (parked, held in reset) never holds DMA's writes.
+ *   (0.10.0, issue 125) With the pair's lock by bytes, the card's rule (Decoder::LockHolder::by_bytes()), a write to
+ *   RAM waits only for a byte a CPU holds, either byte of a word (holds_byte()): a copy beside a locked instruction on
+ *   other bytes doesn't wait. One CPU, with no pair, keeps the rule by MLB.
  *   A `ram` mapping is the CPU card's RAM; the aperture, the cards and anything unmapped are the backplane's.
  * - **The backplane:** a fly-by, and a copy's aperture side, are backplane cycles, as revision 4's: a take's takeover
  *   cycle and poll as now, then up to BURST's transfers a burst. Its cycles go through north bridge revision 6's
@@ -434,6 +437,9 @@ namespace ooe::emu
         /// The CPU not now making cycles holds the lock: its latest cycle was locked and, with two CPUs, the pair says
         /// it still holds it (Decoder::lock_holder()), so a CPU that stopped after its locked write never holds DMA.
         bool other_locked(const Decoder &bus);
+        /// (0.10.0) A write to RAM at `to` (a word with `word`) waits for the lock: by bytes when the pair's lock is, else
+        /// `locked`, the CPUs' MLB as above.
+        static bool write_held(const Decoder &bus, bool locked, const Route &to, bool word);
         std::vector<uint8_t> ram_maps_; ///< by mapping: 1 a `ram` line's, 0 not, as of is_ram()'s last look
 #ifdef EMU_FAULT_HOOKS
         /// The stuck register's bits put in its channel (set_faults(), each write to it, /RESET).

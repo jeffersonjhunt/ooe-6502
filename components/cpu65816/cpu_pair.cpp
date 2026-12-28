@@ -107,14 +107,37 @@ namespace ooe::emu
     {
         if (holder_ != k && !held_[k].n)
             return;
-        if (k == 1 && interleaving_)
-            letting1_ = true; // free when its last write lands, in CPU 0's next cycle
+        // CPU 1's, when its last write lands, in CPU 0's next cycle. By bytes, a last write that wasn't to RAM (a card's
+        // register: in the queue already) frees its bytes now.
+        if (k == 1 && interleaving_ && (!by_address_ || shadow_))
+            letting1_ = true;
         else
         {
             if (holder_ == k)
                 holder_ = NOBODY;
             held_[k].n = 0;
         }
+    }
+
+    uint32_t CpuPair::key(unsigned k, uint32_t addr, uint8_t status, uint64_t at, bool write)
+    {
+        bus_.select_cpu(k, at);
+        const uint32_t w = bus_.memory_where_long(addr & 0xFFFFFFu, status, write);
+        return w != Decoder::NOT_MEMORY ? offset_of(w) : (IO_KEY | (addr & 0xFFFFFFu));
+    }
+
+    CpuPair::Bytes CpuPair::bytes(unsigned k, uint32_t addr, uint8_t status, uint64_t at)
+    {
+        // oo-2's bytes(i, a): a and a + 1 in 24 bits, each through CPU k's private page; and $000000 after $00FFFF (a
+        // direct-page word's wrap), from the CPU's own address.
+        Bytes b;
+        addr &= 0xFFFFFFu;
+        // By the read route: under the boot shadow and Apple IIe mode's map, reads and writes can go apart (R128-5).
+        b.add(key(k, addr, status, at, false));
+        b.add(key(k, (addr + 1) & 0xFFFFFFu, status, at, false));
+        if (addr == 0x00FFFFu)
+            b.add(key(k, 0, status, at, false));
+        return b;
     }
 
     // The decoder's calls are named (bus_.Decoder::...), not virtual: the pair always has a Decoder.
@@ -219,15 +242,42 @@ namespace ooe::emu
         if (k == 1 && (shadow_ || letting1_))
             land1(); // by its own next cycle
         bool refused = false;
-        uint32_t where = Decoder::NOT_MEMORY; // the lock by address's: the memory this cycle reaches
+        Bytes starts; // the lock by bytes': the bytes this cycle's sequence holds, if it starts one
         if (by_address_)
         {
-            if (kind != Kind::Idle && (locked || kind == Kind::Write) && (locked || held_[o].n))
+            // oo-2's allowed(): a sequence starts at its first locked data read; an idle cycle is never compared.
+            const bool start = locked && kind == Kind::Read && (status & BusCycle::STATUS_VDA) && !held_[k].n;
+            if (start)
             {
-                bus_.select_cpu(k, at);
-                where = bus_.memory_where_long(addr, status, kind == Kind::Write);
+                starts = bytes(k, addr, status, at);
+                Bytes pending; // CPU 1's write, until it lands (CPU 0's always land in their own cycle)
+                if (k == 0 && shadow_)
+                    pending.add(offset_of(shadow_where_));
+                if (starts.meets(held_[o]) || starts.meets(pending))
+                {
+                    refused = true;
+                    waiting_on_[k] = starts; // a waiter: it goes first at the release
+                }
+                else if (starts.meets(waiting_on_[o]))
+                {
+                    // The waiter goes first; this refusal makes no waiter. Never reached in the emulator: the waiter
+                    // retries at its next cycle, and the holder can't start again within 3 cycles (R128-2).
+                    refused = true;
+                    waiting_on_[k].n = 0;
+                }
             }
-            refused = where != Decoder::NOT_MEMORY && held_[o].has(where);
+            else if (held_[o].n && kind != Kind::Idle && (locked || kind == Kind::Write))
+            {
+                // A RAM write or a locked cycle to a byte the other holds (a plain write to a card's register isn't
+                // held: it goes to the queue in order).
+                const uint32_t r = key(k, addr, status, at, kind == Kind::Write);
+                if ((locked || !(r & IO_KEY)) && held_[o].has(r))
+                {
+                    refused = true;
+                    waiting_on_[k] = Bytes{};
+                    waiting_on_[k].add(r);
+                }
+            }
         }
         else if (holder_ == o)
         {
@@ -241,7 +291,7 @@ namespace ooe::emu
         }
         else if (holder_ == NOBODY && locked && last_holder_ == k && waiting_[o])
             refused = true; // fair: the other waited for it
-        if (!refused && k == 0 && locked && shadow_)
+        if (!refused && !by_address_ && k == 0 && locked && shadow_)
         {
             // CPU 1's pending write holds its byte until it lands (issue 125, oo-2's corrected rule): CPU 0's locked
             // cycle to it waits a cycle, in which the write lands, so a read-modify-write never reads the old value
@@ -261,11 +311,9 @@ namespace ooe::emu
         waiting_[k] = false;
         if (by_address_)
         {
-            if (locked && where != Decoder::NOT_MEMORY)
-            {
-                held_[k].add(where);
-                last_holder_ = k;
-            }
+            waiting_on_[k].n = 0;
+            if (starts.n)
+                held_[k] = starts; // held from the allowed cycle that starts the sequence
         }
         else if (locked && holder_ == NOBODY)
         {
@@ -406,6 +454,7 @@ namespace ooe::emu
             if (holder_ == 1)
                 holder_ = NOBODY;
             held_[1].n = 0;
+            waiting_on_[1].n = 0;
             waiting_[1] = false;
             started_ = false;
             return;
@@ -513,6 +562,7 @@ namespace ooe::emu
                 if (holder_ != NOBODY && holder_ != n)
                     holder_ = NOBODY; // its holder is between instructions now
                 held_[1 - n].n = 0;
+                waiting_on_[0].n = waiting_on_[1].n = 0; // one core: nobody waits on the other
                 if (at_boundary(n))
                 {
                     // One core running: its instruction whole, straight to the decoder.
@@ -556,6 +606,7 @@ namespace ooe::emu
         drop_fast(1);
         holder_ = last_holder_ = NOBODY;
         held_[0].n = held_[1].n = 0;
+        waiting_on_[0].n = waiting_on_[1].n = 0;
         waiting_[0] = waiting_[1] = false;
         shadow_ = letting1_ = false;
         interleaving_ = false;

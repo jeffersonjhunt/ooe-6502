@@ -7,14 +7,24 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 Two busy CPUs on the dual-816 card run faster (ooe-6502 issue 123). Each CPU's instruction now pauses before a
 cycle and goes on from it, in place of E6's replay, and the bus order is the same, cycle for cycle. A machine file's CPU
-1 line may end `lock=address`, an option for measuring (OODOS BENCH): the lock then holds only the bytes that CPU's
-locked cycles reached. `lock=card`, the card's rule, is the default.
+1 line may end `lock=address` or `lock=card`, the lock's rule (below: by bytes, now the default).
 
 A lock released with STZ is no longer lost to the other CPU's TSB (ooe-6502 issue 125). CPU 1's write was checked in
 its cycle but landed in the next, and CPU 0's locked read of the same byte in that next cycle read the old value, so its
 write put the lock back, held by nobody. CPU 0's locked cycle to the byte CPU 1's write is landing in now waits that one
 cycle, in both the card's lock and `lock=address`. This closes the lost write for OODOS's KLOCK and KUNLOCK, and for
 its `ilk_take` and `ilk_drop`, which meet the same case.
+
+The dual-816 card's lock is now by bytes, oo-2's rule (ooe-6502 issue 125; oo-2's hw/design.md, "The lock"), and is the
+default. A locked instruction holds the two bytes its first locked read names (and `$000000` after `$00FFFF`), from that
+read to its last write. The other CPU waits only for those bytes: a start that would share one, a write to RAM, or a
+locked cycle, and the CPU that waited goes first when they are free. A locked instruction on a card's register holds it
+the same way against the other CPU's locked cycles. DMA's writes to RAM wait only for a byte that is held. `lock=address`
+on CPU 1's line names this rule; `lock=card` keeps the first rule, which held off every write of the other CPU's and
+DMA's for the whole locked instruction. Kit `oo2/0.16` with the CPU 1 switch on now follows the rule by bytes (its CPU 1
+line has no `lock=` word); `lock=card` keeps the old rule there. With one CPU, or only one of the two running (the other
+in WAI, parked, held in reset or stopped), DMA's writes still wait for the whole locked instruction (the MLB rule),
+where the spec has them wait for the held bytes alone: only the timing differs.
 
 Kit `oo2/0.16`, the dual-816 CPU card's (oo-2 issue 56, Dual-816 R1): oo-2's machine file with `northbridge oo2
 rev=6`, `dma ... rev=5` and CPU 1's line (fitted only with the CPU 1 switch on, off by default), and BIOS 0.16, which
