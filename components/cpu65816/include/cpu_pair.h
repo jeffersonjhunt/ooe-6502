@@ -4,7 +4,7 @@
  * @file cpu_pair.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The dual-816 card's two W65C816S on one bus, interleaved cycle by cycle.
- * @version 0.3.0
+ * @version 0.4.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -69,6 +69,10 @@
  * nothing is logged or run again. The rule's order and the lock are one function (attempt()) for both ways, so the
  * order is the same by construction. The replay above stays, as the exact mode the tests compare it with
  * (set_exact(), for tests alone: the Session sets it only in the testhooks variant).
+ *
+ * **0.4.0, the lock by bytes** (ooe-6502 issue 125; oo-2's hw/design.md at oo-2 main 7632b72, "The lock", from oo-2
+ * pull request 61): the card's rule, and the default (set_lock_by_address()). The lock bullet above is the first rule,
+ * kept as `lock=card`.
  */
 
 #include <cstdint>
@@ -142,35 +146,49 @@ namespace ooe::emu
         /// last write lands). The bus asks it (Decoder::set_lock_holder()) for the DMA controller and the external grant,
         /// so a CPU that has stopped (parked, held in reset, in WAI or STP) holds neither.
         bool holds_lock(unsigned cpu) const override { return by_address_ ? held_[cpu % CPUS].n != 0 : holder_ == cpu; }
+        /// (0.4.0) The lock by bytes (the default), while both cores run through the pair's turns (admit()): DMA asks
+        /// by address (holds_byte()). With one core running (the other in WAI, parked, held in reset or stopped) it
+        /// runs straight to the decoder and no bytes are held, so DMA keeps the MLB rule, as with no pair (R128-1).
+        bool by_bytes() const override { return by_address_ && interleaving_; }
+        /// (0.4.0) Either CPU holds the RAM byte at bus address `where` (DMA's question, the lock by bytes).
+        bool holds_byte(uint32_t where) const override
+        {
+            const uint32_t key = offset_of(where); // memory and the top megabyte's alike: the byte's real address
+            return held_[0].has(key) || held_[1].has(key);
+        }
         /// (0.3.0) For tests alone: E6's replay (on), or the resumable cores (off, the default), the order and the lock
         /// the same. Taken at the next step with both cores between instructions.
         void set_exact(bool on) { want_exact_ = on; }
         bool exact() const { return exact_; }
-        /// (0.3.0) The lock by address, an emulator's option for measuring (the machine file's `cpu w65c816s
-        /// name=cpu1 lock=address`; OODOS BENCH, oodos issue 261), not the card's rule, which stays the default: a CPU
-        /// that holds its lock holds only the memory its locked cycles reached, and the other CPU is refused only its
-        /// writes and its locked cycles to those bytes (its reads, and everything else, go on). Each CPU may hold its
-        /// own at once; a locked cycle that doesn't reach memory (I/O) holds nothing. DMA revision 5 waits, as on the
-        /// card, while either CPU holds memory locked. Set before the pair runs.
-        ///
-        /// It is not oo-2 pull request 61's byte rule (hw/design.md's corrected lock, which makes bytes the card's
-        /// rule), and differs from it in eight ways (review R124-3); ooe-6502 issue 125 brings it to that rule:
-        ///   1. The bytes held are added a locked cycle at a time, as reached: an 8-bit form holds only its byte a, a
-        ///      16-bit one a + 1 only from its second read. The rule holds bytes(a), {a, a + 1} (and $000000 after
-        ///      $00FFFF), from the first locked read let through.
-        ///   2. A start is refused only if its one address is held; the rule refuses it if any byte of bytes(a) is.
-        ///   3. So a cycle may be refused part-way through a sequence; by the rule a CPU inside its sequence never waits.
-        ///   4. No fairness: the rule's "the waiter goes first", byte by byte, is not kept.
-        ///   5. DMA: holds_lock() is "any byte held", so DMA revision 5 holds every RAM write while either CPU holds one;
-        ///      the rule holds only DMA's writes to the bytes held.
-        ///   6. I/O: a locked cycle to a card's register holds nothing; the rule refuses the other CPU's locked cycle, or
-        ///      write, to the same I/O address.
-        ///   7. Release at the next unlocked cycle (CPU 1's when its last write lands), where the rule empties the set
-        ///      when the last write reaches RAM: the same in effect.
-        ///   8. The default, lock=card, and this text before 0.3.0's describe the first rule, which PR 61 supersedes.
-        /// The same as the rule: real addresses, after CPU 1's private page; RUN1 cleared empties CPU 1's set; the
-        /// external grant waits on holds_lock(). For BENCH's figures: 1 and 2 make lock=address a little optimistic
-        /// (fewer refusals than the card would make), and 5 makes figures with DMA beside the lock pessimistic.
+        /// (0.4.0) The lock by bytes, oo-2's rule (hw/design.md, "The lock"; the machine file's `cpu w65c816s name=cpu1`
+        /// line, `lock=address` or nothing): on, the default; off, the design's first rule (`lock=card`, the bullet
+        /// above), for comparing. By bytes:
+        ///   - A CPU's locked sequence starts at its first locked data read (MLB, VDA, a read) and holds bytes(a): a and
+        ///     a + 1 in 24 bits, each through its private page (Decoder::memory_where_long()), and $000000 too when a is
+        ///     $00FFFF, from the start, whatever the width. It ends at its first cycle without MLB, CPU 1's when its last
+        ///     write lands (a last write to a card's register frees it at once).
+        ///   - A start is refused while a byte of it is held by the other CPU or is CPU 1's pending write (issue 125's
+        ///     hole), and then waits for those bytes; and while a byte of it is one the other CPU waits for (the waiter
+        ///     goes first), which makes no waiter.
+        ///   - The other CPU's RAM writes and locked cycles to a held byte are refused, and wait for it; its plain
+        ///     reads, and its plain writes to a card's register (the queue keeps their order), are not.
+        ///   - So a CPU inside its sequence never waits, both may hold bytes at once, and no byte is shared.
+        ///   - I/O: a locked instruction on a card's register holds its addresses as on RAM.
+        ///   - DMA's writes to RAM wait only for a held byte, either byte of a word (by_bytes(), holds_byte(): narrowed
+        ///     DMA, the owner, 2026-12-27); its reads never wait. With one CPU (no pair), or one core running, DMA
+        ///     keeps the MLB rule: its writes wait for the whole locked instruction. The spec has them wait for CPU 0's
+        ///     held bytes alone; only the timing differs (R128-3).
+        ///   - Clearing RUN1 empties CPU 1's held and waiting bytes; the external grant waits on holds_lock(), a CPU
+        ///     inside a sequence.
+        /// The waiter-first line is kept as the spec has it, but the emulator never reaches it: a refused cycle is tried
+        /// again at the CPU's next cycle, and a holder can't start again within 3 cycles (its opcode and operand
+        /// fetches), so the waiter has always gone first (R128-2).
+        /// Held bytes are keyed by their read route. Under the boot shadow (reads from flash, writes to RAM) and
+        /// Apple IIe mode's map, a byte's read and write routes can differ, and a hold may then miss the other CPU's
+        /// write to it (R128-5): no OODOS code locks there.
+        /// The emulator's, not the spec's: the compare is made where the cycle is asked for (admit()), and DMA asks
+        /// at its catch-up before each CPU cycle, which is the spec's order to within the cycle. Set before the pair
+        /// runs.
         void set_lock_by_address(bool on) { by_address_ = on; }
         bool lock_by_address() const { return by_address_; }
 
@@ -365,28 +383,42 @@ namespace ooe::emu
         bool interleaving_{false}; ///< both cores running: a run stops at the other's next cycle
         // The lock (the card's MLB rule).
         unsigned holder_{NOBODY};
-        /// (0.3.0) The lock by address (set_lock_by_address()): the memory each CPU's locked cycles reached
-        /// (Decoder::memory_where_long()), while it holds its lock. holder_ stays NOBODY then.
-        struct Held
+        /// (0.4.0) The lock by bytes (set_lock_by_address(), the default): a set of bytes by key (key()), at most a
+        /// sequence's three: bytes(a). holder_ stays NOBODY then.
+        struct Bytes
         {
-            static constexpr unsigned MAX = 4; ///< a read-modify-write's word, with room
-            uint32_t where[MAX]{};
+            static constexpr unsigned MAX = 3; ///< a, a + 1, and $000000 after $00FFFF
+            uint32_t key[MAX]{};
             unsigned n{0};
-            bool has(uint32_t w) const
+            bool has(uint32_t k) const
             {
                 for (unsigned i = 0; i < n; ++i)
-                    if (where[i] == w)
+                    if (key[i] == k)
                         return true;
                 return false;
             }
-            void add(uint32_t w)
+            bool meets(const Bytes &o) const
             {
-                if (n < MAX && !has(w))
-                    where[n++] = w;
+                for (unsigned i = 0; i < n; ++i)
+                    if (o.has(key[i]))
+                        return true;
+                return false;
+            }
+            void add(uint32_t k)
+            {
+                if (n < MAX && !has(k))
+                    key[n++] = k;
             }
         };
-        Held held_[CPUS];
-        bool by_address_{false};
+        /// A byte's key: a RAM byte's real address (Decoder::memory_where_long(), after CPU `k`'s private page, the top
+        /// megabyte's as memory's), else an I/O or other address's own, tagged apart (IO_KEY).
+        static constexpr uint32_t IO_KEY = 1u << 24;
+        uint32_t key(unsigned k, uint32_t addr, uint8_t status, uint64_t at, bool write);
+        /// bytes(k, a): the bytes a sequence of CPU `k`'s that starts at its own address `a` holds.
+        Bytes bytes(unsigned k, uint32_t addr, uint8_t status, uint64_t at);
+        Bytes held_[CPUS];    ///< (0.4.0) each CPU's held bytes, from its sequence's start to its end
+        Bytes waiting_on_[CPUS]; ///< (0.4.0) the bytes a CPU refused by a hold or a pending write waits for
+        bool by_address_{true};
         uint32_t shadow_where_{0}; ///< (0.3.0) the memory CPU 1's pending write reaches (shadow_), held until it lands
         unsigned last_holder_{NOBODY};
         bool waiting_[CPUS]{}; ///< refused by the lock, to repeat
