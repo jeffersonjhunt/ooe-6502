@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.30.0
+ * @version 0.31.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -102,6 +102,8 @@
  * - The pair interleaved cycle by cycle (0.28.0, issue 115): it selects the CPU before each cycle;
  *   memory_write_long() is its lock rule's question; set_lock_holder() its answer to who holds the lock, asked by
  *   the external grant (which waits while either CPU holds it) and the DMA controller.
+ * - The lock by bytes (0.31.0, issue 125): LockHolder::by_bytes() and holds_byte(), so DMA's RAM writes wait only for a
+ *   byte a CPU holds (oo-2's hw/design.md, "The lock": narrowed DMA).
  * - Apple IIe mode's $C000 page (the OO-2's, 0.23.0): its bridge maps it in
  *   Space::Io past the 64 KB of blocks, and gives the lines each address's
  *   cycle carries (NorthBridge::page_lines(): $00C0xx and the card that
@@ -846,6 +848,16 @@ namespace ooe::emu
             virtual ~LockHolder() = default;
             /// CPU `cpu` holds the lock now: part-way through its locked instruction (a CPU that has stopped holds none).
             virtual bool holds_lock(unsigned cpu) const = 0;
+            /// (0.31.0) The lock is by bytes (oo-2's hw/design.md, "The lock", ooe-6502 issue 125): a DMA write to RAM
+            /// waits only for a byte a CPU holds (holds_byte()), not for either CPU's whole locked instruction.
+            virtual bool by_bytes() const { return false; }
+            /// (0.31.0) With by_bytes(): either CPU holds the RAM byte at bus address `where` (a Route's, memory or the
+            /// top megabyte's: the byte's real address).
+            virtual bool holds_byte(uint32_t where) const
+            {
+                (void)where;
+                return false;
+            }
         };
         /// (0.28.0) The pair's answer to who holds the lock (not owned; nullptr: one CPU, as before).
         void set_lock_holder(const LockHolder *holder) { lock_holder_ = holder; }

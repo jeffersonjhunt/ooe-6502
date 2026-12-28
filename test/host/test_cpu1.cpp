@@ -94,6 +94,22 @@
  *   off, fewer: fails if the option is not read from the line, or refuses cycles to other bytes. Two runs compared,
  *   no count pinned.
  *
+ * The lock by bytes (ooe-6502 issue 125; oo-2's hw/design.md, "The lock"), the default. Each run in both pair modes,
+ * the CPUs' loops a NOP apart so their cycles meet at every point; the bus's order of cycles read by an observer
+ * (Windows: each CPU's locked windows, its first locked read to its last locked cycle, and its plain writes):
+ *
+ * - cpu1_lock_by_address (c) (R124-2): CPU 1's plain store to the byte CPU 0's locked INC holds never lands inside
+ *   the INC's window. Fails with the other CPU's RAM write to a held byte let through.
+ * - lock_start_refused_on_held_second_byte: CPU 1's 8-bit INC of X - 1 (its start names X - 1 and X) beside CPU 0's of
+ *   X: the windows never overlap, and starts were refused. Fails with a start checked on its own address alone.
+ * - lock_waiter_goes_first: both CPUs INC one word; a start that waited is the next window on the word, never the
+ *   holder's again. Fails with the holder let in before the waiter.
+ * - locked_io_register_is_held: TSB and TRB by both CPUs on one register of the CPU card's (DMA channel 0's ADDR): the
+ *   windows never overlap. Fails with a locked cycle to an I/O address holding nothing.
+ * - dma_write_waits_only_for_held_bytes: a DMA copy ends at the same cycle beside CPU 1's INC on other bytes as beside
+ *   WAI, and later beside an INC on its bytes. Fails with DMA's writes held for the whole locked instruction (the first
+ *   rule), or not held for the bytes.
+ *
  * - cpu1_stz_release_against_cpu0_tsb (ooe-6502 issue 125, oo-2 pull request 61's R61-1): CPU 1 releases a lock with
  *   STZ while CPU 0 takes it with TSB (OODOS's KUNLOCK and KLOCK, and ilk_drop and ilk_take), swept over every relative
  *   cycle offset across the two instructions, in three shapes (STZ and TSB a word; STZ a word, TSB its high byte; both
@@ -141,8 +157,17 @@ namespace
 
     /// The kit's machine file as the dual-816 card's: revision 6, DMA revision 5, CPU 1's line; `bootsel` to start
     /// from RAM. @return its path
-    /// `by_address`: CPU 1's line ends lock=address (CpuPair::set_lock_by_address()).
-    std::string machine(bool bootsel, bool by_address = false)
+    /// CPU 1's line's lock (CpuPair::set_lock_by_address()): nothing (the default, by bytes), lock=card (the first
+    /// rule) or lock=address (by bytes, named).
+    enum class Lock
+    {
+        Default,
+        Card,
+        Address,
+    };
+    Lock lock_of(bool by_address) { return by_address ? Lock::Address : Lock::Card; }
+
+    std::string machine(bool bootsel, Lock lock = Lock::Default)
     {
         std::ifstream in(KIT + "/oo-2.machine");
         std::stringstream ss;
@@ -162,9 +187,15 @@ namespace
                 std::string("northbridge  oo2  rev=6  ") + (bootsel ? "bootsel  " : "") + "rng_chip=locked");
         replace("name=dma  irq  rev=4", "name=dma  irq  rev=5");
         replace("cpu          w65c816s\n", std::string("cpu          w65c816s\ncpu          w65c816s  name=cpu1") +
-                                                 (by_address ? "  lock=address" : "") + "\n");
+                                                 (lock == Lock::Card      ? "  lock=card"
+                                                  : lock == Lock::Address ? "  lock=address"
+                                                                          : "") +
+                                                 "\n");
         const std::string path = scratch.file(std::string(bootsel ? "dual-bootsel" : "dual") +
-                                              (by_address ? "-by-address" : "") + ".machine");
+                                              (lock == Lock::Card      ? "-card"
+                                               : lock == Lock::Address ? "-by-address"
+                                                                       : "") +
+                                              ".machine");
         std::ofstream(path) << text;
         return path;
     }
@@ -195,15 +226,15 @@ namespace
         Rig rig;
         bool ok{false};
 
-        /// `exact`: the pair's exact mode, E6's replay (Session::set_pair_exact(), ooe-6502 issue 123). `by_address`: the
-        /// lock by address (the machine file's lock=address).
+        /// `exact`: the pair's exact mode, E6's replay (Session::set_pair_exact(), ooe-6502 issue 123). `lock`: CPU 1's
+        /// line's lock (machine()).
         Dual(const std::vector<uint8_t> &cpu0, const std::vector<uint8_t> &cpu1,
              const std::vector<std::pair<uint32_t, std::vector<uint8_t>>> &data = {},
-             CycleObserver *observer = nullptr, bool exact = false, bool by_address = false)
+             CycleObserver *observer = nullptr, bool exact = false, Lock lock = Lock::Default)
         {
             rig.set_cpu1(true);
             rig.set_observer(observer); // before load(): the reset is seen too
-            ok = rig.load(machine(true, by_address));
+            ok = rig.load(machine(true, lock));
             if (!ok)
             {
                 std::printf("  %s\n", rig.error().c_str());
@@ -1262,6 +1293,118 @@ TEST(fast_pair_matches_exact_frames)
 
 // ---- the lock by address (ooe-6502 issue 123) --------------------------------------------------------------------
 
+// ---- the lock by bytes (ooe-6502 issue 125; oo-2's hw/design.md, "The lock") -------------------------------------------
+
+namespace
+{
+    /// Each CPU's locked sequences as the bus shows them (a window: from its first locked data read to its last locked
+    /// cycle, by the cycles' order on the bus), and its plain writes.
+    class Windows final : public CycleObserver
+    {
+    public:
+        struct Window
+        {
+            unsigned cpu;
+            uint32_t a;           ///< its first read's address: it holds a and a + 1
+            uint64_t first, last; ///< places in the stream
+            bool waited;          ///< its first read came after wait states (refused, then let through)
+        };
+        struct Write
+        {
+            unsigned cpu;
+            uint32_t a;
+            uint64_t at;
+        };
+        std::vector<Window> done;
+        std::vector<Write> writes;
+
+        void on_cycle(const BusCycle &c) override
+        {
+            const uint64_t at = n_++;
+            const unsigned cpu = (c.status & BusCycle::STATUS_CPU1) ? 1u : 0u;
+            const uint32_t addr = static_cast<uint32_t>(c.bank) << 16 | c.addr;
+            const bool mlb = (c.status & BusCycle::STATUS_MLB) != 0;
+            const bool waited = c.cycle - last_cycle_[cpu] > 1 && seen_[cpu];
+            last_cycle_[cpu] = c.cycle;
+            seen_[cpu] = true;
+            if (open_[cpu] && !mlb)
+            {
+                open_[cpu] = false;
+                done.push_back(cur_[cpu]);
+            }
+            if (mlb && !c.write && (c.status & BusCycle::STATUS_VDA) && !open_[cpu])
+            {
+                open_[cpu] = true;
+                cur_[cpu] = Window{cpu, addr, at, at, waited};
+            }
+            if (open_[cpu] && mlb)
+                cur_[cpu].last = at;
+            if (c.write && !mlb)
+                writes.push_back(Write{cpu, addr, at});
+        }
+
+        static bool shares(uint32_t a, uint32_t b) { return a == b || a + 1 == b || b + 1 == a; }
+        static bool holds(const Window &w, uint32_t r) { return r == w.a || r == w.a + 1; }
+        /// Two CPUs' windows overlapping in time on a shared byte.
+        unsigned overlaps() const
+        {
+            unsigned bad = 0;
+            for (const Window &x : done)
+                for (const Window &y : done)
+                    if (x.cpu == 0 && y.cpu == 1 && shares(x.a, y.a) && x.first <= y.last && y.first <= x.last)
+                        ++bad;
+            return bad;
+        }
+        /// The other CPU's plain writes inside a window, to a byte it holds.
+        unsigned writes_inside() const
+        {
+            unsigned bad = 0;
+            for (const Window &x : done)
+                for (const Write &w : writes)
+                    if (w.cpu != x.cpu && holds(x, w.a) && x.first <= w.at && w.at <= x.last)
+                        ++bad;
+            return bad;
+        }
+
+    private:
+        uint64_t n_{0};
+        bool open_[2]{};
+        Window cur_[2]{};
+        uint64_t last_cycle_[2]{};
+        bool seen_[2]{};
+    };
+
+    /// Native, M 8 bits, X and Y 16 (DBR `dbr`), then `body` round again without end, `pad` NOPs after it.
+    std::vector<uint8_t> forever(const std::vector<uint8_t> &body, unsigned pad, uint8_t dbr = 0)
+    {
+        std::vector<uint8_t> v = {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20, 0xA9, dbr, 0x48, 0xAB}; // lda #dbr; pha; plb
+        const size_t loop = v.size();
+        v += body;
+        v.insert(v.end(), pad, 0xEA);
+        v += {0x80, static_cast<uint8_t>(-static_cast<int>(v.size() + 2 - loop))};
+        return v;
+    }
+    /// CPU 0's `cpu0` and CPU 1's `cpu1` loops (CPU 0's from $2800, once CPU 1 is going), run 2 ms on both pair modes,
+    /// each run's windows given to `check`.
+    void both_modes(const std::vector<uint8_t> &cpu0, const std::vector<uint8_t> &cpu1, const Data &data,
+                    const std::function<void(const Windows &)> &check)
+    {
+        constexpr uint16_t AT0 = 0x2800;
+        for (const bool exact : {false, true})
+        {
+            Windows w;
+            Data all = data;
+            all.push_back({AT0, cpu0});
+            Dual m(start_cpu1(AT0), cpu1, all, &w, exact);
+            REQUIRE(m.ok);
+            m.rig.run_for(ms(2));
+            std::printf("  %s: %zu windows, %zu plain writes\n", exact ? "exact" : "fast", w.done.size(),
+                        w.writes.size());
+            check(w);
+        }
+    }
+} // namespace
+
 TEST(cpu1_lock_by_address)
 {
     // (a) cpu1_inc_lock's programs, with lock=address.
@@ -1271,7 +1414,8 @@ TEST(cpu1_lock_by_address)
             count_loop({0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)});
         const std::vector<uint8_t> loop0 =
             count_loop({0xEA, 0xEE, static_cast<uint8_t>(COUNTER), static_cast<uint8_t>(COUNTER >> 8)});
-        Dual m(start_cpu1(CPU0_LOOP), loop, {{COUNTER, {0, 0, 0, 0}}, {CPU0_LOOP, loop0}}, nullptr, false, true);
+        Dual m(start_cpu1(CPU0_LOOP), loop, {{COUNTER, {0, 0, 0, 0}}, {CPU0_LOOP, loop0}}, nullptr, false,
+               Lock::Address);
         REQUIRE(m.ok);
         REQUIRE(m.rig.run_until([&](const Rig &) { return m.word(DONE) == 2; }, ms(200), cpu_cycles(1000)));
         CHECK_EQ(m.word(COUNTER), 30000);
@@ -1286,7 +1430,7 @@ TEST(cpu1_lock_by_address)
                                        static_cast<uint8_t>(THEIRS >> 8), 0xEA, 0x80, 0xFA}; // inc; nop; bra
     const auto mine_after = [&](const std::vector<uint8_t> &cpu1, bool by_address, uint16_t &theirs) {
         Dual m(start_cpu1(CPU0_LOOP), cpu1, {{MINE, {0, 0}}, {THEIRS, {0, 0}}, {CPU0_LOOP, loop0}}, nullptr, false,
-               by_address);
+               lock_of(by_address));
         if (!m.ok)
             return -1;
         m.rig.run_for(ms(3));
@@ -1304,6 +1448,128 @@ TEST(cpu1_lock_by_address)
     CHECK(theirs_off > 0);
     CHECK_EQ(on, beside_wai);
     CHECK(off < beside_wai);
+
+    // (c) R124-2: CPU 0 INCs a byte (8 bits) without end; CPU 1 stores to it without end, its loop a NOP longer, so the
+    // stores fall at every point of the INC. None lands inside the INC's window: refused until its write.
+    constexpr uint32_t X = 0x4300;
+    both_modes(forever({0xEE, lo8(X), hi8(X)}, 0), forever({0xA9, 0x55, 0x8D, lo8(X), hi8(X)}, 1), {{X, {0, 0}}},
+               [&](const Windows &w) {
+                   unsigned stores = 0;
+                   for (const Windows::Write &s : w.writes)
+                       stores += s.cpu == 1 && s.a == X;
+                   CHECK(stores > 0);
+                   CHECK_EQ(w.writes_inside(), 0u);
+               });
+}
+
+TEST(lock_start_refused_on_held_second_byte)
+{
+    // CPU 0 INCs X (8 bits: it holds X and X + 1); CPU 1 INCs X - 1 (8 bits: its start names X - 1 and X), its loop a
+    // NOP longer. Its start waits while X is held, and CPU 0's while X is CPU 1's: the two windows never overlap.
+    constexpr uint32_t X = 0x4401;
+    both_modes(forever({0xEE, lo8(X), hi8(X)}, 0), forever({0xEE, lo8(X - 1), hi8(X - 1)}, 1), {{X - 1, {0, 0, 0}}},
+               [](const Windows &w) {
+                   unsigned waited = 0;
+                   for (const Windows::Window &x : w.done)
+                       waited += x.waited;
+                   CHECK(waited > 0); // the starts met
+                   CHECK_EQ(w.overlaps(), 0u);
+               });
+}
+
+TEST(lock_waiter_goes_first)
+{
+    // Both CPUs INC one word (16 bits) without end, CPU 1's loop a NOP longer. A start that waited (refused while the
+    // other held the word) is the next window on the word: the holder never starts again before it.
+    constexpr uint32_t X = 0x4500;
+    both_modes(forever({0xC2, 0x20, 0xEE, lo8(X), hi8(X), 0xE2, 0x20}, 0),
+               forever({0xC2, 0x20, 0xEE, lo8(X), hi8(X), 0xE2, 0x20}, 1), {{X, {0, 0}}}, [](const Windows &w) {
+                   unsigned waited = 0, holder_first = 0;
+                   for (size_t i = 1; i < w.done.size(); ++i)
+                   {
+                       const Windows::Window &x = w.done[i];
+                       if (!x.waited)
+                           continue;
+                       ++waited;
+                       // The window before it in the stream: the other CPU's, the hold it waited for.
+                       holder_first += w.done[i - 1].cpu == x.cpu;
+                   }
+                   CHECK(waited > 0);
+                   CHECK_EQ(holder_first, 0u);
+                   CHECK_EQ(w.overlaps(), 0u);
+               });
+}
+
+TEST(locked_io_register_is_held)
+{
+    // DMA channel 0's ADDR byte ($F88000, a register of the CPU card's, I/O): CPU 0 TSBs and TRBs bit 0 there without end,
+    // CPU 1 bit 1, its loop a NOP longer. Each CPU's locked cycles wait while the other holds the register: the two
+    // windows never overlap.
+    using D = DmaController;
+    constexpr uint16_t REG = 0x8000 + D::ADDR; // with DBR $F8
+    both_modes(forever({0xA9, 0x01, 0x0C, lo8(REG), hi8(REG), 0x1C, lo8(REG), hi8(REG)}, 0, 0xF8),
+               forever({0xA9, 0x02, 0x0C, lo8(REG), hi8(REG), 0x1C, lo8(REG), hi8(REG)}, 1, 0xF8), {},
+               [](const Windows &w) {
+                   unsigned waited = 0;
+                   for (const Windows::Window &x : w.done)
+                       waited += x.waited && x.a == 0xF80000u + REG;
+                   CHECK(waited > 0);
+                   CHECK_EQ(w.overlaps(), 0u);
+               });
+}
+
+TEST(dma_write_waits_only_for_held_bytes)
+{
+    // A DMA copy of 64 bytes (RAM to RAM) from CPU 0, started after a delay swept over 12 values, beside CPU 1: in WAI;
+    // INCing (16 bits) a word outside the copy without end; or INCing a word inside it. The copy ends (its terminal
+    // count) at the same cycle beside the INC on other bytes as beside WAI, every delay; beside the INC on its bytes,
+    // later at some delay (a write waited for the held word), and never sooner.
+    using D = DmaController;
+    constexpr uint32_t DMA = 0xF88000, SOURCE = 0x5000, DEST = 0x5100, OTHER = 0x4600, INSIDE = DEST + 0x20;
+    const std::vector<uint8_t> wai = {0x78, 0xCB, 0x80, 0xFD};
+    const auto inc = [](uint32_t a) {
+        return std::vector<uint8_t>{0x18, 0xFB, 0xC2, 0x30, 0xEE, lo8(a), hi8(a), 0x80, 0xFB};
+    };
+    const auto tc_at = [&](const std::vector<uint8_t> &cpu1, unsigned delay) -> uint64_t {
+        std::vector<uint8_t> cpu0 = start_cpu1(0);
+        const auto main0 = static_cast<uint16_t>(CPU0_START + cpu0.size());
+        cpu0[cpu0.size() - 2] = lo8(main0);
+        cpu0[cpu0.size() - 1] = hi8(main0);
+        cpu0 += {0x18, 0xFB, 0xC2, 0x10, 0xE2, 0x20};
+        cpu0 += store(DMA + D::CONTROL, 0x71);
+        cpu0 += store(DMA + D::CARD, D::CARD_NONE);
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            cpu0 += store(DMA + D::ADDR + i, static_cast<uint8_t>(SOURCE >> 8 * i));
+            cpu0 += store(DMA + D::DEST + i, static_cast<uint8_t>(DEST >> 8 * i));
+        }
+        cpu0 += store(DMA + D::COUNT, 64);
+        cpu0 += store(DMA + D::COUNT + 1, 0x00);
+        cpu0 += store(DMA + D::MODE, D::MEM_TO_MEM);
+        cpu0.insert(cpu0.end(), delay, 0xEA);
+        cpu0 += store(DMA + D::CTRL, D::ENABLE | D::REQ);
+        cpu0 += {0x80, 0xFE};
+        Dual m(cpu0, cpu1, {{SOURCE, std::vector<uint8_t>(64, 0xA5)}, {OTHER, {0, 0}}, {DEST, std::vector<uint8_t>(64, 0)}});
+        if (!m.ok)
+            return 0;
+        const DmaController *dma = m.rig.session().machine().find<DmaController>();
+        if (!dma)
+            return 0;
+        if (!m.rig.run_until([&](const Rig &) { return (dma->peek(D::STATUS) & 1) != 0; }, ms(2), cpu_cycles(1)))
+            return 0;
+        CHECK_EQ(m.rig.peek_physical(DEST), 0xA5); // the copy made
+        return m.rig.cycles();
+    };
+    bool later = false;
+    for (unsigned delay = 0; delay < 12; ++delay)
+    {
+        const uint64_t alone = tc_at(wai, delay), other = tc_at(inc(OTHER), delay), inside = tc_at(inc(INSIDE), delay);
+        REQUIRE(alone != 0);
+        CHECK_EQ(other, alone);
+        CHECK(inside >= alone);
+        later = later || inside > alone;
+    }
+    CHECK(later);
 }
 
 // ---- a lock's STZ release against the other CPU's TSB (ooe-6502 issue 125) -------------------------------------------
@@ -1369,7 +1635,7 @@ namespace
             }
         } fetches;
         Dual m(start_cpu1(RELEASE_AT), cpu1, {{LOCK, {0x02, 0x80}}, {RESULT, {0, 0}}, {DONE1, {0xFF, 0xFF}}, {RELEASE_AT, cpu0}},
-               &fetches, exact, by_address);
+               &fetches, exact, lock_of(by_address));
         Release out;
         if (!m.ok)
             return out;

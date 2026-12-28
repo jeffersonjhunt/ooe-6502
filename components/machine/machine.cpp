@@ -125,8 +125,9 @@ namespace ooe::emu
                     if (w[1] != "w65c816s" || m->cpu_ != "w65c816s" || !cpu_line || m->cpu1_line_)
                         return fail("cpu w65c816s name=cpu1: want it once, after 'cpu w65c816s' (CPU 0's)");
                     if (w.size() == 4 && w[3] != "lock=card" && w[3] != "lock=address")
-                        return fail("cpu w65c816s name=cpu1: want lock=card (the card's rule) or lock=address");
-                    m->cpu1_lock_by_address_ = w.size() == 4 && w[3] == "lock=address";
+                        return fail("cpu w65c816s name=cpu1: want lock=address (the card's rule, by bytes: the "
+                                    "default) or lock=card (the first rule)");
+                    m->cpu1_lock_by_address_ = !(w.size() == 4 && w[3] == "lock=card");
                     m->cpu1_line_ = lineno;
                     m->cpu1_ = options.cpu1; // fitted only with the switch on
                     continue;
