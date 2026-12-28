@@ -310,7 +310,8 @@ public final class Machine {
         return cpu < 0 ? nil : (Int(cpu), a)
     }
 
-    /// A byte at a 24-bit address as the CPU would read it now, with no bus cycle._ addr: UInt32) -> UInt8 { ooe_peek_long(m, addr & 0xFF_FFFF) }
+    /// A byte at a 24-bit address as the CPU would read it now, with no bus cycle.
+    public func peekLong(_ addr: UInt32) -> UInt8 { ooe_peek_long(m, addr & 0xFF_FFFF) }
 
     /// The 65816 instruction at `addr` (A0-A23) at the widths given, as ca65 source, and its length; nil for none.
     public func disassembleLong(_ addr: UInt32, m8: Bool, x8: Bool) -> (text: String, length: Int)? {
