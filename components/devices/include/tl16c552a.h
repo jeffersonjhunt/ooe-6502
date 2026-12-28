@@ -4,7 +4,7 @@
  * @file tl16c552a.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief TL16C552A: two 16550-class UARTs and a parallel port, the serial card's chip.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-11-28
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -103,6 +103,7 @@
  * and a received byte's format checked against LCR's.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -114,6 +115,43 @@
 
 namespace ooe::emu
 {
+    /// next_event()'s answer for a part waiting on nothing (Device::NO_EVENT's value).
+    inline constexpr timebase::Tick CHIP_NO_EVENT = UINT64_MAX;
+
+    /// (issue 126) The card around the chip, told of a host's call into it (the terminal's bytes and lines, a
+    /// printer): `before`, catch the card up to now; after, ask its next event again (Device::catch_up_self(),
+    /// reschedule()). Any host then sees the chip's timing as before, whether it keeps the IRQ line or not.
+    class ChipHost
+    {
+    public:
+        virtual void host_call(bool before) const = 0;
+
+    protected:
+        ~ChipHost() = default;
+    };
+
+    /// A host's call into the chip, from its start to its end (ChipHost); nested calls tell it once.
+    class HostCall
+    {
+    public:
+        HostCall(const ChipHost *host, unsigned &depth) : host_(host), depth_(depth)
+        {
+            if (depth_++ == 0 && host_)
+                host_->host_call(true);
+        }
+        ~HostCall()
+        {
+            if (--depth_ == 0 && host_)
+                host_->host_call(false);
+        }
+        HostCall(const HostCall &) = delete;
+        HostCall &operator=(const HostCall &) = delete;
+
+    private:
+        const ChipHost *host_;
+        unsigned &depth_;
+    };
+
     /// One of the TL16C552A's two 16550-class UARTs.
     class UartChannel : public SerialLine
     {
@@ -143,6 +181,9 @@ namespace ooe::emu
         void reset();
         /// Time has reached master tick `t` (the card's catch-up).
         void advance_to(timebase::Tick t);
+        /// (issue 126) The first tick at which advance_to() would change something with no access: a character
+        /// shifted out, a paced byte in (or one to start), the receive timeout; or CHIP_NO_EVENT.
+        timebase::Tick next_event() const;
         timebase::Tick now() const { return now_; }
         /// The crystal, and the unit the chip counts in: a clock is XTAL's ticks_per_cycle() (109,375 / 704
         /// ticks), so a 704th of a tick.
@@ -190,6 +231,12 @@ namespace ooe::emu
         /// line deasserted and the terminal not listening (nothing typed reaches the UART).
         void set_cable(bool connected);
         bool cable() const { return cable_; }
+        /// (issue 126) The card the host's calls above are told to (Tl16c552a::set_host()).
+        void set_host(const ChipHost *host, unsigned *depth)
+        {
+            host_ = host;
+            depth_ = depth;
+        }
 
         // --- for tests and the debugger -----------------------------------------
         /// A character's master ticks at the current format and divisor, to the nearest.
@@ -204,6 +251,9 @@ namespace ooe::emu
         unsigned trigger() const;
 
     private:
+        const ChipHost *host_{nullptr};
+        unsigned own_depth_{0};
+        unsigned *depth_{&own_depth_};
         struct Rx
         {
             uint8_t byte;
@@ -271,6 +321,8 @@ namespace ooe::emu
         void reset();
         /// Time has reached master tick `t`.
         void advance_to(timebase::Tick t);
+        /// (issue 126) BUSY's or ACK's end, or CHIP_NO_EVENT.
+        timebase::Tick next_event() const;
         timebase::Tick now() const { return now_; }
         /// The ACK interrupt latched and enabled.
         bool irq() const { return irq_latch_ && (control_ & CTRL_IRQEN); }
@@ -284,10 +336,18 @@ namespace ooe::emu
             NoCable,
             PaperOut,
         };
-        void set_line(Line line) { line_ = line; }
+        void set_line(Line line)
+        {
+            const HostCall call(host_, *depth_);
+            line_ = line;
+        }
         Line line() const { return line_; }
         /// The printer honours SELECT IN: deselected (SLCT low, strobes ignored) while SLIN is clear.
-        void honour_select_in(bool on) { honour_slin_ = on; }
+        void honour_select_in(bool on)
+        {
+            const HostCall call(host_, *depth_);
+            honour_slin_ = on;
+        }
         /// A printer on line, given each byte it takes, busy and then acknowledging for those master ticks;
         /// nullptr: none (SLCT low).
         void attach(std::function<void(uint8_t)> sink, timebase::Tick busy_ticks = BUSY_TICKS,
@@ -304,8 +364,17 @@ namespace ooe::emu
         void strobe_byte(uint8_t data);
         /// Strobes the printer ignored, coming while it was BUSY.
         uint64_t ignored() const { return ignored_; }
+        /// (issue 126) The card the host's calls above are told to (Tl16c552a::set_host()).
+        void set_host(const ChipHost *host, unsigned *depth)
+        {
+            host_ = host;
+            depth_ = depth;
+        }
 
     private:
+        const ChipHost *host_{nullptr};
+        unsigned own_depth_{0};
+        unsigned *depth_{&own_depth_};
         void strobe();
 
         uint8_t data_{0}, control_{0}, input_{0xFF};
@@ -334,15 +403,28 @@ namespace ooe::emu
             com2_.advance_to(t);
             lpt_.advance_to(t);
         }
+        /// (issue 126) The first of the three's next events.
+        timebase::Tick next_event() const
+        {
+            return std::min({com1_.next_event(), com2_.next_event(), lpt_.next_event()});
+        }
         void reset()
         {
             com1_.reset();
             com2_.reset();
             lpt_.reset();
         }
+        /// (issue 126) The card a host's calls into the three are told to (ChipHost), once however they nest.
+        void set_host(const ChipHost *host)
+        {
+            com1_.set_host(host, &depth_);
+            com2_.set_host(host, &depth_);
+            lpt_.set_host(host, &depth_);
+        }
 
     private:
         UartChannel com1_, com2_;
         ParallelPort lpt_;
+        unsigned depth_{0};
     };
 } // namespace ooe::emu

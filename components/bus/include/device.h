@@ -4,7 +4,7 @@
  * @file device.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A chip on the bus: addressed by offset within its mapping.
- * @version 0.10.0
+ * @version 0.11.0
  * @date 2026-12-01
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -113,6 +113,10 @@ namespace ooe::emu
         /// A scheduled device: the tick of its next change of state that no access makes (an interrupt
         /// raised, a request pulled, a sector in), or NO_EVENT. Asked after each catch-up and access.
         virtual timebase::Tick next_event() const { return NO_EVENT; }
+        /// (issue 126) A scheduled device the host's calls change by its own time (now, as it was last brought):
+        /// the decoder brings it up to the last IRQ check before the host's turn (Decoder::bring_host_fed()), as
+        /// that check used to. Default: no.
+        virtual bool fed_by_host() const { return false; }
 
         /// The bus's timeline and scheduler: from Decoder::map(), once.
         void attach_time(const Timeline *timeline, Scheduler *scheduler)

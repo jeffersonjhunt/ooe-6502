@@ -136,6 +136,7 @@ namespace ooe::emu
     std::string Debugger816::step(unsigned count)
     {
         std::string out;
+        bus_.host_changed(); // the host's calls since the last run or step: the lines looked at again (issue 126)
         for (unsigned i = 0; i < count; ++i)
         {
             const uint32_t at = pc();
@@ -162,6 +163,7 @@ namespace ooe::emu
             else if (bus_.irq())
                 cpu_.irq();
         }
+        bus_.bring_host_fed(); // as the steps leave them, for the host
         stop_pc_ = pc();
         return out + status();
     }
