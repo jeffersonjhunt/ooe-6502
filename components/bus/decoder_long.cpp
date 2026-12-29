@@ -304,9 +304,9 @@ namespace ooe::emu
     {
         if (external_timed_)
             now_ += cycles;
+        last_ = Access{physical, module, false, topram}; // what the Console card's CPLD sees, watched or not (R140-1)
         if (!grant_observer_)
             return;
-        last_ = Access{physical, module, false, topram};
         BusCycle c;
         c.cycle = now_;
         c.addr = static_cast<uint16_t>(physical);
