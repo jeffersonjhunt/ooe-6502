@@ -639,6 +639,10 @@ if(EMU_GIT)
     # tools/clock_literals.py: no clock figure written as a number outside the constants (phase 2, step 6)
     add_test(NAME test_clock_literals COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/tools/clock_literals.py")
 endif()
+# The gate on the fleet's runner. test_gate.py (the sdlc skill's `forge.py gate init` wrote it): the workflow,
+# .gitea/workflows/gate.yaml, is the scaffold's text, and it, tools/builder/Dockerfile and the runbook beside it
+# name nothing private.
+add_test(NAME test_gate COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_gate.py")
 
 # --- Labels ------------------------------------------------------------------
 #
@@ -751,6 +755,7 @@ set(EMU_TEST_LABELS
     test_mksndflash             "sound tools"
     test_mkbootsound            "sound tools"
     test_test_map               "tools"
+    test_gate                   "tools"
     test_clock_literals         "tools")
 
 list(LENGTH EMU_TEST_LABELS n)

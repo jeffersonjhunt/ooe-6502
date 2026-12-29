@@ -6,12 +6,20 @@
                                                    the suites PATH... choose, for tools/check.sh changed;
                                                    REV, the commit they changed from, for the rule blocks
     tools/test_map.py entries [--build DIR] SUITE...  each suite's CTest entries (a split suite has several)
+    tools/test_map.py names --build DIR --out D NAME...
+                                                   the suites and steps NAME... choose, for tools/check.sh NAME...
+                                                   (a job on the runner, whose clone has no history to diff)
 
 DIR is a configured CMake build of the emulator with its tests (default build/fast): the suites
 and their labels are read from it (ctest --show-only=json-v1). `select` prints which path chose which labels
 and which suites, and writes to D: suites (the CTest names chosen, one a line), sanitize (those of them
 that are the emulator's own: the label emu), steps (the steps beyond ctest: web), labels and cxx (1 if a path is the emulator's C++ or its build, else 0). It fails on a path no rule
-maps, so a change can't go unexamined.
+maps, so a change can't go unexamined. Its last line, `names: ...`, is the same choice as words `names` takes
+(and D/names holds them): what whoever starts a run on the runner passes it.
+
+A NAME is a label a suite carries (test/host/CMakeLists.txt, "Labels"), a suite (test_NAME) or one of its CTest
+entries, or one of WORDS, below. `names` writes the same files to D as `select` does. A name that is none of
+these is refused (exit 2, nothing written): never skipped.
 """
 
 import argparse
@@ -41,6 +49,15 @@ STEPS = {"web": ["web"]}
 # cases, re-proving frozen ROMs, run in the full check alone (the owner, 2026-12-18), so `select` never chooses
 # them, and the labels they carry alone need no rule.
 SLOW = re.compile(r"_slow_\d+of\d+$")
+# The words `names` takes besides a label, a suite or an entry (tools/check.sh NAME...).
+WORDS = {
+    "all": "every suite, the emulator's own under the sanitizers too, and web: what a change to the core chooses",
+    "native": "every suite, in the fast build (not the slow shares)",
+    "sanitize": "those of the suites named that are the emulator's own (the label emu), under ASan/UBSan too",
+    "web": "the WebAssembly build and its tests, vitest, the page builds, the e2e steps",
+    "slow": "the slow shares (the long diagnostics' cases: the full check's alone)",
+    "none": "no suite and no step: the kit's sums alone",
+}
 
 
 def die(msg):
@@ -165,11 +182,13 @@ def named_for(tests, name):
     return {t for t, (_, cmd) in tests.items() if any(stem(w) == name for w in cmd) or (not cmd and t == name)}
 
 
-def resolve(tests, path, labels, base=None):
+def resolve(tests, path, labels, base=None, names=None):
     """(the labels, the suites) a rule's labels choose for path; base, the commit `blocks` reads the path's
-    changed lines against (None: `blocks` is `all`)."""
+    changed lines against (None: `blocks` is `all`). names, a set: the words that make the same choice when
+    given to `names` are added to it (pick, below)."""
     all_labels = set().union(*(l for l, _ in tests.values()))
     chosen_labels, chosen = set(), set()
+    names = set() if names is None else names
     for label in labels:
         if label == "none":
             continue
@@ -178,25 +197,34 @@ def resolve(tests, path, labels, base=None):
             if got is not None:
                 chosen_labels |= got[0]
                 chosen |= got[1]
+                names |= got[1] | ({"web"} & got[0])
                 continue
             label = "all"
         if label == "all":
             chosen_labels |= (all_labels - {EMU}) | {"web"}
             chosen |= set(tests)
+            names |= {"native", "web"}
         elif label == "self":
             chosen |= named_for(tests, stem(path))
+            if named_for(tests, stem(path)):
+                names.add(stem(path))
             if stem(path) in web_suites():
                 chosen_labels.add("web")  # the web preset runs it too (tools/web_build.sh)
+                names.add("web")
         elif label.startswith("test_"):
             chosen |= named_for(tests, label)
+            names.add(label)
             if label in web_suites():
                 chosen_labels.add("web")
+                names.add("web")
         else:
             chosen_labels.add(label)
             chosen |= {t for t, (l, _) in tests.items() if label in l}
+            names.add(label)
     for suite, trees in TREES.items():
         if path.startswith(trees):
             chosen |= tree_suite(tests, suite)
+            names.add(suite)
     return chosen_labels, chosen
 
 
@@ -742,6 +770,10 @@ def cmd_check(args):
                     problems += 1
                 chosen_by_map.add(label)
         slow_only = {l for l in all_labels if all(SLOW.search(t) for t, (ls, _) in tests.items() if l in ls)}
+        # `names` (tools/check.sh NAME...): a word that is nothing is refused, never skipped; each of WORDS is taken.
+        if pick(tests, ["no_such_name"])[3] != ["no_such_name"] or pick(tests, sorted(WORDS))[3]:
+            print("names: an unknown word must be refused, and each of WORDS taken")
+            problems += 1
         for label in sorted(all_labels - chosen_by_map - slow_only - {EMU}):
             print(f"label {label}: no path chooses it, but a suite carries it")
             problems += 1
@@ -789,6 +821,7 @@ def cmd_select(args):
     if not args.paths:
         die("no paths")
     labels, chosen, unmapped, chose_nothing, cxx = set(), set(), [], [], False
+    names = set()
     print("paths, and the labels and suites each chose:")
     for p in args.paths:
         r = match(rules, p)
@@ -800,7 +833,7 @@ def cmd_select(args):
             print(f"  {p}: NOT IN THE MAP")
             continue
         n, pattern, words = r
-        l, s = resolve(tests, p, words, args.base)
+        l, s = resolve(tests, p, words, args.base, names)
         labels |= l
         chosen |= s
         cxx = cxx or is_cxx(p)
@@ -834,7 +867,20 @@ def cmd_select(args):
     else:
         print("under the sanitizers: none (no path is the emulator's C++)")
     print(f"steps beyond ctest: {' '.join(steps) or '(none)'}")
+    # The same choice as words for `names` (tools/check.sh NAME..., a run on the runner): every suite says it all.
+    if sanitize:
+        names.add("sanitize")
+    if "native" in names:
+        names &= set(WORDS)
+    names = sorted(n for n in names if not SLOW.search(n)) or ["none"]
+    # Held here, where the words are made: they choose what the paths chose, or a run on the runner would test
+    # something else than `changed` does at a desk.
+    if pick(tests, names) != (chosen, sanitize, steps, []):
+        die(f"the names ({' '.join(names)}) do not make the choice the paths made: `names` and `select` disagree")
+    print(f"names: {' '.join(names)}")
     os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, "names"), "w", encoding="utf-8") as f:
+        f.write(" ".join(names) + "\n")
     # The labels the chosen entries carry: what decides the tools they need (an eater suite is chosen by
     # via, acia, lcd and self as well as by eater).
     entry_labels = sorted(set().union(*(tests[t][0] for t in chosen)) if chosen else set())
@@ -844,6 +890,52 @@ def cmd_select(args):
             f.write("".join(f"{i}\n" for i in items))
     with open(os.path.join(args.out, "cxx"), "w", encoding="utf-8") as f:
         f.write("1\n" if cxx else "0\n")
+    return 0
+
+
+def pick(tests, words):
+    """(the suites, those of them under the sanitizers, the steps) the words choose; the words that are no label,
+    suite, entry or one of WORDS."""
+    all_labels = set().union(*(l for l, _ in tests.values()))
+    slow = {t for t in tests if SLOW.search(t)}
+    chosen, exact, unknown = set(), set(), []
+    for w in words:
+        if w in ("all", "native"):
+            chosen |= set(tests)
+        elif w in WORDS:
+            pass
+        elif w in all_labels:
+            chosen |= {t for t, (l, _) in tests.items() if w in l}
+        elif named_for(tests, w) or w in tests:
+            chosen |= named_for(tests, w)
+            exact |= {w} & set(tests)
+        else:
+            unknown.append(w)
+    # A slow share runs when `slow` says so or it is named itself, as an entry: never by its suite or a label.
+    chosen = (chosen - slow) | exact | (slow if "slow" in words else set())
+    sanitize = sorted(t for t in chosen if EMU in tests[t][0]) if {"all", "sanitize"} & set(words) else []
+    steps = ["web"] if {"all", "web"} & set(words) else []
+    return chosen, sanitize, steps, unknown
+
+
+def cmd_names(args):
+    """What the names choose, written to --out as `select` writes it (suites, sanitize, steps)."""
+    tests = suites(args.build)
+    chosen, sanitize, steps, unknown = pick(tests, args.names)
+    if unknown:
+        print(f"tools/test_map.py: no label, suite, entry or word: {' '.join(unknown)}", file=sys.stderr)
+        print(f"  the words: {'; '.join(f'{w} ({d})' for w, d in WORDS.items())}", file=sys.stderr)
+        print(f"  the labels: {' '.join(sorted(set().union(*(l for l, _ in tests.values()))))}", file=sys.stderr)
+        print("  a suite: test_NAME (ctest --preset fast -N lists the entries)", file=sys.stderr)
+        return 2
+    print(f"named: {' '.join(args.names)}")
+    print(f"suites ({len(chosen)}): {' '.join(sorted(chosen)) or '(none)'}")
+    print(f"under the sanitizers ({len(sanitize)}): {' '.join(sanitize) or '(none)'}")
+    print(f"steps beyond ctest: {' '.join(steps) or '(none)'}")
+    os.makedirs(args.out, exist_ok=True)
+    for name, items in (("suites", sorted(chosen)), ("sanitize", sanitize), ("steps", steps)):
+        with open(os.path.join(args.out, name), "w", encoding="utf-8") as f:
+            f.write("".join(f"{i}\n" for i in items))
     return 0
 
 
@@ -878,8 +970,12 @@ def main():
     e = sub.add_parser("entries")
     e.add_argument("--build", default=os.path.join(REPO, "build", "fast"))
     e.add_argument("names", nargs="+")
+    n = sub.add_parser("names")
+    n.add_argument("--build", default=os.path.join(REPO, "build", "fast"))
+    n.add_argument("--out", required=True)
+    n.add_argument("names", nargs="+")
     args = ap.parse_args()
-    return {"check": cmd_check, "select": cmd_select, "entries": cmd_entries}[args.cmd](args)
+    return {"check": cmd_check, "select": cmd_select, "entries": cmd_entries, "names": cmd_names}[args.cmd](args)
 
 
 if __name__ == "__main__":
