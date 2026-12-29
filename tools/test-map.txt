@@ -173,6 +173,9 @@ tools/make_mp3_fixtures.sh                      sound
 tools/web_build.sh                              web
 tools/perf_ledger.py                            none
 tools/bench/                                    none
+# oocc's ca65 and ld65 at their pin, test_disasm's round trips' (tools/oocc.sh; tools/check.sh builds it).
+tools/oocc.sh                                   test_disasm
+tools/oocc.pin                                  test_disasm
 
 # --- the OO-1 1.0 kit (frozen: tools/check_kit.py holds it to its MANIFEST) ---------------------------
 # The machine file builds every backplane suite's machine; the ROM is what they boot (Apple II mode the IIe suite's;

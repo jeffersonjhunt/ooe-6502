@@ -192,6 +192,12 @@ if [ -n "$missing" ] && [ -z "$list" ]; then # (--list runs nothing, so needs no
     echo "  (tools/fetch_fixtures.py, or links to a checkout that has them)" >&2
     exit 1
 fi
+# oocc's ca65 and ld65 at tools/oocc.pin, test_disasm's (tools/oocc.sh): fetched and built once per pin, before any
+# configure, so its round trips run and never skip for want of them. No stock cc65 is used.
+if [ -z "$list" ] && ! "$repo/tools/oocc.sh" >/dev/null; then
+    echo "tools/check.sh: no oocc for test_disasm's round trips (tools/oocc.sh)" >&2
+    exit 1
+fi
 # The page's packages, the builder image's: one link, where the checkout has none.
 if [ -n "${OOE_GATE_NODE_MODULES:-}" ] && [ -d "$OOE_GATE_NODE_MODULES" ] && [ ! -e "$ui/node_modules" ]; then
     ln -s "$OOE_GATE_NODE_MODULES" "$ui/node_modules"
@@ -324,7 +330,7 @@ named_select() {
     needs
 }
 # needs: the tools what was chosen will run, there before anything runs: docker for the WebAssembly build.
-# (The ROMs come in the kit and test/host/roms, so no suite needs cc65.)
+# (The ROMs come in the kit and test/host/roms, so no suite needs cc65; test_disasm's ca65 and ld65 are oocc's.)
 needs() {
     lack=
     if grep -qx web "$logs/select/steps" && ! command -v emcc >/dev/null 2>&1 &&

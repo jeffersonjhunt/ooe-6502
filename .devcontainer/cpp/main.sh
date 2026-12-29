@@ -14,7 +14,6 @@ INSTALL_BOOST="${INSTALLBOOST:-"true"}"
 INSTALL_CMAKE="${INSTALLCMAKE:-"true"}"
 INSTALL_FMT_LIB="${INSTALLFMTLIB:-"true"}"
 INSTALL_SDL2_LIB="${INSTALLSDL2LIB:-"true"}"
-INSTALL_CC65="${INSTALLCC65:-"true"}"
 
 MARKER_FILE="/usr/local/etc/vscode-dev-containers/cpp"
 
@@ -61,11 +60,6 @@ install_debian_packages() {
     # Install sdl2 (and recommended packages) if needed
     if [ "${INSTALL_SDL2_LIB}" = "true" ]; then
         apt-get install -y libsdl2-dev
-    fi
-
-    # Install cc65 (and recommended packages) if needed
-    if [ "${INSTALL_CC65}" = "true" ]; then
-	apt-get install -y cc65 cc65-doc
     fi
 
     # Get to latest versions of all packages

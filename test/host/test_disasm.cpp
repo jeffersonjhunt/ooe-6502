@@ -16,7 +16,8 @@
  * The 65816's disassembler (disasm65816.h) the same way, at each of the four widths M and X give: lengths against
  * Cpu65816, and the round trip through ca65's `.p816` with `.a8`/`.a16` and `.i8`/`.i16`.
  *
- * Without cc65 the round trip is reported as skipped rather than passed.
+ * ca65 and ld65 are oocc's, at tools/oocc.pin (tools/oocc.sh builds them; ooe-6502 issue 135). Without them the
+ * round trip is reported as skipped rather than passed.
  */
 
 #include "harness.h"
@@ -62,6 +63,16 @@ namespace
 
     int round_trip_skips = 0;
 
+#if defined(EMU_CA65) && defined(EMU_LD65)
+    /// ld65's command for BASE.o: one segment, CODE, from $1000 into BASE.bin. oocc's ld65 has no built-in
+    /// config for the target none, so the test writes its own beside the object, as BASE.cfg.
+    std::string link_command(const std::string &base)
+    {
+        std::ofstream(base + ".cfg") << "MEMORY { M: start = $1000, size = $F000, file = %O; }\n"
+                                        "SEGMENTS { CODE: load = M, type = rw; }\n";
+        return std::string(EMU_LD65 " -C ") + base + ".cfg -o " + base + ".bin " + base + ".o";
+    }
+
     /// Disassemble every opcode with operand bytes b1 b2, reassemble, compare.
     void round_trip(Cpu6502::Model model, uint8_t b1, uint8_t b2)
     {
@@ -69,7 +80,7 @@ namespace
         FlatBus bus;
         std::vector<uint8_t> want;
         std::string source = std::string(".setcpu \"") +
-                             (model == Cpu6502::Model::W65C02S ? "65C02" : "6502") + "\"\n.org $1000\n";
+                             (model == Cpu6502::Model::W65C02S ? "W65C02" : "6502") + "\"\n.org $1000\n";
         uint16_t pc = ORG;
         for (unsigned op = 0; op < 256; ++op)
         {
@@ -87,8 +98,7 @@ namespace
 
         const std::string base = std::string(EMU_TEST_TMP "/disasm_") + model_name(model);
         std::ofstream(base + ".s") << source;
-        const std::string cmd = std::string(EMU_CA65 " -o ") + base + ".o " + base + ".s && " EMU_LD65 " -t none -S " +
-                                std::to_string(ORG) + " -o " + base + ".bin " + base + ".o";
+        const std::string cmd = std::string(EMU_CA65 " -o ") + base + ".o " + base + ".s && " + link_command(base);
         CHECK_EQ(std::system(cmd.c_str()), 0);
         std::ifstream in(base + ".bin", std::ios::binary);
         const std::vector<uint8_t> got((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -105,6 +115,7 @@ namespace
             CHECK(false);
         }
     }
+#endif
 } // namespace
 
 namespace
@@ -165,8 +176,7 @@ namespace
 #if defined(EMU_CA65) && defined(EMU_LD65)
         const std::string base = std::string(EMU_TEST_TMP "/disasm_65816_") + (m8 ? "m8" : "m16") + (x8 ? "x8" : "x16");
         std::ofstream(base + ".s") << source;
-        const std::string cmd = std::string(EMU_CA65 " -o ") + base + ".o " + base + ".s && " EMU_LD65 " -t none -S " +
-                                std::to_string(ORG) + " -o " + base + ".bin " + base + ".o";
+        const std::string cmd = std::string(EMU_CA65 " -o ") + base + ".o " + base + ".s && " + link_command(base);
         CHECK_EQ(std::system(cmd.c_str()), 0);
         std::ifstream in(base + ".bin", std::ios::binary);
         const std::vector<uint8_t> got((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

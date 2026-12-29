@@ -5,8 +5,9 @@
 # WHAT OOE-6502'S GATE NEEDS (`sh tools/check.sh`, every step), and which step needs it:
 #   cmake, make, g++                 the native builds and their suites: the presets `fast` and `dev` (ASan and
 #                                    UBSan are gcc's own libraries, which come with g++)
-#   cc65                             ca65 and ld65: test_disasm assembles its round trips with them (its build
-#                                    looks for them on the PATH)
+#   (no cc65)                        test_disasm's ca65 and ld65 are oocc's, at its pin: tools/check.sh fetches
+#                                    oocc from the forge and builds it in the run, with the make and g++ above,
+#                                    as the other repositories take a sibling at its pin (ooe-6502 issue 135)
 #   ninja-build, xz-utils            the preset `web`'s generator; emsdk unpacks its downloads with xz
 #   Emscripten 6.0.12, in /opt/emsdk the WebAssembly build and its tests, run directly (tools/web_build.sh takes
 #                                    the direct way when emcc is on the PATH; at a desk it is a container)
@@ -100,7 +101,7 @@ RUN rm -f /etc/apt/sources.list.d/* /etc/apt/sources.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         git ca-certificates python3 \
-        cmake make g++ cc65 ninja-build xz-utils awscli valgrind \
+        cmake make g++ ninja-build xz-utils awscli valgrind \
     && rm -rf /var/lib/apt/lists/* \
     && git config --system --add safe.directory '*'
 ENV LANG=C.UTF-8
