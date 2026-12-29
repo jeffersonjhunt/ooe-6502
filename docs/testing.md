@@ -173,8 +173,9 @@ sanitizer suites in all. It runs the chosen suites (`ctest --preset fast -R` wit
 chosen, `make -C docs check` if `docs` is, the WebAssembly build, vitest, the page build, the whole e2e suite on
 Chromium and WebKit's smoke set if `web` is, interop if `oodos` or `sd` is, and the GW-BASIC locale check
 (`tools/gwlocale.sh`, the step `gwbasic-locale`) if `gwlocale` is. Before any of it, it checks for the
-tools those need (ca65, ld65 and cc65 from the build's cache; vasm when a chosen entry carries `eater`, whatever
-path chose it; docker for the web steps and interop) and fails naming what's missing; it fails on a path whose
+tools those need (docker for the WebAssembly build when no emcc is on the PATH; oocc's ca65 and ld65 for
+`test_disasm`, built by `tools/oocc.sh` at `tools/oocc.pin` before any configure, on every tier) and fails naming
+what's missing; it fails on a path whose
 rule isn't `none` but chose no suite and no step (a `test_foo.cpp` no CMake file registers); and when every
 chosen CTest entry skipped. A misspelt `--exclude` fails the step. Every
 tier's summary counts the entries skipped or not run, by name. If a path is the emulator's C++ or its build (`emulator/**/*.cpp`, `.h`, the CMake files; not

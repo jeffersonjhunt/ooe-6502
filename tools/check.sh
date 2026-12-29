@@ -193,8 +193,10 @@ if [ -n "$missing" ] && [ -z "$list" ]; then # (--list runs nothing, so needs no
     exit 1
 fi
 # oocc's ca65 and ld65 at tools/oocc.pin, test_disasm's (tools/oocc.sh): fetched and built once per pin, before any
-# configure, so its round trips run and never skip for want of them. No stock cc65 is used.
-if [ -z "$list" ] && ! "$repo/tools/oocc.sh" >/dev/null; then
+# configure, so its round trips run and never skip for want of them. No stock cc65 is used. Every configure is given
+# the folder it printed (EMU_OOCC_DIR), and CMake stops if that folder holds no oocc at the pin (R144-1).
+oocc=
+if [ -z "$list" ] && ! oocc=$("$repo/tools/oocc.sh"); then
     echo "tools/check.sh: no oocc for test_disasm's round trips (tools/oocc.sh)" >&2
     exit 1
 fi
@@ -230,7 +232,7 @@ step() {
 }
 
 kit() { python3 -I -B "$repo/tools/check_kit.py"; }
-build() { cd "$emu" && cmake --preset "$1" && cmake --build --preset "$1" -j"$(nproc)"; }
+build() { cd "$emu" && cmake --preset "$1" ${oocc:+"-DEMU_OOCC_DIR=$oocc"} && cmake --build --preset "$1" -j"$(nproc)"; }
 # skips LOG: "N entries, S skipped, R not run" from a ctest run's output; the names of the skipped after.
 skips() {
     n=$(grep -cE '^ *[0-9]+/[0-9]+ Test +#' "$1")
@@ -316,7 +318,7 @@ changed_select() {
     [ -n "$list" ] || needs
 }
 configure() {
-    (cd "$emu" && cmake --preset "$1") >"$logs/configure-$1.log" 2>&1 || {
+    (cd "$emu" && cmake --preset "$1" ${oocc:+"-DEMU_OOCC_DIR=$oocc"}) >"$logs/configure-$1.log" 2>&1 || {
         echo "tools/check.sh: cmake --preset $1 failed: $logs/configure-$1.log" >&2
         tail -n 30 "$logs/configure-$1.log" >&2
         return 1

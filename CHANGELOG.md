@@ -37,7 +37,9 @@ commit (`tools/oocc.pin`): `tools/oocc.sh` fetches it from the forge and builds 
 `tools/check.sh` runs it before it configures. Stock cc65 is gone from the builder image and the dev container, and
 nothing looks for a `ca65` on the PATH. The test links by a config of its own (oocc's `ld65` has no built-in one for
 `-t none`) and names the W65C02S's CPU `W65C02` (oocc's `65C02` is Rockwell's, without WAI and STP). The bytes it
-compares are unchanged, and every round trip gives them on oocc's tools as it did on cc65 2.19's.
+compares are unchanged, and every round trip gives them on oocc's tools as it did on cc65 2.19's. `tools/check.sh` gives every
+configure the folder `oocc.sh` printed (`EMU_OOCC_DIR`), and the configure stops when that folder holds no oocc built
+at the pin, so a gate can't skip the round trips (R144-1); a change to the pin or to `oocc.sh` is gated whole (R144-2).
 
 The Mac app runs the OO-2 on kit `oo2/0.16` (ooe-6502 issue 127), in place of `oo2/0.14`: bitmap 256's WIDE and BANK,
 and the dual-816 card's CPU 1, which Settings ▸ Machine ▸ CPU 1 fits at the next power on. Its own OODOS card is OODOS
