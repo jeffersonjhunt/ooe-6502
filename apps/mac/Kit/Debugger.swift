@@ -160,12 +160,18 @@ public final class Breakpoints {
         if id == armed { self.write(m) }
     }
 
-    /// The armed one (or none) to the card: after arming, and after the power comes on.
+    /// The armed one (or none) to the card: after arming, and after the power comes on. On the OO-2 a fetch one is
+    /// the emulator's own breakpoint too (C API 0.14.0, ooe-6502 issue 127): on kit oo2/0.16's north bridge revision 6
+    /// the card's compare never sees a fetch from the CPU card's RAM or flash (only MONSEL's copies, MONSEL 0 at
+    /// reset, as on the real card), so the emulator's halts the card there as the compare would; the card's compare
+    /// stays for what the backplane carries (I/O, reads and writes).
     public func write(_ m: Machine) {
         m.cardWrite(ConsoleCard.bpctrl, 0) // never armed on a half-written address
+        m.clearBreakpoints()
         guard let b = list.first(where: { $0.id == armed }) else { return }
         for i in 0..<3 { m.cardWrite(ConsoleCard.bpaddr + UInt8(i), UInt8(truncatingIfNeeded: b.physical >> (8 * UInt32(i)))) }
         m.cardWrite(ConsoleCard.bpctrl, b.bpctrl)
+        if wide, b.fetch, !b.nmi, let pc = b.cpuLong { m.addBreakpoint(pc) }
     }
 
     /// STATUS says one fired: the cycle it latched; nil if not.

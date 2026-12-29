@@ -4,8 +4,8 @@
  * @file console_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The backplane's Console card (module ID E): the PDP-11 style front panel.
- * @version 0.3.0
- * @date 2026-12-05
+ * @version 0.4.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -207,6 +207,11 @@ namespace ooe::emu
         /// Run on, as CONT with the HALT switch at ENABLE: for a debugger
         /// that stopped because of the card and is now resuming.
         void resume();
+        /// (ooe-6502 issue 127) A host debugger's fetch breakpoint at `addr` (PBR and PC; a 6502's PC) just matched,
+        /// before the instruction: halted there as by the card's own compare, STATUS's hit and LADDR, LDATA and LSTAT
+        /// the fetch's (its physical address, as the bridge routes it). For a CPU card whose fetches the backplane
+        /// never carries (the OO-2's revision 6 with MONSEL 0, as on the real card). CONT runs on as after its own.
+        void host_break(uint32_t addr);
 
         // Revision 2's EXAM and DEP on the bus (the external grant)
         /// ExternalMaster: an EXAM or DEP waits for its grant (RDY held low).

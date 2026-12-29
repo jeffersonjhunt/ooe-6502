@@ -577,7 +577,8 @@ target_compile_definitions(test_capi PRIVATE EMU_OO1_KIT="${EMU_OO1_KIT}"
         EMU_OO2_PROOF="${PROJECT_SOURCE_DIR}/machines/oo2-proof/oo2-proof.machine"
         EMU_OO2_PROOF_LBL="${EMU_TEST_ROMS}/oo2proof.lbl"
         EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.11/oo-2.machine"
-        EMU_OO2_LATEST="${PROJECT_SOURCE_DIR}/oo2/0.15/oo-2.machine")
+        EMU_OO2_LATEST="${PROJECT_SOURCE_DIR}/oo2/0.15/oo-2.machine"
+        EMU_OO2_KIT_16="${PROJECT_SOURCE_DIR}/oo2/0.16")
 # tools/check_mac_sources.py: the Mac's Package.swift compiles exactly the sources CMake builds for ooe_capi
 # and the libraries it links, and its copies of the generated files are this build's.
 add_test(NAME test_mac_sources

@@ -4,7 +4,7 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.30.0
+ * @version 0.32.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -102,6 +102,8 @@
  * - The pair interleaved cycle by cycle (0.28.0, issue 115): it selects the CPU before each cycle;
  *   memory_write_long() is its lock rule's question; set_lock_holder() its answer to who holds the lock, asked by
  *   the external grant (which waits while either CPU holds it) and the DMA controller.
+ * - The lock by bytes (0.31.0, issue 125): LockHolder::by_bytes() and holds_byte(), so DMA's RAM writes wait only for a
+ *   byte a CPU holds (oo-2's hw/design.md, "The lock": narrowed DMA).
  * - Apple IIe mode's $C000 page (the OO-2's, 0.23.0): its bridge maps it in
  *   Space::Io past the 64 KB of blocks, and gives the lines each address's
  *   cycle carries (NorthBridge::page_lines(): $00C0xx and the card that
@@ -468,6 +470,15 @@ namespace ooe::emu
             cpu0 = cpu_irq(0, cycle);
             cpu1 = cpu_irq(1, cycle);
         }
+        /// (0.32.0) With a backplane(): the first bus cycle after `cycle` at which cpu_irq()'s answer for CPU `cpu`
+        /// could change by time alone, the devices and the bridge's registers as they are (the hold's end, the
+        /// backplane free again, a poll's end), or UINT64_MAX. Decoder::irq() keeps its answer until then, or until
+        /// something changes (Decoder::irq_changed()). Default: the next cycle, nothing kept.
+        virtual uint64_t irq_steady_until(unsigned cpu, uint64_t cycle) const
+        {
+            (void)cpu;
+            return cycle + 1;
+        }
         /// With a backplane(): the backplane's /IRQ is low, a card on it asserting (not the CPU card's own sources),
         /// so the poll is due after an I/O access. Default: high.
         virtual bool backplane_irq() const { return false; }
@@ -823,6 +834,30 @@ namespace ooe::emu
         /// The same catch-up once, then both CPUs' /IRQ (CpuPair with a core in WAI, R118-1); without a backplane
         /// queue CPU 0's wires and CPU 1's none.
         void irq_both(bool &cpu0, bool &cpu1);
+        /// (0.32.0, issue 126) Something may have changed a CPU's /IRQ: a device caught up or accessed, an event, the
+        /// bridge's or DMA's work, a reset, or the host (the Session calls it at each run and after each service()).
+        /// irq() keeps each CPU's answer until then, or until NorthBridge::irq_steady_until(); only on a machine
+        /// whose bus master, if any, runs alongside (DMA revision 5, which calls this while it has work). A device
+        /// caught up at every check (no events) changes them only when its own interrupt output changes.
+        void irq_changed() const
+        {
+            irq_kept_[0] = false;
+            irq_kept_[1] = false;
+        }
+        /// (0.32.0) The host is about to call the devices (the Session's service(), the end of a run): the scheduled
+        /// devices it feeds (Device::fed_by_host()) brought up to the last IRQ check, as that check did for them.
+        void bring_host_fed();
+        /// (0.32.0) The host has called the devices: every scheduled device's event asked again, and the lines.
+        void host_changed();
+        /// (0.32.0) The run loop calls bring_host_fed() before the host's turn and host_changed() after it (the
+        /// Session's, the desktop app's): irq() may keep its answers (irq_changed()). Off by default: a caller that
+        /// changes a device directly and asks irq() at once sees the change, as before. Off, the cards the host feeds
+        /// (Device::fed_by_host()) are caught up at every check, as before (issue 126's review, R129-2).
+        void set_keep_irq(bool on)
+        {
+            keep_irq_ = on;
+            irq_changed();
+        }
 
         // Two CPUs (CpuPair, cpu_pair.h). One CPU never calls these: cpu() is 0 throughout.
         /// The CPU making the cycles from here, `cpu` (0 or 1), whose time is `now` (its own count): its last pins
@@ -846,6 +881,16 @@ namespace ooe::emu
             virtual ~LockHolder() = default;
             /// CPU `cpu` holds the lock now: part-way through its locked instruction (a CPU that has stopped holds none).
             virtual bool holds_lock(unsigned cpu) const = 0;
+            /// (0.31.0) The lock is by bytes (oo-2's hw/design.md, "The lock", ooe-6502 issue 125): a DMA write to RAM
+            /// waits only for a byte a CPU holds (holds_byte()), not for either CPU's whole locked instruction.
+            virtual bool by_bytes() const { return false; }
+            /// (0.31.0) With by_bytes(): either CPU holds the RAM byte at bus address `where` (a Route's, memory or the
+            /// top megabyte's: the byte's real address).
+            virtual bool holds_byte(uint32_t where) const
+            {
+                (void)where;
+                return false;
+            }
         };
         /// (0.28.0) The pair's answer to who holds the lock (not owned; nullptr: one CPU, as before).
         void set_lock_holder(const LockHolder *holder) { lock_holder_ = holder; }
@@ -919,6 +964,7 @@ namespace ooe::emu
             {
                 s.device->advance_to(timeline_.tick_of(cycle));
                 s.synced = cycle;
+                irq_changed();
             }
         }
         /// The same, with tick_of(cycle) known (the IRQ check's, once for every device).
@@ -928,6 +974,7 @@ namespace ooe::emu
             {
                 s.device->advance_to(t);
                 s.synced = cycle;
+                irq_changed();
             }
         }
         /// Ask slot `i`'s device for its next event and queue it if it moved.
@@ -1029,6 +1076,8 @@ namespace ooe::emu
         std::vector<Slot> slots_;         ///< distinct devices, in mapping order
         std::vector<size_t> timed_;       ///< slots of timed devices
         std::vector<size_t> every_;       ///< slots of timed devices without events: caught up at every irq()
+        std::vector<size_t> host_fed_;    ///< slots of scheduled devices the host feeds (bring_host_fed())
+        uint64_t checked_{0};             ///< the latest now() an IRQ check was made at
         std::vector<Event> events_;       ///< the event queue: a min-heap on the tick (std::greater)
         std::vector<size_t> due_;         ///< irq()'s scratch: the slots whose event came
         Timeline timeline_;
@@ -1041,6 +1090,15 @@ namespace ooe::emu
         std::vector<size_t> dreq_wired_;  ///< per distinct device wired to /DREQ: its first such mapping
         std::array<int, MODULE_IDS> dreq_module_; ///< per module ID: the wired mapping answering it, or -1
         void catch_up_irq(); ///< irq()'s catch-up: the clock, the timed devices, the due events
+        /// (0.32.0) Each CPU's /IRQ as irq() last made it, kept while irq_kept_ and before irq_until_ (irq_changed()).
+        mutable std::array<bool, 2> irq_kept_{};
+        std::array<bool, 2> irq_line_{};
+        std::array<uint64_t, 2> irq_until_{};
+        /// irq()'s answer may be kept on this machine: no device caught up at every check, no master but one alongside.
+        bool irq_keepable() const { return keep_irq_ && (!master_ || alongside_); }
+        bool keep_irq_{false}; ///< set_keep_irq()
+        /// Keep CPU `cpu`'s line `line`, made at now().
+        bool keep_irq(unsigned cpu, bool line);
         uint64_t now_{0};
         unsigned cpu_{0};                     ///< select_cpu()'s: the CPU making the cycles
         std::array<uint8_t, 2> cpu_status_{0x05, 0x05}; ///< each CPU's pins, kept while the other makes the cycles

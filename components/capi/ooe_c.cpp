@@ -473,6 +473,36 @@ int32_t ooe_resolve_long(const ooe_machine *m, const char *text_in)
     return s && text_in && s->resolve_long(text_in, addr) ? static_cast<int32_t>(addr & 0xFFFFFF) : -1;
 }
 
+bool ooe_add_breakpoint(ooe_machine *m, uint32_t addr)
+{
+    Session *s = open(m);
+    return s && s->add_breakpoint(addr);
+}
+
+bool ooe_remove_breakpoint(ooe_machine *m, uint32_t addr)
+{
+    Session *s = open(m);
+    return s && s->remove_breakpoint(addr);
+}
+
+void ooe_clear_breakpoints(ooe_machine *m)
+{
+    if (Session *s = open(m))
+        s->clear_breakpoints();
+}
+
+int ooe_breakpoint_hit(const ooe_machine *m, uint32_t *addr)
+{
+    const Session *s = open(m);
+    unsigned cpu = 0;
+    uint32_t pc = 0;
+    if (!s || !s->breakpoint_hit(cpu, pc))
+        return -1;
+    if (addr)
+        *addr = pc;
+    return static_cast<int>(cpu);
+}
+
 /* --- the clock ----------------------------------------------------------------------------------------- */
 
 void ooe_set_clock(ooe_machine *m, uint32_t hz)

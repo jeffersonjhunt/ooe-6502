@@ -267,8 +267,8 @@ namespace ooe::emu
             const Route from = bus.master_route(c.addr, aspace, false);
             const Route to = bus.master_route(c.dest, dspace, true);
             const Side sf = side_of(bus, from, bus.mapping_of(from)), st = side_of(bus, to, bus.mapping_of(to));
-            if (locked && st == Side::Ram)
-                return false; // DMA's writes to RAM wait while the CPU holds the lock
+            if (st == Side::Ram && write_held(bus, locked, to, word))
+                return false; // DMA's writes to RAM wait for the lock
             on_bp = sf == Side::Backplane || st == Side::Backplane;
             on_flash = sf == Side::Flash;
             if (on_bp)
@@ -324,7 +324,7 @@ namespace ooe::emu
             // The mirror: the bridge's bytes, inside the CPU card, written as words.
             const Route at = bus.master_route(c.addr, aspace, true);
             const Side sa = side_of(bus, at, bus.mapping_of(at));
-            if (locked && sa == Side::Ram)
+            if (sa == Side::Ram && write_held(bus, locked, at, word))
                 return false;
             on_bp = sa == Side::Backplane;
             if (on_bp)
@@ -360,7 +360,7 @@ namespace ooe::emu
             // A fly-by: the card's backplane cycle, its memory side answered in it.
             const Route at = bus.master_route(c.addr, aspace, to_memory);
             const Side sa = side_of(bus, at, bus.mapping_of(at));
-            if (locked && to_memory && sa == Side::Ram)
+            if (to_memory && sa == Side::Ram && write_held(bus, locked, at, word))
                 return false;
             on_bp = true;
             on_flash = sa == Side::Flash;
@@ -435,6 +435,7 @@ namespace ooe::emu
 
     void DmaController::run5(Decoder &bus, uint64_t until, bool locked)
     {
+        bus.irq_changed(); // work under way: its line, and the cards' it serves, may change (issue 126)
         while (clock_ < until)
         {
             if (!take_.on)
@@ -487,6 +488,16 @@ namespace ooe::emu
     {
         if (rev5_)
             (void)advance5(bus, until, locked_[bus.cpu() % locked_.size()] || other_locked(bus));
+    }
+
+    bool DmaController::write_held(const Decoder &bus, bool locked, const Route &to, bool word)
+    {
+        // The lock by bytes (oo-2's hw/design.md, "The lock": narrowed DMA, the owner, 2026-12-27): only a write to a
+        // byte a CPU holds, either byte of a word, waits. Else the first rule's: any write while a CPU holds the lock.
+        const Decoder::LockHolder *h = bus.lock_holder();
+        if (h && h->by_bytes())
+            return h->holds_byte(to.where) || (word && h->holds_byte(to.where + 1));
+        return locked;
     }
 
     bool DmaController::other_locked(const Decoder &bus)

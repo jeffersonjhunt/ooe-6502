@@ -9,6 +9,7 @@
 #include "oo2_bridge.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <fstream>
 #include <iterator>
@@ -186,12 +187,16 @@ namespace ooe::emu
             cpu816_->set_observer(nullptr);
         if (pair_)
             pair_->set_observer(nullptr);
+        for (auto &d : debuggers_)
+            d.reset(); // the breakpoints' first: they hold the old cores and bus
         pair_ = std::move(pair); // the old pair first: it holds the old core and bus
         cpu_ = std::move(cpu);
         cpu816_ = std::move(cpu816);
         console_ = std::move(console);
         machine_ = std::move(machine);
+        machine_->bus().set_keep_irq(true); // run_core() and run_pair() say when the host has had its turn
         card_ = machine_->find<ConsoleCard>();
+        make_debugger();
         cards_ = Cards{machine_->find<BackplaneBridge>(), machine_->find<VideoCard>(), machine_->find<UsbCard>(),
                        machine_->find<Disk2Card>(),       machine_->find<SoundCard3>(), machine_->find<SdCard>(),
                        machine_->find<DmaController>(),   machine_->find<JoystickPorts>(),
@@ -575,6 +580,92 @@ namespace ooe::emu
             rtc.step((behind + (behind < 0 ? -500 : 500)) / 1000); // to the nearest second
     }
 
+    void Session::make_debugger()
+    {
+        bp_hit_ = false;
+        if (!cpu816_ || !card_)
+            return;
+        for (unsigned c = 0; c < (pair_ ? 2u : 1u); ++c)
+        {
+            auto &d = debuggers_[c];
+            d = std::make_unique<Debugger816>(*cpu816_, machine_->bus(), symbols_);
+            d->set_pair(pair_.get());
+            if (c)
+                d->command("cpu 1");
+            for (const uint32_t a : bp_addrs_)
+                d->add_breakpoint(a);
+        }
+    }
+
+    bool Session::add_breakpoint(uint32_t addr)
+    {
+        if (!debuggers_[0])
+            return false;
+        addr &= 0xFFFFFF;
+        if (std::find(bp_addrs_.begin(), bp_addrs_.end(), addr) == bp_addrs_.end())
+            bp_addrs_.push_back(addr);
+        for (auto &d : debuggers_)
+            if (d)
+                d->add_breakpoint(addr);
+        return true;
+    }
+
+    bool Session::remove_breakpoint(uint32_t addr)
+    {
+        addr &= 0xFFFFFF;
+        const auto it = std::find(bp_addrs_.begin(), bp_addrs_.end(), addr);
+        if (it == bp_addrs_.end())
+            return false;
+        bp_addrs_.erase(it);
+        bp_hit_ = false; // R131-5: a hit's breakpoint gone is no longer one to report
+        char text[12];
+        std::snprintf(text, sizeof text, "d $%06X", static_cast<unsigned>(addr));
+        for (auto &d : debuggers_)
+            if (d)
+                d->command(text);
+        return true;
+    }
+
+    void Session::clear_breakpoints()
+    {
+        bp_addrs_.clear();
+        bp_hit_ = false; // R131-5
+        for (auto &d : debuggers_)
+            if (d)
+                d->command("d all");
+    }
+
+    bool Session::breakpoint_hit(unsigned &cpu, uint32_t &addr) const
+    {
+        if (!bp_hit_ || !card_ || !card_->halted())
+            return false;
+        cpu = bp_hit_cpu_;
+        addr = bp_hit_pc_;
+        return true;
+    }
+
+    bool Session::debugger_break(unsigned cpu, uint32_t pc)
+    {
+        Debugger816 *const asked = debuggers_[cpu & 1].get();
+        if (!asked || bp_addrs_.empty() || card_->halted())
+            return false;
+        for (auto &d : debuggers_)
+            if (d && d->halted())
+            {
+                // The card runs on (CONT, or the HALT switch let go) since this debugger halted it: the debugger too,
+                // past the place it stopped (its run command's skip, as apps/emu's).
+                d->command("r");
+                bp_hit_ = false;
+            }
+        if (!asked->check(pc))
+            return false;
+        bp_hit_ = true;
+        bp_hit_cpu_ = cpu & 1;
+        bp_hit_pc_ = pc;
+        card_->host_break(pc);
+        return true;
+    }
+
     Session::RunResult Session::run(uint64_t budget)
     {
         return cpu_ ? run_core(*cpu_, budget) : pair_ ? run_pair(*pair_, budget) : run_core(*cpu816_, budget);
@@ -622,6 +713,7 @@ namespace ooe::emu
         const uint64_t begin = cpu.cycles();
         const uint64_t end = begin + budget;
         Decoder &bus = machine_->bus();
+        bus.host_changed(); // the host's calls since the last run (keys, media, switches)
         while (cpu.cycles() < end)
         {
             if (card_ && card_->take_start())
@@ -641,6 +733,23 @@ namespace ooe::emu
                 // start one in this step (issue 115: the cores interleave, so its instruction can start inside a step
                 // the other's cycle begins), with its PC and the bus that CPU's for the ask; otherwise only while
                 // halted, for a CONT's one step.
+                // The breakpoints (ooe-6502 issue 127; R131-1) are asked for each CPU as apps/emu asks its debugger:
+                // while that CPU is between instructions and may start one in this step. Each CPU's Debugger816 keeps
+                // its own skip, so one asked again before its CPU has moved lets it through (R122-4).
+                bool hit = false;
+                if (!bp_addrs_.empty())
+                    for (unsigned c = 0; c < CpuPair::CPUS && !hit; ++c)
+                    {
+                        const Registers816 &rs = pair.core(c).regs();
+                        hit = pair.at_boundary(c) && (n == c || pair.runnable(c)) &&
+                              debugger_break(c, static_cast<uint32_t>(rs.pbr) << 16 | rs.pc);
+                    }
+                if (hit)
+                {
+                    pair.home();
+                    r.why = Stop::Halted;
+                    break;
+                }
                 const unsigned w = watched_cpu();
                 const Registers816 &rw = pair.core(w).regs();
                 const uint32_t pc = static_cast<uint32_t>(rw.pbr) << 16 | rw.pc;
@@ -689,13 +798,17 @@ namespace ooe::emu
                 cpu.nmi();
             if (cpu.cycles() >= next_service_)
             {
+                bus.bring_host_fed();
                 service();
+                bus.host_changed(); // the console's input
                 next_service_ = cpu.cycles() + SERVICE_CYCLES;
             }
             if (one)
                 break;
         }
+        bus.bring_host_fed(); // as the run leaves them, for the host's calls
         service(); // what the last stretch printed
+        bus.host_changed();
         r.cycles = cpu.cycles() - begin;
         return r;
     }
@@ -707,6 +820,7 @@ namespace ooe::emu
         const uint64_t begin = cpu.cycles();
         const uint64_t end = begin + budget;
         Decoder &bus = machine_->bus();
+        bus.host_changed(); // the host's calls since the last run (keys, media, switches)
         while (cpu.cycles() < end)
         {
             if (card_ && card_->take_start())
@@ -722,7 +836,16 @@ namespace ooe::emu
                 step_wait_ = false;
                 bool may_run = true;
                 if constexpr (std::is_same_v<Cpu, Cpu65816>)
-                    may_run = !card_ || card_->may_run_long(static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc);
+                {
+                    const uint32_t pc = static_cast<uint32_t>(cpu.regs().pbr) << 16 | cpu.regs().pc;
+                    // The breakpoints' Debugger816 first (ooe-6502 issue 127), then the card.
+                    if (!bp_addrs_.empty() && debugger_break(0, pc))
+                    {
+                        r.why = Stop::Halted;
+                        break;
+                    }
+                    may_run = !card_ || card_->may_run_long(pc);
+                }
                 else
                     may_run = !card_ || card_->may_run(cpu.regs().pc);
                 if (!may_run)
@@ -749,11 +872,15 @@ namespace ooe::emu
                 cpu.nmi();
             if (cpu.cycles() >= next_service_)
             {
+                bus.bring_host_fed();
                 service();
+                bus.host_changed(); // the console's input
                 next_service_ = cpu.cycles() + SERVICE_CYCLES;
             }
         }
+        bus.bring_host_fed(); // as the run leaves them, for the host's calls
         service(); // what the last stretch printed
+        bus.host_changed();
         r.cycles = cpu.cycles() - begin;
         return r;
     }

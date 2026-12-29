@@ -128,7 +128,7 @@ public final class Machine {
     public var usbQueued: UInt32 { ooe_usb_queued(m) }
     public func usbDropKeys() { ooe_usb_drop_keys(m) }
     /// The card's own Caps Lock (C API 0.10.0): on from power-up on the OO-1's card and the OO-2's before firmware 1.2,
-    /// off on firmware 1.2 (kit oo2/0.14), which keeps none; false without the card. The keyboard types a letter with
+    /// off on firmware 1.2 (kit oo2/0.14 on), which keeps none; false without the card. The keyboard types a letter with
     /// Shift when the Mac's character's case differs from it.
     public var usbCapsLock: Bool { ooe_usb_caps_lock(m) }
     /// The keyboard's lights as they show (C API 0.5.0), nil without the card. On the OO-2's card with firmware 1.1 Caps
@@ -290,6 +290,23 @@ public final class Machine {
     /// The debugger's step of CPU `cpu`: with the panel halted, CONT's instructions until that CPU has made one.
     @discardableResult
     public func stepCpu(_ cpu: Int) -> StopReason { StopReason(rawValue: Int32(ooe_step_cpu(m, UInt32(cpu & 1)))) ?? .budget }
+
+    // MARK: the emulator's own fetch breakpoints (C API 0.14.0; ooe-6502 issue 127)
+
+    /// One at a 24-bit PBR:PC, asked before each instruction of either CPU: a match halts the Console card
+    /// there as its own compare does (STATUS's hit, LADDR, LSTAT), where the card's compare can't see the fetch (kit
+    /// oo2/0.16's north bridge revision 6 with MONSEL 0, as on the real card). False on the OO-1 or with no card.
+    @discardableResult
+    public func addBreakpoint(_ addr: UInt32) -> Bool { ooe_add_breakpoint(m, addr & 0xFF_FFFF) }
+    @discardableResult
+    public func removeBreakpoint(_ addr: UInt32) -> Bool { ooe_remove_breakpoint(m, addr & 0xFF_FFFF) }
+    public func clearBreakpoints() { ooe_clear_breakpoints(m) }
+    /// Halted at one of them: the CPU that fetched there and its PBR:PC; nil if not.
+    public var breakpointHit: (cpu: Int, addr: UInt32)? {
+        var a: UInt32 = 0
+        let cpu = ooe_breakpoint_hit(m, &a)
+        return cpu < 0 ? nil : (Int(cpu), a)
+    }
 
     /// A byte at a 24-bit address as the CPU would read it now, with no bus cycle.
     public func peekLong(_ addr: UInt32) -> UInt8 { ooe_peek_long(m, addr & 0xFF_FFFF) }

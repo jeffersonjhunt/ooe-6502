@@ -5,16 +5,58 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+The Mac app runs the OO-2 on kit `oo2/0.16` (ooe-6502 issue 127), in place of `oo2/0.14`: bitmap 256's WIDE and BANK,
+and the dual-816 card's CPU 1, which Settings ▸ Machine ▸ CPU 1 fits at the next power on. Its own OODOS card is OODOS
+2.16's. On 0.16's north bridge (revision 6) the CPU card's RAM and flash cycles never reach the backplane, so the Console
+card sees them only as the copies MONSEL asks for, and MONSEL is 0 after a reset, as on the real card. So the front
+panel's lights show no CPU memory cycles unless a program sets MONSEL, and the card's own compare never fires on a fetch
+there. The debugger's fetch breakpoints are now the emulator's own as well (a Debugger816's, as the `emulator` app's
+debugger has them): one in ROM or RAM halts the machine there when either CPU fetches there, the hit read as the
+card's, and the debugger shows the CPU that fetched. The card's compare stays for what the backplane carries: I/O, reads
+and writes, and an NMI breakpoint, which on 0.16 with MONSEL 0 fires only for those (the emulator doesn't raise the NMI
+itself).
+
+The C API 0.14.0 adds those breakpoints (ooe-6502 issue 127): `ooe_add_breakpoint()`, `ooe_remove_breakpoint()`,
+`ooe_clear_breakpoints()` and `ooe_breakpoint_hit()`, at a 24-bit PBR:PC, for either CPU. One that matches halts the
+Console card as its own compare would (`ConsoleCard::host_break()`), `ooe_breakpoint_hit()` names the CPU that fetched,
+and CONT runs on past it. They are the Session's (0.13.0), asked in its run loop before each CPU's instructions at that
+CPU's own boundary, so the web page could have them too.
+Additions only.
+
 Two busy CPUs on the dual-816 card run faster (ooe-6502 issue 123). Each CPU's instruction now pauses before a
 cycle and goes on from it, in place of E6's replay, and the bus order is the same, cycle for cycle. A machine file's CPU
-1 line may end `lock=address`, an option for measuring (OODOS BENCH): the lock then holds only the bytes that CPU's
-locked cycles reached. `lock=card`, the card's rule, is the default.
+1 line may end `lock=address` or `lock=card`, the lock's rule (below: by bytes, now the default).
 
 A lock released with STZ is no longer lost to the other CPU's TSB (ooe-6502 issue 125). CPU 1's write was checked in
 its cycle but landed in the next, and CPU 0's locked read of the same byte in that next cycle read the old value, so its
 write put the lock back, held by nobody. CPU 0's locked cycle to the byte CPU 1's write is landing in now waits that one
 cycle, in both the card's lock and `lock=address`. This closes the lost write for OODOS's KLOCK and KUNLOCK, and for
 its `ilk_take` and `ilk_drop`, which meet the same case.
+
+Two busy CPUs, step 1 (ooe-6502 issue 126): the IRQ check is by events. Each CPU's /IRQ is kept between checks
+until something may change it: a device's registers reached, a device caught up or its event come, DMA's work, a vector
+fetch, a reset, the external grant, or the host's turn (the Session's runs and services, the desktop app's slices, the
+debuggers' steps say so). On the OO-2's revision 6 it is kept only until the backplane's hold ends or the backplane is
+free again. A card caught up at every check (the sound card's firmware) changes it only when its own interrupt does.
+The serial card and the USB card now say when their next event is (the scheduler's), so neither is caught up at every
+check; the host's calls into them take their time as the run left them (Device::fed_by_host(),
+Decoder::bring_host_fed()), and each host call into them (a byte, a line, a key, the mouse, a pad) catches the card
+up first and asks its next event again after, as the SD card's insert() does. A host that doesn't turn keeping on
+(Decoder::set_keep_irq()) has both cards caught up at every check, as before. Session::irq() (the panel's lamp,
+`ooe_irq()`, the page's `irq()`) answers fresh after a host's change. A machine whose DMA is revision 4 keeps nothing,
+as before. What every machine does is unchanged; it costs fewer host instructions (the figures are in the pull
+request, not pinned).
+
+The dual-816 card's lock is now by bytes, oo-2's rule (ooe-6502 issue 125; oo-2's hw/design.md, "The lock"), and is the
+default. A locked instruction holds the two bytes its first locked read names (and `$000000` after `$00FFFF`), from that
+read to its last write. The other CPU waits only for those bytes: a start that would share one, a write to RAM, or a
+locked cycle, and the CPU that waited goes first when they are free. A locked instruction on a card's register holds it
+the same way against the other CPU's locked cycles. DMA's writes to RAM wait only for a byte that is held. `lock=address`
+on CPU 1's line names this rule; `lock=card` keeps the first rule, which held off every write of the other CPU's and
+DMA's for the whole locked instruction. Kit `oo2/0.16` with the CPU 1 switch on now follows the rule by bytes (its CPU 1
+line has no `lock=` word); `lock=card` keeps the old rule there. With one CPU, or only one of the two running (the other
+in WAI, parked, held in reset or stopped), DMA's writes still wait for the whole locked instruction (the MLB rule),
+where the spec has them wait for the held bytes alone: only the timing differs.
 
 Kit `oo2/0.16`, the dual-816 CPU card's (oo-2 issue 56, Dual-816 R1): oo-2's machine file with `northbridge oo2
 rev=6`, `dma ... rev=5` and CPU 1's line (fitted only with the CPU 1 switch on, off by default), and BIOS 0.16, which

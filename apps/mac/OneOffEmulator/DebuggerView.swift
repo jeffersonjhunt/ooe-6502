@@ -84,6 +84,8 @@ final class DebuggerModel: ObservableObject {
         didSet { listingAt816 = nil; refresh() }
     }
     @Published private(set) var cpu1State = ""
+    /// The emulator's breakpoint hit now showing has switched the picker to its CPU.
+    private var hitShown = false
     @Published private(set) var state = "off"
     @Published private(set) var hit: String?
     @Published private(set) var lines: [DisassemblyLine] = []
@@ -176,6 +178,18 @@ final class DebuggerModel: ObservableObject {
         let fitted = machine.cpu1Fitted
         if fitted != cpu1Fitted { cpu1Fitted = fitted }
         if !fitted && cpu != 0 { cpu = 0 } // CPU 1 gone with a power cycle: CPU 0's again
+        // A breakpoint's halt (the emulator's own, either CPU: ooe-6502 issue 127, R131-2) shows the CPU that fetched
+        // there, once a hit: the picker stays where it is put after that.
+        let host = machine.breakpointHit
+        if let h = host, !hitShown {
+            hitShown = true
+            if fitted && h.cpu != cpu {
+                cpu = h.cpu // its didSet refreshes again, on that CPU
+                return
+            }
+        } else if host == nil {
+            hitShown = false
+        }
         let r = cpu == 1 ? machine.registers816(cpu: 1) : machine.registers816
         if r != registers816 { registers816 = r }
         let words: [CpuState: String] = [.running: "running", .waiting: "waiting (WAI)", .stopped: "stopped (STP)",
@@ -624,7 +638,7 @@ struct DebuggerWindow: View {
             }
             .accessibilityIdentifier("dbg-bp-list")
             Text(emulator.is65816
-                 ? "The Console card's comparator: one armed at a time, 24 bits (A0-A23, the CPU's address as the OO-2 puts it on the bus). The card forgets at power off; the armed one is written again at power on."
+                 ? "The Console card's comparator: one armed at a time, 24 bits (A0-A23, the CPU's address as the OO-2 puts it on the bus). The card forgets at power off; the armed one is written again at power on. A fetch one halts either CPU, in ROM or RAM: the emulator's own breakpoint does it where the card can't see the fetch. On a revision 6 bridge with MONSEL 0 (kit 0.16 after a reset) an NMI fetch breakpoint fires only for what the backplane carries: the emulator doesn't raise the NMI itself."
                  : "The Console card's comparator: one armed at a time, 20 bits (A20-A23 0). The card forgets at power off; the armed one is written again at power on.")
                 .font(.caption).foregroundStyle(.secondary)
         }

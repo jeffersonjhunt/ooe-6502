@@ -4,7 +4,7 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.12.0
+ * @version 0.13.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
@@ -81,7 +81,16 @@
  * 0's instruction to be whole (CpuPair::finish()).
  * 0.12.0 (issue 123): the pair's cores resume part-way through an instruction (CpuPair 0.3.0), in the same order.
  * The testhooks variant's set_pair_exact() picks E6's replay, for the tests that compare the two. A machine file's
- * `lock=address` on CPU 1's line is passed to the pair (CpuPair::set_lock_by_address()). All additive.
+ * CPU 1's line's lock (by bytes unless it ends `lock=card`) is passed to the pair (CpuPair::set_lock_by_address()).
+ * All additive.
+ * 0.13.0 (ooe-6502 issue 127): the emulator's own fetch breakpoints, a Debugger816's (debugger816.h, as apps/emu's
+ * debugger has them), for a host whose debugger is the Console card's: on the OO-2's revision 6 the card's compare never
+ * sees a fetch from the CPU card's RAM or flash unless MONSEL names that CPU, as on the real card, so a breakpoint
+ * there would never fire. add_breakpoint() and the rest arm them at 24-bit PBR:PC, for either CPU: the run loop asks
+ * a Debugger816 for each CPU before that CPU's instructions, each at its own boundary as the card is asked (R122-4's
+ * rule kept: one asked again before its CPU has moved lets it through), and one that matches halts the card there (ConsoleCard::host_break(): STATUS's hit, LADDR and LSTAT the fetch's), so a host's Run, Step and hit
+ * read it as the card's own. breakpoint_hit() says it was one of these. Only on a 65816 machine with a Console card;
+ * kept through power cycles. All additive.
  */
 
 #include <array>
@@ -100,6 +109,7 @@
 #include "cpu6502.h"
 #include "cpu65816.h"
 #include "cpu_pair.h"
+#include "debugger816.h"
 #include "disk2_card.h"
 #include "dma_controller.h"
 #include "dp_sound.h"
@@ -326,6 +336,15 @@ namespace ooe::emu
         }
         /// The dual-816 card's CPU 1 is fitted (Config::cpu1 and the machine file's line): the Session runs a CpuPair.
         bool cpu1_fitted() const { return pair_ != nullptr; }
+
+        // (0.13.0, ooe-6502 issue 127) The emulator's own fetch breakpoints, a Debugger816's: see the file's comment.
+        /// Arm one at `addr` (PBR and PC, A0-A23). @return false on a 6502 machine or one with no Console card
+        bool add_breakpoint(uint32_t addr);
+        /// @return whether it was armed
+        bool remove_breakpoint(uint32_t addr);
+        void clear_breakpoints();
+        /// Halted at one of them (the card still holding the CPUs since): the CPU that fetched there, and its PBR:PC.
+        bool breakpoint_hit(unsigned &cpu, uint32_t &addr) const;
 #ifdef EMU_FAULT_HOOKS
         /// (The testhooks variant alone; ooe-6502 issue 123.) The pair's exact mode, E6's replay (CpuPair::set_exact()),
         /// for the tests that compare the resumable cores with it. Kept through builds and power cycles.
@@ -370,7 +389,12 @@ namespace ooe::emu
         /// The /IRQ line: some device with a wired interrupt is asserting it
         /// (the panel's IRQ lamp). Brings timed devices up to now, which
         /// changes nothing they would not do anyway.
-        bool irq() { return machine_->bus().irq(); }
+        /// (issue 126) Fresh: a host's change to a device since the run (a key, a test's poke) is seen at once.
+        bool irq()
+        {
+            machine_->bus().host_changed();
+            return machine_->bus().irq();
+        }
         uint8_t peek(uint16_t addr) const { return machine_->bus().peek(addr); }
         /// Memory at a physical address (A0-A23) as the CPU card reaches it (Decoder::peek_physical()).
         uint8_t peek_physical(uint32_t physical) const { return machine_->bus().peek_physical(physical); }
@@ -575,6 +599,18 @@ namespace ooe::emu
         /// The dual-816 card's two cores (cpu816_ and CPU 1) when CPU 1 is fitted, else nullptr. After cpu816_ and
         /// machine_, so it goes first.
         std::unique_ptr<CpuPair> pair_;
+        /// (0.13.0) The breakpoints' Debugger816s, one a CPU (its `cpu` selected), over cpu816_ and pair_: after them,
+        /// so they go first. None on a 6502 machine; CPU 1's only with CPU 1 fitted. Built again with each machine,
+        /// from bp_addrs_.
+        std::array<std::unique_ptr<Debugger816>, 2> debuggers_;
+        std::vector<uint32_t> bp_addrs_; ///< armed, as add_breakpoint() was given them
+        bool bp_hit_{false};             ///< a debugger halted the card, and it hasn't run on since
+        unsigned bp_hit_cpu_{0};
+        uint32_t bp_hit_pc_{0};
+        /// Before an instruction of CPU `cpu`'s at `pc`: true if a breakpoint is armed there and the card now halts.
+        bool debugger_break(unsigned cpu, uint32_t pc);
+        /// debuggers_ built for the machine just made.
+        void make_debugger();
         bool pair_exact_{false}; ///< set_pair_exact()'s (testhooks)
         unsigned last_turn_{0}; ///< the core run_pair() last stepped
         // Where the Console card last let the watched CPU start an instruction (R122-4): its CPU (CpuPair::CPUS for
