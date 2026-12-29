@@ -4,7 +4,7 @@
  * @file cpu_pair.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The dual-816 card's two W65C816S on one bus, interleaved cycle by cycle.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-27
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -325,6 +325,69 @@ namespace ooe::emu
             }
             const uint64_t t = tick(k, at);
             return k == 0 ? t > p.limit : t >= p.limit;
+        }
+        /// (0.5.0, issue 130) A new cycle of the resumable core's, by the quick way when the lock has nothing to do:
+        /// by bytes, nothing held, waited for or landing, no locked pins and no vector pull, and not a write of
+        /// CPU 1's while both run (it lands late: make()). Then later()'s rule and the cycle made as admit() would
+        /// make it, without its tests. QUICK_NO: not quiet, the whole rule (later(), admit()); QUICK_LATER: the
+        /// other's cycle first; QUICK_MADE: made, `v` its data.
+        enum Quick : uint8_t
+        {
+            QUICK_NO,
+            QUICK_LATER,
+            QUICK_MADE,
+        };
+        /// quick()'s test: the lock has nothing to do with this cycle.
+        bool quiet(unsigned k, Kind kind, uint8_t status, bool vector) const
+        {
+            return by_address_ && !vector && !(status & BusCycle::STATUS_MLB) && !shadow_ && !letting1_ &&
+                   holder_ == NOBODY && !(held_[0].n | held_[1].n | waiting_on_[0].n | waiting_on_[1].n) &&
+                   !(k == 1 && kind == Kind::Write && interleaving_);
+        }
+        Quick quick(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t count, bool vector,
+                    uint8_t &v)
+        {
+            // The turn first (later()'s rule): most cycles of two busy CPUs wait for the other's. later() would let
+            // go of a lock this core holds: that is the whole rule's to do.
+            Port &p = port_[k];
+            const uint64_t at = count + p.stall;
+            bool after = false;
+            if (p.by_other)
+                after = by_counts(at, p.other) ? (k == 0 ? at > p.other : at >= p.other)
+                                               : (k == 0 ? tick(0, at) > tick(1, p.other) : tick(1, at) >= tick(0, p.other));
+            else
+                after = k == 0 ? tick(0, at) > p.limit : tick(1, at) >= p.limit;
+            if (after)
+                return holder_ == k || held_[k].n ? QUICK_NO : QUICK_LATER;
+            if (!quiet(k, kind, status, vector))
+                return QUICK_NO;
+            v = made(k, kind, addr, data, status, at);
+            return QUICK_MADE;
+        }
+        /// admit()'s, quiet() (nothing refused, held or landing): the cycle made at count `at`, its waits and abort.
+        uint8_t made(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t at)
+        {
+            Port &p = port_[k];
+            uint8_t v = data;
+            waiting_[k] = false;
+            bus_.select_cpu(k, at);
+            switch (kind)
+            {
+            case Kind::Read:
+                v = bus_.Decoder::read_cycle(addr, status);
+                break;
+            case Kind::Write:
+                bus_.Decoder::write_cycle(addr, data, status);
+                break;
+            case Kind::Idle:
+                bus_.Decoder::idle();
+                break;
+            }
+            p.waits = bus_.Decoder::wait_states() + p.stall;
+            p.stall = 0;
+            p.abort = bus_.Decoder::take_abort();
+            p.fresh = true;
+            return v;
         }
         /// attempt()'s second half, its turn come: the lock's refusal, else the cycle made.
         bool admit(unsigned k, Kind kind, uint32_t addr, uint8_t data, uint8_t status, uint64_t count, bool vector,

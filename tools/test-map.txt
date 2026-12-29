@@ -172,6 +172,7 @@ tools/make_sd_images.sh                         sd
 tools/make_mp3_fixtures.sh                      sound
 tools/web_build.sh                              web
 tools/perf_ledger.py                            none
+tools/bench/                                    none
 
 # --- the OO-1 1.0 kit (frozen: tools/check_kit.py holds it to its MANIFEST) ---------------------------
 # The machine file builds every backplane suite's machine; the ROM is what they boot (Apple II mode the IIe suite's;
