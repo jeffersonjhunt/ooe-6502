@@ -597,6 +597,7 @@ namespace ooe::emu::ooap
         opbuf_.fill(0);
         text_.fill(0);
         ends_.clear();
+        cycle_ = 0; // the trace's cycle: 0 at power-on and FWRESTART (docs/trace.md; ooap issue 42)
         reset();
         return true;
     }
@@ -937,8 +938,8 @@ namespace ooe::emu::ooap
             if (serving_) // a command's, from its CJV to its DONE; otherwise a job's exception (ooap issue 37)
             {
                 errcode_ |= bits;
-                if (errcode_)
-                    status_ |= ST_ERR;
+                if (bits) // ERR and IRQ, as DONE sets IRQ (host.md's STATUS; ooap issues 42 and 44)
+                    status_ |= ST_ERR | ST_IRQ;
             }
             else
                 for (unsigned bit = 0; bit < 4; ++bit) // in a job: the first exception's class, in that order
@@ -977,8 +978,10 @@ namespace ooe::emu::ooap
             else if (rd)
             {
                 latch_vm = true;
-                if (pk && fmt_latch_ != FMT_BYTE) // a half's 4 bytes to the latch's 0-3; a byte read the whole slot
-                    std::memcpy(vm.data(), at + 4 * half, 4);
+                // a half's 4 bytes to the latch's 0-3, or with format 8 (INT32HI) to its 4-7, the rest 0, so a
+                // packed element reads back as written (ooap issues 40 and 44); a byte read latches the whole slot
+                if (pk && fmt_latch_ != FMT_BYTE)
+                    std::memcpy(vm.data() + (fmt_latch_ == FMT_INT32HI ? 4 : 0), at + 4 * half, 4);
                 else
                     std::memcpy(vm.data(), at, 8);
             }
@@ -989,13 +992,22 @@ namespace ooe::emu::ooap
             }
             else
             {
-                // only the format's bytes change: of the slot, or of its half with PACKED
-                uint8_t buf[8];
+                // only the format's bytes change: of the slot, or of its half with PACKED; format 8 (INT32HI) is
+                // the value's bytes 4-7, into the half under PACKED; 9 and 11-15 write nothing (ooap issue 39)
+                uint8_t buf[8] = {};
                 uint8_t *place = pk ? at + 4 * half : at;
-                const unsigned room = pk ? 4 : 8;
-                std::memcpy(buf, place, room);
-                pack(fmt_latch_, mr.y, er.y, sa, buf);
-                std::memcpy(place, buf, room);
+                if (pk && fmt_latch_ == FMT_INT32HI)
+                {
+                    pack(fmt_latch_, mr.y, er.y, sa, buf);
+                    std::memcpy(place, buf + 4, 4);
+                }
+                else
+                {
+                    const unsigned room = pk ? 4 : 8;
+                    std::memcpy(buf, place, room);
+                    pack(fmt_latch_, mr.y, er.y, sa, buf);
+                    std::memcpy(place, buf, room);
+                }
             }
             if (stepping)
                 u.step();

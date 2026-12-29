@@ -17,7 +17,9 @@
 #define OOAP 0 // the registers' names as offsets in the card's block
 #include "../../ooap/0.6/ooap.h"
 
+#include <cstddef>
 #include <functional>
+#include <optional>
 
 using namespace ooapvec;
 namespace eng = ooe::emu::ooap;
@@ -64,16 +66,16 @@ namespace
             for (auto &e : c.host_events())
                 all.push_back(e);
         }
-        /// The first event of `kind` with tag `tag` not yet used, or null; it is used.
-        const DpCard::Event *next(uint8_t kind, uint8_t tag = TAG)
+        /// The first event of `kind` with tag `tag` not yet used, or none; it is used. A copy: the list grows.
+        std::optional<DpCard::Event> next(uint8_t kind, uint8_t tag = TAG)
         {
             for (size_t i = used; i < all.size(); ++i)
                 if (all[i].kind == kind && all[i].tag == tag)
                 {
                     std::swap(all[i], all[used]);
-                    return &all[used++];
+                    return all[used++];
                 }
-            return nullptr;
+            return std::nullopt;
         }
         size_t used = 0;
     };
@@ -99,9 +101,9 @@ namespace
     DpCard::Event call(Card &c, Seen &seen, uint8_t op, const std::vector<uint8_t> &args, uint8_t tag = TAG)
     {
         CHECK(c.host_command(op, tag, args));
-        const DpCard::Event *r = nullptr;
-        run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY, tag)) != nullptr; });
-        CHECK(r != nullptr);
+        std::optional<DpCard::Event> r;
+        run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY, tag)).has_value(); });
+        CHECK(r.has_value());
         return r ? *r : DpCard::Event{0, 0, 0xFF, 0, {}};
     }
 
@@ -127,9 +129,9 @@ namespace
     DpCard::Event ucload(Card &c, Seen &seen, const std::vector<uint8_t> &file)
     {
         CHECK_EQ(ucload_open(c, seen, file), 0);
-        const DpCard::Event *x = nullptr;
-        run_until(c, seen, [&] { return (x = seen.next(dp::EV_XFERDONE)) != nullptr; });
-        CHECK(x != nullptr);
+        std::optional<DpCard::Event> x;
+        run_until(c, seen, [&] { return (x = seen.next(dp::EV_XFERDONE)).has_value(); });
+        CHECK(x.has_value());
         return x ? *x : DpCard::Event{0, 0, 0xFF, 0, {}};
     }
 
@@ -384,7 +386,7 @@ TEST(a_job_behind_ucload_sees_the_new_overlay)
     CHECK(c.host_command(OOAP_JOB, 1, job(0x80, 4, 1, 2, 3, 0))); // BSEARCH: B's stride 0
     CHECK(c.host_command(OOAP_UCLOAD, 2, ucload_args(static_cast<uint32_t>(deep.size()))));
     CHECK(c.host_command(OOAP_JOB, 3, job(0x80, 4, 1, 0, 3))); // the copy, once deep.mc is in
-    const DpCard::Event *first = nullptr, *load = nullptr;
+    std::optional<DpCard::Event> first, load;
     run_until(c, seen, [&] {
         first = first ? first : seen.next(dp::EV_REPLY, 1);
         load = load ? load : seen.next(dp::EV_REPLY, 2);
@@ -399,7 +401,7 @@ TEST(a_job_behind_ucload_sees_the_new_overlay)
     c.write(dp::CTRL, dp::CTRL_DRQ);
     for (size_t i = 0; i < deep.size(); ++i)
         c.dack_write(deep[i], i + 1 == deep.size());
-    const DpCard::Event *x = nullptr, *second = nullptr;
+    std::optional<DpCard::Event> x, second;
     run_until(c, seen, [&] {
         x = x ? x : seen.next(dp::EV_XFERDONE, 2);
         second = second ? second : seen.next(dp::EV_REPLY, 3);
@@ -427,12 +429,12 @@ TEST(a_job_behind_ucload_waits_for_its_xferdone)
     CHECK(c.host_command(OOAP_JOB, 1, job(OOAP_OP_SYNC, 1, 0, 0, 0)));
     CHECK(c.host_command(OOAP_JOB, 2, job(0x80, 3, 1, 0, 2)));
     run_until(c, seen, [] { return false; }); // all the time the card has, with the transfer open
-    CHECK(seen.next(dp::EV_REPLY, 1) == nullptr);
-    CHECK(seen.next(dp::EV_REPLY, 2) == nullptr);
+    CHECK(!seen.next(dp::EV_REPLY, 1).has_value());
+    CHECK(!seen.next(dp::EV_REPLY, 2).has_value());
     CHECK(from_i32(c.handle_read(2, 0, 24)) == (std::vector<int32_t>{0, 0, 0}));
     for (size_t i = deep.size() / 2; i < deep.size(); ++i)
         c.dack_write(deep[i], i + 1 == deep.size());
-    const DpCard::Event *x = nullptr, *sync = nullptr, *copy = nullptr;
+    std::optional<DpCard::Event> x, sync, copy;
     run_until(c, seen, [&] {
         x = x ? x : seen.next(dp::EV_XFERDONE);
         sync = sync ? sync : seen.next(dp::EV_REPLY, 1);
@@ -469,8 +471,8 @@ TEST(ucload_aborted_or_reset_mid_transfer_leaves_bank_1_empty)
         seen.take(c);
         if (std::string(what) == "XABORT")
         {
-            const DpCard::Event *x = seen.next(dp::EV_XFERDONE);
-            CHECK(x != nullptr);
+            const std::optional<DpCard::Event> x = seen.next(dp::EV_XFERDONE);
+            CHECK(x.has_value());
             if (x)
             {
                 CHECK_EQ(x->status, dp::E_ABORTED);
@@ -532,12 +534,12 @@ TEST(an_overlay_jobs_reply_comes_at_its_last_microcycle)
     CHECK(c.host_command(OOAP_JOB, TAG, job(0x80, 4, 1, 2, 3, 0)));
     c.advance_to(clock.time_of(edge + n) - 1);
     seen.take(c);
-    CHECK(seen.next(dp::EV_REPLY) == nullptr); // not yet: a tick before its last microcycle's
+    CHECK(!seen.next(dp::EV_REPLY).has_value()); // not yet: a tick before its last microcycle's
     CHECK(c.peek(OOAP_STATUS) & OOAP_ST_JOBS);
     c.advance_to(clock.time_of(edge + n));
     seen.take(c);
-    const DpCard::Event *r = seen.next(dp::EV_REPLY);
-    CHECK(r != nullptr);
+    const std::optional<DpCard::Event> r = seen.next(dp::EV_REPLY);
+    CHECK(r.has_value());
     if (r && !twin.job_ends().empty())
     {
         const auto &e = twin.job_ends()[0];
@@ -545,8 +547,8 @@ TEST(an_overlay_jobs_reply_comes_at_its_last_microcycle)
         CHECK_EQ(u16(r->data, 0), e.done);
         CHECK_EQ(u16(r->data, 2), e.first);
     }
-    CHECK(c.handle_read(3, 0, 32) == std::vector<uint8_t>(mem.begin() + c.handle(3)->addr,
-                                                          mem.begin() + c.handle(3)->addr + 32));
+    const auto d = mem.begin() + static_cast<std::ptrdiff_t>(c.handle(3)->addr);
+    CHECK(c.handle_read(3, 0, 32) == std::vector<uint8_t>(d, d + 32));
     CHECK_EQ(c.peek(OOAP_STATUS) & OOAP_ST_JOBS, 0);
 }
 
@@ -572,7 +574,7 @@ TEST(the_debugger_shows_the_loaded_overlay)
     CHECK(none(c)); // none from the transfer's open until its checks pass
     for (size_t i = 10; i < example.size(); ++i)
         c.dack_write(example[i], i + 1 == example.size());
-    run_until(c, seen, [&] { return seen.next(dp::EV_XFERDONE) != nullptr; });
+    run_until(c, seen, [&] { return seen.next(dp::EV_XFERDONE).has_value(); });
     CHECK_EQ(ovname(c), parsed(example, 1).name);
 
     // the engine's UPC, its bank in bit 12, at a breakpoint on the op's first word in bank 1
@@ -593,9 +595,9 @@ TEST(the_debugger_shows_the_loaded_overlay)
     CHECK_EQ(c.peek(OOAP_UPC) | c.peek(OOAP_UPC + 1) << 8, at);
     c.write(OOAP_UBRK + 1, 0);
     c.write(OOAP_CONTROL, OOAP_CT_RUN); // RUN goes on
-    const DpCard::Event *r = nullptr;
-    run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)) != nullptr; });
-    CHECK(r != nullptr && r->status == 0);
+    std::optional<DpCard::Event> r;
+    run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)).has_value(); });
+    CHECK(r && r->status == 0);
     CHECK(from_i32(c.handle_read(3, 0, 8)) == std::vector<int32_t>{0});
 
     CHECK_EQ(call(c, seen, OOAP_UCLOAD, ucload_args(0, OOAP_U_EMPTY)).status, 0);
@@ -626,9 +628,9 @@ TEST(an_overlay_keeping_state_in_scalar_scratch_across_jnext_fails)
     c.write(OOAP_REGSEL, 0x30);
     c.write(OOAP_CMD, OOAP_C_FLD);
     CHECK(c.peek(OOAP_STATUS) & OOAP_ST_BUSY); // BUSY at its write
-    const DpCard::Event *r = nullptr;
-    run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)) != nullptr; });
-    CHECK(r != nullptr && r->status == 0);
+    std::optional<DpCard::Event> r;
+    run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)).has_value(); });
+    CHECK(r && r->status == 0);
     CHECK_EQ(c.peek(OOAP_STATUS) & (OOAP_ST_BUSY | OOAP_ST_DONE), OOAP_ST_DONE);
     CHECK_EQ(c.peek(OOAP_ERRCODE), 0);
 
@@ -640,6 +642,56 @@ TEST(an_overlay_keeping_state_in_scalar_scratch_across_jnext_fails)
     c.write(OOAP_REGSEL, 0x03);
     CHECK_EQ(c.command(OOAP_C_FST), 0);
     CHECK_EQ(c.peek(OOAP_OPBUF) | c.peek(OOAP_OPBUF + 1) << 8, 1234);
+}
+
+TEST(a_command_written_mid_element_leaves_the_jobs_format_latch)
+{
+    // The failure it guards: the engine taking a command's format into a job part-way through an element (ooap
+    // issue 37, R142-2). mid.mc copies A to D in INT32 with words between each element's read and its store; FLD R3
+    // in MBF40 is written between them, and must change nothing of the job's until its jnext serves it.
+    Card c;
+    Seen seen;
+    CHECK_EQ(ucload(c, seen, overlay_file("mid.mc")).status, 0);
+    const std::vector<int32_t> xs = {100, -200, 300, -400};
+    copy_operands(c, seen, xs);
+    const uint16_t between = static_cast<uint16_t>(c.engine().entry(0x180) + 3); // after the read, before the store
+    CHECK(c.host_command(OOAP_JOB, TAG, job(0x80, 4, 1, 0, 2)));
+    CHECK(run_until(c, seen, [&] { return c.engine().job_done() >= 1 && c.engine().upc() == between; }));
+    c.write(OOAP_FMT, OOAP_FMT_MBF40);
+    const uint8_t two[5] = {0x82, 0x00, 0x00, 0x00, 0x00}; // 2.0
+    for (unsigned i = 0; i < 5; ++i)
+        c.write(OOAP_OPBUF + i, two[i]);
+    c.write(OOAP_REGSEL, 0x30);
+    c.write(OOAP_CMD, OOAP_C_FLD);
+    std::optional<DpCard::Event> r;
+    run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)).has_value(); });
+    CHECK(r && r->status == 0);
+    CHECK(from_i32(c.handle_read(2, 0, 32)) == xs); // every element in the job's INT32
+    CHECK_EQ(c.peek(OOAP_STATUS) & (OOAP_ST_BUSY | OOAP_ST_DONE), OOAP_ST_DONE);
+    c.write(OOAP_REGSEL, 0x03);
+    c.write(OOAP_FMT, OOAP_FMT_INT32);
+    CHECK_EQ(c.command(OOAP_C_FST), 0);
+    CHECK_EQ(c.peek(OOAP_OPBUF), 2); // the command's own work, in its own format
+}
+
+TEST(control_reset_keeps_a_running_overlay_job)
+{
+    // The failure it guards: a scalar-unit reset killing a running job, against host contract 0.3 (CONTROL's RESET is
+    // the scalar unit's; only DP_CTRL's RESET stops a job; R142-7). deep.mc's copy runs, CONTROL's RESET is written
+    // part-way, and the job still ends with its REPLY and all of D written.
+    Card c;
+    Seen seen;
+    CHECK_EQ(ucload(c, seen, overlay_file("deep.mc")).status, 0);
+    const std::vector<int32_t> xs = {1, -2, 3, -4, 5, -6, 7, -8};
+    copy_operands(c, seen, xs);
+    CHECK(c.host_command(OOAP_JOB, TAG, job(0x80, 8, 1, 0, 2)));
+    CHECK(run_until(c, seen, [&] { return c.engine().job_done() >= 3; }));
+    c.write(OOAP_CONTROL, OOAP_CT_RUN | OOAP_CT_RESET);
+    CHECK(c.peek(OOAP_STATUS) & OOAP_ST_JOBS);
+    std::optional<DpCard::Event> r;
+    run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)).has_value(); });
+    CHECK(r && r->status == 0);
+    CHECK(from_i32(c.handle_read(2, 0, 64)) == xs);
 }
 
 int main() { return ooe::test::run_all(); }

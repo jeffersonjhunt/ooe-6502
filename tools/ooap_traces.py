@@ -20,7 +20,8 @@ them (OPBUF and ERRCODE after a command, a job's REPLY, a handle's bytes, the re
 
 The example overlay (ooap's ucode/examples/example.uc) and deep.mc (ooap's test_usim.py's deepest allowed call
 path) are assembled against the vendored calls.sym, and written beside the traces; so is scratch.mc, which no trace
-runs: test_ooap_overlays' overlay that wrongly keeps a value in R9 across jnext (ooap issue 29, RD29-14). The
+runs: test_ooap_overlays' overlay that wrongly keeps a value in R9 across jnext (ooap issue 29, RD29-14), and
+mid.mc, its copy with words between an element's read and its store, where a command is written (ooap issue 37). The
 standard library only; ooap's tools are read from OOAP_TREE, which must be at the pin.
 """
 
@@ -69,6 +70,27 @@ kloop:  vmem=RDA+
         seq=CJP cond=CZERO next=jend
         seq=CJP next=kloop
 .mapjob $80 keep
+"""
+
+# A copy with four words between each element's read and its store, so a command can be written part-way through an
+# element; the store uses the format latch, which must still be the job's (ooap issue 37, R142-2). $80: D = A.
+MID = """\
+.bank 1
+.name MID
+.revision 1
+.context job
+copy:   seq=CJS next=jargs
+cloop:  vmem=RDA+
+        dsrc=VMEM b=RW mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRD+ host=ENDEL
+        seq=CJS next=jnext
+        seq=CJP cond=CZERO next=jend
+        seq=CJP next=cloop
+.mapjob $80 copy
 """
 
 
@@ -265,7 +287,7 @@ def make(tree, folder):
     calls = vendored() / "calls.sym"
     assemble(tree, tree / "ucode" / "examples" / "example.uc", calls, folder / "example.mc")
     with tempfile.TemporaryDirectory() as tmp:
-        for name, text in (("deep", DEEP), ("scratch", SCRATCH)):
+        for name, text in (("deep", DEEP), ("scratch", SCRATCH), ("mid", MID)):
             src = pathlib.Path(tmp) / f"{name}.uc"
             src.write_text(f'.include "{tree / "ucode" / "names.uc"}"\n' + text)
             assemble(tree, src, calls, folder / f"{name}.mc")
