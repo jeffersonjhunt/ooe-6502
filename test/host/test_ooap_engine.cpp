@@ -17,6 +17,7 @@
 #include "harness.h"
 #include "ooap_engine.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -133,7 +134,8 @@ namespace
                 std::string v;
                 in >> h >> v;
                 const auto b = unhex(v);
-                std::copy(b.begin(), b.end(), vmem.begin() + handles[h].first * SLOT_BYTES);
+                const auto at = static_cast<std::ptrdiff_t>(handles[h].first * SLOT_BYTES);
+                std::copy(b.begin(), b.end(), vmem.begin() + at);
             }
             else if (word == "cmd")
             {
@@ -246,7 +248,8 @@ namespace
             {
                 if (!host.take(l.substr(4), folder))
                 {
-                    CHECK(!"a step was taken");
+                    std::printf("  %s: a step couldn't be taken\n", name.c_str());
+                    CHECK(false);
                     return;
                 }
             }
@@ -283,7 +286,7 @@ namespace
             {
                 std::printf("  %s: usim.py's host saw\n    %s\n  and the engine's\n    %s\n", name.c_str(),
                             want_seen[i].c_str(), got_seen[i].c_str());
-                CHECK(!"the host sees what usim.py's does");
+                CHECK(false); // the host sees what usim.py's does
                 break;
             }
     }
