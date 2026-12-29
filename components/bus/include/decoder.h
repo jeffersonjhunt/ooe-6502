@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.32.0
- * @date 2026-12-27
+ * @version 0.32.1
+ * @date 2026-12-29
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -949,6 +949,8 @@ namespace ooe::emu
         const Mapping *find(uint32_t where) const;
         /// The offset a bus address is at in mapping `m`'s device, mirrored into its size().
         uint32_t device_offset(const Mapping &m, uint32_t where) const;
+        /// (issue 130) The same for a peek, which changes nothing, so leaves the kept /IRQ answers (irq_changed()).
+        uint32_t peek_offset(const Mapping &m, uint32_t where) const;
         /// Bring a timed mapping's device up to the cycle before this access. @return its slot
         size_t catch_up(const Mapping &m);
         /// After an access to mapping `m` (or nothing): a scheduled device's event again.

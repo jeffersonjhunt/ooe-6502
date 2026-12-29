@@ -1024,8 +1024,10 @@ namespace ooe::emu
     {
         Decoder &bus = machine_->bus();
         CycleObserver *caller = config_.observer;
+        // The trace ring only while it records (issue 130): off, it sees nothing, and every cycle skips it.
+        CycleObserver *const trace = recorder_->on() ? recorder_.get() : nullptr;
         observers_ = CycleTee{};
-        observers_.add(recorder_.get());
+        observers_.add(trace);
         observers_.add(card_);
         observers_.add(caller);
         if (caller) // the bus masters' cycles, and the external grant's, to the caller too
@@ -1035,14 +1037,14 @@ namespace ooe::emu
             dma_observers_.add(caller);
             bus.set_dma_observer(&dma_observers_);
             grant_observers_ = CycleTee{};
-            grant_observers_.add(recorder_.get());
+            grant_observers_.add(trace);
             grant_observers_.add(caller);
             bus.set_grant_observer(&grant_observers_);
         }
         else // as the machine was built: the card's CPLD sees DMA cycles (machine's `console`), the trace the grant's
         {
             bus.set_dma_observer(card_);
-            bus.set_grant_observer(recorder_.get());
+            bus.set_grant_observer(trace);
         }
         // The tee, or its one observer straight (issue 123's C3); none with nobody watching.
         CycleObserver *const watch = observers_.single() ? observers_.single()
@@ -1093,7 +1095,16 @@ namespace ooe::emu
         wire_observers();
     }
 
-    void Session::set_trace(bool on, size_t depth) { recorder_->set(on, depth); }
+    void Session::set_trace(bool on, size_t depth)
+    {
+        const bool was = recorder_->on();
+        recorder_->set(on, depth);
+        if (machine_ && on != was)
+        {
+            unwire_observer(); // as set_observer() rewires
+            wire_observers();  // the trace ring in or out
+        }
+    }
 
     size_t Session::trace(TraceRow *out, size_t max) const { return recorder_->copy(out, max); }
 } // namespace ooe::emu

@@ -324,7 +324,7 @@ namespace ooe::emu
         if (!topram || physical < TOP_MEGABYTE)
             return peek_physical(physical);
         const Mapping *m = find(bus_address(Space::TopRam, physical));
-        return m ? m->device->peek(device_offset(*m, bus_address(Space::TopRam, physical))) : UNMAPPED_READ;
+        return m ? m->device->peek(peek_offset(*m, bus_address(Space::TopRam, physical))) : UNMAPPED_READ;
     }
 
     void Decoder::write_physical(uint32_t physical, uint8_t data, bool topram)
@@ -480,6 +480,6 @@ namespace ooe::emu
     {
         const Route r = bridge_->route_long(addr, status_, false, false);
         const Mapping *m = find(r.where);
-        return m ? m->device->peek(device_offset(*m, r.where)) : UNMAPPED_READ;
+        return m ? m->device->peek(peek_offset(*m, r.where)) : UNMAPPED_READ;
     }
 } // namespace ooe::emu

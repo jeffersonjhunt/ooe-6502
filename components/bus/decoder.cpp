@@ -486,6 +486,11 @@ namespace ooe::emu
     uint32_t Decoder::device_offset(const Mapping &m, uint32_t where) const
     {
         irq_changed(); // every access to a device's registers comes through here
+        return peek_offset(m, where);
+    }
+
+    uint32_t Decoder::peek_offset(const Mapping &m, uint32_t where) const
+    {
         const uint32_t off = where - m.first;
         const uint32_t size = mirror_[static_cast<size_t>(&m - mappings_.data())];
         return size ? off % size : off; // a chip decodes its own low lines only
@@ -603,7 +608,7 @@ namespace ooe::emu
     {
         const uint32_t where = memory(physical);
         const Mapping *m = find(where);
-        return m ? m->device->peek(device_offset(*m, where)) : UNMAPPED_READ;
+        return m ? m->device->peek(peek_offset(*m, where)) : UNMAPPED_READ;
     }
 
     void Decoder::write_physical(uint32_t physical, uint8_t data)
@@ -617,7 +622,7 @@ namespace ooe::emu
     {
         const uint32_t where = bus_address(Space::Memory, physical);
         const Mapping *m = find(where);
-        return m ? m->device->peek(device_offset(*m, where)) : UNMAPPED_READ;
+        return m ? m->device->peek(peek_offset(*m, where)) : UNMAPPED_READ;
     }
 
     void Decoder::write_bus(uint32_t physical, uint8_t data)
@@ -631,14 +636,14 @@ namespace ooe::emu
     {
         const Route r = route(addr);
         const Mapping *m = find(r.where);
-        return m ? m->device->peek(device_offset(*m, r.where)) : UNMAPPED_READ;
+        return m ? m->device->peek(peek_offset(*m, r.where)) : UNMAPPED_READ;
     }
 
     uint8_t Decoder::peek_io(uint16_t offset) const
     {
         const uint32_t where = bus_address(Space::Io, offset);
         const Mapping *m = find(where);
-        return m ? m->device->peek(device_offset(*m, where)) : UNMAPPED_READ;
+        return m ? m->device->peek(peek_offset(*m, where)) : UNMAPPED_READ;
     }
 
     void Decoder::sync()
