@@ -505,11 +505,21 @@ target_include_directories(test_pacing PRIVATE "${PROJECT_SOURCE_DIR}/apps/emu")
 
 set(EMU_TEST_ROMS "${CMAKE_CURRENT_LIST_DIR}/roms")
 
+# test_disasm's round trips: oocc's ca65 and ld65 at tools/oocc.pin (ooe-6502 issue 135), as tools/oocc.sh builds
+# them into the cache; tools/check.sh runs it before it configures. Nothing is looked for on PATH, so a stock cc65
+# there is never used. Without them the round trips skip.
 target_compile_definitions(test_disasm PRIVATE EMU_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
-find_program(EMU_CA65 ca65)
-find_program(EMU_LD65 ld65)
-if(EMU_CA65 AND EMU_LD65)
-    target_compile_definitions(test_disasm PRIVATE EMU_CA65="${EMU_CA65}" EMU_LD65="${EMU_LD65}")
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../../tools/oocc.pin" EMU_OOCC_PIN LIMIT_COUNT 1)
+if(NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+    set(EMU_OOCC_DIR "$ENV{XDG_CACHE_HOME}/ooe-6502/oocc-${EMU_OOCC_PIN}")
+else()
+    set(EMU_OOCC_DIR "$ENV{HOME}/.cache/ooe-6502/oocc-${EMU_OOCC_PIN}")
+endif()
+if(EXISTS "${EMU_OOCC_DIR}/.built")
+    target_compile_definitions(test_disasm PRIVATE
+            EMU_CA65="${EMU_OOCC_DIR}/bin/ca65" EMU_LD65="${EMU_OOCC_DIR}/bin/ld65")
+else()
+    message(STATUS "test_disasm: no oocc at ${EMU_OOCC_DIR}, so its round trips skip (sh tools/oocc.sh builds it)")
 endif()
 
 target_compile_definitions(test_rom_boot PRIVATE EMU_A1MON_ROM="${EMU_TEST_ROMS}/a1mon.rom")

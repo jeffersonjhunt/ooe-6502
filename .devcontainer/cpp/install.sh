@@ -14,7 +14,6 @@ INSTALL_BOOST="${INSTALLBOOST:-"true"}"
 INSTALL_CMAKE="${INSTALLCMAKE:-"true"}"
 INSTALL_FMT_LIB="${INSTALLFMTLIB:-"true"}"
 INSTALL_SDL2_LIB="${INSTALLSDL2LIB:-"true"}"
-INSTALL_CC65="${INSTALLCC65:-"true"}"
 
 MARKER_FILE="/usr/local/etc/vscode-dev-containers/cpp"
 

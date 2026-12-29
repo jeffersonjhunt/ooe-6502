@@ -32,6 +32,13 @@ cycle and kept none. The external grant's cycles still set what the Console card
 bus (R140-1). Every cycle, its order and every
 interrupt are where they were.
 
+`test_disasm` reassembles its round trips with oocc's own `ca65` and `ld65` (ooe-6502 issue 135), at oocc 1.15.0's
+commit (`tools/oocc.pin`): `tools/oocc.sh` fetches it from the forge and builds it into the cache once per pin, and
+`tools/check.sh` runs it before it configures. Stock cc65 is gone from the builder image and the dev container, and
+nothing looks for a `ca65` on the PATH. The test links by a config of its own (oocc's `ld65` has no built-in one for
+`-t none`) and names the W65C02S's CPU `W65C02` (oocc's `65C02` is Rockwell's, without WAI and STP). The bytes it
+compares are unchanged, and every round trip gives them on oocc's tools as it did on cc65 2.19's.
+
 The Mac app runs the OO-2 on kit `oo2/0.16` (ooe-6502 issue 127), in place of `oo2/0.14`: bitmap 256's WIDE and BANK,
 and the dual-816 card's CPU 1, which Settings ▸ Machine ▸ CPU 1 fits at the next power on. Its own OODOS card is OODOS
 2.16's. On 0.16's north bridge (revision 6) the CPU card's RAM and flash cycles never reach the backplane, so the Console
