@@ -215,8 +215,12 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   *F85008.F8500B              00 00 70 82, 3.75
   ```
 
-  The model is ooap 0.5's (`ooap/0.5`): every scalar command, the transcendentals, FTOA and ATOF included, and JOB's
-  vector operations over the card's 256 KB, held bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`).
+  The model is a high-level engine (HLE) of ooap's host contract 0.2, vendored from ooap-0.6 (`ooap/0.6`): every
+  scalar command, the transcendentals, FTOA and ATOF included, and JOB's vector operations over the card's 256 KB, held
+  bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`). Beside it is the card's microcode engine
+  (`ooap_engine.h`: the Am2901 slices, the Am2910 sequencer, the address units and the trace), which runs the
+  vendored bank-0 image (`ap.mc`) and an overlay, held to ooap's own simulator microcycle by microcycle
+  (`test_ooap_engine`). Nothing runs on it yet: overlay operations and UCLOAD come next (ooe-6502 issue 139).
 
 ## Running headless
 
@@ -410,7 +414,7 @@ machines/      plain-text machine descriptions (apple1.machine is the built-in d
                w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1-M5 with its test ROM, test/host/roms/oo2proof.s)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
 oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.16 the newest, the dual-816 card's), each with its MANIFEST
-ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's header, test vectors and GW-BASIC's data
+ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's headers, bank 0's image, test vectors, GW-BASIC's data
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player
 apps/trace_probe/ fixed OO-1 runs with every bus cycle digested, to compare a change's before and after

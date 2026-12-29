@@ -3,7 +3,7 @@
  * @brief The OO-AP's JOB: a vector job over the card's memory, element by element (ooap.h).
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * ooap's ref.jobs (ooap-0.5; its contracts/host.md, "JOB", host 0.2, and docs/ref.md, "Jobs") says how every build
+ * ooap's ref.jobs (ooap-0.5's, unchanged at 0.6; its contracts/host.md, "JOB", host 0.2, and docs/ref.md, "Jobs") says how every build
  * runs a job, and its vectors' set `job` holds this to it byte for byte: the checks first, with nothing written if
  * one fails; then the elements one at a time, in index order, each loaded as FLD loads, made by the scalar unit's own
  * steps in the job's mode, and stored as FST stores before the next is read. So a reduction's sum is the one its

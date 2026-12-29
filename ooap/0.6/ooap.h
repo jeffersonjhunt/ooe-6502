@@ -1,6 +1,6 @@
 /*
  * ooap.h: the OO-AP's host interface, contract (a)
- * host contract 0.2, ooap commit 3abaa432c76d4a6d6c7299b2ca9a4d0d8cc2bb17
+ * host contract 0.3, ooap commit 5bd066d7a6b7dfe06e4156d8c09c6fa0237506e8
  * Made by ooap's tools/gen_host.py from contracts/host.toml; don't edit it, change the table.
  * The includer defines OOAP, the module's block ($F85000), before it uses a register's name.
  * OOAP_ID, OOAP_ID_V1 and OOAP_DEVICE are the machine's (oo-2's backplane.inc).
@@ -10,7 +10,7 @@
 #define OOAP_H_
 
 #define OOAP_HOST_MAJOR 0  /* the host contract's version */
-#define OOAP_HOST_MINOR 2
+#define OOAP_HOST_MINOR 3
 
 /* The card's identity and sizes */
 #ifndef OOAP_ID_V1
@@ -35,6 +35,11 @@
 #define OOAP_OPBUF       (OOAP + 0x08)    /* 8 bytes: the operand and the result */
 #define OOAP_UPC         (OOAP + 0x1A)    /* 2 bytes: the microaddress now, 13 bits */
 #define OOAP_UBRK        (OOAP + 0x1C)    /* 2 bytes: a microcode breakpoint, 13 bits, bit 15 enabling it */
+#define OOAP_OVSTAT      (OOAP + 0x20)    /* OVINFO: bit 0, an overlay is loaded (host 0.3) */
+#define OOAP_OVREV       (OOAP + 0x21)    /* the loaded overlay's revision */
+#define OOAP_OVCALLS     (OOAP + 0x22)    /* 2 bytes: the call-table entries it uses */
+#define OOAP_OVCRC       (OOAP + 0x24)    /* 4 bytes: its file's CRC-32, 0 for none */
+#define OOAP_OVNAME      (OOAP + 0x28)    /* 8 bytes: its name, padded with spaces */
 #define OOAP_TEXT        (OOAP + 0x40)    /* 32 bytes: FTOA's result, NUL-terminated, and ATOF's input */
 #ifndef OOAP_ID
 #define OOAP_ID          (OOAP + 0x7F)    /* the ID byte */
@@ -143,11 +148,25 @@
 #define OOAP_JR_LEN      4                /* the REPLY's results' length */
 #define OOAP_JR_NONE     0xFFFF           /* JR_FIRST with no exception */
 
-/* UCLOAD's arguments */
-#define OOAP_U_BANK      0                /* the overlay's bank: 1 (0, 2 and 3 are refused); +1-3 reserved, 0 */
-#define OOAP_U_LENGTH    4                /* 4 bytes: the .MC image's length */
+/* UCLOAD's arguments, its flag and its XFERDONE's reason */
+#define OOAP_U_BANK      0                /* the overlay's bank: 1 (anything else is E_PARAM) */
+#define OOAP_U_FLAGS     1                /* OOAP_U_EMPTY; bits 1-7 and +2-3 reserved and checked (host 0.3) */
+#define OOAP_U_LENGTH    4                /* 4 bytes: the .MC image's length, OOAP_U_MIN-OOAP_U_MAX; 0 with EMPTY */
 #define OOAP_U_LEN       8                /* UCLOAD's LEN */
 #define OOAP_U_OVERLAY   1                /* the one overlay bank */
+#define OOAP_U_EMPTY     0x01             /* U_FLAGS: empty bank 1 and OVINFO, and open no transfer */
+#define OOAP_U_MIN       69               /* the shortest .MC an overlay can be */
+#define OOAP_U_MAX       38400            /* the longest UCLOAD takes */
+#define OOAP_UX_REASON   4                /* UCLOAD's XFERDONE: the reason, after the bytes moved, for E_DATA or E_UCNEED */
+#define OOAP_UR_MAGIC    1                /* the reason: the magic */
+#define OOAP_UR_VERSION  2                /* the format's version isn't 2 */
+#define OOAP_UR_BANK     3                /* the bank isn't 1 */
+#define OOAP_UR_LENGTHS  4                /* h, n, m, c or the length */
+#define OOAP_UR_CRC      5                /* the CRC */
+#define OOAP_UR_ENTRIES  6                /* a mapping entry */
+#define OOAP_UR_NEEDS    7                /* a needs bit this firmware doesn't know (E_UCNEED) */
+#define OOAP_UR_CALLS    8                /* more call-table entries than this firmware has (E_UCNEED) */
+#define OOAP_OV_LOADED   0x01             /* OVSTAT's bit 0 */
 
 /* Job operations (JOB's OP); $80-$BF are an overlay's */
 #define OOAP_OP_VCOPY    0x01             /* D = A */
@@ -193,6 +212,7 @@
 #define OOAP_E_OPERR     0x43             /* an operand out of the operation's domain */
 #define OOAP_E_BADJOB    0x44             /* an operation the card doesn't know, or bad arguments for it */
 #define OOAP_E_NOUCODE   0x45             /* the operation's routine isn't in the control store */
+#define OOAP_E_UCNEED    0x46             /* UCLOAD: the overlay is good, but needs a newer firmware (host 0.3) */
 
 /* DP_FEATURES's byte 2, the class's */
 #define OOAP_F_JOBS      0x01             /* JOB works */

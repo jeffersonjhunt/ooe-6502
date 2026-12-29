@@ -1,6 +1,6 @@
 # GW-BASIC's answers to the vectors: contract (d)'s data
 
-Made by oodos's GW-BASIC test runner (`oodos/gwbasic/test/run6502.cpp`, its `--ooap-operands` mode, version 1), driven by `oodos/gwbasic/test/ooap_data.py` (`make -C oodos/gwbasic ooap-data`): each vectors file below answered by GW-BASIC 1.x's own routines on the emulated W65C02S. The format is [contract (d)](../contracts/gwbasic.md), version 0.1.
+Made by oodos's GW-BASIC test runner (`oodos/gwbasic/test/run6502.cpp`, its `--ooap-operands` mode, version 1), driven by `oodos/gwbasic/test/ooap_data.py` (`make -C oodos/gwbasic ooap-data`): each vectors file below answered by GW-BASIC 1.x's own routines on the emulated W65C02S. The format is [contract (d)](https://github.com/jeffersonjhunt/ooap/blob/5bd066d7a6b7dfe06e4156d8c09c6fa0237506e8/contracts/gwbasic.md), version 0.1.
 
 - **oodos commit:** `d4487f1065a209fe3ccff8923f3cb7cae0431568`
 - **GW-BASIC build:** GW-BASIC for the OO-1

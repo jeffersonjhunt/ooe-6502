@@ -1,6 +1,6 @@
 # The OO-AP's test vectors: the small set
 
-Made by `tools/vecgen.py` from the reference model (`ref.exact`); don't edit them, change the model or the generator and run it again. Each file was made at the ooap commit its header names (the table below), and keeps it while its records don't change. The format is [contract (c)](../contracts/vectors.md), version 0.2: the job files' headers name 0.2, and the others keep 0.1's, whose layout is unchanged.
+Made by `tools/vecgen.py` from the reference model (`ref.exact`); don't edit them, change the model or the generator and run it again. Each file was made at the ooap commit its header names (the table below), and keeps it while its records don't change. The format is [contract (c)](https://github.com/jeffersonjhunt/ooap/blob/5bd066d7a6b7dfe06e4156d8c09c6fa0237506e8/contracts/vectors.md), version 0.2: the job files' headers name 0.2, and the others keep 0.1's, whose layout is unchanged.
 
 - **`edge/`:** chosen cases: ties in each mode, alignment past 24, 32 and 40 bits, total cancellation, the range's edges, zero, divide by zero, IEEE32's specials, every integer format's limits, and the fixed-point clamp on both sides; STR$'s formats and VAL's syntax.
 - **`basic/`:** seeded random cases; each file's header holds its seed.

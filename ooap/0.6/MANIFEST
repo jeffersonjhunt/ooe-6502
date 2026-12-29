@@ -1,11 +1,14 @@
 # an ooap release, vendored: made by ooap's tools/make_vendor.py; check it with its tools/check_pin.py
-commit    3abaa432c76d4a6d6c7299b2ca9a4d0d8cc2bb17
-release   ooap-0.5
-host      0.2
-firmware  0.1
+commit    5bd066d7a6b7dfe06e4156d8c09c6fa0237506e8
+release   ooap-0.6
+host      0.3
+firmware  0.2
 vectors   0.2
 gwbasic   0.1
-sha256 c9a710d1da37e71860eb374f232cba8d7e813e1be0a3bcd6c5bef4b5114f7378  gwbasic/README.md
+sha256 49bc807a53f2dc21254ce281705cb28ca71693ae19aa02c20eca1db6ff3fabc3  ap.mc
+sha256 9be0d1914bf3e6e14fdfc3a367a11947d6da8e6571e5045cf554a3867edc0baa  calls.sym
+sha256 a538c330e42c75e1ce01c890c8dd9efdd9746a27fec4a44896ad617a54b9b4f3  crom.bin
+sha256 90544fd04e57a8687e1741ac4061c3ff1a5ed374438ffea1c6259dfe8edc74e0  gwbasic/README.md
 sha256 5158da5ee5d799f49ce928c415be1cee2f1c0b5153f4befa070fd9f2a0a3e437  gwbasic/SHA256SUMS
 sha256 2fe38b1500444ee1df08255e5bbfdcc93d9418592888d7a78680c283519a1f06  gwbasic/basic/fadd-mbf32.gwb
 sha256 1d7731f181c67ae3781c69bc20fa4b61d99e36e4f174b5b412ec5de5166858de  gwbasic/basic/fdiv-mbf32.gwb
@@ -23,10 +26,10 @@ sha256 6801ef8a7d8cbebf9d11ec70583e190da1c7633c0aba275b7ab3682ceb1da2b3  gwbasic
 sha256 96ab7b1397cc8e390a2733d83ccce5eab03bdb6421945121755e16e383f9fa55  gwbasic/edge/fmul-mbf32.gwb
 sha256 a73796c4056a42c9e5e8e2fb67b7719894d460653c4a2211576a9d89a3350930  gwbasic/edge/fsub-mbf32.gwb
 sha256 5e6f9e68609b83b0a6216eee7f6a6d535d7ead8da5e1c6c03ca74453be3e1484  gwbasic/edge/ftrunc-mbf32.gwb
-sha256 b65c9dda86b73fdb661ca7f271dd9f622610107111ab8643c64936a6d4bc1a5a  microword.h
-sha256 5f8a030092cb91221a861eb41e9da58a8d4650bbd3954e8933495e6ba738eae6  ooap.h
-sha256 90964ad93c42dad905d430765357b5dc89201a25cfa886bcf00db24ff117bae5  ooap.inc
-sha256 9a9e597a0b320f0de93ab136000d69cbc3f430c74831d07276c45ec3b9d6af1b  vectors/README.md
+sha256 ae6c04ccdd05884c6786d52f1f9fc73ffe6124bab4c7c8a52003736cb5b7289c  microword.h
+sha256 afbfeb29ebbbe7e7687e481f11d47f2546417e20991e798c68514e043f0b4823  ooap.h
+sha256 f41ef39c7f534d0a6344bebedc7298243646c91f4f48740c8cc37ff015e26809  ooap.inc
+sha256 5b5901c0468c85bc9130175a319018397d679a2d676632fb40295f39bd2aae15  vectors/README.md
 sha256 0e18155f6034cbbb5f26ff0f6eb7eb6bbe88fc91d815bf0d98b4b9099c04193e  vectors/SHA256SUMS
 sha256 5fd369c75511336c0f1e1c0a9790be5b0875971ed4755cc25e2ddba387715b24  vectors/basic/atof-mbf-mbf40.vec
 sha256 c73f44a896f695e00f472ea039b3fcacf40a6d1c2e51df972b15c1c2ee34932e  vectors/basic/atof-mbf-single-mbf32.vec
