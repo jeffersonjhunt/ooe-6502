@@ -53,15 +53,16 @@ the gate job's time limit: 90 minutes. The workflow is what holds; `forge.py gat
 - **The owner's fixtures are protected** (`AGENTS.md`): nothing of them is listed, opened or named, in the image's
   build, in a job's log or anywhere else. `gate-data.sh` fetches them in one `RUN` with every fetch's output thrown
   away, and says only how many entries it fetched, or which entry failed, by its number.
-- **`GATE_DATA`'s text** is one entry a line, an address and a destination: one of the places `test/host/README.md`
+- **`GATE_DATA`'s text** is one entry a line: an address, exactly one tab, and a destination (either side may hold
+  spaces, and a line with no tab or more than one is refused). The destination is one of the places `test/host/README.md`
   ("Fixtures") says a person puts their own, `apple2e`, `disks` or `SIDs`, or a path under one. Blank lines and
   lines starting with `#` are skipped, anywhere; the first line is such a comment and carries the data's version
   word:
 
       # v1
-      <an address ending in /> apple2e/           the folder there, synced into this one
-      <an address>             disks/<a name>     one object, copied to that path
-      <an address ending in /> SIDs/
+      <an address ending in /><TAB>apple2e/           the folder there, synced into this one
+      <an address><TAB>disks/<a name>                 one object, copied to that path
+      <an address ending in /><TAB>SIDs/
 
   A fetch that fails, a destination that ends empty, or a destination anywhere else, fails the build.
 - **At a desk** the image builds from the public base with the image files as its context, without the owner's

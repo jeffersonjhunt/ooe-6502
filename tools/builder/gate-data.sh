@@ -12,7 +12,10 @@
 # GATE_DATA is text, one entry a line. Blank lines and lines starting with `#` are skipped, anywhere (the first
 # line is such a comment, with the data's version word):
 #
-#   <address> <destination, relative to DEST>
+#   <address><TAB><destination, relative to DEST>
+#
+# Exactly one tab separates the two, and either side may hold spaces (no tab); spaces around each side are
+# trimmed. A line with no tab, or more than one, is refused.
 #
 # The destinations are the places test/host/README.md ("Fixtures") says a person puts their own: apple2e, disks
 # and SIDs, or a path under one of them. Anything else is refused: this step puts nothing anywhere else.
@@ -42,14 +45,23 @@ HOME=$(mktemp -d) # the client's own files, gone with this RUN
 export HOME
 
 n=0
+tab=$(printf '\t')
+trim() { printf '%s' "$1" | sed 's/^ *//; s/ *$//'; }
 tr -d '\r' </run/secrets/GATE_DATA >"$HOME/entries"
-while read -r addr to more || [ -n "$addr" ]; do
-    case $addr in '' | '#'*) continue ;; esac
+while IFS= read -r line || [ -n "$line" ]; do
+    case $(printf '%s' "$line" | tr -d " $tab") in '' | '#'*) continue ;; esac
     n=$((n + 1))
-    case $addr in s3://?*) ;; *) fail "entry $n: its first word is not an address" ;; esac
-    [ -n "$to" ] && [ -z "$more" ] || fail "entry $n: an entry is an address and one destination"
+    case $line in
+    *"$tab"*"$tab"*) fail "entry $n: more than one tab (an entry is an address, one tab, a destination)" ;;
+    *"$tab"*) ;;
+    *) fail "entry $n: no tab (an entry is an address, one tab, a destination)" ;;
+    esac
+    addr=$(trim "${line%%"$tab"*}")
+    to=$(trim "${line#*"$tab"}")
+    case $addr in s3://?*) ;; *) fail "entry $n: what is before the tab is not an address" ;; esac
+    [ -n "$to" ] || fail "entry $n: no destination after the tab"
     case "/$to/" in //* | */../* | */./*) fail "entry $n: its destination is not a plain path inside the fixtures folder" ;; esac
-    case ${to%%/*} in apple2e | disks | SIDs) ;; *) fail "entry $n: its destination is not apple2e, disks or SIDs, or under one (test/host/README.md, Fixtures)" ;; esac
+    case "${to%%/*}" in apple2e | disks | SIDs) ;; *) fail "entry $n: its destination is not apple2e, disks or SIDs, or under one (test/host/README.md, Fixtures)" ;; esac
     case $addr in
     */)
         mkdir -p "$dest/$to"

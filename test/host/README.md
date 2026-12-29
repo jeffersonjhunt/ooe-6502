@@ -129,11 +129,12 @@ disks and tunes that are someone's copyright, which **you supply yourself, from 
 - **From an address, in place of by hand.** The gate's builder image ([tools/builder/](../../tools/builder/README.md))
   is one more user of this section: when it is built, `tools/fetch_fixtures.py` fetches the public suites, and
   one step copies the builder's own ROMs, disks and tunes from private storage into these same places. That step
-  reads a list, one entry a line, an address and a destination that is one of the three places above:
+  reads a list, one entry a line: an address, a tab, and a destination that is one of the three places above
+  (exactly one tab between the two; either side may hold spaces):
 
-      <an address ending in /> apple2e/           a folder there, into this folder
-      <an address>             disks/<a name>     one file, to that path
-      <an address ending in /> SIDs/
+      <an address ending in /><TAB>apple2e/           a folder there, into this folder
+      <an address><TAB>disks/<a name>                 one file, to that path
+      <an address ending in /><TAB>SIDs/
 
   Blank lines and lines starting with `#` are skipped. The list names where someone keeps their copies, so it is a
   private setting of whoever builds the image and is never committed; nothing it fetches is listed or named in a
