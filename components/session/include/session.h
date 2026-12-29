@@ -544,7 +544,8 @@ namespace ooe::emu
         void set_observer(CycleObserver *observer);
         CycleObserver *observer() const { return config_.observer; }
 
-        /// Record the latest `depth` bus cycles (off: none, and no cost).
+        /// Record the latest `depth` bus cycles (off: none, and no cost). Between runs, as set_observer(): it wires
+        /// the trace ring onto the CPUs' observers or off them, and leaves a caller's observer attached (R140-3).
         void set_trace(bool on, size_t depth = 4096);
         /// Copy up to `max` of the newest rows, oldest first. @return rows copied
         size_t trace(TraceRow *out, size_t max) const;
@@ -586,6 +587,8 @@ namespace ooe::emu
         /// The CPU's, the bus masters' and the grant's observers, the caller's (config_.observer) with them, for the
         /// machine just built; a MachineObserver attached to it.
         void wire_observers();
+        /// (issue 130) wire_observers()'s tees and the bus's DMA and grant observers, without attaching the caller's.
+        void wire_cycles();
         /// A MachineObserver taken off the machine (its going, or another observer's coming).
         void unwire_observer();
 

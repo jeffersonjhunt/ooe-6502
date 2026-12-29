@@ -1020,12 +1020,16 @@ namespace ooe::emu
             card_->set_lights(on);
     }
 
-    void Session::wire_observers()
+    void Session::wire_cycles()
     {
+        // The tees and the bus's grant and DMA observers alone: the caller's MachineObserver stays attached, so
+        // set_trace() leaves its state (a CycleProfiler's frames) as it was (R140-2).
         Decoder &bus = machine_->bus();
         CycleObserver *caller = config_.observer;
+        // The trace ring only while it records (issue 130): off, it sees nothing, and every cycle skips it.
+        CycleObserver *const trace = recorder_->on() ? recorder_.get() : nullptr;
         observers_ = CycleTee{};
-        observers_.add(recorder_.get());
+        observers_.add(trace);
         observers_.add(card_);
         observers_.add(caller);
         if (caller) // the bus masters' cycles, and the external grant's, to the caller too
@@ -1035,14 +1039,14 @@ namespace ooe::emu
             dma_observers_.add(caller);
             bus.set_dma_observer(&dma_observers_);
             grant_observers_ = CycleTee{};
-            grant_observers_.add(recorder_.get());
+            grant_observers_.add(trace);
             grant_observers_.add(caller);
             bus.set_grant_observer(&grant_observers_);
         }
         else // as the machine was built: the card's CPLD sees DMA cycles (machine's `console`), the trace the grant's
         {
             bus.set_dma_observer(card_);
-            bus.set_grant_observer(recorder_.get());
+            bus.set_grant_observer(trace);
         }
         // The tee, or its one observer straight (issue 123's C3); none with nobody watching.
         CycleObserver *const watch = observers_.single() ? observers_.single()
@@ -1054,6 +1058,13 @@ namespace ooe::emu
             cpu816_->set_observer(watch);
         if (pair_)
             pair_->set_observer(watch); // CPU 1's cycles too, BusCycle::STATUS_CPU1 set
+    }
+
+    void Session::wire_observers()
+    {
+        wire_cycles();
+        Decoder &bus = machine_->bus();
+        CycleObserver *caller = config_.observer;
         if (auto *m = dynamic_cast<MachineObserver *>(caller))
             m->attach(bus, machine_->cpu(), [this] {
                 MachineObserver::CpuState st;
@@ -1093,7 +1104,13 @@ namespace ooe::emu
         wire_observers();
     }
 
-    void Session::set_trace(bool on, size_t depth) { recorder_->set(on, depth); }
+    void Session::set_trace(bool on, size_t depth)
+    {
+        const bool was = recorder_->on();
+        recorder_->set(on, depth);
+        if (machine_ && on != was)
+            wire_cycles(); // the trace ring in or out; the caller's observer stays attached (R140-2)
+    }
 
     size_t Session::trace(TraceRow *out, size_t max) const { return recorder_->copy(out, max); }
 } // namespace ooe::emu

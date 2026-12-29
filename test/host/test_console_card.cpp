@@ -9,7 +9,7 @@
  * the app's does: ask the card before each instruction, then IRQ, NMI and
  * START after it. Revision 2 (the OO-2's, M5) on an OO-2 with no CPU, its bus driven by hand: 24-bit registers,
  * TOPRAM, and EXAM and DEP by the CPU card's external grant, untimed while halted and outside the CPU's lock and a
- * DMA take while running.
+ * DMA take while running; the same with no grant observer, as the Session's trace off leaves the bus (R140-1).
  */
 
 #include "harness.h"
@@ -797,6 +797,56 @@ TEST(revision_2s_grant_waits_out_the_cpus_lock)
     for (size_t i = 0; i < p.seen.rows.size(); ++i)
         CHECK_EQ(p.seen.rows[i].cycle, t0 + 1 + i); // each a cycle of its own, in time
     CHECK_EQ(p.read_cycles(0x010100), 1u);          // and no more
+}
+
+TEST(console_card_sees_the_same_grant_cycle_with_the_trace_off)
+{
+    // (R140-1) The Session gives the bus a grant observer only while its trace records or a caller watches. The
+    // grant's cycles must leave the card's view the same either way: an EXAM granted on the CPU's idle cycle, the
+    // card then told of that idle cycle as the CPU's observer tells it, shows the same LADDR, lights and breakpoint
+    // with no grant observer as with one. The breakpoint is on the CPU's access just before: an idle cycle that read
+    // it again would pull an NMI.
+    struct View
+    {
+        uint32_t laddr;
+        ConsoleCard::Lights lights;
+        bool nmi;
+    };
+    const auto view = [](bool watched) {
+        Panel2 p;
+        View v{};
+        if (!p.ok())
+            return v;
+        if (!watched)
+            p.bus().set_grant_observer(nullptr); // the trace off, no caller
+        p.bus().write_physical(0x010000, 0x77);
+        p.set24(ConsoleCard::BPADDR, 0x010100);
+        p.set(ConsoleCard::BPCTRL, ConsoleCard::BP_ENABLE | ConsoleCard::BP_READ | ConsoleCard::BP_NMI);
+        p.card->set_lights(true);
+        p.read_cycles(0x010100); // the CPU's read, told to the card
+        p.card->on_cycle(BusCycle{p.bus().now(), 0x0100, p.bus().peek_physical(0x010100), false, false, false});
+        (void)p.card->take_nmi(); // that read's own match
+        (void)p.card->lights();
+        p.press_at(0x010000, ConsoleCard::EXAM);
+        p.bus().idle(); // the grant comes on the idle cycle; then the card sees the idle cycle
+        BusCycle idle{p.bus().now(), 0x0100, 0, false, false, false};
+        p.card->on_cycle(idle);
+        v.nmi = p.card->take_nmi();
+        v.lights = p.card->lights();
+        v.laddr = p.reg24(ConsoleCard::LADDR);
+        CHECK_EQ(p.bus().external_grants(), 1u);
+        CHECK_EQ(p.card->exam(), 0x77);
+        return v;
+    };
+    const View on = view(true), off = view(false);
+    CHECK_EQ(off.nmi, on.nmi);
+    CHECK_EQ(off.laddr, on.laddr);
+    CHECK_EQ(off.lights.cycles, on.lights.cycles);
+    for (size_t i = 0; i < on.lights.addr.size(); ++i)
+        CHECK(off.lights.addr[i] == on.lights.addr[i]);
+    for (size_t i = 0; i < on.lights.addr_top.size(); ++i)
+        CHECK(off.lights.addr_top[i] == on.lights.addr_top[i]);
+    CHECK(off.lights.topram == on.lights.topram);
 }
 
 TEST(revision_2s_grant_comes_outside_a_dma_take_and_holds_dma_off)
