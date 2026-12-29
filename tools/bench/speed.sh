@@ -1,0 +1,51 @@
+#!/bin/bash
+# A measurement, not a test (issue 130): the speed figures of this checkout, on the machine it runs on.
+# Native MHz (tools/bench/speed.cpp against the fast preset's test API), best of three, for one CPU on revision 5
+# and revision 6, CPU 1 in WAI and two busy CPUs; then the web build's speed lines (apps/web/test/boot-oo2.mjs,
+# OOE_MEASURE=1), three runs. First a settings line: kernel, CPU, docker. Run from the checkout's root:
+#   tools/bench/speed.sh
+# Figures are reported, never pinned.
+set -u
+root=$(pwd)
+cpu=$(lscpu 2>/dev/null | sed -n "s/^Model name: *//p" | head -1); [ -z "$cpu" ] || [ "$cpu" = "-" ] && cpu=$(sed -n "s/^model name\t*: //p" /proc/cpuinfo | head -1)
+if command -v docker >/dev/null 2>&1 && dv=$(docker version --format '{{.Server.Version}}' 2>/dev/null); then
+    dk="docker $dv"
+else
+    dk="no docker in this job"
+fi
+echo "settings: linux $(uname -r) on ${cpu:-an unknown CPU} using $dk; nproc $(nproc)"
+echo "commit: $(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+if command -v valgrind >/dev/null 2>&1; then echo "valgrind: $(valgrind --version)"; else echo "valgrind: none in this image (no instruction counts)"; fi
+start=$SECONDS
+
+echo "== native build"
+cmake --preset fast >/dev/null 2>&1 && cmake --build --preset fast -j"$(nproc)" --target emu_test_api >/dev/null 2>&1 ||
+    { echo "native build failed"; exit 1; }
+inc=""
+for d in test_api session machine devices debug cpu6502 cpu65816 bus timebase emu_log; do inc="$inc -I$root/components/$d/include"; done
+libs=$(find build/fast/components -name '*.a' | sort) # what emu_test_api's build made, in one group: any order
+g++ -O2 -DBRANCH -std=c++17 tools/bench/speed.cpp $inc -I"$root/build/fast/variants/testhooks/include" \
+    -Wl,--start-group $libs -Wl,--end-group \
+    -o build/fast/speed || { echo "bench build failed"; exit 1; }
+export MDIR=$(mktemp -d)
+echo "== native MHz, best of 3 (300 frames each)"
+for m in r5 r6 wai busy; do
+    best=0
+    for i in 1 2 3; do
+        v=$(build/fast/speed oo2/0.15 $m 2>/dev/null | awk '{print $2}')
+        echo "  $m run $i: ${v:-failed}"
+        best=$(python3 -c "print(max($best, ${v:-0}))")
+    done
+    echo "native $m $best"
+done
+
+echo "== web build"
+if tools/web_build.sh build >/dev/null 2>&1; then
+    echo "== web, boot-oo2 (node), 3 runs"
+    for i in 1 2 3; do
+        OOE_MEASURE=1 node apps/web/test/boot-oo2.mjs build/web/apps/web/oo2.mjs 2>&1 | grep -i "^speed" | sed "s/^/web run $i: /"
+    done
+else
+    echo "web build failed"
+fi
+echo "speed.sh: $((SECONDS - start)) s"
