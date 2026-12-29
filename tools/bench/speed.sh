@@ -2,7 +2,8 @@
 # A measurement, not a test (issue 130): the speed figures of this checkout, on the machine it runs on.
 # Native MHz (tools/bench/speed.cpp against the fast preset's test API), best of three, for one CPU on revision 5
 # and revision 6, CPU 1 in WAI and two busy CPUs; then the web build's speed lines (apps/web/test/boot-oo2.mjs,
-# OOE_MEASURE=1), three runs. First a settings line: kernel, CPU, docker. Run from the checkout's root:
+# OOE_MEASURE=1), three runs; with valgrind, callgrind's host instructions per cycle first. A settings line
+# heads it all: kernel, CPU, docker. Run from the checkout's root:
 #   tools/bench/speed.sh
 # Figures are reported, never pinned.
 set -u
@@ -28,6 +29,18 @@ g++ -O2 -DBRANCH -std=c++17 tools/bench/speed.cpp $inc -I"$root/build/fast/varia
     -Wl,--start-group $libs -Wl,--end-group \
     -o build/fast/speed || { echo "bench build failed"; exit 1; }
 export MDIR=$(mktemp -d)
+if command -v valgrind >/dev/null 2>&1; then
+    # Host instructions per CPU-0 cycle (two busy CPUs: per cycle pair), by callgrind: 60 frames less none, over
+    # 60 frames' cycles at 10.23 MHz (170,455 a frame).
+    echo "== callgrind, host instructions per CPU-0 cycle (busy: per cycle pair)"
+    for m in r5 r6 busy; do
+        a=$(FRAMES=60 valgrind --tool=callgrind --callgrind-out-file=/dev/null build/fast/speed oo2/0.15 $m 2>&1 |
+            sed -n 's/.*I *refs: *//p' | tr -d ,)
+        z=$(FRAMES=0 valgrind --tool=callgrind --callgrind-out-file=/dev/null build/fast/speed oo2/0.15 $m 2>&1 |
+            sed -n 's/.*I *refs: *//p' | tr -d ,)
+        if [ -n "$a" ] && [ -n "$z" ]; then echo "ir $m $(( (a - z) / (60 * 170455) ))"; else echo "ir $m failed"; fi
+    done
+fi
 echo "== native MHz, best of 3 (300 frames each)"
 for m in r5 r6 wai busy; do
     best=0
