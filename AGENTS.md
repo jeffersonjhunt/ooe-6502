@@ -90,7 +90,9 @@ The owner's rule: test in proportion to the change. The testing effort is what l
   it starts. There is no other gate: when the runner is out of reach, the gate waits for it.
   - **Every step runs there,** the WebAssembly build and the e2e steps too: a job has no Docker, so Emscripten,
     node, the page's packages, Playwright's browsers and the fixtures are the builder image's own
-    ([tools/builder/Dockerfile](tools/builder/Dockerfile) says what, and how each download is pinned). A change to
+    ([tools/builder/Dockerfile](tools/builder/Dockerfile) says what, and how each download is pinned). One file is
+    fetched in a run: the OODOS card for the web steps (`tools/fetch_oo2_card.py`), from the assets site, checked
+    by its SHA-256. A change to
     `apps/web/ui`'s lock file, to `tools/fetch_fixtures.py` or to the Dockerfile is a new image, built by the run
     that first needs it (some minutes more: 7 at a desk, not measured on a build host).
   - **Not run in a job,** and the run's output says so: working out what changed (a job's clone is one commit).

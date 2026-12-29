@@ -5,6 +5,14 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+Two busy CPUs, issue 130's step 2: a cycle of the resumable cores' that the lock has nothing to do with (by bytes,
+nothing held, waited for or landing, no locked pins, no vector pull, not CPU 1's write while both run) takes its turn
+and is made at once (`CpuPair::quick()`, `quiet()`, `made()`), in the core's `start_cycle()` and where the pair resumes
+a core; every other cycle goes the whole way, as before. The cycles and their order are unchanged. `tools/bench/` holds
+the measuring script (`speed.sh`: the host's settings, callgrind's counts where the image has valgrind, native MHz and
+the web build's speed lines), run on the runner with a command of its own; the builder image now has valgrind for it.
+The figures are in the issue, not pinned.
+
 The Mac app runs the OO-2 on kit `oo2/0.16` (ooe-6502 issue 127), in place of `oo2/0.14`: bitmap 256's WIDE and BANK,
 and the dual-816 card's CPU 1, which Settings ▸ Machine ▸ CPU 1 fits at the next power on. Its own OODOS card is OODOS
 2.16's. On 0.16's north bridge (revision 6) the CPU card's RAM and flash cycles never reach the backplane, so the Console

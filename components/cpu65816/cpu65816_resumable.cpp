@@ -159,7 +159,16 @@ namespace ooe::emu
             status = static_cast<uint8_t>(c.pins | (regs_.e ? BusCycle::STATUS_E : 0) | (lock_ ? BusCycle::STATUS_MLB : 0));
         }
         uint8_t v = 0;
-        if (!pair_ || pair_->later(k_, kind, status, cycles_ - 1) ||
+        // (issue 130) The lock with nothing to do: the turn and the cycle at once (CpuPair::quick()).
+        const CpuPair::Quick q = pair_ ? pair_->quick(k_, kind, addr, data, status, cycles_ - 1, c.vector, v)
+                                       : CpuPair::QUICK_NO;
+        if (q == CpuPair::QUICK_MADE)
+        {
+            c.value = v;
+            made_any_ = true;
+            return true;
+        }
+        if (q == CpuPair::QUICK_LATER || !pair_ || pair_->later(k_, kind, status, cycles_ - 1) ||
             !pair_->admit(k_, kind, addr, data, status, cycles_ - 1, c.vector, v))
         {
             // The other CPU's cycle first, or the lock: paused before this one.

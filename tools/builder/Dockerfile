@@ -22,11 +22,14 @@
 #                                    tunes, fetched by gate-data.sh (below). tools/check.sh links each folder and
 #                                    each CPU test image into the checkout (OOE_GATE_FIXTURES), never file by file
 #   awscli                           gate-data.sh's client, used in that one RUN of this file and nowhere else
+#   valgrind                         not the gate's: callgrind's host instruction counts for the speed script in
+#                                    tools/bench, a run with a command of its own (issue 130)
 # LANG=C.UTF-8 (the base's libc has it; no package): the tools' messages read as UTF-8, as at a desk.
 # git's system-wide safe.directory: a job's clone is root's and the job is root, but a clone made by another user
 # must still be readable.
 #
-# THE OUTSIDE DOWNLOADS, each made here and none in a run, and how each is pinned:
+# THE OUTSIDE DOWNLOADS, each made here, and how each is pinned. One file comes in a run instead: the OODOS card
+# for the web steps (tools/fetch_oo2_card.py), from the owner's assets site, checked by its SHA-256.
 #   Debian's packages                the archive's state at SNAPSHOT (below), Playwright's browser packages too
 #   emsdk                            its repository at the commit EMSDK_COMMIT (the tag 6.0.12); it installs the
 #                                    release 6.0.12, and the RUN checks emcc says that release's own commit and
@@ -97,7 +100,7 @@ RUN rm -f /etc/apt/sources.list.d/* /etc/apt/sources.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         git ca-certificates python3 \
-        cmake make g++ cc65 ninja-build xz-utils awscli \
+        cmake make g++ cc65 ninja-build xz-utils awscli valgrind \
     && rm -rf /var/lib/apt/lists/* \
     && git config --system --add safe.directory '*'
 ENV LANG=C.UTF-8
