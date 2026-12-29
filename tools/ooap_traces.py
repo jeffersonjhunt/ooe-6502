@@ -17,6 +17,8 @@ them (OPBUF and ERRCODE after a command, a job's REPLY, a handle's bytes, the re
     # > job HEX                   JOB's 24 bytes, handed to the engine as the front end would, not run yet
     # > until-done N              run until the job has done N elements
     # > until-end                 run until the job ends
+    # > boot FILE                 power-on (FWRESTART) with FILE (beside the trace) as bank 0, not the vendored image
+    # > until-halt                run until the card halts (a BRK)
 
 The example overlay (ooap's ucode/examples/example.uc) and deep.mc (ooap's test_usim.py's deepest allowed call
 path) are assembled against the vendored calls.sym, and written beside the traces. The standard library only;
@@ -62,6 +64,346 @@ def pin():
 
 def vendored():
     return REPO / "ooap" / pin()[1]["release"].removeprefix("ooap-")
+
+
+# cover.mc: a bank-0 image of its own that runs every code of every field the other traces leave out (ooe-6502 issue
+# 143, R142-1): every SEQ instruction (each that tests COND both ways, JZ by a reset that comes back), every COND,
+# each group's every source, function and destination, every CARRY, DSRC, ALIGN, SGN and product byte, every VMEM
+# code, every HOST code and FLAGS, every RSEL, the crossbar in every format (0-15) through OPBUF and vector memory,
+# LDPTR inside and outside its handle, a PACKED job by a negative stride from an odd half and a non-zero offset, and
+# BRK. It is bank 0's so that JZ, JMAP, CJV, JOBEND and a scalar command's own words (REGSEL, HOST DONE, OPBUF, TEXT
+# and ERR while a command runs) are its to use. Its constant ROM is ooap's tools/crom.py's, which needs ooap's mpmath
+# (tools/requirements.txt, in a scratch virtualenv) in the Python that runs this; make() holds it to the vendored ROM.
+# It has no scalar command served inside a job, so it runs the same at the pin and under ooap issue 37's rules.
+COVER = """\
+.bank 0
+.name COVER
+.revision 1
+
+; -- the reset, the trap, the idle loop ------------------------------------------------------------------------------
+; $0000 is power-on's and JZ's: at power-on the flags are clear, so it goes on to the trap and the idle loop; the job's
+; JZ comes with C set, and goes back into the job.
+        .org $000
+        .context any
+reset:  seq=CJP cond=C next=jzback
+trap:   seq=CJP next=idle
+idle:   seq=CJS cond=HOST next=serve
+        seq=CJP cond=JOB next=job
+        seq=CJP next=idle
+serve:  seq=CJV
+job:    seq=JMAP
+
+; -- $00 SC: a scalar command through REGSEL and the crossbar, by FMT -------------------------------------------------
+        .context scalar
+sc:     dsrc=OPBUF b=d mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR             ; R[d] = OPBUF by FMT
+        a=s b=d mi=RAMF,ADD,AB ei=RAMF,ADD,AB carry=Z sgn=XOR flags     ; R[d] += R[s]
+        a=s b=R9 mi=RAMF,OR,ZA ei=RAMF,OR,ZA sgn=COPY                   ; R9 = R[s]
+        a=s mi=NOP,OR,ZA ei=NOP,OR,ZA host=OPBUF                        ; OPBUF = R[s] by FMT
+        dsrc=OPBUF b=R10 mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR           ; and read back
+        a=R10 mi=NOP,OR,ZA host=TEXT                                    ; its low byte to TEXT
+        dsrc=IMM imm=$84 mi=NOP,OR,DZ host=ERR                          ; DZ and INEXACT
+        dsrc=ZERO mi=NOP,OR,DZ host=ERR                                 ; an ERR of nothing
+        seq=CRTN host=DONE
+        .map $00 sc
+
+; -- $40 COV: every other code, once or more ---------------------------------------------------------------------------
+        .context job
+cov:    dsrc=IMM imm=FMT_ARGS mi=NOP,OR,DZ vmem=LDFMT                   ; the job's argument latch
+        dsrc=OPBUF b=R12 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+        a=s b=d mi=RAMF,OR,DA ei=RAMF,OR,DA                             ; RSEL in a job: SCALAR
+        dsrc=IMM imm=FMT_BYTE mi=NOP,OR,DZ vmem=LDFMT
+        dsrc=IMM imm=$5A mi=NOP,OR,DZ host=TEXT                         ; TEXT at the pointer
+        dsrc=OPBUF b=R13 mi=RAMF,OR,DZ ei=RAMF,OR,DZ                    ; TEXT read back, by BYTE
+        dsrc=IMM imm=4 mi=NOP,OR,DZ vmem=LDFMT
+        dsrc=IMM imm=$123 mi=NOP,OR,DZ ei=NOP,OR,DZ host=OPBUF          ; OPBUF in a job
+        dsrc=OPBUF b=R14 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+        host=DONE                                                       ; no command: nothing
+        dsrc=IMM imm=ERR_UNF mi=NOP,OR,DZ host=ERR                      ; the job's first exception: UNF
+
+; the slices: every destination, function and source, both groups, and every CARRY; each result read back (`see`),
+; so that the trace's F shows what a destination wrote to RAM and Q
+        .macro SEE r
+        a={r} mi=NOP,OR,ZA ei=NOP,OR,ZA
+        mi=NOP,OR,ZQ ei=NOP,OR,ZQ
+        .endm
+        dsrc=IMM imm=$9C5 b=R13 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+        dsrc=IMM imm=$3A7 b=R14 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+        dsrc=IMM imm=$E81 mi=QREG,OR,DZ ei=QREG,OR,DZ carry=Z            ; Q = D
+        SEE R13
+        dsrc=IMM imm=$411 a=R13 b=R15 mi=RAMF,OR,DA ei=RAMF,OR,DA carry=F1
+        SEE R15
+        a=R13 b=R15 mi=RAMQD,ADD,AQ ei=RAMQD,ADD,AQ carry=FCO flags
+        SEE R15
+        a=R13 b=R14 mi=RAMD,SUBR,AB ei=RAMD,SUBR,AB carry=FS flags
+        SEE R14
+        dsrc=IMM imm=$0F0 b=R13 mi=RAMQU,SUBS,DQ ei=RAMQU,SUBS,DQ carry=ONEF1 flags
+        SEE R13
+        dsrc=ZERO b=R14 mi=RAMF,EXNOR,DZ ei=RAMF,EXNOR,DZ                ; all ones: FN's fill is 1
+        b=R14 mi=RAMU,NOTRS,ZB ei=RAMU,NOTRS,ZB carry=FN flags
+        SEE R14
+        a=R15 b=R13 mi=RAMA,SUBR,ZQ ei=RAMA,SUBR,ZQ carry=ONE flags
+        SEE R13
+        a=R14 b=R15 mi=NOP,AND,ZA ei=NOP,AND,ZA carry=C flags
+        a=R15 b=R15 mi=RAMF,EXNOR,ZA ei=RAMF,EXNOR,ZA flags              ; NOT R15
+        SEE R15
+        b=R15 mi=RAMQD,EXNOR,ZB ei=RAMU,EXNOR,ZB carry=FN
+        SEE R15
+        a=R13 b=R14 mi=RAMQU,EXOR,AB ei=RAMQD,AND,AQ carry=FCO
+        SEE R14
+        a=R14 b=R13 mi=RAMD,ADD,AB ei=RAMU,SUBS,DA carry=ONEF1
+        SEE R13
+        a=R13 b=R14 mi=RAMU,ADD,AB ei=RAMD,NOTRS,AB carry=F1
+        SEE R14
+        a=R13 b=R14 mi=RAMQD,SUBS,AB ei=RAMQU,EXOR,AB carry=FS
+        SEE R14
+
+; COND on the flags, each both ways: Z, N, C, V, NORM, ENEG, EZERO
+        dsrc=ZERO mi=NOP,OR,DZ ei=NOP,OR,DZ flags                       ; Z, EZERO
+        seq=CJP cond=Z next=c1
+        seq=JZ
+c1:     seq=CJP cond=EZERO next=c2
+        seq=JZ
+c2:     seq=CJP cond=N next=fail
+        seq=CJP cond=C next=fail
+        seq=CJP cond=V next=fail
+        seq=CJP cond=NORM next=fail
+        seq=CJP cond=ENEG next=fail
+        dsrc=ZERO b=R13 mi=RAMF,EXNOR,DZ ei=RAMF,EXNOR,DZ               ; all ones
+        a=R13 b=R13 mi=RAMD,OR,ZA ei=RAMD,OR,ZA carry=Z                 ; $7F..F
+        a=R13 mi=NOP,ADD,ZA ei=NOP,ADD,ZA carry=ONE flags               ; + 1: N, V, NORM, ENEG; not Z
+        seq=CJP cond=Z next=fail
+        seq=CJP cond=EZERO next=fail
+        seq=CJP cond=N next=c3
+        seq=JZ
+c3:     seq=CJP cond=V next=c4
+        seq=JZ
+c4:     seq=CJP cond=NORM next=c5
+        seq=JZ
+c5:     seq=CJP cond=ENEG next=c6
+        seq=JZ
+c6:     seq=CJP cond=C next=fail
+        a=R13 b=R13 mi=RAMF,ADD,AB ei=RAMF,ADD,AB carry=Z flags         ; $7F..F doubled less 1: no carry
+        a=R13 mi=NOP,SUBS,ZA ei=NOP,SUBS,ZA carry=ONE flags             ; 0 - R13: a borrow, so no C
+        seq=CJP cond=C next=fail
+        b=R13 mi=RAMF,AND,ZA ei=RAMF,AND,ZA                             ; R13 = 0
+        a=R13 mi=NOP,SUBS,ZA ei=NOP,SUBS,ZA carry=ONE flags             ; 0 - 0: C
+        seq=CJP cond=C next=c7
+        seq=JZ
+; sticky, Q0, the element count, and the live ones
+c7:     dsrc=IMM imm=3 b=R13 mi=RAMF,OR,DZ host=CLRSTK
+        seq=CJP cond=STICKY next=fail
+        a=R13 b=R13 mi=RAMD,OR,ZA carry=Z                               ; a 1 shifted out: sticky
+        seq=CJP cond=STICKY next=c8
+        seq=JZ
+c8:     dsrc=IMM imm=1 mi=QREG,OR,DZ host=CLRSTK
+        seq=CJP cond=Q0 next=c9
+        seq=JZ
+c9:     seq=CJP cond=STICKY next=fail
+        mi=QREG,AND,ZA a=R13 b=R13
+        seq=CJP cond=Q0 next=fail
+        seq=CJP cond=CZERO next=fail
+        seq=CJP cond=HOST next=fail
+        seq=CJP cond=JOB next=fail
+        seq=CJP cond=HALF next=fail
+        seq=CJP cond=HALT next=fail
+        seq=CJP cond=NEVER next=fail
+        seq=CJP cond=ALWAYS next=c10
+        seq=JZ
+c10:
+
+; the sequencer: every instruction the kernel's words don't use, each both ways
+        seq=LDCT count=2
+rp:     seq=RPCT next=rp                                                ; 2, 1, then on
+        seq=PUSH cond=ALWAYS count=1                                    ; push rf; the counter 1
+rf:     seq=RFCT                                                        ; back to rf once, then pop
+        dsrc=IMM imm=2 b=R13 mi=RAMF,OR,DZ
+        seq=PUSH cond=NEVER count=7                                     ; push lp; the counter kept (0)
+lp:     a=R13 b=R13 mi=RAMF,SUBR,ZA carry=Z flags                       ; R13 - 1: 1, then 0
+        seq=LOOP cond=Z                                                 ; not Z: back to lp; Z: pop, on
+        seq=PUSH cond=ALWAYS count=1                                    ; push tw; the counter 1
+tw:     seq=TWB cond=NEVER next=tw2                                     ; the counter 1: back; 0: pop, to tw2
+        seq=JZ
+tw2:    seq=PUSH cond=ALWAYS count=3
+        seq=TWB cond=ALWAYS next=fail                                   ; pass: pop, the counter less 1, on
+rp2:    seq=RPCT next=rp2                                               ; the counter run out: 2, 1, 0
+        seq=PUSH cond=NEVER count=0
+        seq=CJPP cond=NEVER next=fail                                   ; fail: on, the stack kept
+        seq=CJPP cond=ALWAYS next=cj                                    ; pass: pop, to cj
+        seq=JZ
+cj:     seq=LDCT count=subr
+        seq=JSRP cond=ALWAYS next=subd                                  ; pass: call D
+        seq=JSRP cond=NEVER next=fail                                   ; fail: call the register
+        seq=JRP cond=NEVER next=fail                                    ; fail: to the register
+jrp:    seq=JRP cond=ALWAYS next=jrd                                    ; pass: to D
+        seq=JZ
+jrd:    seq=CJV cond=NEVER                                              ; a vector not taken
+        seq=CJS cond=NEVER next=fail                                    ; a call not taken
+        seq=CJS cond=ALWAYS next=crt
+        seq=CJP next=dsr
+crt:    seq=CRTN cond=NEVER                                             ; a return not taken
+        seq=CRTN cond=ALWAYS
+subd:   seq=CRTN
+subr:   seq=LDCT count=jrq                                              ; the register: jrq, not the next word
+        seq=CRTN
+jrq:    seq=CJP next=jrp
+
+; the D bus: CROM, PROD, ALIGN, LZC (ZERO, VMEM, OPBUF and IMM are elsewhere)
+dsr:    dsrc=IMM imm=5 mi=NOP,OR,DZ vmem=LDROM
+        dsrc=CROM imm=3 b=R13 mi=RAMF,OR,DZ ei=RAMF,OR,DZ               ; the ROM at 5 + 3
+        dsrc=IMM imm=$FF0 mi=NOP,OR,DZ vmem=LDROM
+        dsrc=CROM imm=$FFF b=R14 mi=RAMF,OR,DZ ei=RAMF,OR,DZ            ; past its end: 0
+        dsrc=ZERO mi=NOP,OR,DZ vmem=LDROM
+        dsrc=CROM imm=0 b=R15 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+        a=R13 mi=NOP,OR,ZA align=LDMA
+        a=R15 mi=NOP,OR,ZA align=LDMB
+        dsrc=PROD msel=0,0 b=R14 mi=RAMF,OR,DZ
+        dsrc=PROD msel=0,1 b=R14 mi=RAMF,ADD,DA
+        dsrc=PROD msel=0,2 b=R14 mi=RAMF,ADD,DA
+        dsrc=PROD msel=0,3 b=R14 mi=RAMF,ADD,DA
+        dsrc=PROD msel=1,0 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=1,1 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=1,2 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=1,3 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=2,0 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=2,1 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=2,2 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=2,3 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=3,0 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=3,1 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=3,2 b=R14 mi=RAMF,ADD,DA a=R14
+        dsrc=PROD msel=3,3 b=R14 mi=RAMF,ADD,DA a=R14
+        a=R13 mi=NOP,OR,ZA ei=NOP,OR,ZA host=CLRSTK
+        dsrc=ALIGN align=PASS b=R15 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+        a=R13 mi=NOP,OR,ZA
+        dsrc=ALIGN align=RIMM imm=2 b=R15 mi=RAMF,OR,DZ                 ; its low bytes into sticky
+        a=R13 mi=NOP,OR,ZA
+        dsrc=ALIGN align=LIMM imm=1 b=R15 mi=RAMF,OR,DZ
+        dsrc=IMM imm=17 a=R13 mi=NOP,OR,ZA ei=NOP,OR,DZ                 ; E = 17: two bytes
+        dsrc=ALIGN align=REXP b=R15 mi=RAMF,OR,DZ
+        dsrc=IMM imm=$FF8 a=R13 mi=NOP,OR,ZA ei=NOP,OR,DZ               ; E negative: none
+        dsrc=ALIGN align=REXP b=R15 mi=RAMF,OR,DZ
+        dsrc=IMM imm=$4C mi=NOP,OR,DZ
+        dsrc=ALIGN align=LLZC b=R15 mi=RAMF,OR,DZ
+        dsrc=IMM imm=$4C mi=NOP,OR,DZ
+        dsrc=LZC b=R15 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+
+; the sign unit: every operation, each result brought to N by TSTA (so the trace's flags show it)
+        dsrc=ZERO b=R13 mi=NOP,OR,DZ sgn=SET                            ; S13 = 1
+        a=R13 sgn=TSTA flags
+        a=R13 b=R14 sgn=COPY                                            ; S14 = 1
+        a=R14 sgn=TSTA flags
+        a=R13 b=R15 sgn=NEG                                             ; S15 = 0
+        a=R15 sgn=TSTA flags
+        a=R13 b=R15 sgn=INV                                             ; S[A] 1, S[B] 0: S15 = 1
+        a=R15 sgn=TSTA flags
+        a=R13 b=R14 sgn=XOR                                             ; S14 = 0
+        a=R14 sgn=TSTA flags
+        a=R14 b=R15 sgn=NEG                                             ; S[A] 0, S[B] 1: S15 = 1
+        a=R15 sgn=TSTA flags
+        b=R13 sgn=CLR                                                   ; S13 = 0
+        a=R13 sgn=TSTA flags
+        a=R15 b=R13 sgn=KEEP                                            ; S13 still 0
+        a=R13 sgn=TSTA flags
+        a=R14 mi=NOP,OR,ZA b=R13 sgn=N                                  ; R14's top bit: 0
+        a=R13 sgn=TSTA flags
+        dsrc=IMM imm=1 mi=NOP,SUBR,DZ carry=Z b=R15 sgn=N               ; 0 - 1: F's top bit set
+        a=R15 sgn=TSTA flags
+        seq=CJP cond=N next=s1
+        seq=JZ
+s1:     a=R15 b=R13 sgn=TSTX flags
+        seq=CJP cond=N next=s2
+        seq=JZ
+s2:
+
+; every format of the crossbar through vector memory: A's element k by format k, stored to D's element k
+        .macro LDST k
+        dsrc=IMM imm={k} mi=NOP,OR,DZ vmem=LDFMT
+        vmem=RDA+
+        dsrc=VMEM b=R13 mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR
+        a=R13 b=R13 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRD+
+        .endm
+        LDST 0
+        LDST 1
+        LDST 2
+        LDST 3
+        LDST 4
+        LDST 5
+        LDST 6
+        LDST 7
+        LDST 8
+        LDST 9
+        LDST 10
+        LDST 11
+        LDST 12
+        LDST 13
+        LDST 14
+        LDST 15
+; the other reads and writes: through B, D and A, without a step and with one
+        dsrc=IMM imm=7 mi=NOP,OR,DZ vmem=LDFMT                          ; MBF64: a write changes the whole slot
+        vmem=RDB
+        dsrc=VMEM b=R14 mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR vmem=RDB+
+        dsrc=VMEM b=R15 mi=RAMF,ADD,DA a=R14 ei=RAMF,OR,DZ sgn=XBAR vmem=RDD
+        dsrc=VMEM a=R15 mi=NOP,ADD,DA vmem=RDD+
+        a=R14 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRB
+        a=R15 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRB+
+        a=R14 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRA
+        a=R15 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRA+
+        a=R15 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRD
+        vmem=NONE
+; LDPTR: inside, outside (a read 0 and OPERR), and back inside
+        dsrc=IMM imm=1 b=R13 mi=RAMF,OR,DZ
+        a=R13 mi=NOP,OR,ZA vmem=LDPTR unit=A
+        dsrc=IMM imm=$800 b=R13 mi=RAMF,OR,DZ
+        a=R13 mi=NOP,OR,ZA vmem=LDPTR unit=B
+        vmem=RDB
+        dsrc=VMEM b=R14 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+        a=R14 mi=NOP,OR,ZA vmem=WRB
+        dsrc=ZERO mi=NOP,OR,DZ vmem=LDPTR unit=B
+        dsrc=IMM imm=2 b=R13 mi=RAMF,OR,DZ
+        a=R13 mi=NOP,OR,ZA vmem=LDPTR unit=D
+        vmem=RDA
+        dsrc=VMEM b=R15 mi=RAMF,OR,DZ ei=RAMF,OR,DZ
+; HOST: sticky cleared, the element ended
+        host=CLRSTK
+        host=ENDEL
+        seq=CJP cond=CZERO next=fail
+        host=ENDEL
+        seq=CJP cond=CZERO next=jzgo
+        seq=JZ
+; JZ: back to $0000, with C set, which comes back here
+jzgo:   b=R13 mi=RAMF,AND,ZA
+        a=R13 mi=NOP,SUBS,ZA carry=ONE flags                            ; 0 - 0: C
+        seq=JZ
+jzback: seq=CJP next=done
+fail:   seq=CJP next=fail                                               ; never reached: the job would never end
+done:   seq=CJP next=idle host=JOBEND
+        .mapjob $40 cov
+
+; -- $41 PK: a PACKED walk, A by a negative stride from an odd half, D by another -------------------------------------
+pk:     vmem=RDA+
+        dsrc=VMEM b=R13 mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR
+        seq=CJP cond=HALF next=podd
+        a=R13 b=R13 mi=RAMF,ADD,AB ei=RAMF,OR,ZA
+podd:   a=R13 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRD+
+        vmem=RDB+
+        dsrc=VMEM a=R13 b=R14 mi=RAMF,ADD,DA ei=RAMF,OR,DZ
+        a=R14 mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRB
+        host=ENDEL
+        seq=CJP cond=CZERO next=pbyte
+        seq=CJP next=pk
+pbyte:  dsrc=IMM imm=FMT_BYTE mi=NOP,OR,DZ vmem=LDFMT                    ; a byte read under PACKED: the whole slot
+        dsrc=ZERO mi=NOP,OR,DZ vmem=LDPTR unit=A
+        vmem=RDA
+        dsrc=VMEM b=R15 mi=RAMF,OR,DZ
+        seq=CJP next=idle host=JOBEND
+        .mapjob $41 pk
+
+; -- $42 BRK: the card halts before the word runs ---------------------------------------------------------------------
+brk:    dsrc=IMM imm=$77 b=R13 mi=RAMF,OR,DZ
+        brk dsrc=IMM imm=$66 b=R13 mi=RAMF,OR,DZ
+        seq=CJP next=idle host=JOBEND
+        .mapjob $42 brk
+"""
 
 
 # -- the values the runs use ----------------------------------------------------------------------------------------
@@ -176,7 +518,31 @@ def deep_steps():
             "until-end"]
 
 
-RUNS = {"kernel": kernel_steps, "example": example_steps, "deep": deep_steps}
+# cover's values: A's element k in format k (16 slots), B's MBF64 values, D zero, so that every store lands on zeros
+COVER_A = [mbf40(0, 0x81, 0x40000000) + bytes(3), struct.pack("<I", 0xC2F6E979) + bytes(4), bytes([0x80]) + bytes(7),
+           struct.pack("<h", -12345) + bytes(6), struct.pack("<i", 123456789) + bytes(4),
+           struct.pack("<i", -0x18000) + bytes(4), bytes([0x56, 0x34, 0x92, 0x90]) + bytes(4),
+           bytes([0xFF] * 6 + [0x7F, 0x81]), struct.pack("<ii", 7, -99), bytes(range(0x90, 0x98)), b"OO-AP 1!",
+           *[bytes([0x11 * k] * 8) for k in range(11, 16)]]
+COVER_B = [bytes([1, 2, 3, 4, 5, 6, 0x40, 0x83]), bytes([9, 8, 7, 6, 5, 4, 0xC0, 0x7E]),
+           bytes([0, 0, 0, 0, 0, 0, 0x10, 0x90]), bytes(8)]
+
+
+def cover_steps():
+    s = ["boot cover.mc", "alloc 1 16", f"write 1 {b''.join(COVER_A).hex()}", "alloc 2 4",
+         f"write 2 {b''.join(COVER_B).hex()}", "alloc 3 20"]
+    for fmt in range(16):                                   # SC in every format, REGSEL's nibbles each 0-7
+        s.append(f"cmd 00 {((fmt * 5 + 3) % 8) << 4 | (fmt * 3 + 1) % 8:02X} {fmt:02X} {COVER_A[fmt].hex()}")
+    s += [f"job {job(0x40, 2, a=1, b=2, d=3, scalar=3, flags=0x05, param=0x21, fmt=4).hex()}", "until-end"]
+    s += ["alloc 4 4", f"write 4 {struct.pack('<8i', 10, -20, 30, -40, 50, -60, 70, -80).hex()}",
+          "alloc 5 4", f"write 5 {struct.pack('<8i', *range(1, 9)).hex()}", "alloc 6 4",
+          # PACKED: A from half 5 (slot 2's half 1) by -1, B from half 1 by +1, D from half 6 by -2
+          f"job {job(0x41, 3, a=4, aoff=0x8002, stra=-1, b=5, boff=0x8000, d=6, doff=3, strd=-2, flags=0x10).hex()}",
+          "until-end", f"job {job(0x42, 1).hex()}", "until-halt"]
+    return s
+
+
+RUNS = {"kernel": kernel_steps, "example": example_steps, "deep": deep_steps, "cover": cover_steps}
 
 
 # -- running them under usim.py -------------------------------------------------------------------------------------
@@ -197,6 +563,12 @@ def run(usim, mcfile, image, steps, folder):
         word, *rest = line.split()
         if word == "overlay":
             card.store.overlay((folder / rest[0]).read_bytes())
+        elif word == "boot":
+            card.power_on((folder / rest[0]).read_bytes())
+        elif word == "until-halt":
+            card.run(lambda c: False, MAX_CYCLES)
+            if not card.halted:
+                raise SystemExit(f"ooap_traces.py: {line}: no halt")
         elif word == "control":
             card.control = int(rest[0], 16)
         elif word == "alloc":
@@ -238,6 +610,20 @@ def assemble(tree, source, calls, out):
         raise SystemExit(f"ooap_traces.py: uasm.py {source}: {r.stderr.strip()}")
 
 
+def make_cover(tree, folder, mcfile):
+    """cover.mc, bank 0, with crom.py's constant ROM: refused unless that ROM is the vendored image's, byte for byte."""
+    with tempfile.TemporaryDirectory() as tmp:
+        src = pathlib.Path(tmp) / "cover.uc"
+        src.write_text(f'.include "{tree / "ucode" / "names.uc"}"\n' + COVER)
+        r = subprocess.run([sys.executable, "-I", "-B", str(tree / "tools" / "uasm.py"), str(src), "-o",
+                            str(folder / "cover.mc")], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"ooap_traces.py: uasm.py cover.uc: {r.stderr.strip()} (bank 0 needs ooap's mpmath)")
+    rom = mcfile.parse_mc((folder / "cover.mc").read_bytes(), 0).crom
+    if rom != mcfile.parse_mc((vendored() / "ap.mc").read_bytes(), 0).crom:
+        raise SystemExit("ooap_traces.py: cover.mc's constant ROM isn't the vendored image's")
+
+
 def make(tree, folder):
     sys.path.insert(0, str(tree / "tools"))
     import mcfile  # noqa: E402
@@ -245,6 +631,7 @@ def make(tree, folder):
 
     folder.mkdir(parents=True, exist_ok=True)
     calls = vendored() / "calls.sym"
+    make_cover(tree, folder, mcfile)
     assemble(tree, tree / "ucode" / "examples" / "example.uc", calls, folder / "example.mc")
     with tempfile.TemporaryDirectory() as tmp:
         src = pathlib.Path(tmp) / "deep.uc"
