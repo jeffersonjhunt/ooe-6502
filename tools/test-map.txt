@@ -177,7 +177,8 @@ tools/perf_ledger.py                            none
 tools/bench/                                    none
 # oocc's ca65 and ld65 at their pin, test_disasm's round trips' (tools/oocc.sh; tools/check.sh builds it and gives
 # every configure its folder). A pin move, and a change to how the pin is taken, is gated with no names, the whole
-# gate (the hub's rule, R144-2): `all` here says the same to `tools/check.sh changed`.
+# gate (the hub's rule, R144-2): a rule of `all` gives `native sanitize web`, the whole gate, for any path
+# (tools/test_map.py select, R146-1), so `tools/check.sh changed` chooses the same.
 tools/oocc.sh                                   all
 tools/oocc.pin                                  all
 
