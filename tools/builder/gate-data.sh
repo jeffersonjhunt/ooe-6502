@@ -9,9 +9,13 @@
 # its number in GATE_DATA and nothing more. The key is given to the client through this process's environment:
 # it is in no argument, no file and no layer.
 #
-# GATE_DATA is text, one entry a line (`#` starts a comment; its first line is one, with the data's version word):
+# GATE_DATA is text, one entry a line. Blank lines and lines starting with `#` are skipped, anywhere (the first
+# line is such a comment, with the data's version word):
 #
 #   <address> <destination, relative to DEST>
+#
+# The destinations are the places test/host/README.md ("Fixtures") says a person puts their own: apple2e, disks
+# and SIDs, or a path under one of them. Anything else is refused: this step puts nothing anywhere else.
 #
 # An address ending in / is a folder, synced into the destination folder; any other is one object, copied to the
 # destination path. Every destination must end up there and not empty, or the build fails.
@@ -45,6 +49,7 @@ while read -r addr to more || [ -n "$addr" ]; do
     case $addr in s3://?*) ;; *) fail "entry $n: its first word is not an address" ;; esac
     [ -n "$to" ] && [ -z "$more" ] || fail "entry $n: an entry is an address and one destination"
     case "/$to/" in //* | */../* | */./*) fail "entry $n: its destination is not a plain path inside the fixtures folder" ;; esac
+    case ${to%%/*} in apple2e | disks | SIDs) ;; *) fail "entry $n: its destination is not apple2e, disks or SIDs, or under one (test/host/README.md, Fixtures)" ;; esac
     case $addr in
     */)
         mkdir -p "$dest/$to"

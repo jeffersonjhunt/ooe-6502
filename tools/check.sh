@@ -341,7 +341,9 @@ regex() { # the CTest names in file $1 as one anchored -R pattern
 }
 
 not_run="NOT run: working out what changed (tools/check.sh changed, at a desk: it needs the history)"
-echo "tools/check.sh ${tier}${names}${url:+ --url $url}; logs in $logs"
+said=$tier
+[ "$tier" != names ] || said=${names# }
+echo "tools/check.sh ${said}${url:+ --url $url}; logs in $logs"
 if [ "$tier" = changed ] || [ "$tier" = names ]; then
     rm -rf "$logs/select" "$logs/select.rc" "$logs/paths"
     if [ "$tier" = names ]; then
@@ -353,7 +355,7 @@ if [ "$tier" = changed ] || [ "$tier" = names ]; then
         { changed_select; echo $? >"$logs/select.rc"; } 2>&1 | tee "$logs/select.log"
     fi
     if [ "$(cat "$logs/select.rc")" != 0 ]; then
-        echo "tools/check.sh $tier: FAILED (above); logs in $logs"
+        echo "tools/check.sh $said: FAILED (above); logs in $logs"
         exit 1
     fi
     [ -z "$list" ] || exit 0
@@ -386,7 +388,7 @@ if [ "$tier" = changed ] || [ "$tier" = names ]; then
         ;;
     esac
     if [ ! -s "$logs/select/suites" ] && [ -z "$steps" ]; then
-        echo "tools/check.sh $tier: no suite and no step was chosen (none): nothing more to run"
+        echo "tools/check.sh $said: no suite and no step was chosen (none): nothing more to run"
     fi
 else
     step kit kit
@@ -436,5 +438,5 @@ for f in "$logs"/e2e*.log; do
     [ -f "$f" ] && printf '%-28s %s\n' "$(basename "$f" .log)" "$(grep -E '^ +[0-9]+ (passed|failed|skipped|flaky)' "$f" | tr -s ' ' | tr '\n' ',' | sed 's/,$//')"
 done
 [ "$tier" != names ] || echo "$not_run"
-echo "tools/check.sh ${tier}${names}: $(($(date +%s) - start)) s, $([ $failed -eq 0 ] && echo 'all passed' || echo 'FAILED'); logs in $logs"
+echo "tools/check.sh $said: $(($(date +%s) - start)) s, $([ $failed -eq 0 ] && echo 'all passed' || echo 'FAILED'); logs in $logs"
 exit $failed

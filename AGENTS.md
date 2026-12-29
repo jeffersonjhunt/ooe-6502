@@ -92,7 +92,7 @@ The owner's rule: test in proportion to the change. The testing effort is what l
     node, the page's packages, Playwright's browsers and the fixtures are the builder image's own
     ([tools/builder/Dockerfile](tools/builder/Dockerfile) says what, and how each download is pinned). A change to
     `apps/web/ui`'s lock file, to `tools/fetch_fixtures.py` or to the Dockerfile is a new image, built by the run
-    that first needs it (about a quarter of an hour more).
+    that first needs it (some minutes more: 7 at a desk, not measured on a build host).
   - **Not run in a job,** and the run's output says so: working out what changed (a job's clone is one commit).
   - **`quick` and `full` in a job** are a run with a command of its own (`gate start ... --cmd 'sh tools/check.sh
     quick'`): a try, which leaves no mark. The release check as gate runs, each under the job's 90 minutes: one

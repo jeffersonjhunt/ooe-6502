@@ -872,7 +872,10 @@ def cmd_select(args):
         names.add("sanitize")
     if "native" in names:
         names &= set(WORDS)
-    names = sorted(n for n in names if not SLOW.search(n)) or ["none"]
+    # (the slow shares are left to the full check, above: neither an entry of theirs nor a label of their own)
+    slow_own = {l for t in tests if SLOW.search(t) for l in tests[t][0]} - \
+               {l for t in tests if not SLOW.search(t) for l in tests[t][0]}
+    names = sorted(n for n in names if not SLOW.search(n) and n not in slow_own) or ["none"]
     # Held here, where the words are made: they choose what the paths chose, or a run on the runner would test
     # something else than `changed` does at a desk.
     if pick(tests, names) != (chosen, sanitize, steps, []):
@@ -905,13 +908,17 @@ def pick(tests, words):
         elif w in WORDS:
             pass
         elif w in all_labels:
-            chosen |= {t for t, (l, _) in tests.items() if w in l}
+            got = {t for t, (l, _) in tests.items() if w in l}
+            chosen |= got
+            if got <= slow:
+                exact |= got  # a label the slow shares alone carry (diagslow) names them
         elif named_for(tests, w) or w in tests:
             chosen |= named_for(tests, w)
             exact |= {w} & set(tests)
         else:
             unknown.append(w)
-    # A slow share runs when `slow` says so or it is named itself, as an entry: never by its suite or a label.
+    # A slow share runs when `slow` says so or it is named itself, as an entry or by a label of its own: never
+    # by its suite or another label.
     chosen = (chosen - slow) | exact | (slow if "slow" in words else set())
     sanitize = sorted(t for t in chosen if EMU in tests[t][0]) if {"all", "sanitize"} & set(words) else []
     steps = ["web"] if {"all", "web"} & set(words) else []

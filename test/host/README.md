@@ -105,6 +105,41 @@ if its fixture directory exists but holds no cases.
 
 ## Fixtures
 
+What the tests can use that is not in the repository. All of it goes in `test/host/fixtures/`, which is gitignored
+whole: nothing there is ever committed. Two kinds: the public CPU test suites, which a script fetches, and ROMs,
+disks and tunes that are someone's copyright, which **you supply yourself, from your own copies**.
+
+| In `test/host/fixtures/` | What it is | How it gets there | The suites that use it | Without it |
+| --- | --- | --- | --- | --- |
+| `6502_functional_test.bin`, `65C02_extended_opcodes_test.bin` | Dormann's functional tests for the 6502 and the 65C02, two 64 KB images | `tools/fetch_fixtures.py` | `test_dormann_*` | they skip |
+| `harte/` | Harte's single-step cases for the NMOS 6502 and the WDC 65C02, a folder a CPU | `tools/fetch_fixtures.py` | `test_harte_6502`, `test_harte_wdc65c02` | they skip |
+| `harte65816/` | Harte's single-step cases for the 65816, native and emulation mode | `tools/fetch_fixtures.py` | `test_harte65816_native`, `test_harte65816_emulation` | they skip |
+| `apple2e/` | Apple IIe ROMs: the enhanced IIe's 16 KB main ROM, its 4 KB video character ROM, and the Disk II card's two 256-byte PROMs (boot and sequencer) | your own | `test_iie`, `test_disk2_prom`, the IIe's cases of `test_oo2_kit_15`, the page's e2e `iie.spec.ts` | they skip (a case says SKIP) |
+| `disks/` | Apple II disk images the IIe tests boot: a DOS 3.3 `.dsk` (143,360 bytes) and a `.woz`, each booting to a hi-res menu | your own | `test_iie`, the IIe's cases of `test_oo2_kit_15`, `iie.spec.ts` | those cases skip |
+| `SIDs/` | `.sid` tunes, at any depth | your own | `test_sid_corpus` (a sample of them) | it skips the sample |
+
+- **The files of your own are found by their bytes, never by a name:** a suite asks for each by its size and a hash
+  ([fixture_find.h](fixture_find.h) has the list), so a file may have any name, and a file that is another
+  revision or another disk is not found: its cases skip, as if it were absent. No test says a file's name.
+- **A skip passes.** Suites with fixtures exit 77 when theirs are absent, which CTest reports as Skipped: read the
+  skipped count. So `tools/check.sh` (every tier, and a run by names) **refuses to run unless all seven are
+  there** and the folders are not empty: it says which are missing and stops. `ctest` by itself runs without them.
+- **A worktree or a fresh clone** gets them as links to a checkout or folder that has them: one link for each
+  folder and for each of the two images, never file by file.
+- **From an address, in place of by hand.** The gate's builder image ([tools/builder/](../../tools/builder/README.md))
+  is one more user of this section: when it is built, `tools/fetch_fixtures.py` fetches the public suites, and
+  one step copies the builder's own ROMs, disks and tunes from private storage into these same places. That step
+  reads a list, one entry a line, an address and a destination that is one of the three places above:
+
+      <an address ending in /> apple2e/           a folder there, into this folder
+      <an address>             disks/<a name>     one file, to that path
+      <an address ending in /> SIDs/
+
+  Blank lines and lines starting with `#` are skipped. The list names where someone keeps their copies, so it is a
+  private setting of whoever builds the image and is never committed; nothing it fetches is listed or named in a
+  log. To use it for your own image, keep your copies where a read-only key can reach them and give the build
+  that list and the key ([tools/builder/gate-data.sh](../../tools/builder/gate-data.sh) says how it reads them).
+
 `tools/fetch_fixtures.py` fetches both from pinned commits into `fixtures/`,
 which is gitignored. Neither is vendored: Dormann's tests are GPL-3.0 and the
 full Harte set is ~1 GB. Dormann's binary is checked against a sha256, because
