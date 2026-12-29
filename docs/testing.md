@@ -163,8 +163,10 @@ matches nothing, a label no suite carries, or a suite's label no rule chooses.
 BASE and HEAD to the working tree (committed or not; a new file counts once it is added; an untracked
 file fails it, named, unless `--allow-untracked`). BASE is by default Gitea's main: origin/main, fetched first
 (if the fetch fails, as last fetched; with no origin/main, the local main; it says which, and names the commit).
-A local `main` is often far behind, and then nearly every path differs. `--list` prints the paths and stops
-before the build. Otherwise it builds `fast`,
+A local `main` is often far behind, and then nearly every path differs. `--list` prints the paths and what they
+choose, configures the fast build to read the suites from, and stops before any build; its last line, `names: ...`,
+is that choice as words for `tools/check.sh NAME...`, which is how a job on the fleet's runner is told what to test
+(its clone is one commit, with no history to compare: `AGENTS.md`, "Testing"). Otherwise it builds `fast`,
 then prints each path, its rule, its labels and how many suites they choose, and the labels, the suites and the
 sanitizer suites in all. It runs the chosen suites (`ctest --preset fast -R` with their exact names: the same as
 `-L` with those labels, and it takes the suites a path names by `self` too); the oodos checks if `oodos` is

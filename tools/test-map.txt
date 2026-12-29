@@ -164,7 +164,8 @@ test/host/fixtures/                             none
 test/host/README.md                             none
 test/host/test_api_consumer/                    test_test_api
 test/host/test_*                                self
-tools/fetch_fixtures.py                         test_fetch_fixtures
+# (an image file of the builder image's too: test_gate holds the list)
+tools/fetch_fixtures.py                         test_fetch_fixtures test_gate
 # The OODOS card (src/oo2-card.json's) for the OO-2 page's e2e (docs/plans/oo2-web.md, W3).
 tools/fetch_oo2_card.py                         web
 tools/make_sd_images.sh                         sd
@@ -243,6 +244,9 @@ tools/mksndfw.py                                sound tools
 # The boot sound's samples and tables: the sound card's firmware plays them from its flash (mksndflash.py).
 tools/sndflash/                                 sound web
 tools/check_kit.py                              tools
+# The gate on the fleet's runner: the workflow, the builder image's files and the runbook, held by test_gate.
+tools/builder/                                  test_gate
+.gitea/workflows/                               test_gate
 tools/release/                                  none
 
 # --- prose, licenses and settings ----------------------------------------------------------------------

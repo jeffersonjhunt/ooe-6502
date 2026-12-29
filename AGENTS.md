@@ -12,14 +12,14 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
 ## How work is run
 
 - This repository follows the rules across the OOCS repositories in the oocs repository's `AGENTS.md`, and the
-  **sdlc skill** (code-monkeys, 1.6.0 or later) with these settings:
+  **sdlc skill** (code-monkeys, 1.11.0 or later) with these settings:
 
   <!-- sdlc:begin -->
   tracker: gitea
   release.model: train
   roles.coordinator: claude-coord
   roles.builder: claude-builder
-  skill.min_version: 1.6.0
+  skill.min_version: 1.11.0
   setup.roles: coordinated
   setup.hub: oocs
   setup.model: none
@@ -54,7 +54,9 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
   whether it found it. A worktree or a fresh clone gets them as one directory symlink per subfolder (`SIDs`,
   `apple2e`, `disks`, `harte`) and one per CPU test `.bin`, to the checkout that has them, never file
   by file (a per-file link breaks `test_sid_corpus`'s known-failures list). No page, gallery or screenshot shows
-  third-party software or ROMs.
+  third-party software or ROMs. The gate's builder image holds them too: the owner's own are fetched into it from
+  the private bucket when it is built, silently ([tools/builder/gate-data.sh](tools/builder/gate-data.sh)), and the
+  same rule holds for that image, its build's log and a job's.
 - **Prod deploys are the owner's call**, after staging.
 - **The house C++ style** (pinled's): `ooe::emu` namespaces, Doxygen file headers with the rationale,
   `snake_case()` methods and `member_` fields, `components/<name>/include`, the full warning set as errors
@@ -66,18 +68,48 @@ The owner's rule: test in proportion to the change. The testing effort is what l
 
 - **Per unit or commit:** only the suites its files map to: `python3 -I tools/test_map.py select --build
   build/fast --out DIR -- PATH...`, then `ctest --preset fast -R ...` with them. Not `check.sh changed` per unit.
-- **Per branch:** `tools/check.sh changed` once, at the branch's end, before asking the owner to merge. It compares
-  with Gitea's main (origin/main, fetched first), not the local `main`, which is often far behind; `--list` shows
-  the paths and the base without building or running anything.
+- **Per branch, once, at its end, the gate:** what `tools/check.sh changed` chooses, before asking the owner to
+  merge. It compares with Gitea's main (origin/main, fetched first), not the local `main`, which is often far
+  behind; `--list` shows the paths, the base and what they choose, as names, without building or running anything.
+- **The gate of record is a run on the fleet's Actions runner** (ooe-6502 issue 132): `tools/check.sh` with those
+  names, on a fresh clone of the pushed commit, in this repository's own builder image
+  ([tools/builder/](tools/builder/README.md): its Dockerfile is where a tool the gate needs goes), on a build host.
+  **The job does not work out what changed; whoever starts the run names what it tests** (the owner, 2026-12-28).
+  At a desk, with everything committed and pushed, then with the sdlc skill's `forge.py`:
+
+      tools/check.sh changed --list     # its last line, `names: ...`, is the names; it runs nothing
+      forge.py gate start ooe-6502 --ref BRANCH --sha "$(git rev-parse HEAD)" --args "NAME..."    # prints the run
+      forge.py gate wait ooe-6502 RUN --limit 1500     # 0 passed, 1 ended and did not pass, 4 still going: wait again
+
+  `--args` is what follows `sh tools/check.sh` in the job: a label a suite carries, a suite (`test_NAME`), or a
+  word: `native` (every suite), `sanitize` (the named suites that are the emulator's own, under ASan/UBSan too),
+  `web` (the WebAssembly build and its tests, vitest, the page builds, e2e), `slow` (the slow shares), `none` (the
+  kit's sums alone), `all` (`native sanitize web`: what a change to the core chooses). With no `--args` it is
+  `all`. A name that is none of these fails the run before anything runs. The mark `gate` on the commit, with the
+  arguments in it, and the run's page are the record. A run can wait many minutes for the build host's lock before
+  it starts. There is no other gate: when the runner is out of reach, the gate waits for it.
+  - **Every step runs there,** the WebAssembly build and the e2e steps too: a job has no Docker, so Emscripten,
+    node, the page's packages, Playwright's browsers and the fixtures are the builder image's own
+    ([tools/builder/Dockerfile](tools/builder/Dockerfile) says what, and how each download is pinned). A change to
+    `apps/web/ui`'s lock file, to `tools/fetch_fixtures.py` or to the Dockerfile is a new image, built by the run
+    that first needs it (some minutes more: 7 at a desk, not measured on a build host).
+  - **Not run in a job,** and the run's output says so: working out what changed (a job's clone is one commit).
+  - **`quick` and `full` in a job** are a run with a command of its own (`gate start ... --cmd 'sh tools/check.sh
+    quick'`): a try, which leaves no mark. The release check as gate runs, each under the job's 90 minutes: one
+    with `--args all`, one with `--args slow`.
+  - **What stays off the runner:** the Mac app (built and tested on a Mac: [apps/mac/README.md](apps/mac/README.md)),
+    the e2e smoke set against a published page (`--url`: a desk's, at a deploy), and anything timed.
 - **What the gate takes today:** `tools/check.sh changed` took 10 minutes at the median of its 8 recent passing runs
-  in the gate logs on 2026-12-25 (under 1 to 51, lock waits included). Reported, not pinned. `quick` and `full` have
-  not been measured.
+  in the gate logs on 2026-12-25 (under 1 to 51, lock waits included). Reported, not pinned. Those were on the
+  fleet's gate tool, with the builds kept on the host; a job on the runner builds from nothing each time. `quick`
+  and `full` have not been measured.
 - **Main after merges:** no gate if the branch's gate ran against the main it merged into. Only when two or more
   branches landed since the last gated main: `tools/check.sh changed <that main>`.
 - **Before staging:** `tools/check.sh quick`. **`tools/check.sh full`** (the `emu` suites under ASan/UBSan) only for
   a release whose emulator C++ changed; on this shared host always with `--jobs 4`. e2e runs Chromium in full and
   WebKit's smoke set only, best effort.
-- **One gate on the host at a time.** Queue a gate behind another; parallel gates cause the flakes.
+- **One gate on a host at a time.** A run on the runner waits for the build host's lock by itself; at a desk, queue
+  a check behind another: parallel ones cause the flakes.
 - **Content** (a README, a doc line, a page's text): edit, run the one suite that reads it or none, no gate.
 - **New tests** only for behaviour someone could plausibly break on real use. No mutants by default: one only when
   a guard protects real behaviour and its ability to fail isn't plain from reading it. No tests that pin incidental

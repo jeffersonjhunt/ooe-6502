@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build and test the WebAssembly target (apps/web) in the emsdk image:
+# Build and test the WebAssembly target (apps/web): in the emsdk image, or directly where Emscripten is on the
+# PATH with EMSDK set (the gate's builder image, tools/builder/Dockerfile, which has no Docker):
 #
 #   tools/web_build.sh            # configure, build, ctest --preset web
 #   tools/web_build.sh build      # configure and build only
@@ -14,6 +15,15 @@
 set -eu
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+steps='cmake --preset web && cmake --build --preset web'
+if [ "${1:-}" != build ]; then
+    steps="$steps && ctest --preset web"
+fi
+if [ -n "${EMSDK:-}" ] && command -v emcc >/dev/null 2>&1; then
+    cd "$repo"
+    exec sh -c "$steps"
+fi
+
 image=oo1-emsdk:6.0.12
 map=${HOSTPATH:-$(command -v hostpath || true)}
 mount=$repo
@@ -22,11 +32,6 @@ if [ -n "$map" ]; then
 fi
 
 docker build -q -t "$image" "$repo/apps/web" >/dev/null
-
-steps='cmake --preset web && cmake --build --preset web'
-if [ "${1:-}" != build ]; then
-    steps="$steps && ctest --preset web"
-fi
 
 # The emsdk image's cache is root's; a non-root build keeps its own in the tree.
 exec docker run --rm --user "$(id -u):$(id -g)" \
