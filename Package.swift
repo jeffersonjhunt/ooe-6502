@@ -58,6 +58,7 @@ let cxxSources = [
     "components/devices/minimp3.cpp",
     "components/devices/oo2_bridge.cpp",
     "components/devices/ooap.cpp",
+    "components/devices/ooap_engine.cpp",
     "components/devices/ooap_jobs.cpp",
     "components/devices/ooap_math.cpp",
     "components/devices/ooap_text.cpp",

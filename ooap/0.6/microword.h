@@ -1,5 +1,5 @@
 /* microword.h: the OO-AP's microword, made by ooap's tools/microword.py. Don't edit it. */
-/* ooap commit 3abaa432c76d4a6d6c7299b2ca9a4d0d8cc2bb17; what each code does is ooap's docs/microword.md */
+/* ooap commit 5bd066d7a6b7dfe06e4156d8c09c6fa0237506e8; what each code does is ooap's docs/microword.md */
 #ifndef OOAP_MICROWORD_H
 #define OOAP_MICROWORD_H
 
@@ -155,6 +155,7 @@
 #define OOAP_VMEM_WRA_STEP 12
 #define OOAP_VMEM_WRB_STEP 13
 #define OOAP_VMEM_WRD_STEP 14
+#define OOAP_VMEM_LDPTR 15
 
 #define OOAP_HOST_NONE 0
 #define OOAP_HOST_OPBUF 1
@@ -169,6 +170,10 @@
 #define OOAP_RSEL_AS 1
 #define OOAP_RSEL_BD 2
 #define OOAP_RSEL_BOTH 3
+
+#define OOAP_LDPTR_UNIT_A 1
+#define OOAP_LDPTR_UNIT_B 2
+#define OOAP_LDPTR_UNIT_D 3
 
 #define OOAP_HOST_FLAGS 8
 #define OOAP_MSEL_BYTES 4

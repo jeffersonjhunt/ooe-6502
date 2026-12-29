@@ -1,0 +1,325 @@
+#pragma once
+
+/**
+ * @file ooap_engine.h
+ * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
+ * @brief The OO-AP's microcode engine: the Am2901 slices, the Am2910 sequencer, the address units, and the trace.
+ * @version 0.1.0
+ * @date 2026-12-29
+ *
+ * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
+ *
+ * ooe-6502 issue 136 (APE4a; ooap issue 29's design, D9). The card's datapath as ooap's docs/spec.md, section 8, and
+ * docs/microword.md describe it, one microword a card microcycle, with the codes of the vendored microword.h
+ * (ooap/<release>/microword.h). It runs bank 0's image, the vendored ap.mc, and an overlay in bank 1. ooap's own
+ * simulator, tools/usim.py, is a second engine written from the same pages: the two are held together by their
+ * traces (docs/trace.md), microcycle by microcycle (test_ooap_engine), never by sharing code.
+ *
+ * - Am2901: a group of slices as one ALU, 40 bits (the mantissa) or 12 (the exponent): a 16-word two-port register
+ *   file, Q, the eight sources, the eight functions and the eight destinations with the RAM and Q shifters.
+ * - Am2910: the sixteen instructions, the 12-bit register/counter, the 5-deep stack with its full and empty
+ *   behaviour, and a bank bit beside every address it holds, so a call from bank 1 into bank 0 returns to bank 1.
+ * - AddressUnit: an element's index and stride, bounded by its handle (LDPTR, and the outside bit).
+ * - Engine: the rest of the datapath (the D bus and its sources, the crossbar, the aligner, the leading-zero count,
+ *   the multiplier, the sign unit, the flags and sticky, vector memory's latch, the ROM index, the format latch,
+ *   the text pointer, the element counter) and the host's side the microcode sees: CMD, REGSEL, FMT, OPBUF, TEXT,
+ *   ERRCODE, BUSY and DONE, and a job handed over by the front end. The front end itself (the ring, a JOB's checks,
+ *   UCLOAD) is the card's, not the engine's (ooe-6502 issue 139).
+ *
+ * Where the pages leave a choice to the build, the engine: keeps an address unit's index at its last place inside
+ * the handle when a step takes it outside (only an LDPTR inside brings it back, and only then is it read); takes
+ * REGSEL's nibbles, and SCALAR, by their low 3 bits (contracts/host.md: 0-7; RSEL reaches R0-R7 alone); and a store
+ * through the crossbar changes only its format's bytes, of OPBUF or of the slot (docs/microword.md, "Storing").
+ */
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace ooe::emu::ooap
+{
+    constexpr unsigned M_BITS = 40, E_BITS = 12;
+    constexpr uint64_t M_MASK = (uint64_t{1} << M_BITS) - 1;
+    constexpr uint64_t E_MASK = (uint64_t{1} << E_BITS) - 1;
+    constexpr unsigned BANK_WORDS = 4096, CSTORE_WORDS = 2 * BANK_WORDS, MAP_ENTRIES = 512;
+    constexpr uint16_t NO_ROUTINE = 0x0001; ///< where a mapping entry an image doesn't name points: the trap
+    constexpr uint32_t VMEM_SLOTS = 32768, SLOT_BYTES = 8;
+    constexpr unsigned TEXT_BYTES = 32;
+
+    /// A 72-bit microword: bits 71-64 in `hi`, 63-0 in `lo`.
+    struct Microword
+    {
+        uint8_t hi{0};
+        uint64_t lo{0};
+
+        /// A word from its 9 bytes, most significant first (a `.MC` file's order).
+        static Microword from_bytes(const uint8_t *b);
+        /// The field `width` bits wide at bit `shift` (microword.h's OOAP_UW_*_SHIFT and _WIDTH).
+        unsigned field(unsigned shift, unsigned width) const;
+        bool operator==(const Microword &o) const { return hi == o.hi && lo == o.lo; }
+    };
+
+    /// A group of Am2901 slices as one ALU, `bits` wide (spec, section 8; docs/microword.md, "The slices").
+    class Am2901
+    {
+    public:
+        /// The shift fill: a fixed bit, or this cycle's carry out of the group, or its F's top bit.
+        enum class Fill : uint8_t
+        {
+            ZERO,
+            ONE,
+            COUT,
+            SIGN,
+        };
+
+        /// One microcycle's work, before anything is written: what the cycle's end commits.
+        struct Result
+        {
+            uint64_t f{0};         ///< the function's output, before the shifters
+            uint64_t y{0};         ///< the Y bus: F, or A for RAMA
+            bool cout{false};      ///< C: the carry out of the top bit (0 after a logic function)
+            bool ovr{false};       ///< V: the carry into the top bit XOR the carry out (0 after a logic function)
+            bool ram_write{false}; ///< RAM[b] <- ram at the cycle's end
+            uint64_t ram{0};
+            bool q_write{false}; ///< Q <- q at the cycle's end
+            uint64_t q{0};
+            int out_bit{-1}; ///< RAMD's bit shifted out (0 or 1), or -1
+            uint8_t b{0};
+            uint64_t written{0}; ///< what the group writes, after its shifter: RAM's new value, else F
+        };
+
+        explicit Am2901(unsigned bits);
+
+        /// I8-I0 `i` on the A and B addresses, D, the carry-in and the fill.
+        Result compute(unsigned i, unsigned a, unsigned b, uint64_t d, unsigned cin, Fill fill) const;
+        void commit(const Result &r);
+
+        unsigned bits() const { return bits_; }
+        uint64_t mask() const { return mask_; }
+        uint64_t reg(unsigned n) const { return ram_[n & 15]; }
+        void set_reg(unsigned n, uint64_t v) { ram_[n & 15] = v & mask_; }
+        uint64_t q() const { return q_; }
+        void set_q(uint64_t v) { q_ = v & mask_; }
+        void clear();
+
+    private:
+        unsigned bits_;
+        uint64_t mask_;
+        std::array<uint64_t, 16> ram_{};
+        uint64_t q_{0};
+    };
+
+    /// The Am2910 and its bank stack (spec, section 8; docs/microword.md, "SEQ and the mapping RAM"). An address is
+    /// 13 bits: the bank in bit 12.
+    class Am2910
+    {
+    public:
+        static constexpr unsigned DEPTH = 5;
+
+        /// The next address for instruction `seq`, its condition `cc` passing or not. `d` is NEXT with the word's
+        /// BANK; `upc` the address after this word's, in its bank; `mapped` JMAP's and `vector` CJV's entry.
+        uint16_t next(unsigned seq, bool cc, uint16_t d, uint16_t upc, uint16_t mapped, uint16_t vector);
+        void reset();
+
+        unsigned depth() const { return depth_; }
+        /// The stack's top: bank 0's $0000 when it is empty.
+        uint16_t top() const { return depth_ ? stack_[depth_ - 1] : 0; }
+        uint16_t entry(unsigned i) const { return stack_[i]; } ///< from the bottom, 0 to depth() - 1
+        /// The register/counter: 12 bits, its bank in bit 12.
+        uint16_t counter() const { return r_; }
+
+    private:
+        void push(uint16_t a);
+        void pop();
+
+        std::array<uint16_t, DEPTH> stack_{};
+        unsigned depth_{0};
+        uint16_t r_{0};
+    };
+
+    /// An address unit (docs/microword.md, "VMEM"): an element's index into vector memory (the slot, or slot x 2 +
+    /// half with PACKED), its stride, and its handle's bounds: its first element `lo` and its elements `size`; and
+    /// the job's start, the operand's first element. Outside the handle, a read gives 0 and a write is dropped.
+    struct AddressUnit
+    {
+        int64_t index{0};
+        int64_t stride{0};
+        int64_t lo{0};
+        int64_t size{0};
+        int64_t start{0};
+        bool outside{true};
+
+        /// RDx+ and WRx+: a step by the stride, or outside if it leaves the handle (the index stays).
+        void step();
+        /// LDPTR: the job's start + y, at full width, checked against the handle.
+        void ldptr(int64_t y);
+    };
+
+    /// A `.MC` file (ooap's contracts/firmware.md, format version 2), read.
+    struct McFile
+    {
+        unsigned bank{0};
+        unsigned revision{0};
+        std::vector<Microword> words;
+        std::vector<std::pair<uint16_t, uint16_t>> mapping; ///< (index, microaddress), ascending
+        std::vector<uint64_t> crom;                         ///< 40-bit words
+        std::string name;
+        unsigned calls{0};
+        uint32_t needs{0};
+        uint32_t crc{0};
+
+        /// Parse and check a file whole, as contracts/firmware.md says: the magic, the version, the bank (`bank`, or
+        /// either when it is negative), the lengths, the CRC and the entries. @return false, with `why`, if refused
+        static bool parse(const std::vector<uint8_t> &data, int bank, McFile &out, std::string *why = nullptr);
+    };
+
+    /// The CRC-32 of contracts/firmware.md: $04C11DB7 reflected, from $FFFFFFFF, inverted.
+    uint32_t crc32(const uint8_t *data, size_t n);
+
+    /// The engine: the control store, the mapping RAM, the constant ROM, the datapath and the host's side.
+    class Engine
+    {
+    public:
+        /// STATUS's bits the engine keeps.
+        static constexpr uint8_t ST_BUSY = 0x80, ST_DONE = 0x40, ST_ERR = 0x20, ST_IRQ = 0x10, ST_JOBS = 0x08,
+                                 ST_IDLE = 0x04, ST_HALTED = 0x02, ST_UCODE = 0x01;
+        static constexpr uint8_t MODE_BITS = 0x90; ///< CONTROL's ROUND and SINGLE
+        static constexpr uint16_t NO_EXCEPTION = 0xFFFF;
+        static constexpr uint8_t FMT_INT32HI = 8, FMT_ARGS = 9, FMT_BYTE = 10;
+
+        /// A job as the front end hands it over, checked: its arguments and its three address units.
+        struct JobStart
+        {
+            uint8_t op{0}, flags{0}, scalar{0}, param{0}, fmt{0};
+            uint16_t count{0};
+            std::array<AddressUnit, 3> units{}; ///< A, B, D, each with its index, stride and bounds set
+        };
+
+        /// A job's end, for its REPLY: the class error of its first exception (0 for none), the elements done (COUNT:
+        /// it ran, contracts/host.md's JOB) and the first exception's element (ENDEL's count when it came).
+        struct JobEnd
+        {
+            uint8_t op{0}, status{0};
+            uint16_t done{0}, first{NO_EXCEPTION};
+        };
+
+        Engine();
+
+        /// Vector memory, the card's: `bytes` from `vmem`, a whole number of slots.
+        void attach_memory(uint8_t *vmem, size_t bytes);
+
+        /// Power-on and FWRESTART: bank 0 from `image`, bank 1 empty, every entry it doesn't name the trap, the
+        /// datapath and the registers cleared. @return false if the file isn't bank 0's
+        bool boot(const McFile &image);
+        /// An overlay into bank 1, its entries written, the old one gone (UCLOAD's end state; the transfer and its
+        /// checks are the front end's). @return false if the file isn't bank 1's
+        bool load_overlay(const McFile &overlay);
+        /// Bank 1 emptied: its words 0 and the entries $180-$1BF the trap.
+        void empty_overlay();
+        /// The scalar unit reset (CONTROL's RESET, DP_CTRL's RESET): STATUS, ERRCODE, any command or job, the
+        /// pipeline's latches and the sequencer. The registers, OPBUF, TEXT and the stores are kept.
+        void reset();
+
+        /// CONTROL as the host has written it: ROUND and SINGLE are the mode a command or a job takes at its start.
+        void set_control(uint8_t control) { control_ = control; }
+        /// The host writes OPBUF (8 bytes, or none), REGSEL and FMT, then CMD: BUSY at once, ERRCODE cleared.
+        void command(uint8_t cmd, uint8_t regsel, uint8_t fmt, const uint8_t *opbuf = nullptr);
+        /// A job, checked by the front end: "job pending", then JMAP takes it. @return false (E_NOUCODE) if its
+        /// operation's entry isn't named
+        bool submit_job(const JobStart &job);
+        /// Run one microword. @return false if the card is halted, and nothing ran
+        bool step();
+        /// Run until `until` holds, the card halts or `max_cycles` pass. @return the microcycles run
+        uint64_t run(const std::function<bool(const Engine &)> &until, uint64_t max_cycles);
+
+        /// The trace (ooap's docs/trace.md), appended a line a microcycle to `out`; null for none.
+        void set_trace(std::string *out);
+
+        uint8_t status() const { return status_; }
+        bool busy() const { return status_ & ST_BUSY; }
+        bool halted() const { return halted_; }
+        uint8_t errcode() const { return errcode_; }
+        const std::array<uint8_t, 8> &opbuf() const { return opbuf_; }
+        std::array<uint8_t, TEXT_BYTES> &text() { return text_; }
+        bool job_running() const { return job_active_; }
+        uint16_t job_done() const { return job_.done; }
+        const std::vector<JobEnd> &job_ends() const { return ends_; }
+        void clear_job_ends() { ends_.clear(); }
+        uint16_t upc() const { return upc_; }
+        uint64_t cycle() const { return cycle_; }
+        uint64_t busy_cycles() const { return busy_cycles_; }
+        bool named(unsigned entry) const { return entry < MAP_ENTRIES && named_[entry]; }
+        unsigned calls() const { return calls_; }
+        const Am2901 &mantissa() const { return mant_; }
+        const Am2901 &exponent() const { return exp_; }
+        unsigned sign(unsigned n) const { return signs_[n & 15]; }
+        const Am2910 &sequencer() const { return seq_; }
+        const AddressUnit &unit(unsigned n) const { return units_[n % 3]; }
+        /// UBRK: bit 15 on, bits 0-12 the microaddress the card halts before.
+        void set_ubrk(uint16_t ubrk) { ubrk_ = ubrk; }
+        /// The host's RUN or STEP after a halt: the word it halted before runs at the next step.
+        void resume() { halted_ = false, status_ &= static_cast<uint8_t>(~ST_HALTED), skip_break_ = true; }
+
+    private:
+        struct Job
+        {
+            uint8_t op{0}, flags{0}, scalar{0}, param{0}, fmt{0}, mode{0}, status{0};
+            uint16_t count{0}, done{0}, first{NO_EXCEPTION};
+        };
+        struct Flags
+        {
+            bool z{false}, n{false}, c{false}, v{false}, norm{false}, eneg{false}, ezero{false};
+        };
+        struct DBus
+        {
+            uint64_t m{0}, e{0};
+            unsigned sign{0}, lost{0};
+        };
+
+        bool packed() const { return job_active_ && (job_.flags & 0x10); }
+        bool condition(unsigned code) const;
+        DBus dbus(const Microword &w, unsigned imm) const;
+        uint64_t aligner(unsigned mode, unsigned imm, unsigned &lost) const;
+        std::pair<uint64_t, unsigned> args() const;
+        void job_exception(unsigned bit);
+        void trace_line(uint16_t upc, const Microword &w, const DBus &d, uint64_t mf, uint64_t ef);
+
+        std::array<Microword, CSTORE_WORDS> cstore_{};
+        std::array<uint16_t, MAP_ENTRIES> mapping_{};
+        std::array<bool, MAP_ENTRIES> named_{};
+        std::vector<uint64_t> crom_;
+        unsigned calls_{0};
+        bool ucode_{false};
+
+        uint8_t *vmem_{nullptr};
+        size_t vmem_slots_{0};
+
+        Am2901 mant_{M_BITS}, exp_{E_BITS};
+        std::array<uint8_t, 16> signs_{};
+        Am2910 seq_;
+        Flags flags_{};
+        unsigned sticky_{0};
+        uint64_t y_latch_{0}, e_latch_{0}, ma_{0}, mb_{0};
+        std::array<uint8_t, 8> vm_latch_{};
+        uint16_t rom_index_{0};
+        uint8_t fmt_latch_{0};
+        unsigned text_ptr_{0};
+        uint16_t count_{0};
+        std::array<AddressUnit, 3> units_{};
+        uint16_t upc_{0};
+
+        uint8_t control_{0x02}, status_{0}, errcode_{0}, cmd_{0}, regsel_{0}, cmd_fmt_{0}, cmd_mode_{0};
+        std::array<uint8_t, 8> opbuf_{};
+        std::array<uint8_t, TEXT_BYTES> text_{};
+        bool host_pending_{false}, job_pending_{false}, job_active_{false}, halt_request_{false};
+        bool halted_{false}, skip_break_{false};
+        uint16_t ubrk_{0};
+        Job job_{};
+        std::vector<JobEnd> ends_;
+        uint64_t cycle_{0}, cmd_cycle_{0}, busy_cycles_{0};
+        std::string *trace_{nullptr};
+    };
+} // namespace ooe::emu::ooap

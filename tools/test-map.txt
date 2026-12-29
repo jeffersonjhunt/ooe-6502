@@ -163,6 +163,8 @@ test/host/roms/                                 test_rom_boot test_eater test_ap
 test/host/fixtures/                             none
 test/host/README.md                             none
 test/host/test_api_consumer/                    test_test_api
+# The microcode engine's reference traces, made by ooap's usim.py (tools/ooap_traces.py, a desk tool: OOAP_TREE).
+test/host/ooap_traces/                          test_ooap_engine
 test/host/test_*                                self
 # (an image file of the builder image's too: test_gate holds the list)
 tools/fetch_fixtures.py                         test_fetch_fixtures test_gate
@@ -245,6 +247,7 @@ tools/mksndfw.py                                sound tools
 # The boot sound's samples and tables: the sound card's firmware plays them from its flash (mksndflash.py).
 tools/sndflash/                                 sound web
 tools/check_kit.py                              tools
+tools/ooap_traces.py                            test_ooap_engine
 # The gate on the fleet's runner: the workflow, the builder image's files and the runbook, held by test_gate.
 tools/builder/                                  test_gate
 .gitea/workflows/                               test_gate

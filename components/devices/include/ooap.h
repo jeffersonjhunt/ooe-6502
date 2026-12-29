@@ -9,9 +9,10 @@
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * The card is the ooap repository's (its docs/spec.md and contracts/host.md, release ooap-0.5, vendored in
- * ooap/0.5/); this is its model: the card's identity, its own registers, and a high-level engine (HLE) for the
- * scalar commands (APE1, APE2) and JOB (APE3, ooap_jobs.cpp) as ooap-0.5's reference model gives them, in integers
+ * The card is the ooap repository's (its docs/spec.md and contracts/host.md; release ooap-0.6, vendored in
+ * ooap/0.6/, whose host contract is 0.3); this is its model of host 0.2: the card's identity, its own registers, and a
+ * high-level engine (HLE) for the scalar commands (APE1, APE2) and JOB (APE3, ooap_jobs.cpp) as ooap's reference
+ * model gives them (its vectors are 0.5's, unchanged at 0.6), in integers
  * only (ooap_math.h). The base (dp_card.h) is the rest: the rings, the handles over 256 KB of vector memory, the
  * transfers (MEM_WRITE and MEM_READ, a word at a time with WIDE, on the OO-2's DMA channel 4).
  *

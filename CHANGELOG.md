@@ -5,6 +5,17 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+The OO-AP's microcode engine (ooe-6502 issue 136, ooap issue 29's APE4a): `ooap_engine.h`, the card's datapath one
+microword a microcycle, written from ooap's spec (section 8) and `docs/microword.md`: the 40- and 12-bit Am2901 slice
+groups, the Am2910 with its 5-deep stack and a bank bit beside each entry, the D bus and its sources, the crossbar, the
+aligner, the multiplier, the sign unit, the address units held to their handles (LDPTR), and the trace in ooap's
+`docs/trace.md` format. It runs bank 0's image, vendored with ooap-0.6 (`ooap/0.6`, in 0.5's place: `ap.mc`,
+`calls.sym`, `crom.bin` beside the headers and vectors), and an overlay in bank 1. `test_ooap_2901` and
+`test_ooap_2910` hold the slices and the sequencer to hand-worked cases; `test_ooap_engine` holds the engine to traces
+ooap's `usim.py` wrote of bank 0's kernel and ooap's example overlay (`test/host/ooap_traces`, made by
+`tools/ooap_traces.py`), every microcycle. The HLE still runs every built-in command and job, and the card still says
+host 0.2 (FWVER): host 0.3's UCLOAD and OVINFO, and overlay operations on the engine, are issue 139's.
+
 Two busy CPUs, issue 130's step 2: a cycle of the resumable cores' that the lock has nothing to do with (by bytes,
 nothing held, waited for or landing, no locked pins, no vector pull, not CPU 1's write while both run) takes its turn
 and is made at once (`CpuPair::quick()`, `quiet()`, `made()`), in the core's `start_cycle()` and where the pair resumes

@@ -3,13 +3,13 @@
  * @brief The OO-AP's model (ooap.h): its identity, its own registers, its resets, its interrupt and its refusals.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * Held to ooap's vendored host contract (ooap/0.5/ooap.h), whose names and numbers it checks the model by.
+ * Held to ooap's vendored host contract (ooap/0.6/ooap.h), whose names and numbers it checks the model by.
  */
 
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.5/ooap.h"
+#include "../../ooap/0.6/ooap.h"
 
 using namespace ooapvec;
 
@@ -41,7 +41,8 @@ TEST(the_card_says_what_it_is)
     CHECK_EQ(c.peek(dp::FEATURES), dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_SELFTEST);
     CHECK_EQ(c.peek(dp::FEATURES + 2), OOAP_F_JOBS); // JOB, and no UCLOAD yet
     CHECK_EQ(c.peek(dp::FWVER), OOAP_HOST_MAJOR);
-    CHECK_EQ(c.peek(dp::FWVER + 1), OOAP_HOST_MINOR);
+    // host 0.2: the vendored contract is 0.3, whose UCLOAD and OVINFO the model has not yet (ooe-6502 issue 139)
+    CHECK_EQ(c.peek(dp::FWVER + 1), 2);
     CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
     CHECK_EQ(c.read(0x00), 0xFF);
     CHECK_EQ(c.read(0x10), 0xFF);
