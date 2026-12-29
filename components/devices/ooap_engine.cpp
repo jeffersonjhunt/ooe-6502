@@ -490,36 +490,39 @@ namespace ooe::emu::ooap
         return ~c;
     }
 
-    bool McFile::parse(const std::vector<uint8_t> &data, int bank, McFile &out, std::string *why)
+    bool McFile::parse(const std::vector<uint8_t> &data, int bank, McFile &out, std::string *why, Reason *reason,
+                       int calls)
     {
-        auto refuse = [why](const char *what) {
+        auto refuse = [why, reason](Reason r, const char *what) {
             if (why)
                 *why = what;
+            if (reason)
+                *reason = r;
             return false;
         };
         constexpr size_t HEADER = 48, WORD = 9, ENTRY = 8, CROM_WORD = 5;
         auto u16 = [&data](size_t at) { return static_cast<unsigned>(data[at] | data[at + 1] << 8); };
         if (data.size() < 6 || std::memcmp(data.data(), "OOAPMC", 6) != 0)
-            return refuse("no OOAPMC magic");
+            return refuse(R_MAGIC, "no OOAPMC magic");
         if (data.size() < 7 || data[6] != 2)
-            return refuse("not format version 2");
+            return refuse(R_VERSION, "not format version 2");
         if (data.size() < 8 || data[7] > 1 || (bank >= 0 && data[7] != bank))
-            return refuse("not the bank asked for");
+            return refuse(R_BANK, "not the bank asked for");
         if (data.size() < HEADER + 4)
-            return refuse("too short for a .MC file");
+            return refuse(R_LENGTHS, "too short for a .MC file");
         const unsigned b = data[7], h = data[9], n = u16(10), m = u16(12), c = u16(14);
         if (h < 12 || n < 1 || n > BANK_WORDS)
-            return refuse("its header or its words' count");
+            return refuse(R_LENGTHS, "its header or its words' count");
         if (b == 1 && (m < 1 || m > 64 || c))
-            return refuse("an overlay names 1-64 entries and no constant ROM");
+            return refuse(R_LENGTHS, "an overlay names 1-64 entries and no constant ROM");
         if (b == 0 && (m > MAP_ENTRIES || c > 40960 || c % CROM_WORD))
-            return refuse("its entries' count or its constant ROM's length");
+            return refuse(R_LENGTHS, "its entries' count or its constant ROM's length");
         const size_t size = 4 * size_t{h} + WORD * n + ENTRY * m + c + 4;
         if (data.size() != size)
-            return refuse("its length isn't what its header gives");
+            return refuse(R_LENGTHS, "its length isn't what its header gives");
         const uint32_t crc = le32(data.data() + size - 4);
         if (crc32(data.data(), size - 4) != crc)
-            return refuse("its CRC-32");
+            return refuse(R_CRC, "its CRC-32");
         McFile f;
         f.bank = b;
         f.revision = data[8];
@@ -538,10 +541,14 @@ namespace ooe::emu::ooap
             const bool overlay_op = index >= 0x180 && index < 0x1C0;
             if (index >= MAP_ENTRIES || static_cast<int>(index) <= last || overlay_op != (b == 1) || addr < base ||
                 addr >= base + n)
-                return refuse("a mapping entry");
+                return refuse(R_ENTRIES, "a mapping entry");
             last = static_cast<int>(index);
             f.mapping.emplace_back(static_cast<uint16_t>(index), static_cast<uint16_t>(addr));
         }
+        if (f.needs & ~KNOWN_NEEDS)
+            return refuse(R_NEEDS, "a needs bit this card doesn't know");
+        if (b == 1 && calls >= 0 && f.calls > static_cast<unsigned>(calls))
+            return refuse(R_CALLS, "more of the call table than bank 0 has");
         for (unsigned i = 0; i < c; i += CROM_WORD, p += CROM_WORD)
         {
             uint64_t w = 0;
@@ -550,6 +557,8 @@ namespace ooe::emu::ooap
             f.crom.push_back(w);
         }
         out = std::move(f);
+        if (reason)
+            *reason = R_NONE;
         return true;
     }
 
@@ -614,7 +623,8 @@ namespace ooe::emu::ooap
     {
         status_ = ucode_ ? (ST_UCODE | ST_IDLE) : ST_IDLE;
         errcode_ = cmd_ = regsel_ = cmd_fmt_ = cmd_mode_ = 0;
-        host_pending_ = job_pending_ = job_active_ = halt_request_ = halted_ = skip_break_ = false;
+        host_pending_ = job_pending_ = job_active_ = serving_ = served_ = halted_ = skip_break_ = false;
+        stall_ = 0;
         job_ = Job{};
         flags_ = Flags{};
         sticky_ = 0;
@@ -629,6 +639,38 @@ namespace ooe::emu::ooap
         upc_ = 0;
     }
 
+    void Engine::reset_scalar()
+    {
+        if (!job_active_)
+        {
+            reset();
+            return;
+        }
+        status_ = static_cast<uint8_t>(status_ & ~(ST_BUSY | ST_DONE | ST_ERR | ST_IRQ));
+        errcode_ = cmd_ = regsel_ = cmd_fmt_ = cmd_mode_ = 0;
+        host_pending_ = serving_ = served_ = false; // a stall the HLE began runs out with no DONE
+    }
+
+    void Engine::end_hle_command()
+    {
+        upc_ = seq_.next(OOAP_SEQ_CRTN, true, 0, upc_, 0, 0); // the routine's return
+        for (unsigned r = 8; r < 12; ++r)
+            set_register(r, Scratch::M, Scratch::E, 1);
+        mant_.set_q(Scratch::Q_M);
+        exp_.set_q(Scratch::Q_E);
+        sticky_ = 1;
+        flags_ = Flags{true, true, true, true, true, true, true};
+        fmt_latch_ = Scratch::FMT;
+        rom_index_ = Scratch::ROM;
+        ma_ = mb_ = Scratch::M;
+        if (!serving_)
+            return; // CONTROL's RESET came while it ran
+        serving_ = false;
+        served_ = true;
+        status_ = static_cast<uint8_t>((status_ & ~ST_BUSY) | ST_DONE | ST_IRQ);
+        busy_cycles_ = cycle_ - cmd_cycle_;
+    }
+
     void Engine::command(uint8_t cmd, uint8_t regsel, uint8_t fmt, const uint8_t *opbuf)
     {
         if (opbuf)
@@ -640,8 +682,8 @@ namespace ooe::emu::ooap
         errcode_ = 0;
         status_ = static_cast<uint8_t>((status_ | ST_BUSY) & ~(ST_DONE | ST_ERR));
         host_pending_ = true;
-        fmt_latch_ = fmt & 0x0F;
-        text_ptr_ = 0;
+        // its RSEL and argument selection, format latch and text pointer take effect when CJV serves it (ooap
+        // issue 37): a job mid-element keeps its own until its jnext
         cmd_cycle_ = cycle_;
     }
 
@@ -656,7 +698,6 @@ namespace ooe::emu::ooap
         units_ = j.units;
         job_active_ = true;
         count_ = j.count;
-        fmt_latch_ = j.fmt & 0x0F;
         text_ptr_ = packed() ? 4 * static_cast<unsigned>(units_[0].index & 1) : 0;
         job_pending_ = true;
         status_ = static_cast<uint8_t>((status_ | ST_JOBS) & ~ST_IDLE);
@@ -688,7 +729,7 @@ namespace ooe::emu::ooap
         case OOAP_COND_JOB: return job_pending_;
         case OOAP_COND_Q0: return mant_.q() & 1;
         case OOAP_COND_HALF: return packed() && (units_[0].index & 1);
-        case OOAP_COND_HALT: return halt_request_;
+        case OOAP_COND_HALT: return !(control_ & CT_RUN); // the host's halt request: CONTROL's RUN clear
         default: return false; // NEVER
         }
     }
@@ -696,8 +737,8 @@ namespace ooe::emu::ooap
     std::pair<uint64_t, unsigned> Engine::args() const
     {
         // the exponent: FMT in bits 0-3, ROUND in 4 and SINGLE in 7; the mantissa: the command's (REGSEL in byte
-        // 2, CMD in byte 4) while one runs, else the job's (FLAGS, PARAM, SCALAR, FMT, OP in bytes 0-4)
-        if (status_ & ST_BUSY)
+        // 2, CMD in byte 4) while one is served, else the job's (FLAGS, PARAM, SCALAR, FMT, OP in bytes 0-4)
+        if (serving_)
             return {uint64_t{regsel_} << 16 | uint64_t{cmd_} << 32, static_cast<unsigned>(cmd_fmt_ | cmd_mode_)};
         if (job_active_)
             return {uint64_t{job_.flags} | uint64_t{job_.param} << 8 | uint64_t{job_.scalar} << 16 |
@@ -816,6 +857,13 @@ namespace ooe::emu::ooap
     {
         if (halted_)
             return false;
+        if (stall_)
+        {
+            ++cycle_;
+            if (--stall_ == 0)
+                end_hle_command();
+            return true;
+        }
         const uint16_t upc = upc_;
         const Microword w = cstore_[upc & (CSTORE_WORDS - 1)];
         const bool skip = skip_break_;
@@ -828,8 +876,8 @@ namespace ooe::emu::ooap
         }
         const unsigned imm = OOAP_FIELD(w, NEXT);
         const unsigned rsel = OOAP_FIELD(w, RSEL);
-        unsigned s = 0, dr = 0; // RSEL's s and d: REGSEL's nibbles while a command runs, else the job's SCALAR
-        if (status_ & ST_BUSY)
+        unsigned s = 0, dr = 0; // RSEL's s and d: REGSEL's nibbles while a command is served, else the job's SCALAR
+        if (serving_)
             s = regsel_ & 7u, dr = (regsel_ >> 4) & 7u;
         else
             s = dr = job_active_ ? (job_.scalar & 7u) : 0u;
@@ -886,7 +934,7 @@ namespace ooe::emu::ooap
         case OOAP_HOST_ERR:
         {
             const auto bits = static_cast<uint8_t>(mr.y);
-            if (status_ & ST_BUSY)
+            if (serving_) // a command's, from its CJV to its DONE; otherwise a job's exception (ooap issue 37)
             {
                 errcode_ |= bits;
                 if (errcode_)
@@ -960,8 +1008,11 @@ namespace ooe::emu::ooap
         const uint16_t mapped = job_active_ ? mapping_[0x100u + job_.op] : NO_ROUTINE;
         const uint16_t vector = mapping_[cmd_];
         const auto dnext = static_cast<uint16_t>(OOAP_FIELD(w, BANK) << 12 | imm);
-        const uint16_t next = seq_.next(seq, cc, dnext, upc_next, mapped, vector);
-        if (seq == OOAP_SEQ_JMAP)
+        const bool serve = seq == OOAP_SEQ_CJV && cc && host_pending_;
+        const bool hle = serve && hle_serve_; // the hybrid: the HLE runs the command (ooap issue 29, D9.2)
+        const uint16_t next = hle ? upc_next : seq_.next(seq, cc, dnext, upc_next, mapped, vector);
+        const bool jmap = seq == OOAP_SEQ_JMAP;
+        if (jmap)
             job_pending_ = false;
         if (seq == OOAP_SEQ_CJV && cc)
             host_pending_ = false;
@@ -1000,6 +1051,8 @@ namespace ooe::emu::ooap
             fmt_latch_ = static_cast<uint8_t>(mr.y & 0x0F);
         else if (vmem == OOAP_VMEM_LDPTR && (imm & 3))
             units_[(imm & 3) - 1].ldptr(sext(mr.y, M_BITS));
+        if (jmap && job_active_) // the job's format, at its JMAP: a command served before it doesn't leave its FMT
+            fmt_latch_ = static_cast<uint8_t>(job_.fmt & 0x0F);
         if (hcode == OOAP_HOST_ENDEL)
         {
             count_ = static_cast<uint16_t>(count_ - 1);
@@ -1009,15 +1062,24 @@ namespace ooe::emu::ooap
         y_latch_ = mr.y;
         e_latch_ = er.y;
         text_ptr_ = (text_ptr_ + text_steps) % TEXT_BYTES;
+        if (serve) // CJV took the command: from here to its DONE it is the command's (ooap issue 37)
+        {
+            serving_ = true;
+            fmt_latch_ = cmd_fmt_;
+            text_ptr_ = 0;
+        }
 
         if (trace_)
             trace_line(upc, w, d, mr.f, er.f);
         ++cycle_;
         upc_ = next;
+        if (hle)
+            stall_ = std::max(1u, hle_serve_()); // the routine's microcycles, its CRTN and DONE in the last
 
         // DONE and a job's end, at this cycle's end
-        if (hcode == OOAP_HOST_DONE && (status_ & ST_BUSY))
+        if (hcode == OOAP_HOST_DONE && serving_)
         {
+            serving_ = false;
             status_ = static_cast<uint8_t>((status_ & ~ST_BUSY) | ST_DONE | ST_IRQ);
             busy_cycles_ = cycle_ - cmd_cycle_;
         }

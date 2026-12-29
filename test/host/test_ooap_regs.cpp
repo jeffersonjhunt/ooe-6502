@@ -39,10 +39,9 @@ TEST(the_card_says_what_it_is)
     CHECK_EQ(c.peek(dp::DEVICE) | c.peek(dp::DEVICE + 1) << 8, OOAP_DEVICE);
     CHECK_EQ(c.peek(dp::MEMSIZE) | c.peek(dp::MEMSIZE + 1) << 8, OOAP_MEMSIZE);
     CHECK_EQ(c.peek(dp::FEATURES), dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_SELFTEST);
-    CHECK_EQ(c.peek(dp::FEATURES + 2), OOAP_F_JOBS); // JOB, and no UCLOAD yet
+    CHECK_EQ(c.peek(dp::FEATURES + 2), OOAP_F_JOBS | OOAP_F_OVERLAYS); // JOB and UCLOAD
     CHECK_EQ(c.peek(dp::FWVER), OOAP_HOST_MAJOR);
-    // host 0.2: the vendored contract is 0.3, whose UCLOAD and OVINFO the model has not yet (ooe-6502 issue 139)
-    CHECK_EQ(c.peek(dp::FWVER + 1), 2);
+    CHECK_EQ(c.peek(dp::FWVER + 1), OOAP_HOST_MINOR);
     CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
     CHECK_EQ(c.read(0x00), 0xFF);
     CHECK_EQ(c.read(0x10), 0xFF);
@@ -57,12 +56,12 @@ TEST(the_allocation_unit_is_a_slot)
     CHECK(size == (std::vector<uint8_t>{2 * OOAP_SLOT, 0, 0, 0}));
 }
 
-TEST(a_job_of_no_operation_is_refused_and_ucload_is_unknown)
+TEST(a_job_of_no_operation_is_refused)
 {
+    // (UCLOAD's own refusals are test_ooap_overlays', since host 0.3)
     Card c;
     CHECK_EQ(call(c, OOAP_JOB, std::vector<uint8_t>(OOAP_J_LEN, 0)), OOAP_E_BADJOB);
     CHECK_EQ(call(c, OOAP_JOB, std::vector<uint8_t>(OOAP_J_LEN + 4, 0)), dp::E_LENGTH);
-    CHECK_EQ(call(c, OOAP_UCLOAD, std::vector<uint8_t>(8, 0)), dp::E_UNKNOWN);
 }
 
 TEST(the_plans_exchange_at_the_monitor)

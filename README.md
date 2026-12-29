@@ -215,12 +215,14 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   *F85008.F8500B              00 00 70 82, 3.75
   ```
 
-  The model is a high-level engine (HLE) of ooap's host contract 0.2, vendored from ooap-0.6 (`ooap/0.6`): every
-  scalar command, the transcendentals, FTOA and ATOF included, and JOB's vector operations over the card's 256 KB, held
-  bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`). Beside it is the card's microcode engine
-  (`ooap_engine.h`: the Am2901 slices, the Am2910 sequencer, the address units and the trace), which runs the
-  vendored bank-0 image (`ap.mc`) and an overlay, held to ooap's own simulator microcycle by microcycle
-  (`test_ooap_engine`). Nothing runs on it yet: overlay operations and UCLOAD come next (ooe-6502 issue 139).
+  The model is ooap's host contract 0.3, vendored from ooap-0.6 (`ooap/0.6`). A high-level engine (HLE) runs every
+  scalar command, the transcendentals, FTOA and ATOF included, and JOB's built-in vector operations over the card's
+  256 KB, held bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`). The card's microcode engine
+  (`ooap_engine.h`: the Am2901 slices, the Am2910 sequencer, the address units and the trace) runs a microcode
+  overlay's operations over the vendored bank-0 image (`ap.mc`, compiled in), held to ooap's own simulator microcycle
+  by microcycle (`test_ooap_engine`): UCLOAD loads an overlay by DMA, OVINFO names it, and its JOB holds the ring for
+  the card's own microcycles; a scalar command written meanwhile is served at the overlay's jnext by the HLE
+  (`test_ooap_overlays`; ooe-6502 issue 139).
 
 ## Running headless
 

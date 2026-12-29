@@ -19,8 +19,9 @@ them (OPBUF and ERRCODE after a command, a job's REPLY, a handle's bytes, the re
     # > until-end                 run until the job ends
 
 The example overlay (ooap's ucode/examples/example.uc) and deep.mc (ooap's test_usim.py's deepest allowed call
-path) are assembled against the vendored calls.sym, and written beside the traces. The standard library only;
-ooap's tools are read from OOAP_TREE, which must be at the pin.
+path) are assembled against the vendored calls.sym, and written beside the traces; so is scratch.mc, which no trace
+runs: test_ooap_overlays' overlay that wrongly keeps a value in R9 across jnext (ooap issue 29, RD29-14). The
+standard library only; ooap's tools are read from OOAP_TREE, which must be at the pin.
 """
 
 import argparse
@@ -51,6 +52,23 @@ loop:   seq=CJS next=fldv
 step:   seq=CJS next=jnext
         seq=CRTN
 .mapjob $80 op
+"""
+
+# An overlay that keeps an element in R9, a scalar routine's register, across its jnext (ooap issue 29, RD29-14):
+# right only while no scalar command is served there. $80: D = A, element by element, through R9.
+SCRATCH = """\
+.bank 1
+.name SCRATCH
+.revision 1
+.context job
+keep:   seq=CJS next=jargs
+kloop:  vmem=RDA+
+        dsrc=VMEM b=RW mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR
+        seq=CJS next=jnext
+        a=RW mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRD+ host=ENDEL
+        seq=CJP cond=CZERO next=jend
+        seq=CJP next=kloop
+.mapjob $80 keep
 """
 
 
@@ -247,9 +265,10 @@ def make(tree, folder):
     calls = vendored() / "calls.sym"
     assemble(tree, tree / "ucode" / "examples" / "example.uc", calls, folder / "example.mc")
     with tempfile.TemporaryDirectory() as tmp:
-        src = pathlib.Path(tmp) / "deep.uc"
-        src.write_text(f'.include "{tree / "ucode" / "names.uc"}"\n' + DEEP)
-        assemble(tree, src, calls, folder / "deep.mc")
+        for name, text in (("deep", DEEP), ("scratch", SCRATCH)):
+            src = pathlib.Path(tmp) / f"{name}.uc"
+            src.write_text(f'.include "{tree / "ucode" / "names.uc"}"\n' + text)
+            assemble(tree, src, calls, folder / f"{name}.mc")
     image = (vendored() / "ap.mc").read_bytes()
     for name, steps in RUNS.items():
         (folder / f"{name}.trace").write_text(run(usim, mcfile, image, steps(), folder))
