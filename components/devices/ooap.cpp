@@ -103,7 +103,10 @@ namespace ooe::emu
     {
         engine_.attach_memory(memory(), memory_size());
         engine_.set_hle([this] {
-            // the command served at the CJV: the HLE runs it as it was written (its REGSEL, FMT and mode)
+            // the command served at the CJV: the HLE runs it as it was written (its REGSEL, FMT and mode), on the
+            // registers as the overlay has left them (R150-1)
+            from_engine();
+            served_ = state_.r;
             next_ = state_;
             next_err_ = 0;
             return run(cmd_, cmd_regsel_, cmd_fmt_, cmd_control_, next_err_);
@@ -321,7 +324,7 @@ namespace ooe::emu
             // written while an overlay op runs: BUSY now, and served at its jnext (ooap issue 29, D9.2)
             busy_ = cmd_in_engine_ = true;
             cmd_ = cmd, cmd_regsel_ = regsel_, cmd_fmt_ = fmt_, cmd_control_ = control_;
-            to_engine();
+            buffers_to_engine(); // not R0-R7: the overlay's own until the command is served (R150-1)
             engine_.command(cmd, regsel_, fmt_, state_.opbuf.data());
             return;
         }
@@ -549,7 +552,7 @@ namespace ooe::emu
         {
             cmd_in_engine_ = false;
             finish();
-            to_engine();
+            served_to_engine();
         }
         if (!engine_.job_ends().empty())
         {
@@ -568,8 +571,29 @@ namespace ooe::emu
             put_[i] = engine_form(state_.r[i]);
             engine_.set_register(i, put_[i][0], put_[i][1], static_cast<unsigned>(put_[i][2]));
         }
+        buffers_to_engine();
+    }
+
+    void Ooap::buffers_to_engine()
+    {
         engine_.set_opbuf(state_.opbuf);
         std::copy(state_.text.begin(), state_.text.end(), engine_.text().begin());
+    }
+
+    void Ooap::served_to_engine()
+    {
+        // only what the served command wrote: R[d], R[d+1] for FATAN2, OPBUF and TEXT; the rest are the overlay's
+        const unsigned d = cmd_regsel_ >> 4 & 7;
+        const bool two = (cmd_ & OP_MASK) == FATAN2 && d < 7;
+        for (unsigned i = d; i <= d + (two ? 1u : 0u); ++i)
+        {
+            const ooap::Value &v = state_.r[i], &was = served_[i];
+            if (v.neg == was.neg && v.exp == was.exp && v.mant == was.mant)
+                continue; // unchanged: the engine keeps its own, which may hold more than the HLE's form
+            put_[i] = engine_form(v);
+            engine_.set_register(i, put_[i][0], put_[i][1], static_cast<unsigned>(put_[i][2]));
+        }
+        buffers_to_engine();
     }
 
     void Ooap::from_engine()

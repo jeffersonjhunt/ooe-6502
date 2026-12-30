@@ -12,8 +12,9 @@ and OVINFO ($20-$2F), or refuses it with E_DATA or E_UCNEED and the reason at +4
 or a reset during the transfer does. Every JOB waits while the transfer is open. An overlay operation ($80-$BF) has the
 front end's checks and runs on the microcode engine over bank 0's image, compiled in from the vendored `ap.mc` (the
 Mac's copy in `apps/mac/Core/gen`), holding the ring until its last microcycle, whose tick its REPLY comes at. A scalar
-command written meanwhile is BUSY at once and served at the overlay's jnext by the HLE, after which the engine sets the
-scratch state a scalar routine may change to one fixed pattern. UPC shows the engine's address with its bank, and UBRK
+command written meanwhile is BUSY at once and served at the overlay's jnext by the HLE, on the registers as the
+overlay left them; only what it wrote (R[d], R[d+1] for FATAN2, OPBUF, TEXT) goes back to the engine, which then sets
+the scratch state a scalar routine may change to one fixed pattern. UPC shows the engine's address with its bank, and UBRK
 halts it. The engine follows ooap's main (issue 37): a command's register selection, argument latch, format latch and
 text pointer take effect when CJV serves it, and HOST ERR goes to ERRCODE only then; a job's format latch loads at its
 JMAP. CONTROL's RESET leaves a running overlay job to go on (DP_CTRL's RESET stops it), RUN clear halts the engine and

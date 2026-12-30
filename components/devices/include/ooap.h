@@ -181,6 +181,10 @@ namespace ooe::emu
         /// R0-R7 and OPBUF from the HLE to the engine; and back, the registers the engine changed.
         void to_engine();
         void from_engine();
+        /// OPBUF and TEXT to the engine, not the registers.
+        void buffers_to_engine();
+        /// After a command served at an overlay's jnext: only what it wrote goes back to the engine (R150-1).
+        void served_to_engine();
 
         timebase::ClockDomain clock_;
         State state_{}, next_{};
@@ -203,5 +207,7 @@ namespace ooe::emu
         uint8_t cmd_{0}, cmd_regsel_{0}, cmd_fmt_{0}, cmd_control_{0}; ///< that command, as written
         /// R0-R7 as last put in the engine (mantissa, exponent, sign), to see which the overlay changed.
         std::array<std::array<uint64_t, 3>, 8> put_{};
+        /// R0-R7 as the served command found them, to see which it wrote.
+        std::array<ooap::Value, 8> served_{};
     };
 } // namespace ooe::emu

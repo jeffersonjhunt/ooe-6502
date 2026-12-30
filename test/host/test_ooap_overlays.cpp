@@ -6,7 +6,8 @@
  * ooe-6502 issue 139 (APE4b; ooap issue 29's design, D3-D5 and D9), held to ooap's vendored host contract
  * (ooap/0.6/ooap.h). The overlays are the trace runs' (test/host/ooap_traces, made by tools/ooap_traces.py with
  * ooap's uasm.py): example.mc (BSEARCH at $80, IADD at $81), deep.mc ($80 a copy through fldv and fstv) and
- * scratch.mc ($80 a copy that wrongly keeps each element in R9 across its jnext). Every transfer goes a byte at a
+ * scratch.mc ($80 a copy that wrongly keeps each element in R9 across its jnext), mid.mc (a copy with words between
+ * its read and its store) and acc.mc ($80 a sum kept in R2 across its jnext). Every transfer goes a byte at a
  * time through the card's DMA side, with CTRL's DRQ. Time is the card's own: each case runs it on to the card's next
  * events, never by a clock of its own; the one case about when a REPLY comes compares the card with a second engine
  * running the same job, a count of microcycles that is content, not a figure.
@@ -17,6 +18,7 @@
 #define OOAP 0 // the registers' names as offsets in the card's block
 #include "../../ooap/0.6/ooap.h"
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -692,6 +694,73 @@ TEST(control_reset_keeps_a_running_overlay_job)
     run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)).has_value(); });
     CHECK(r && r->status == 0);
     CHECK(from_i32(c.handle_read(2, 0, 64)) == xs);
+}
+
+namespace
+{
+    struct AccEnd
+    {
+        std::array<uint64_t, 3> r2;   ///< the engine's R2: mantissa, exponent, sign
+        std::vector<uint8_t> fst;     ///< FST R2's OPBUF, in MBF40, after the job
+        std::vector<uint8_t> fst3;    ///< FST R3's OPBUF, in MBF40, after the job
+    };
+    void scalar(Card &c, uint8_t regsel, uint8_t cmd, const uint8_t (&mbf40)[5])
+    {
+        c.write(OOAP_FMT, OOAP_FMT_MBF40);
+        for (unsigned i = 0; i < 5; ++i)
+            c.write(OOAP_OPBUF + i, mbf40[i]);
+        c.write(OOAP_REGSEL, regsel);
+        c.write(OOAP_CMD, cmd);
+    }
+    std::vector<uint8_t> fst(Card &c, uint8_t s)
+    {
+        c.write(OOAP_FMT, OOAP_FMT_MBF40);
+        c.write(OOAP_REGSEL, s);
+        CHECK_EQ(c.command(OOAP_C_FST), 0);
+        std::vector<uint8_t> b;
+        for (unsigned i = 0; i < 5; ++i)
+            b.push_back(c.peek(OOAP_OPBUF + i));
+        return b;
+    }
+    /// acc.mc's sum in R2 from 1.0 over 8 elements; with `served`, FLD R3 = 2.0 is written part-way through.
+    AccEnd acc_run(bool served)
+    {
+        Card c;
+        Seen seen;
+        CHECK_EQ(ucload(c, seen, overlay_file("acc.mc")).status, 0);
+        copy_operands(c, seen, {0, 0, 0, 0, 0, 0, 0, 0});
+        const uint8_t one[5] = {0x81, 0x00, 0x00, 0x00, 0x00}, two[5] = {0x82, 0x00, 0x00, 0x00, 0x00};
+        c.write(OOAP_FMT, OOAP_FMT_MBF40);
+        for (unsigned i = 0; i < 5; ++i)
+            c.write(OOAP_OPBUF + i, one[i]);
+        c.write(OOAP_REGSEL, 0x20);
+        CHECK_EQ(c.command(OOAP_C_FLD), 0); // R2 = 1.0
+        CHECK(c.host_command(OOAP_JOB, TAG, job(0x80, 8, 1, 0, 2)));
+        if (served)
+        {
+            CHECK(run_until(c, seen, [&] { return c.engine().job_done() >= 3; }));
+            scalar(c, 0x30, OOAP_C_FLD, two); // R3 = 2.0, served at the overlay's next jnext
+        }
+        std::optional<DpCard::Event> r;
+        run_until(c, seen, [&] { return (r = seen.next(dp::EV_REPLY)).has_value(); });
+        CHECK(r && r->status == 0);
+        CHECK_EQ(c.peek(OOAP_STATUS) & OOAP_ST_BUSY, 0);
+        AccEnd e{{c.engine().mantissa().reg(2), c.engine().exponent().reg(2), c.engine().sign(2)}, fst(c, 0x02),
+                 fst(c, 0x03)};
+        return e;
+    }
+} // namespace
+
+TEST(a_command_served_at_jnext_keeps_the_overlays_registers)
+{
+    // The failure it guards: a host command served during an overlay job wiping the overlay's registers, or reading
+    // them stale (R150-1). acc.mc adds 1 to R2's exponent each element, so R2 = 1.0 ends as 256; FLD R3, which has
+    // nothing to do with R2, is served part-way. R2 and FST R2 must be what a run with no command gives.
+    const AccEnd quiet = acc_run(false), served = acc_run(true);
+    CHECK(served.r2 == quiet.r2);
+    CHECK(served.fst == quiet.fst);
+    CHECK(quiet.fst == (std::vector<uint8_t>{0x89, 0x00, 0x00, 0x00, 0x00})); // 256: the sum itself
+    CHECK(served.fst3 == (std::vector<uint8_t>{0x82, 0x00, 0x00, 0x00, 0x00})); // the command's own work
 }
 
 int main() { return ooe::test::run_all(); }
