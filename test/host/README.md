@@ -3,7 +3,7 @@
 Tests for the CPU cores, the devices, the machines (the OO-1 on its 1.0 kit, the OO-2 on its kits and its proof
 machine, the Apple-1, Ben Eater's) and the apps. They need a C++20 compiler; `python3` (for the app and tools suites) is optional. The Apple-1 and
 Eater suites run our own test ROMs, committed built in `roms/` with their sums (`roms/MANIFEST`, held by
-`tools/check_kit.py`; `make -C test/host/roms check` reassembles them with cc65 and compares). From the
+`tools/check_kit.py`; `make -C test/host/roms check` reassembles them with oocc's ca65 and ld65 and compares). From the
 repository's root:
 
 ```sh

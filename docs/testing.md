@@ -174,8 +174,9 @@ chosen, `make -C docs check` if `docs` is, the WebAssembly build, vitest, the pa
 Chromium and WebKit's smoke set if `web` is, interop if `oodos` or `sd` is, and the GW-BASIC locale check
 (`tools/gwlocale.sh`, the step `gwbasic-locale`) if `gwlocale` is. Before any of it, it checks for the
 tools those need (docker for the WebAssembly build when no emcc is on the PATH; oocc's ca65 and ld65 for
-`test_disasm`, built by `tools/oocc.sh` at `tools/oocc.pin` before any configure, on every tier) and fails naming
-what's missing; it fails on a path whose
+`test_disasm`, built by `tools/oocc.sh` at `tools/oocc.pin` before any configure, on every tier; the same tools
+assemble the test ROMs in `test/host/roms`, `make -C test/host/roms check`, though no suite needs them to, as the
+images are committed) and fails naming what's missing; it fails on a path whose
 rule isn't `none` but chose no suite and no step (a `test_foo.cpp` no CMake file registers); and when every
 chosen CTest entry skipped. A misspelt `--exclude` fails the step. Every
 tier's summary counts the entries skipped or not run, by name. If a path is the emulator's C++ or its build (`emulator/**/*.cpp`, `.h`, the CMake files; not

@@ -507,8 +507,8 @@ target_include_directories(test_pacing PRIVATE "${PROJECT_SOURCE_DIR}/apps/emu")
 #
 # Our own small programs for the Apple-1 and Eater machines (roms/: a monitor on the 6821 and on the 6551,
 # the LCD on 8 and 4 lines, a PS/2 keyboard onto the LCD, a walking bit on a 6522's port), committed built,
-# with their sums in roms/MANIFEST (tools/check_kit.py). The suites run the committed images, so no cc65 is
-# needed; `make -C test/host/roms check` reassembles them and compares.
+# with their sums in roms/MANIFEST (tools/check_kit.py). The suites run the committed images, so no assembler is
+# needed; `make -C test/host/roms check` reassembles them with oocc's ca65 and ld65 (tools/oocc.sh) and compares.
 
 set(EMU_TEST_ROMS "${CMAKE_CURRENT_LIST_DIR}/roms")
 
