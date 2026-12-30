@@ -730,7 +730,8 @@ The ledger holds the emulator-level costs only (the owner, 2026-12-01: OODOS's c
 budget alone) and the BIOS's boot to its greeting in frames (test_session; its 15-frame budget, a quarter second,
 stays). The emulator's own speed (emulated MHz) is not in it: it is the host's as much as the code's, so a figure in
 a reviewed file would change with every machine it ran on. The web build's speed is printed by `boot-oo2.mjs`, never held,
-and `trace_probe SCENARIO --bench` measures it by hand.
+and `trace_probe SCENARIO --bench` measures it by hand. A speed figure is the host's: on the fleet's runner it is a
+run on a quiet host (`tools/bench/speed.sh` with `--quiet-host`, AGENTS.md).
 
 `OOE_MEASURE=1` (the owner, 2026-12-18, from the test audit): the measurements kept out of the gate are taken and
 printed, never checked: the demo's golden frames (`test_bios`) and the OO-2 web build's speed (`boot-oo2.mjs`).
