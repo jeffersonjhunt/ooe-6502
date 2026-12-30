@@ -175,9 +175,12 @@ tools/make_mp3_fixtures.sh                      sound
 tools/web_build.sh                              web
 tools/perf_ledger.py                            none
 tools/bench/                                    none
-# oocc's ca65 and ld65 at their pin, test_disasm's round trips' (tools/oocc.sh; tools/check.sh builds it).
-tools/oocc.sh                                   test_disasm
-tools/oocc.pin                                  test_disasm
+# oocc's ca65 and ld65 at their pin, test_disasm's round trips' (tools/oocc.sh; tools/check.sh builds it and gives
+# every configure its folder). A pin move, and a change to how the pin is taken, is gated with no names, the whole
+# gate (the hub's rule, R144-2): a rule of `all` gives `native sanitize web`, the whole gate, for any path
+# (tools/test_map.py select, R146-1), so `tools/check.sh changed` chooses the same.
+tools/oocc.sh                                   all
+tools/oocc.pin                                  all
 
 # --- the OO-1 1.0 kit (frozen: tools/check_kit.py holds it to its MANIFEST) ---------------------------
 # The machine file builds every backplane suite's machine; the ROM is what they boot (Apple II mode the IIe suite's;

@@ -35,8 +35,8 @@
  * and a beep: CTRL's RESET), dropping a half-written record; $C818's $A2 BEEP
  * and $A3 STOPALL wait for the card and its reply, with time-outs.
  *
- * The ROM is assembled by this build with ca65/ld65, as backplane/bios's
- * Makefile does; without cc65 the suite skips.
+ * The ROM is the OO-1 kit's, as oo-1 built it (cmake/roms.cmake), copied
+ * into the build at configure; without it the suite skips.
  */
 
 #include "harness.h"
@@ -3018,7 +3018,7 @@ int main()
 {
     if (!std::ifstream(EMU_BIOS_ROM))
     {
-        std::printf("SKIP: %s not built (needs ca65/ld65)\n", EMU_BIOS_ROM);
+        std::printf("SKIP: %s not there (the OO-1 kit's, copied at configure: cmake/roms.cmake)\n", EMU_BIOS_ROM);
         return SKIP;
     }
     return run_all();

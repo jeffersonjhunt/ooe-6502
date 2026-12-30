@@ -6,7 +6,7 @@
  * The backplane machine with the BIOS, run in budgets of one 60 Hz frame
  * at 7.16 MHz, talked to only through Session: serial in and out, the
  * panel's switches and keys, the card's SPI registers, the lamps and the
- * trace ring. Without cc65 the BIOS is not built and the suite skips.
+ * trace ring. Without the kit's BIOS (cmake/roms.cmake) the suite skips.
  * And a break on the serial line (send_break(), the apps' Send Break: ooe-6502 issue 64), in order with the keys.
  */
 
@@ -970,7 +970,7 @@ int main()
 {
     if (!std::ifstream(EMU_BIOS_ROM))
     {
-        std::printf("SKIP: %s not built (needs ca65/ld65)\n", EMU_BIOS_ROM);
+        std::printf("SKIP: %s not there (the OO-1 kit's, copied at configure: cmake/roms.cmake)\n", EMU_BIOS_ROM);
         return SKIP;
     }
     return run_all();
