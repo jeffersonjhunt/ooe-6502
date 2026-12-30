@@ -4,8 +4,8 @@
  * @file ooap_engine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-AP's microcode engine: the Am2901 slices, the Am2910 sequencer, the address units, and the trace.
- * @version 0.2.0
- * @date 2026-12-29
+ * @version 0.3.0
+ * @date 2026-12-30
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -19,19 +19,23 @@
  *   file, Q, the eight sources, the eight functions and the eight destinations with the RAM and Q shifters.
  * - Am2910: the sixteen instructions, the 12-bit register/counter, the 5-deep stack with its full and empty
  *   behaviour, and a bank bit beside every address it holds, so a call from bank 1 into bank 0 returns to bank 1.
- * - AddressUnit: an element's index and stride, bounded by its handle (LDPTR, and the outside bit).
- * - Engine: the rest of the datapath (the D bus and its sources, the crossbar, the aligner, the leading-zero count,
- *   the multiplier, the sign unit, the flags and sticky, vector memory's latch, the ROM index, the format latch,
- *   the text pointer, the element counter) and the host's side the microcode sees: CMD, REGSEL, FMT, OPBUF, TEXT,
- *   ERRCODE, BUSY and DONE, and a job handed over by the front end. The front end itself (the ring, a JOB's checks,
+ * - AddressUnit: an element's index in elements of its width (1, 2, 4 or 8 bytes), its stride, its row's start and
+ *   pitch, bounded by its handle, in its mode (linear, circular, bit-reversed), with a built-in operation's group
+ *   width, own rows and indexed LDPTR; 20-bit indices (LDPTR, and the outside bit).
+ * - Engine: the rest of the datapath (the D bus and its sources, the crossbar with the raw formats and ARGS2, the
+ *   barrel shifter, the leading-zero count, the 32 x 32 multiplier and its four parts, the sign unit with DSTEP and
+ *   TSTLT, the flags and sticky, vector memory's latch, the ROM index, the format latch, the text pointer, the
+ *   element and row counters) and the host's side the microcode sees: CMD, REGSEL, FMT, OPBUF, TEXT, ERRCODE, BUSY
+ *   and DONE, and a job handed over by the front end, JOB's 44 bytes. The front end itself (the ring, a JOB's checks,
  *   UCLOAD) is the card's, not the engine's (ooe-6502 issue 139).
  *
- * As ooap's main has the pages since 0.6 (ooap issue 37): a command's RSEL and argument latch (format 9) are its own
- * while it is served, from the CJV that takes its routine to its DONE, and its format latch and text pointer are set
- * at that CJV, not at its CMD write (BUSY is); HOST ERR goes to ERRCODE only while a command is served; and a job's
- * format latch loads at its JMAP. ooap's main changed usim.py and the pages there, not the microcode: the vendored
- * image stays 0.6's, and the traces usim.py writes at main are the committed ones. COND E, the host's halt request, is
- * CONTROL's RUN clear (the card halts between microcycles then; a STEP runs a word with it set).
+ * Firmware 0.3, ooap-0.7 (ooe-6502 issue 159; ooap issue 46): MSEL's product parts (HI40, FIX, LO32, HI32), the
+ * aligner's shifts by bits (0-40, a right shift's bits out into sticky), SGN DSTEP and TSTLT, the crossbar's INT32HI,
+ * RAWS, RAWU and ARGS2, COND AODD (A's index odd), and the address units' widths, modes and rows. A command's RSEL
+ * and argument latches are its own while it is served, from the CJV that takes its routine to its DONE, and its
+ * format latch and text pointer are set at that CJV, not at its CMD write (BUSY is; ooap issue 37); HOST ERR goes to
+ * ERRCODE only while a command is served; and a job's format latch loads at its JMAP. COND E, the host's halt
+ * request, is CONTROL's RUN clear (the card halts between microcycles then; a STEP runs a word with it set).
  *
  * Where the pages leave a choice to the build, the engine: keeps an address unit's index at its last place inside
  * the handle when a step takes it outside (only an LDPTR inside brings it back, and only then is it read); takes
@@ -53,7 +57,7 @@ namespace ooe::emu::ooap
     constexpr uint64_t E_MASK = (uint64_t{1} << E_BITS) - 1;
     constexpr unsigned BANK_WORDS = 4096, CSTORE_WORDS = 2 * BANK_WORDS, MAP_ENTRIES = 512;
     constexpr uint16_t NO_ROUTINE = 0x0001; ///< where a mapping entry an image doesn't name points: the trap
-    constexpr uint32_t VMEM_SLOTS = 32768, SLOT_BYTES = 8;
+    constexpr uint32_t VMEM_SLOTS = 131072, SLOT_BYTES = 8; ///< 1 MB (ooap issue 46)
     constexpr unsigned TEXT_BYTES = 32;
 
     /// A 72-bit microword: bits 71-64 in `hi`, 63-0 in `lo`.
@@ -73,13 +77,15 @@ namespace ooe::emu::ooap
     class Am2901
     {
     public:
-        /// The shift fill: a fixed bit, or this cycle's carry out of the group, or its F's top bit.
+        /// The shift fill: a fixed bit, or this cycle's carry out of the group, or its F's top bit, or that bit
+        /// inverted (SGN DSTEP's quotient bit).
         enum class Fill : uint8_t
         {
             ZERO,
             ONE,
             COUT,
             SIGN,
+            NOT_SIGN,
         };
 
         /// One microcycle's work, before anything is written: what the cycle's end commits.
@@ -147,22 +153,58 @@ namespace ooe::emu::ooap
         uint16_t r_{0};
     };
 
-    /// An address unit (docs/microword.md, "VMEM"): an element's index into vector memory (the slot, or slot x 2 +
-    /// half with PACKED), its stride, and its handle's bounds: its first element `lo` and its elements `size`; and
-    /// the job's start, the operand's first element. Outside the handle, a read gives 0 and a write is dropped.
+    /// An address unit (docs/microword.md, "VMEM"; ooap issue 46, H2-H5): an element's index into vector memory, in
+    /// elements of the unit's width (1, 2, 4 or 8 bytes: element i is bytes i x width on), its stride, and its
+    /// handle's bounds: its first element `lo` and its elements `size`; the job's start, the operand's first element;
+    /// its row's start and its pitch; and its mode: linear, circular (every index taken modulo the handle) or
+    /// bit-reversed (a row's group n at the row's start plus n with its low `bits` bits reversed, times the stride).
+    /// Outside the handle, a read gives 0 and a write is dropped, until an LDPTR or a row's start inside it.
+    ///
+    /// From a built-in operation the front end also sets the group width `w` (a step goes through a group's
+    /// elements before moving on by stride x w; a row by pitch x w), `own_rows` (COUNT, where the unit runs its rows
+    /// by its own steps: VCOMPRESS's D, VEXPAND's A) and `indexed` (LDPTR places it at the row's start plus
+    /// Y x stride x w: VGATHER's B, VSCATTER's and VHIST's D). An overlay's units have none of these.
     struct AddressUnit
     {
-        int64_t index{0};
-        int64_t stride{0};
-        int64_t lo{0};
-        int64_t size{0};
-        int64_t start{0};
-        bool outside{true};
+        static constexpr uint8_t LINEAR = 0, CIRCULAR = 1, BITREV = 2;
 
-        /// RDx+ and WRx+: a step by the stride, or outside if it leaves the handle (the index stays).
+        int64_t index{0};
+        int64_t stride{0}; ///< 16 bits, signed
+        int64_t lo{0};
+        int64_t size{int64_t{VMEM_SLOTS}};
+        int64_t start{0};
+        bool outside{false};
+        unsigned width{8};    ///< bytes an element: WIDTHS's 8, 4, 2 or 1
+        uint8_t mode{LINEAR}; ///< MODES's code for the unit
+        unsigned bits{0};     ///< a bit-reversed unit's bits: PARAM's high byte
+        int64_t pitch{0};     ///< 24 bits, signed
+        unsigned w{1};        ///< the group width
+        unsigned own_rows{0}; ///< COUNT where the unit runs its rows by its own steps, else 0
+        bool indexed{false};  ///< LDPTR by Y x stride x w from the row's start
+        int64_t row{0};       ///< the row's start, an index
+        int64_t group{0};     ///< the group's first element, an index
+        int64_t n{0};         ///< the group's number in its row (a bit-reversed unit's)
+        unsigned part{0};     ///< the element's place in its group
+        unsigned own{0};      ///< the groups stepped in this row (own_rows)
+
+        /// The element's first byte in vector memory.
+        int64_t address() const { return index * static_cast<int64_t>(width); }
+        /// The job's start, as the front end places a unit: at `index` if it is inside the handle (a circular
+        /// unit's modulo it, its start then that element), else outside; its row and group there.
+        void begin();
+        /// RDx+ and WRx+: to the group's next element; from its last, on by stride x w (a bit-reversed unit to its
+        /// row's next group, bit-reversed), or after own_rows groups to its next row. A step never comes back
+        /// inside: only LDPTR and a row's start do.
         void step();
-        /// LDPTR: the job's start + y, at full width, checked against the handle.
+        /// A row's end (ENDEL with rows to go), or a unit's own: the row's start plus pitch x w.
+        void next_row();
+        /// LDPTR: the job's start + y (21 bits signed, else outside), checked against the handle, never wrapped;
+        /// an indexed unit to its row's start + y x stride x w (y bit-reversed in a bit-reversed unit).
         void ldptr(int64_t y);
+
+    private:
+        int64_t wrap(int64_t i) const;
+        void place(int64_t i);
     };
 
     /// A `.MC` file (ooap's contracts/firmware.md, format version 2), read.
@@ -216,18 +258,24 @@ namespace ooe::emu::ooap
         static constexpr uint8_t MODE_BITS = 0x90; ///< CONTROL's ROUND and SINGLE
         static constexpr uint8_t CT_RUN = 0x02;    ///< CONTROL's RUN: clear, COND E's host halt request
         static constexpr uint16_t NO_EXCEPTION = 0xFFFF;
-        static constexpr uint8_t FMT_INT32HI = 8, FMT_ARGS = 9, FMT_BYTE = 10;
+        static constexpr uint8_t FMT_INT32HI = 8, FMT_ARGS = 9, FMT_BYTE = 10, FMT_RAWS = 11, FMT_RAWU = 12,
+                                 FMT_ARGS2 = 13;
 
-        /// A job as the front end hands it over, checked: its arguments and its three address units.
+        /// A job as the front end hands it over, checked: JOB's arguments (contracts/host.md, the 44 bytes) and its
+        /// three address units. Each unit's index (its operand's first element, in elements of its width), stride,
+        /// bounds (lo, size; a handle of 0 has none), pitch, and the built-in operation's w, own_rows and indexed
+        /// are the caller's; submit_job sets its width, mode and bits from WIDTHS, MODES and PARAM, and places it
+        /// (AddressUnit::begin).
         struct JobStart
         {
-            uint8_t op{0}, flags{0}, scalar{0}, param{0}, fmt{0};
-            uint16_t count{0};
-            std::array<AddressUnit, 3> units{}; ///< A, B, D, each with its index, stride and bounds set
+            uint8_t op{0}, flags{0}, widths{0}, fmt{0}, scalar{0}, modes{0};
+            uint16_t count{0}, rows{0}, param{0};
+            std::array<AddressUnit, 3> units{}; ///< A, B, D
         };
 
-        /// A job's end, for its REPLY: the class error of its first exception (0 for none), the elements done (COUNT:
-        /// it ran, contracts/host.md's JOB) and the first exception's element (ENDEL's count when it came).
+        /// A job's end, for its REPLY: the class error of its first exception (0 for none; the lowest class that
+        /// element raised), the elements done (COUNT x ROWS, COUNT with one row: it ran, contracts/host.md's JOB;
+        /// 0 for a class error past OPERR) and the first exception's element (ENDEL's count when it came).
         struct JobEnd
         {
             uint8_t op{0}, status{0};
@@ -335,8 +383,8 @@ namespace ooe::emu::ooap
     private:
         struct Job
         {
-            uint8_t op{0}, flags{0}, scalar{0}, param{0}, fmt{0}, mode{0}, status{0};
-            uint16_t count{0}, done{0}, first{NO_EXCEPTION};
+            uint8_t op{0}, flags{0}, widths{0}, fmt{0}, scalar{0}, modes{0}, mode{0}, status{0};
+            uint16_t count{0}, rows{0}, param{0}, done{0}, first{NO_EXCEPTION};
         };
         struct Flags
         {
@@ -348,11 +396,11 @@ namespace ooe::emu::ooap
             unsigned sign{0}, lost{0};
         };
 
-        bool packed() const { return job_active_ && (job_.flags & 0x10); }
         bool condition(unsigned code) const;
         DBus dbus(const Microword &w, unsigned imm) const;
         uint64_t aligner(unsigned mode, unsigned imm, unsigned &lost) const;
-        std::pair<uint64_t, unsigned> args() const;
+        std::pair<uint64_t, unsigned> args(bool second) const;
+        std::pair<uint64_t, unsigned> product(unsigned part) const;
         void job_exception(unsigned bit);
         void end_hle_command();
         void trace_line(uint16_t upc, const Microword &w, const DBus &d, uint64_t mf, uint64_t ef);
@@ -378,7 +426,8 @@ namespace ooe::emu::ooap
         uint16_t rom_index_{0};
         uint8_t fmt_latch_{0};
         unsigned text_ptr_{0};
-        uint16_t count_{0};
+        uint16_t count_{0}, row_count_{0}, rows_left_{0};
+        unsigned vm_width_{8}; ///< the width of the unit the latch was read through: the raw formats'
         std::array<AddressUnit, 3> units_{};
         uint16_t upc_{0};
 
