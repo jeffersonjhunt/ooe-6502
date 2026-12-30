@@ -402,7 +402,7 @@ namespace ooe::emu
             const unsigned body = s.tag == TAG_DOP ? 4 : s.tag == TAG_JOB ? JOB_LEN : 0;
             if (!body || at + body > len)
                 return Outcome::Done; // an unknown tag, or a step cut off by LEN
-            std::copy(c.args.begin() + at, c.args.begin() + at + body, s.body.begin());
+            std::copy_n(c.args.data() + at, body, s.body.begin());
             at += body;
             steps.push_back(s);
         }

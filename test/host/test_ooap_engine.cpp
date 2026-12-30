@@ -370,18 +370,18 @@ TEST(engine_new_codes_match_usim)
     auto ran = [&words](const std::function<bool(const Microword &)> &is) {
         return std::any_of(words.begin(), words.end(), is);
     };
-    for (const unsigned part : {OOAP_PROD_HI40, OOAP_PROD_FIX, OOAP_PROD_LO32, OOAP_PROD_HI32})
+    for (const unsigned part : {0u + OOAP_PROD_HI40, 0u + OOAP_PROD_FIX, 0u + OOAP_PROD_LO32, 0u + OOAP_PROD_HI32})
         CHECK(ran([part](const Microword &w) { return FIELD(w, DSRC) == OOAP_DSRC_PROD && FIELD(w, MSEL) == part; }));
-    for (const unsigned mode : {OOAP_ALIGN_RIMM, OOAP_ALIGN_LIMM})
+    for (const unsigned mode : {0u + OOAP_ALIGN_RIMM, 0u + OOAP_ALIGN_LIMM})
         for (const unsigned k : {0u, 1u, 7u, 8u, 39u, 40u})
             CHECK(ran([mode, k](const Microword &w) {
                 return FIELD(w, DSRC) == OOAP_DSRC_ALIGN && FIELD(w, ALIGN) == mode && FIELD(w, NEXT) == k;
             }));
-    for (const unsigned sgn : {OOAP_SGN_DSTEP, OOAP_SGN_TSTLT})
+    for (const unsigned sgn : {0u + OOAP_SGN_DSTEP, 0u + OOAP_SGN_TSTLT})
         CHECK(ran([sgn](const Microword &w) {
             return FIELD(w, DSRC) != OOAP_DSRC_PROD && FIELD(w, MSEL) == sgn && (FIELD(w, HOST) & OOAP_HOST_FLAGS);
         }));
-    for (const unsigned fmt : {OOAP_FMT_INT32HI, OOAP_FMT_RAWS, OOAP_FMT_RAWU, OOAP_FMT_ARGS2})
+    for (const unsigned fmt : {0u + OOAP_FMT_INT32HI, 0u + OOAP_FMT_RAWS, 0u + OOAP_FMT_RAWU, 0u + OOAP_FMT_ARGS2})
         CHECK(ran([fmt](const Microword &w) {
             return FIELD(w, DSRC) == OOAP_DSRC_IMM && FIELD(w, VMEM) == OOAP_VMEM_LDFMT && FIELD(w, NEXT) == fmt;
         }));

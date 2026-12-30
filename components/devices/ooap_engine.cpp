@@ -1078,7 +1078,7 @@ namespace ooe::emu::ooap
         {
             // a divide step (ooap issue 46, U3), the mantissa group's: R + S when the latched N is set, else S - R,
             // the carry-in to match; the shift's fill is the quotient bit, this cycle's F's top bit inverted
-            const unsigned mi = (OOAP_FIELD(w, MI) & ~0070u) | (flags_.n ? OOAP_FUNC_ADD : OOAP_FUNC_SUBR) << 3;
+            const unsigned mi = (OOAP_FIELD(w, MI) & ~0070u) | (flags_.n ? 0u + OOAP_FUNC_ADD : 0u + OOAP_FUNC_SUBR) << 3;
             mr = mant_.compute(mi, a, b, d.m, flags_.n ? 0 : 1, Am2901::Fill::NOT_SIGN);
         }
         else
