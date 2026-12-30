@@ -599,6 +599,7 @@ namespace ooe::emu::ooap
         ends_.clear();
         cycle_ = 0; // the trace's cycle: 0 at power-on and FWRESTART (docs/trace.md; ooap issue 42)
         reset();
+        start_trace(); // power-on and FWRESTART start a trace again, from cycle 0 (ooap's docs/trace.md)
         return true;
     }
 
@@ -708,6 +709,12 @@ namespace ooe::emu::ooap
     void Engine::set_trace(std::string *out)
     {
         trace_ = out;
+        start_trace();
+    }
+
+    void Engine::start_trace()
+    {
+        trace_start_ = cycle_; // a trace numbers its first microcycle 0, wherever the run is (docs/trace.md)
         if (trace_)
             *trace_ += "# ooap trace 1\n#    cycle upc  microword          d          ed  mf         ef  flags\n";
     }
@@ -847,7 +854,7 @@ namespace ooe::emu::ooap
         flags[8] = 0;
         char line[128];
         std::snprintf(line, sizeof line, "%10llu %04X %02X%016llX %010llX %03llX %010llX %03llX %s\n",
-                      static_cast<unsigned long long>(cycle_), static_cast<unsigned>(upc), static_cast<unsigned>(w.hi),
+                      static_cast<unsigned long long>(cycle_ - trace_start_), static_cast<unsigned>(upc), static_cast<unsigned>(w.hi),
                       static_cast<unsigned long long>(w.lo), static_cast<unsigned long long>(d.m & M_MASK),
                       static_cast<unsigned long long>(d.e & E_MASK), static_cast<unsigned long long>(mf),
                       static_cast<unsigned long long>(ef), flags);

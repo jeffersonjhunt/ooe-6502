@@ -513,20 +513,39 @@ target_include_directories(test_pacing PRIVATE "${PROJECT_SOURCE_DIR}/apps/emu")
 set(EMU_TEST_ROMS "${CMAKE_CURRENT_LIST_DIR}/roms")
 
 # test_disasm's round trips: oocc's ca65 and ld65 at tools/oocc.pin (ooe-6502 issue 135), as tools/oocc.sh builds
-# them into the cache; tools/check.sh runs it before it configures. Nothing is looked for on PATH, so a stock cc65
-# there is never used. Without them the round trips skip.
+# them into the cache. Nothing is looked for on PATH, so a stock cc65 there is never used.
+# - EMU_OOCC_DIR given (tools/check.sh gives the folder oocc.sh printed): it must hold oocc built at this pin, or the
+#   configure stops. So a gate never skips the round trips for want of them (R144-1).
+# - Not given (a desk configure): the folder oocc.sh would make, if it is there; if not, the round trips skip.
 target_compile_definitions(test_disasm PRIVATE EMU_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
-file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../../tools/oocc.pin" EMU_OOCC_PIN LIMIT_COUNT 1)
-if(NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
-    set(EMU_OOCC_DIR "$ENV{XDG_CACHE_HOME}/ooe-6502/oocc-${EMU_OOCC_PIN}")
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../../tools/oocc.pin" EMU_OOCC_PIN)
+string(REGEX REPLACE "[ \t\r\n]" "" EMU_OOCC_PIN "${EMU_OOCC_PIN}") # (as oocc.sh reads it)
+set(emu_oocc_built "")
+if(DEFINED EMU_OOCC_DIR)
+    if(EXISTS "${EMU_OOCC_DIR}/.built")
+        file(READ "${EMU_OOCC_DIR}/.built" emu_oocc_built)
+        string(STRIP "${emu_oocc_built}" emu_oocc_built)
+    endif()
+    if(NOT emu_oocc_built STREQUAL EMU_OOCC_PIN)
+        message(FATAL_ERROR "test_disasm: EMU_OOCC_DIR (${EMU_OOCC_DIR}) holds no oocc built at tools/oocc.pin "
+                "(${EMU_OOCC_PIN}): run tools/oocc.sh and give the folder it prints")
+    endif()
 else()
-    set(EMU_OOCC_DIR "$ENV{HOME}/.cache/ooe-6502/oocc-${EMU_OOCC_PIN}")
+    if(NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+        set(emu_oocc_dir "$ENV{XDG_CACHE_HOME}/ooe-6502/oocc-${EMU_OOCC_PIN}")
+    else()
+        set(emu_oocc_dir "$ENV{HOME}/.cache/ooe-6502/oocc-${EMU_OOCC_PIN}")
+    endif()
+    if(EXISTS "${emu_oocc_dir}/.built")
+        set(emu_oocc_built "${EMU_OOCC_PIN}")
+        set(EMU_OOCC_DIR "${emu_oocc_dir}")
+    else()
+        message(STATUS "test_disasm: no oocc at ${emu_oocc_dir}, so its round trips skip (sh tools/oocc.sh builds it)")
+    endif()
 endif()
-if(EXISTS "${EMU_OOCC_DIR}/.built")
+if(emu_oocc_built)
     target_compile_definitions(test_disasm PRIVATE
             EMU_CA65="${EMU_OOCC_DIR}/bin/ca65" EMU_LD65="${EMU_OOCC_DIR}/bin/ld65")
-else()
-    message(STATUS "test_disasm: no oocc at ${EMU_OOCC_DIR}, so its round trips skip (sh tools/oocc.sh builds it)")
 endif()
 
 target_compile_definitions(test_rom_boot PRIVATE EMU_A1MON_ROM="${EMU_TEST_ROMS}/a1mon.rom")

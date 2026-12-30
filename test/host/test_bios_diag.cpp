@@ -2360,7 +2360,7 @@ int main()
 {
     if (!std::ifstream(EMU_BIOS_ROM))
     {
-        std::printf("SKIP: %s not built (needs ca65/ld65)\n", EMU_BIOS_ROM);
+        std::printf("SKIP: %s not there (the OO-1 kit's, copied at configure: cmake/roms.cmake)\n", EMU_BIOS_ROM);
         return SKIP;
     }
     return run_all(Clocks::file_only); // the ROM's diagnostics, timed for 8.18 MHz

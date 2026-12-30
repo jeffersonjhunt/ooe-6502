@@ -836,7 +836,9 @@ def cmd_select(args):
         l, s = resolve(tests, p, words, args.base, names)
         labels |= l
         chosen |= s
-        cxx = cxx or is_cxx(p)
+        # A rule of `all` is the whole gate, the sanitizer tier too, whatever the path (R146-1: a pin, a tool every
+        # suite depends on): its words are `native sanitize web`, as for the emulator's C++.
+        cxx = cxx or is_cxx(p) or "all" in words
         what = " ".join(words)
         nothing = examined_nothing(words, s, l, p)
         if nothing:
