@@ -215,9 +215,12 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   *F85008.F8500B              00 00 70 82, 3.75
   ```
 
-  The model is ooap's host contract 0.3, vendored from ooap-0.6 (`ooap/0.6`). A high-level engine (HLE) runs every
-  scalar command, the transcendentals, FTOA and ATOF included, and JOB's built-in vector operations over the card's
-  256 KB, held bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`). The card's microcode engine
+  The model is ooap's host contract 0.4, the 0.7 card, vendored from ooap-0.7 (`ooap/0.7`). A high-level engine (HLE)
+  runs every scalar command, the transcendentals, FTOA and ATOF included, and JOB's built-in vector operations (the
+  44-byte JOB: element widths, rows, circular and bit-reversed address units, the typed integers) over the card's
+  1 MB, held bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`); its lane unit to ooap's
+  `ref.lanes` (`test_ooap_lanes`); and its direct mode, the sixteen vector registers with DIN, DSEEK, DWIN, DOP and
+  prepared programs (PROG_DEF, DRUN), beside the ring (`test_ooap_direct`). The card's microcode engine
   (`ooap_engine.h`: the Am2901 slices, the Am2910 sequencer, the address units and the trace) runs a microcode
   overlay's operations over the vendored bank-0 image (`ap.mc`, compiled in), held to ooap's own simulator microcycle
   by microcycle (`test_ooap_engine`): UCLOAD loads an overlay by DMA, OVINFO names it, and its JOB holds the ring for

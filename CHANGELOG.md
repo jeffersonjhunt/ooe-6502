@@ -5,6 +5,21 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+The OO-AP 0.7 card (ooe-6502 issue 159, ooap issue 46): the model is ooap-0.7's host contract 0.4 (FWVER 0.4,
+MEMSIZE 1 MB), firmware 0.3 and vectors 0.3, vendored in `ooap/0.7`. JOB is 44 bytes: each operand's element width
+(a slot, 4, 2 or 1 bytes), ROWS with a pitch, circular and bit-reversed address units, and the integer formats typed
+(wrap or SAT with OVF, UNSIGNED, a multiply's shift and rounding, ACC's guard bits); the built-in operations are
+ref.jobs' at 0.7, the new ones included (VABS to VAVG, VSCATTER, VSCAN, VHIST, VCMP, VSEL, VCOMPRESS, VEXPAND,
+VCOUNT, the shifts and logic, VRAMP, VFIR, VBIQUAD, VCROSS, VRAND), and VFXMUL and VFXDIV are gone (VMUL and VDIV on
+FIXED). The lane unit runs a slot of 8, 16 or 32-bit lanes as ref.lanes does. The direct mode: sixteen vector
+registers, DIN, DSEEK, DWIN, DOP and the prepared programs (PROG_DEF $21, PROG_FREE $22, DRUN and AUTO), with
+host.md's errors, first-error rule and reset table; a program's JOB step names the registers as handle $FFFF, waits
+for a ring job under way and goes before the next; MEM_FREE of a handle a program names is E_BUSY. PRECMD ($10)
+starts its command on OPBUF's last byte. FXDIV sets OPERR and DZ. FADD, FSUB, FCMP and FMUL take 8 microcycles, FXMUL
+8. The microcode engine is firmware 0.3's (the product parts, bit shifts, DSTEP, TSTLT, the raw formats and ARGS2;
+COND AODD), and its traces are written again at ooap-0.7; an overlay's operation in a program runs on the engine over
+the registers.
+
 Microcode overlays on the OO-AP (ooe-6502 issue 139, ooap issue 29's APE4b): the card is host 0.3 (FWVER), with
 DP_FEATURES's OVERLAYS. UCLOAD checks its command (E_PARAM changes nothing; OOAP_U_EMPTY empties bank 1), empties bank 1
 as its transfer opens, and at XFERDONE checks the `.MC` file whole, in host.md's order, before it writes the entries
