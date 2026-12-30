@@ -15,7 +15,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "../../ooap/0.6/microword.h"
+#include "../../ooap/0.7/microword.h"
 
 // a microword's field, by microword.h's shift and width
 #define OOAP_FIELD(w, NAME) (w).field(OOAP_UW_##NAME##_SHIFT, OOAP_UW_##NAME##_WIDTH)

@@ -4,7 +4,7 @@
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * ooe-6502 issue 139 (APE4b; ooap issue 29's design, D3-D5 and D9), held to ooap's vendored host contract
- * (ooap/0.6/ooap.h). The overlays are the trace runs' (test/host/ooap_traces, made by tools/ooap_traces.py with
+ * (ooap/0.7/ooap.h). The overlays are the trace runs' (test/host/ooap_traces, made by tools/ooap_traces.py with
  * ooap's uasm.py): example.mc (BSEARCH at $80, IADD at $81), deep.mc ($80 a copy through fldv and fstv) and
  * scratch.mc ($80 a copy that wrongly keeps each element in R9 across its jnext), mid.mc (a copy with words between
  * its read and its store) and acc.mc ($80 a sum kept in R2 across its jnext). Every transfer goes a byte at a
@@ -16,7 +16,7 @@
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.6/ooap.h"
+#include "../../ooap/0.7/ooap.h"
 
 #include <array>
 #include <cstddef>

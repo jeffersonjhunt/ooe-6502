@@ -2,7 +2,7 @@ set(EMU_DEVICES_SOURCES acia6551.cpp apple_io.cpp atecc608.cpp backplane_bridge.
 # The OO-AP's bank 0 (ooap.cpp, Ooap::firmware_image()): the vendored ap.mc, compiled in as the card's firmware is
 # in its flash, so a machine file names no path for it. Read here and re-configured when it changes, the vendored
 # file the one source (as components/machine does machines/apple1.machine); the Mac's copy is apps/mac/Core/gen's.
-set(OOAP_FIRMWARE_FILE "${PROJECT_SOURCE_DIR}/ooap/0.6/ap.mc")
+set(OOAP_FIRMWARE_FILE "${PROJECT_SOURCE_DIR}/ooap/0.7/ap.mc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OOAP_FIRMWARE_FILE}")
 file(READ "${OOAP_FIRMWARE_FILE}" OOAP_FIRMWARE_HEX HEX)
 string(LENGTH "${OOAP_FIRMWARE_HEX}" OOAP_FIRMWARE_DIGITS)
@@ -14,7 +14,7 @@ foreach(at RANGE 0 ${OOAP_FIRMWARE_LAST} 32) # 16 bytes a line
     string(APPEND OOAP_FIRMWARE_BYTES "${line}\n")
 endforeach()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/gen/ooap_firmware.inc"
-     CONTENT "// ooap/0.6/ap.mc, made by components/devices/CMakeLists.txt: don't edit it\n${OOAP_FIRMWARE_BYTES}" @ONLY)
+     CONTENT "// ooap/0.7/ap.mc, made by components/devices/CMakeLists.txt: don't edit it\n${OOAP_FIRMWARE_BYTES}" @ONLY)
 
 # Built once a variant (cmake/variants.cmake): emu_devices, plain, and with the tests emu_devices_testhooks, whose
 # test-only fault hooks (hw/diag.md, answer 8: SoundCard::set_ram_fault, D2; the flash's) its generated
