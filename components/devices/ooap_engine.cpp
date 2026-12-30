@@ -682,6 +682,12 @@ namespace ooe::emu::ooap
         vmem_slots_ = bytes / SLOT_BYTES;
     }
 
+    void Engine::attach_registers(uint8_t *vregs, size_t bytes)
+    {
+        vregs_ = vregs;
+        vregs_bytes_ = vregs ? bytes / SLOT_BYTES * SLOT_BYTES : 0;
+    }
+
     bool Engine::boot(const McFile &image)
     {
         if (image.bank != 0)
@@ -1137,11 +1143,16 @@ namespace ooe::emu::ooap
         if (rd || wr)
         {
             AddressUnit &u = units_[(access - OOAP_VMEM_RDA) % 3];
-            const size_t bytes = vmem_slots_ * SLOT_BYTES;
+            // vector memory, then the direct mode's registers after it (the reserved handle's, host 0.4)
+            const size_t bytes = vmem_slots_ * SLOT_BYTES + vregs_bytes_;
             const unsigned width = u.width;
             // the element's first byte, by the unit's width (H2), and its slot's
             const size_t at = bytes ? static_cast<size_t>(floor_mod(u.address(), static_cast<int64_t>(bytes))) : 0;
             const size_t base = at & ~size_t{7};
+            const auto byte = [this](size_t off) {
+                const size_t main = vmem_slots_ * SLOT_BYTES;
+                return off < main ? vmem_ + off : vregs_ + (off - main);
+            };
             if (u.outside || !vmem_) // outside its handle: a read gives 0 and a write is dropped, each with OPERR
             {
                 job_exception(3);
@@ -1153,15 +1164,15 @@ namespace ooe::emu::ooap
                 // a slot, and a byte read, latch the whole slot; a narrower element goes to the latch's start, the
                 // rest 0, or with format 8 (INT32HI) to bytes 4-7 (its first 4 bytes)
                 if (width == 8 || fmt_latch_ == FMT_BYTE)
-                    std::memcpy(vm.data(), vmem_ + base, 8);
+                    std::memcpy(vm.data(), byte(base), 8);
                 else if (fmt_latch_ == FMT_INT32HI)
-                    std::memcpy(vm.data() + 4, vmem_ + at, std::min(width, 4u));
+                    std::memcpy(vm.data() + 4, byte(at), std::min(width, 4u));
                 else
-                    std::memcpy(vm.data(), vmem_ + at, width);
+                    std::memcpy(vm.data(), byte(at), width);
             }
             else if (fmt_latch_ == FMT_BYTE)
             {
-                vmem_[base + text_ptr_ % 8] = static_cast<uint8_t>(mr.y);
+                *byte(base + text_ptr_ % 8) = static_cast<uint8_t>(mr.y);
                 ++text_steps;
             }
             else
@@ -1172,9 +1183,9 @@ namespace ooe::emu::ooap
                 pack(fmt_latch_, mr.y, er.y, sa, buf);
                 const Lanes l = lanes(fmt_latch_);
                 if (l.n && width == 8)
-                    std::memcpy(vmem_ + base + l.at, buf + l.at, l.n);
+                    std::memcpy(byte(base) + l.at, buf + l.at, l.n);
                 else if (l.n)
-                    std::memcpy(vmem_ + at, buf + l.at, std::min(l.n, width));
+                    std::memcpy(byte(at), buf + l.at, std::min(l.n, width));
             }
             vm_width = width;
             if (stepping)

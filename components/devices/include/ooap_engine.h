@@ -286,6 +286,9 @@ namespace ooe::emu::ooap
 
         /// Vector memory, the card's: `bytes` from `vmem`, a whole number of slots.
         void attach_memory(uint8_t *vmem, size_t bytes);
+        /// The direct mode's vector registers (host 0.4): `bytes` from `vregs`, addressed after vector memory's last
+        /// slot, so a unit over the reserved handle $FFFF has its first element at vector memory's size.
+        void attach_registers(uint8_t *vregs, size_t bytes);
 
         /// Power-on and FWRESTART: bank 0 from `image`, bank 1 empty, every entry it doesn't name the trap, the
         /// datapath and the registers cleared. @return false if the file isn't bank 0's
@@ -415,6 +418,8 @@ namespace ooe::emu::ooap
 
         uint8_t *vmem_{nullptr};
         size_t vmem_slots_{0};
+        uint8_t *vregs_{nullptr};
+        size_t vregs_bytes_{0};
 
         Am2901 mant_{M_BITS}, exp_{E_BITS};
         std::array<uint8_t, 16> signs_{};

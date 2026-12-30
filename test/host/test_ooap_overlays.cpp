@@ -171,19 +171,21 @@ namespace
         return out;
     }
 
-    /// JOB's 24 bytes: the op, COUNT, A, B and D (handle, offset 0, stride), FMT 4 (INT32).
+    /// JOB's 44 bytes: the op, COUNT, A, B and D (handle, first element 0, stride), FMT 4 (INT32), slot widths.
     std::vector<uint8_t> job(uint8_t op, uint16_t count, uint16_t a, uint16_t b, uint16_t d, int8_t strb = 1)
     {
         std::vector<uint8_t> j(OOAP_J_LEN, 0);
-        j[0] = op;
-        put16(j, 2, count);
-        put16(j, 4, a);
-        put16(j, 8, b);
-        put16(j, 12, d);
-        j[16] = 1;
-        j[17] = static_cast<uint8_t>(strb);
-        j[18] = 1;
-        j[21] = OOAP_FMT_INT32;
+        j[OOAP_J_OP] = op;
+        j[OOAP_J_FMT] = OOAP_FMT_INT32;
+        put16(j, OOAP_J_COUNT, count);
+        const int8_t strides[3] = {1, strb, 1};
+        const uint16_t handles[3] = {a, b, d};
+        const unsigned at[3] = {OOAP_J_A, OOAP_J_B, OOAP_J_D};
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            put16(j, at[k] + OOAP_JO_HANDLE, handles[k]);
+            put16(j, at[k] + OOAP_JO_STRIDE, static_cast<uint16_t>(static_cast<int16_t>(strides[k])));
+        }
         return j;
     }
 
