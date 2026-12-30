@@ -9,8 +9,8 @@ list to CMake's, from the build's capi/capi_sources.tsv (components/capi/CMakeLi
 time: each library's folder, sources and links). It walks the links from ooe_capi, so the libraries are the
 ones the C API really links, and fails on a link the file doesn't describe; then the two lists must be the
 same files. A source CMake generates is the Mac's copy in apps/mac/Core, and each copy there must be the build's
-own generated file, byte for byte (the plain variant's emu_build_config.h and layout symbol, and
-apple1_machine.inc from machines/apple1.machine).
+own generated file, byte for byte (the plain variant's emu_build_config.h and layout symbol,
+apple1_machine.inc from machines/apple1.machine, and ooap_firmware.inc from the vendored ooap/<release>/ap.mc).
 
 Exit 0 when they agree; 1, with what to change, when they don't; 77 (CTest's skip) without the build's file.
 """
@@ -30,6 +30,7 @@ GENERATED = {
     "variants/plain/include/emu_build_config.h": f"{MAC_CORE}/gen/emu_build_config.h",
     "variants/plain/emu_layout_guard.cpp": f"{MAC_CORE}/emu_layout_guard.cpp",
     "components/machine/gen/apple1_machine.inc": f"{MAC_CORE}/gen/apple1_machine.inc",
+    "components/devices/gen/ooap_firmware.inc": f"{MAC_CORE}/gen/ooap_firmware.inc",
 }
 
 

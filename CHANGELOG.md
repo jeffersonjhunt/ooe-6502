@@ -5,6 +5,22 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+Microcode overlays on the OO-AP (ooe-6502 issue 139, ooap issue 29's APE4b): the card is host 0.3 (FWVER), with
+DP_FEATURES's OVERLAYS. UCLOAD checks its command (E_PARAM changes nothing; OOAP_U_EMPTY empties bank 1), empties bank 1
+as its transfer opens, and at XFERDONE checks the `.MC` file whole, in host.md's order, before it writes the entries
+and OVINFO ($20-$2F), or refuses it with E_DATA or E_UCNEED and the reason at +4 and leaves bank 1 empty, as an XABORT
+or a reset during the transfer does. Every JOB waits while the transfer is open. An overlay operation ($80-$BF) has the
+front end's checks and runs on the microcode engine over bank 0's image, compiled in from the vendored `ap.mc` (the
+Mac's copy in `apps/mac/Core/gen`), holding the ring until its last microcycle, whose tick its REPLY comes at. A scalar
+command written meanwhile is BUSY at once and served at the overlay's jnext by the HLE, on the registers as the
+overlay left them; only what it wrote (R[d], R[d+1] for FATAN2, OPBUF, TEXT) goes back to the engine, which then sets
+the scratch state a scalar routine may change to one fixed pattern. UPC shows the engine's address with its bank, and UBRK
+halts it. The engine follows ooap's main (issue 37): a command's register selection, argument latch, format latch and
+text pointer take effect when CJV serves it, and HOST ERR goes to ERRCODE only then; a job's format latch loads at its
+JMAP. CONTROL's RESET leaves a running overlay job to go on (DP_CTRL's RESET stops it), RUN clear halts the engine and
+is COND E's halt request, and the `.MC` reader refuses an unknown `needs` bit and an overlay's `k` past bank 0's call
+table. `test_ooap_overlays` holds it to the design's cases; the machine files and kits are unchanged.
+
 The OO-AP's microcode engine (ooe-6502 issue 136, ooap issue 29's APE4a): `ooap_engine.h`, the card's datapath one
 microword a microcycle, written from ooap's spec (section 8) and `docs/microword.md`: the 40- and 12-bit Am2901 slice
 groups, the Am2910 with its 5-deep stack and a bank bit beside each entry, the D bus and its sources, the crossbar, the

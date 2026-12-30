@@ -4,7 +4,7 @@
  * @file ooap_engine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-AP's microcode engine: the Am2901 slices, the Am2910 sequencer, the address units, and the trace.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-12-29
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -25,6 +25,13 @@
  *   the text pointer, the element counter) and the host's side the microcode sees: CMD, REGSEL, FMT, OPBUF, TEXT,
  *   ERRCODE, BUSY and DONE, and a job handed over by the front end. The front end itself (the ring, a JOB's checks,
  *   UCLOAD) is the card's, not the engine's (ooe-6502 issue 139).
+ *
+ * As ooap's main has the pages since 0.6 (ooap issue 37): a command's RSEL and argument latch (format 9) are its own
+ * while it is served, from the CJV that takes its routine to its DONE, and its format latch and text pointer are set
+ * at that CJV, not at its CMD write (BUSY is); HOST ERR goes to ERRCODE only while a command is served; and a job's
+ * format latch loads at its JMAP. ooap's main changed usim.py and the pages there, not the microcode: the vendored
+ * image stays 0.6's, and the traces usim.py writes at main are the committed ones. COND E, the host's halt request, is
+ * CONTROL's RUN clear (the card halts between microcycles then; a STEP runs a word with it set).
  *
  * Where the pages leave a choice to the build, the engine: keeps an address unit's index at its last place inside
  * the handle when a step takes it outside (only an LDPTR inside brings it back, and only then is it read); takes
@@ -171,9 +178,29 @@ namespace ooe::emu::ooap
         uint32_t needs{0};
         uint32_t crc{0};
 
-        /// Parse and check a file whole, as contracts/firmware.md says: the magic, the version, the bank (`bank`, or
-        /// either when it is negative), the lengths, the CRC and the entries. @return false, with `why`, if refused
-        static bool parse(const std::vector<uint8_t> &data, int bank, McFile &out, std::string *why = nullptr);
+        /// UCLOAD's reasons (contracts/host.md, XFERDONE's +4), in the order the checks are made.
+        enum Reason : uint8_t
+        {
+            R_NONE = 0,
+            R_MAGIC = 1,
+            R_VERSION = 2,
+            R_BANK = 3,
+            R_LENGTHS = 4,
+            R_CRC = 5,
+            R_ENTRIES = 6,
+            R_NEEDS = 7, ///< a `needs` bit the card doesn't know: E_UCNEED for an overlay, E_FIRMWARE for an image
+            R_CALLS = 8, ///< an overlay's k past bank 0's call table: E_UCNEED
+        };
+        /// The `needs` bits this engine has: bit 0, LDPTR with bounded address units (ooap's docs/microword.md, D6).
+        static constexpr uint32_t KNOWN_NEEDS = 0x1;
+
+        /// Parse and check a file whole, as contracts/firmware.md's "Loading" says, in contracts/host.md's UCLOAD
+        /// order: the magic, the version, the bank (`bank`, or either when it is negative), the lengths, the CRC,
+        /// the entries; then what the card must have: no `needs` bit past KNOWN_NEEDS, and for an overlay, with
+        /// `calls` not negative (bank 0's call table's length), no more than that k. @return false, with `why` and
+        /// `reason`, if refused
+        static bool parse(const std::vector<uint8_t> &data, int bank, McFile &out, std::string *why = nullptr,
+                          Reason *reason = nullptr, int calls = -1);
     };
 
     /// The CRC-32 of contracts/firmware.md: $04C11DB7 reflected, from $FFFFFFFF, inverted.
@@ -187,6 +214,7 @@ namespace ooe::emu::ooap
         static constexpr uint8_t ST_BUSY = 0x80, ST_DONE = 0x40, ST_ERR = 0x20, ST_IRQ = 0x10, ST_JOBS = 0x08,
                                  ST_IDLE = 0x04, ST_HALTED = 0x02, ST_UCODE = 0x01;
         static constexpr uint8_t MODE_BITS = 0x90; ///< CONTROL's ROUND and SINGLE
+        static constexpr uint8_t CT_RUN = 0x02;    ///< CONTROL's RUN: clear, COND E's host halt request
         static constexpr uint16_t NO_EXCEPTION = 0xFFFF;
         static constexpr uint8_t FMT_INT32HI = 8, FMT_ARGS = 9, FMT_BYTE = 10;
 
@@ -219,9 +247,13 @@ namespace ooe::emu::ooap
         bool load_overlay(const McFile &overlay);
         /// Bank 1 emptied: its words 0 and the entries $180-$1BF the trap.
         void empty_overlay();
-        /// The scalar unit reset (CONTROL's RESET, DP_CTRL's RESET): STATUS, ERRCODE, any command or job, the
+        /// DP_CTRL's RESET and /RESET (and the start of power-on's): STATUS, ERRCODE, any command or job, the
         /// pipeline's latches and the sequencer. The registers, OPBUF, TEXT and the stores are kept.
         void reset();
+        /// CONTROL's RESET, the scalar unit's alone (spec, section 4): with no job, as reset(); with one, STATUS's
+        /// command bits, ERRCODE and any command, pending or served (one the HLE serves gives no DONE), and the job
+        /// goes on with its sequencer, its units and its latches.
+        void reset_scalar();
 
         /// CONTROL as the host has written it: ROUND and SINGLE are the mode a command or a job takes at its start.
         void set_control(uint8_t control) { control_ = control; }
@@ -234,6 +266,32 @@ namespace ooe::emu::ooap
         bool step();
         /// Run until `until` holds, the card halts or `max_cycles` pass. @return the microcycles run
         uint64_t run(const std::function<bool(const Engine &)> &until, uint64_t max_cycles);
+
+        /// The hybrid (ooap issue 29, D9.2): with `serve` set, a CJV that serves a command calls it instead of the
+        /// command's routine, and it runs the command elsewhere (the card's HLE) and returns its microcycles. The
+        /// engine spends them, then returns as the routine's CRTN would, sets the scratch state a scalar routine may
+        /// change to SCRATCH's pattern, and ends the command (DONE). Null: every command by its microcode.
+        void set_hle(std::function<unsigned()> serve) { hle_serve_ = std::move(serve); }
+        /// A command the HLE served has ended since the last call (its DONE).
+        bool take_served()
+        {
+            const bool s = served_;
+            served_ = false;
+            return s;
+        }
+        /// Spending a command's microcycles for the HLE.
+        bool stalled() const { return stall_ != 0; }
+        /// What the scratch state is after an HLE-served command (RD29-14): one fixed pattern, never a clock's. A
+        /// card's scalar routine changes R8-R11, Q, sticky, the flags, the format latch, the ROM index and the
+        /// multiplier's latches; the HLE doesn't, so the engine sets them, and an overlay that keeps state there
+        /// across jnext fails here as on the card.
+        struct Scratch
+        {
+            static constexpr uint64_t M = 0xA5A5A5A5A5, Q_M = 0x5A5A5A5A5A;
+            static constexpr uint64_t E = 0xA5A, Q_E = 0x5A5;
+            static constexpr uint8_t FMT = 0x0B; ///< a reserved format: loads give 0
+            static constexpr uint16_t ROM = 0x1A5A;
+        };
 
         /// The trace (ooap's docs/trace.md), appended a line a microcycle to `out`; null for none.
         void set_trace(std::string *out); ///< cycles from 0 here, and again at each boot(), which starts it again
@@ -252,6 +310,17 @@ namespace ooe::emu::ooap
         uint64_t cycle() const { return cycle_; }
         uint64_t busy_cycles() const { return busy_cycles_; }
         bool named(unsigned entry) const { return entry < MAP_ENTRIES && named_[entry]; }
+        /// The mapping RAM's entry `entry` (0-511) and the control store's word at `addr` (bank in bit 12).
+        uint16_t entry(unsigned entry) const { return mapping_[entry % MAP_ENTRIES]; }
+        const Microword &word(uint16_t addr) const { return cstore_[addr % CSTORE_WORDS]; }
+        /// A register as the host's side puts it there (the card's HLE keeping R0-R7 and OPBUF in step).
+        void set_register(unsigned n, uint64_t m, uint64_t e, unsigned sign)
+        {
+            mant_.set_reg(n, m);
+            exp_.set_reg(n, e);
+            signs_[n & 15] = static_cast<uint8_t>(sign & 1);
+        }
+        void set_opbuf(const std::array<uint8_t, 8> &b) { opbuf_ = b; }
         unsigned calls() const { return calls_; }
         const Am2901 &mantissa() const { return mant_; }
         const Am2901 &exponent() const { return exp_; }
@@ -285,6 +354,7 @@ namespace ooe::emu::ooap
         uint64_t aligner(unsigned mode, unsigned imm, unsigned &lost) const;
         std::pair<uint64_t, unsigned> args() const;
         void job_exception(unsigned bit);
+        void end_hle_command();
         void trace_line(uint16_t upc, const Microword &w, const DBus &d, uint64_t mf, uint64_t ef);
         void start_trace();
 
@@ -315,7 +385,9 @@ namespace ooe::emu::ooap
         uint8_t control_{0x02}, status_{0}, errcode_{0}, cmd_{0}, regsel_{0}, cmd_fmt_{0}, cmd_mode_{0};
         std::array<uint8_t, 8> opbuf_{};
         std::array<uint8_t, TEXT_BYTES> text_{};
-        bool host_pending_{false}, job_pending_{false}, job_active_{false}, halt_request_{false};
+        bool host_pending_{false}, job_pending_{false}, job_active_{false}, serving_{false}, served_{false};
+        std::function<unsigned()> hle_serve_;
+        uint64_t stall_{0};
         bool halted_{false}, skip_break_{false};
         uint16_t ubrk_{0};
         Job job_{};

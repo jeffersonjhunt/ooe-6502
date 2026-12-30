@@ -21,8 +21,10 @@ them (OPBUF and ERRCODE after a command, a job's REPLY, a handle's bytes, the re
     # > until-halt                run until the card halts (a BRK)
 
 The example overlay (ooap's ucode/examples/example.uc) and deep.mc (ooap's test_usim.py's deepest allowed call
-path) are assembled against the vendored calls.sym, and written beside the traces. The standard library only;
-ooap's tools are read from OOAP_TREE, which must be at the pin.
+path) are assembled against the vendored calls.sym, and written beside the traces; so is scratch.mc, which no trace
+runs: test_ooap_overlays' overlay that wrongly keeps a value in R9 across jnext (ooap issue 29, RD29-14), and
+mid.mc, its copy with words between an element's read and its store, where a command is written (ooap issue 37); and
+acc.mc, an overlay that keeps a sum in R2 across its jnext, where a command is served (R150-1). The standard library only; ooap's tools are read from OOAP_TREE, which must be at the pin.
 """
 
 import argparse
@@ -53,6 +55,62 @@ loop:   seq=CJS next=fldv
 step:   seq=CJS next=jnext
         seq=CRTN
 .mapjob $80 op
+"""
+
+# An overlay that keeps an element in R9, a scalar routine's register, across its jnext (ooap issue 29, RD29-14):
+# right only while no scalar command is served there. $80: D = A, element by element, through R9.
+SCRATCH = """\
+.bank 1
+.name SCRATCH
+.revision 1
+.context job
+keep:   seq=CJS next=jargs
+kloop:  vmem=RDA+
+        dsrc=VMEM b=RW mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR
+        seq=CJS next=jnext
+        a=RW mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRD+ host=ENDEL
+        seq=CJP cond=CZERO next=jend
+        seq=CJP next=kloop
+.mapjob $80 keep
+"""
+
+# A copy with four words between each element's read and its store, so a command can be written part-way through an
+# element; the store uses the format latch, which must still be the job's (ooap issue 37, R142-2). $80: D = A.
+MID = """\
+.bank 1
+.name MID
+.revision 1
+.context job
+copy:   seq=CJS next=jargs
+cloop:  vmem=RDA+
+        dsrc=VMEM b=RW mi=RAMF,OR,DZ ei=RAMF,OR,DZ sgn=XBAR
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA
+        a=RW mi=NOP,OR,ZA ei=NOP,OR,ZA vmem=WRD+ host=ENDEL
+        seq=CJS next=jnext
+        seq=CJP cond=CZERO next=jend
+        seq=CJP next=cloop
+.mapjob $80 copy
+"""
+
+
+# An overlay that keeps a sum in R2 across its jnext, as an overlay may (R0-R7 are its own): each element adds 1 to
+# R2's exponent, so R2 = 1.0 ends as 2^COUNT. A command served at its jnext must neither wipe it nor read it stale
+# (R150-1). $80 reads nothing and writes nothing.
+ACC = """\
+.bank 1
+.name ACC
+.revision 1
+.context job
+acc:    seq=CJS next=jargs
+aloop:  dsrc=IMM imm=1 a=2 b=2 mi=NOP,OR,ZA ei=RAMF,ADD,DA
+        host=ENDEL
+        seq=CJS next=jnext
+        seq=CJP cond=CZERO next=jend
+        seq=CJP next=aloop
+.mapjob $80 acc
 """
 
 
@@ -634,9 +692,10 @@ def make(tree, folder):
     make_cover(tree, folder, mcfile)
     assemble(tree, tree / "ucode" / "examples" / "example.uc", calls, folder / "example.mc")
     with tempfile.TemporaryDirectory() as tmp:
-        src = pathlib.Path(tmp) / "deep.uc"
-        src.write_text(f'.include "{tree / "ucode" / "names.uc"}"\n' + DEEP)
-        assemble(tree, src, calls, folder / "deep.mc")
+        for name, text in (("deep", DEEP), ("scratch", SCRATCH), ("mid", MID), ("acc", ACC)):
+            src = pathlib.Path(tmp) / f"{name}.uc"
+            src.write_text(f'.include "{tree / "ucode" / "names.uc"}"\n' + text)
+            assemble(tree, src, calls, folder / f"{name}.mc")
     image = (vendored() / "ap.mc").read_bytes()
     for name, steps in RUNS.items():
         (folder / f"{name}.trace").write_text(run(usim, mcfile, image, steps(), folder))

@@ -9,9 +9,11 @@
  * steps in the job's mode, and stored as FST stores before the next is read. So a reduction's sum is the one its
  * order makes, and a result that overlaps its operand reads what the elements before it wrote.
  *
- * The HLE runs a job at once, as its command is taken: its REPLY is the next event. The scalar unit's registers are
- * the job's R[s]; a scalar command running at the time keeps its own results, and the job's go to the registers
- * after it as well (the spec leaves their order to the host).
+ * The HLE runs a built-in job at once, as its command is taken: its REPLY is the next event. The scalar unit's
+ * registers are the job's R[s]; a scalar command running at the time keeps its own results, and the job's go to the
+ * registers after it as well (the spec leaves their order to the host). An overlay's operation ($80-$BF) runs on the
+ * microcode engine instead (ooap.cpp, ooap.h), after the front end's checks here (contracts/host.md, "JOB" on an
+ * overlay op); and every JOB waits while UCLOAD's transfer is open (ooap issue 29, D4, RD29-1).
  */
 
 #include "ooap.h"
@@ -767,11 +769,9 @@ namespace ooe::emu
         note(0, f);
     }
 
-    /// The REPLY's status if the job is refused before it runs (nothing written), else 0.
+    /// The REPLY's status if a built-in job is refused before it runs (nothing written), else 0.
     uint8_t check_job(const Job &j, const DpCard &card)
     {
-        if (j.op >= OVERLAY_FIRST && j.op <= OVERLAY_LAST)
-            return Ooap::E_NOUCODE; // no overlay is loaded: UCLOAD is APE4's
         const Shape sh = shape_of(j.op);
         if (!sh.known || bad_job(j, sh))
             return Ooap::E_BADJOB;
@@ -804,8 +804,29 @@ namespace ooe::emu
 
     DpCard::Outcome Ooap::class_command(const Command &c, Reply &r)
     {
+        if (c.op == UCLOAD)
+            return ucload(c, r);
         if (c.op != JOB)
             return DpCard::class_command(c, r);
+        if (loading_ || overlay_ == Overlay::Running)
+            return Outcome::Wait; // behind UCLOAD's transfer until its XFERDONE; or the overlay job holds the ring
+        if (overlay_ == Overlay::Ended)
+        {
+            overlay_ = Overlay::Idle;
+            r.status = ended_.status;
+            r.u16(ended_.done);
+            r.u16(ended_.first);
+            return Outcome::Done;
+        }
+        if (c.args[0] >= OVERLAY_FIRST && c.args[0] <= OVERLAY_LAST)
+        {
+            r.status = start_overlay_job(c);
+            if (!r.status)
+                return Outcome::Wait; // it runs, and holds the ring until its last microcycle
+            r.u16(0);
+            r.u16(0xFFFF);
+            return Outcome::Done;
+        }
         Job j{};
         j.op = c.args[0];
         j.flags = c.args[1];
@@ -848,8 +869,55 @@ namespace ooe::emu
         return Outcome::Done;
     }
 
+    uint8_t Ooap::start_overlay_job(const Command &c)
+    {
+        // the front end's checks, in contracts/host.md's order, and nothing run if one fails
+        const uint8_t op = c.args[0], flags = c.args[1], scalar = c.args[19], fmt = c.args[21];
+        const uint16_t count = c.u16(2);
+        const bool packed = flags & PACKED;
+        constexpr unsigned WIDTH[8] = {5, 4, 1, 2, 4, 4, 4, 8}; // each format's bytes
+        if (!engine_.named(0x100u + op))
+            return E_NOUCODE;
+        if (c.u16(22) || !count || scalar > 7 || fmt > 7 || (packed && WIDTH[fmt] > 4))
+            return E_BADJOB;
+        for (unsigned k = 0; k < 3; ++k)
+            if (!packed && c.u16(4 + 4 * k) && (c.u16(6 + 4 * k) & OFF_HALF))
+                return E_BADJOB;
+        for (unsigned k = 0; k < 3; ++k)
+            if (c.u16(4 + 4 * k) && !handle(c.u16(4 + 4 * k)))
+                return dp::E_HANDLE;
+        ooap::Engine::JobStart js;
+        js.op = op, js.flags = flags, js.scalar = scalar, js.param = c.args[20], js.fmt = fmt, js.count = count;
+        const int64_t per = packed ? 2 : 1;
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            const uint16_t h = c.u16(4 + 4 * k), off = c.u16(6 + 4 * k);
+            const Handle *hd = h ? handle(h) : nullptr;
+            ooap::AddressUnit &u = js.units[k];
+            const int64_t slot = hd ? hd->addr / SLOT : 0, slots = hd ? hd->size / SLOT : 0;
+            u.index = u.start = hd ? slot * per + (off & 0x7FFF) * per + (packed ? off >> 15 : 0) : 0;
+            u.stride = static_cast<int8_t>(c.args[16 + k]);
+            u.lo = slot * per;
+            u.size = slots * per;
+            u.outside = !(u.index - u.lo >= 0 && u.index - u.lo < u.size);
+            // the whole run inside its handle, COUNT elements by the stride (RD29-3)
+            const int64_t first = u.index - u.lo, last = first + (int64_t{count} - 1) * u.stride;
+            if (hd && !(first >= 0 && first < u.size && last >= 0 && last < u.size))
+                return dp::E_RANGE;
+        }
+        to_engine();
+        engine_.set_control(control_);
+        if (!engine_.submit_job(js))
+            return E_NOUCODE;
+        overlay_ = Overlay::Running;
+        engine_at_ = edge() + 1; // its first microcycle from the card's next clock edge
+        return 0;
+    }
+
     void Ooap::class_names(const Command &c, std::vector<uint16_t> &out) const
     {
+        if (c.op == UCLOAD)
+            return;
         if (c.op != JOB)
             return DpCard::class_names(c, out);
         for (unsigned at : {4u, 8u, 12u})
