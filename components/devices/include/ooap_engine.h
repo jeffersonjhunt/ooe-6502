@@ -236,7 +236,7 @@ namespace ooe::emu::ooap
         uint64_t run(const std::function<bool(const Engine &)> &until, uint64_t max_cycles);
 
         /// The trace (ooap's docs/trace.md), appended a line a microcycle to `out`; null for none.
-        void set_trace(std::string *out);
+        void set_trace(std::string *out); ///< cycles from 0 here, and again at each boot(), which starts it again
 
         uint8_t status() const { return status_; }
         bool busy() const { return status_ & ST_BUSY; }
@@ -286,6 +286,7 @@ namespace ooe::emu::ooap
         std::pair<uint64_t, unsigned> args() const;
         void job_exception(unsigned bit);
         void trace_line(uint16_t upc, const Microword &w, const DBus &d, uint64_t mf, uint64_t ef);
+        void start_trace();
 
         std::array<Microword, CSTORE_WORDS> cstore_{};
         std::array<uint16_t, MAP_ENTRIES> mapping_{};
@@ -320,6 +321,7 @@ namespace ooe::emu::ooap
         Job job_{};
         std::vector<JobEnd> ends_;
         uint64_t cycle_{0}, cmd_cycle_{0}, busy_cycles_{0};
+        uint64_t trace_start_{0}; ///< cycle_ at the trace's start: its first line's 0
         std::string *trace_{nullptr};
     };
 } // namespace ooe::emu::ooap

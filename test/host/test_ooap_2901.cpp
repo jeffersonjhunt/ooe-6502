@@ -47,6 +47,10 @@ TEST(each_source_feeds_r_and_s)
         CHECK_EQ(r.f, want[s]);
         CHECK_EQ(r.y, want[s]);
     }
+    // S - R (S + not R + 1) on each, its operands distinct: R and S swapped gives another value (R142-4)
+    const uint64_t sub[] = {0x0FF, 0x00F, 0x100, 0x010, 0x001, 0xC01, 0xD00, 0xC00};
+    for (unsigned s = AQ; s <= DZ; ++s)
+        CHECK_EQ(g.compute(I(NOP, SUBR, Src(s)), 1, 2, d, 1, Fill::ZERO).f, sub[s]);
 }
 
 TEST(the_arithmetic_functions_their_carry_and_overflow)

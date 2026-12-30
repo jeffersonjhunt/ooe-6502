@@ -9,9 +9,11 @@
  * writes its own trace, and the two must agree on every microcycle: the address, the word, the D bus, both groups'
  * F and the flags, and then on what the host sees. The runs are bank 0's kernel (every scalar command group 1 has,
  * FLD and FST in each format and mode, the traps, SYNC) and ooap's example overlay (a walk by LDPTR with a scalar
- * command served at a jnext, an add through the call table, a probe outside its handle), and the deepest call
- * path uasm allows. The failure it guards: the emulator's engine and ooap's differing on any microcycle (ooe-6502
- * issue 136; ooap issue 29, D9). What either engine does is compared, never a count of cycles.
+ * command served at a jnext, an add through the call table, a probe outside its handle), the deepest call path uasm
+ * allows, and cover.mc, a bank-0 image of its own that runs every code of every field the others leave out
+ * (ooe-6502 issue 143; ooap_traces/README.md). The failure it guards: the emulator's engine and ooap's differing on
+ * any microcycle (ooe-6502 issue 136; ooap issue 29, D9). What either engine does is compared, never a count of
+ * cycles.
  */
 
 #include "harness.h"
@@ -112,6 +114,30 @@ namespace
                 if (!McFile::parse(read_file(folder + "/" + name), 1, mc, &why) || !engine.load_overlay(mc))
                 {
                     std::printf("  %s: %s\n", name.c_str(), why.c_str());
+                    return false;
+                }
+            }
+            else if (word == "boot")
+            {
+                std::string name;
+                in >> name;
+                McFile mc;
+                std::string why;
+                if (!McFile::parse(read_file(folder + "/" + name), 0, mc, &why) || !engine.boot(mc))
+                {
+                    std::printf("  %s: %s\n", name.c_str(), why.c_str());
+                    return false;
+                }
+                std::fill(vmem.begin(), vmem.end(), uint8_t{0}); // power-on empties vector memory, frees every handle
+                handles.clear();
+                next = 0;
+            }
+            else if (word == "until-halt")
+            {
+                engine.run([](const Engine &) { return false; }, MAX);
+                if (!engine.halted())
+                {
+                    std::printf("  %s: no halt\n", line.c_str());
                     return false;
                 }
             }
@@ -294,8 +320,74 @@ namespace
 
 TEST(the_engine_matches_usim_trace_for_trace)
 {
-    for (const char *name : {"kernel.trace", "example.trace", "deep.trace"})
+    for (const char *name : {"kernel.trace", "example.trace", "deep.trace", "cover.trace"})
         compare(name);
+}
+
+namespace
+{
+    Engine booted(Host &host)
+    {
+        McFile image;
+        CHECK(McFile::parse(read_file(EMU_OOAP_DIR "/ap.mc"), 0, image));
+        Engine e;
+        CHECK(e.boot(image));
+        e.attach_memory(host.vmem.data(), host.vmem.size());
+        return e;
+    }
+
+    /// The cycle column of a trace's first microcycle line after `from` (a byte offset), or -1 for none.
+    long first_cycle(const std::string &trace, size_t from)
+    {
+        for (const auto &l : lines_of(trace.substr(from)))
+            if (!l.empty() && l[0] != '#')
+                return std::stol(l.substr(0, 10));
+        return -1;
+    }
+} // namespace
+
+// ooap's docs/trace.md: a trace numbers its first microcycle 0, at power-on or wherever it starts, so that a capture
+// diffs line for line. The failure it guards: a trace started mid-run, or running across FWRESTART, that keeps
+// power-on's count, and so parts from every other build's at its first line (R142-5).
+TEST(a_trace_numbers_from_0_at_its_start_and_at_fwrestart)
+{
+    Host host;
+    Engine e = booted(host);
+    e.command(0x00, 0, 0); // NOP, untraced
+    e.run([](const Engine &x) { return !x.busy(); }, 1000);
+    CHECK(e.cycle() > 0);
+    std::string trace;
+    e.set_trace(&trace);
+    e.command(0x00, 0, 0);
+    e.run([](const Engine &x) { return !x.busy(); }, 1000);
+    CHECK_EQ(first_cycle(trace, 0), 0L);
+
+    McFile image;
+    CHECK(McFile::parse(read_file(EMU_OOAP_DIR "/ap.mc"), 0, image));
+    const size_t at = trace.size();
+    CHECK(e.boot(image)); // FWRESTART, the trace still on
+    CHECK_EQ(trace.substr(at, 15), std::string("# ooap trace 1\n"));
+    e.command(0x00, 0, 0);
+    e.run([](const Engine &x) { return !x.busy(); }, 1000);
+    CHECK_EQ(first_cycle(trace, at), 0L);
+}
+
+// contracts/host.md, STATUS: IRQ is "set by a scalar command's DONE or ERR". BADOP's routine is HOST ERR, then CRTN
+// with DONE: after its ERR word, still BUSY, STATUS has ERR and IRQ. The failure it guards: IRQ held back to DONE,
+// so a host with IEN set isn't interrupted at the error of a routine that runs on past it (R142-8).
+TEST(a_scalar_err_sets_irq_at_once)
+{
+    Host host;
+    Engine e = booted(host);
+    e.command(0x06, 0, 0); // BADOP
+    for (unsigned n = 0; n < 100 && !(e.status() & Engine::ST_ERR); ++n)
+        e.step();
+    CHECK(e.busy());
+    CHECK(e.status() & Engine::ST_ERR);
+    CHECK(e.status() & Engine::ST_IRQ);
+    e.run([](const Engine &x) { return !x.busy(); }, 100);
+    CHECK(e.status() & Engine::ST_DONE);
+    CHECK(e.status() & Engine::ST_IRQ);
 }
 
 int main() { return ooe::test::run_all(); }
