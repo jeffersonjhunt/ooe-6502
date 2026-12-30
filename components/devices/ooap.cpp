@@ -90,7 +90,11 @@ namespace ooe::emu
             i.memsize = Ooap::MEMSIZE;
             i.unit = Ooap::SLOT;
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_SELFTEST;
-            i.features[2] = Ooap::F_JOBS | Ooap::F_OVERLAYS;
+            // OVERLAYS only if bank 0's image boots (as boot_engine() takes it): with it refused, UCLOAD and the
+            // overlay ops are refused too (R150-7)
+            ooap::McFile f;
+            const bool boots = ooap::McFile::parse(Ooap::firmware_image(), 0, f);
+            i.features[2] = Ooap::F_JOBS | (boots ? Ooap::F_OVERLAYS : 0);
             i.name = "OO-AP";
             i.fw_major = Ooap::HOST_MAJOR;
             i.fw_minor = Ooap::HOST_MINOR;
@@ -142,7 +146,7 @@ namespace ooe::emu
         switch (o)
         {
         case VER:
-            return (ID & 0x0F) << 4;
+            return static_cast<uint8_t>((ID & 0x0F) << 4 | (firmware_revision_ & 0x0F));
         case STATUS:
         {
             const bool jobs = overlay_ == Overlay::Running;
@@ -476,6 +480,7 @@ namespace ooe::emu
     {
         ooap::McFile f;
         firmware_ok_ = ooap::McFile::parse(firmware_image(), 0, f) && engine_.boot(f);
+        firmware_revision_ = firmware_ok_ ? static_cast<uint8_t>(f.revision) : 0; // VER's low nibble (spec.md)
         engine_.set_control(control_);
         engine_.set_ubrk(ubrk_);
         ovinfo_ = {};

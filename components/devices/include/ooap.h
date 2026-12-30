@@ -17,7 +17,7 @@
  * issue 29, D9). The base (dp_card.h) is the rest: the rings, the handles over 256 KB of vector memory, the transfers
  * (MEM_WRITE and MEM_READ, a word at a time with WIDE, on the OO-2's DMA channel 4).
  *
- *   $01 VER      $51's revision, 1, and the microcode's: 0 (the HLE stands for bank 0)
+ *   $01 VER      $51's revision, 1, and the booted image's .MC revision (2 for ap.mc 0.6; 0 if it was refused)
  *   $02 STATUS   BUSY DONE ERR IRQ JOBS IDLE HALTED UCODE (bit 7 first)
  *   $03 CONTROL  SINGLE IACK . ROUND IEN STEP RUN RESET; $02 after a reset
  *   $04 CMD      written: a scalar command; $05 REGSEL, $06 FMT: written, its registers and OPBUF's format
@@ -51,10 +51,19 @@
  * is BUSY at once and served at the overlay's jnext (the CJV in `serve`) by the HLE, its microcycles spent by the
  * engine, which then sets the scratch state a routine may change to one fixed pattern (ooap issue 29, RD29-14).
  * R0-R7 and OPBUF go from the HLE to the engine at the job's start and after each command served, and the registers
- * the overlay changed come back at its end, rounded to the HLE's 32 bits (truncated) and MBF's range. CONTROL's RUN
+ * the overlay changed come back at its end and at each command served, rounded to the HLE's 32 bits (truncated) and
+ * MBF's range. CONTROL's RUN
  * clear halts the engine between microcycles (COND E, the host's halt request, reads it) and STEP runs one; UBRK
  * halts it before the word at its address. CONTROL's RESET leaves a running overlay job to go on; DP_CTRL's RESET
- * stops it with no REPLY, and keeps a loaded overlay.
+ * stops it with no REPLY, and keeps a loaded overlay. DP_FEATURES's OVERLAYS is clear if the compiled-in image is
+ * refused at boot, as UCLOAD and the overlay ops are then (the vendored ap.mc boots: test_ooap_regs reads it set).
+ *
+ * The model's limits on an overlay, where the card would differ (R150-2, R150-3):
+ * - A register the overlay changed comes back to the built-in code as the HLE holds it: its mantissa's top 32 bits,
+ *   truncated, without the engine's guard, round and sticky bits, and past MBF's range 0 or its largest, with no flag.
+ *   A command the HLE serves, or the next one, then rounds from that, not from what the engine held.
+ * - What an overlay writes to OPBUF or TEXT stays in the engine: the host's OPBUF and TEXT are the built-in code's,
+ *   as the last command left them.
  *
  * Where the spec says nothing, the model: ignores a CMD written while BUSY; takes REGSEL's nibbles by their low 3
  * bits; gives NOP and a refused command one microcycle (a command with the firmware not up, none); writes only the
@@ -197,6 +206,7 @@ namespace ooe::emu
 
         ooap::Engine engine_;
         bool firmware_ok_{false};
+        uint8_t firmware_revision_{0}; ///< the booted image's .MC revision, VER's low nibble (0: none booted)
         OvInfo ovinfo_{};
         std::vector<uint8_t> load_; ///< UCLOAD's file as its transfer brings it
         bool loading_{false};       ///< UCLOAD's transfer is open
