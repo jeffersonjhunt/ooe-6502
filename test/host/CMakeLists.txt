@@ -769,7 +769,7 @@ set(EMU_TEST_LABELS
     test_ooap_2910              "emu ooap"
     test_ooap_engine            "emu ooap"
     test_ooap_overlays          "emu dp ooap"
-    test_ooap_diag              "dp oo2 ooap"
+    test_ooap_diag              "dp oo2 ooap" # no emu: never under the sanitizers, where it times out (2026-12-30)
     test_ooap_monitor           "dp oo2 ooap"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"

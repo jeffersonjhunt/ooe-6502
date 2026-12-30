@@ -190,4 +190,30 @@ TEST(a_reset_puts_control_back_and_keeps_vector_memory)
     CHECK(c.handle(1) == nullptr);
 }
 
+// VER's low nibble is the booted image's .MC revision (ooap.h, VER). The failure it guards: that nibble reading 0, or
+// a revision other than the booted image's, at power-on or after a firmware restart, which boots bank 0 again (ooe-6502
+// issue 151 item 3's bug; issue 153). It reads the vendored image's own revision byte (the .MC header's byte 8), so an
+// ooap pin move needs no change here and no figure is pinned.
+TEST(ver_names_the_booted_images_revision)
+{
+    std::ifstream in(EMU_OOAP_DIR "/ap.mc", std::ios::binary);
+    const std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(image.size() > 8);
+    if (image.size() <= 8)
+        return;
+    CHECK(Ooap::firmware_image() == image); // the card boots the vendored image
+    const uint8_t revision = image[8];
+    CHECK(revision != 0); // else a nibble of 0 (nothing booted) would pass for it
+
+    Card c;
+    CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
+    CHECK_EQ(c.peek(OOAP_VER) & 0x0F, revision);
+
+    c.write(dp::CTRL, dp::CTRL_FWRESTART);
+    CHECK(up(c));
+    CHECK_EQ(status(c) & OOAP_ST_UCODE, OOAP_ST_UCODE);
+    CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
+    CHECK_EQ(c.peek(OOAP_VER) & 0x0F, revision);
+}
+
 int main() { return ooe::test::run_all(); }

@@ -7,6 +7,7 @@
 #include "ooap.h"
 
 #include <algorithm>
+#include <memory>
 #include <string>
 
 namespace ooe::emu
@@ -81,6 +82,14 @@ namespace ooe::emu
             return v;
         }
 
+        /// Bank 0's compiled-in image, parsed and booted on `engine`: the one decision DP_FEATURES's OVERLAYS, VER's
+        /// revision and UCLOAD go by, so a refusal in Engine::boot can't leave OVERLAYS set (R152-4).
+        /// @return whether it booted; `f` is the parsed image
+        bool boot_firmware(ooap::Engine &engine, ooap::McFile &f)
+        {
+            return ooap::McFile::parse(Ooap::firmware_image(), 0, f) && engine.boot(f);
+        }
+
         DpCard::Identity identity_of()
         {
             DpCard::Identity i;
@@ -90,10 +99,11 @@ namespace ooe::emu
             i.memsize = Ooap::MEMSIZE;
             i.unit = Ooap::SLOT;
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_SELFTEST;
-            // OVERLAYS only if bank 0's image boots (as boot_engine() takes it): with it refused, UCLOAD and the
-            // overlay ops are refused too (R150-7)
+            // OVERLAYS only if bank 0's image boots, as boot_engine() boots it: with it refused, UCLOAD and the
+            // overlay ops are refused too (R150-7). The card's own engine isn't made yet: a scratch one, on the heap
+            // (a control store is too big for the stack)
             ooap::McFile f;
-            const bool boots = ooap::McFile::parse(Ooap::firmware_image(), 0, f);
+            const bool boots = boot_firmware(*std::make_unique<ooap::Engine>(), f);
             i.features[2] = Ooap::F_JOBS | (boots ? Ooap::F_OVERLAYS : 0);
             i.name = "OO-AP";
             i.fw_major = Ooap::HOST_MAJOR;
@@ -479,7 +489,7 @@ namespace ooe::emu
     void Ooap::boot_engine()
     {
         ooap::McFile f;
-        firmware_ok_ = ooap::McFile::parse(firmware_image(), 0, f) && engine_.boot(f);
+        firmware_ok_ = boot_firmware(engine_, f);
         firmware_revision_ = firmware_ok_ ? static_cast<uint8_t>(f.revision) : 0; // VER's low nibble (spec.md)
         engine_.set_control(control_);
         engine_.set_ubrk(ubrk_);
