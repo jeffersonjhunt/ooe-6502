@@ -12,14 +12,14 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
 ## How work is run
 
 - This repository follows the rules across the OOCS repositories in the oocs repository's `AGENTS.md`, and the
-  **sdlc skill** (code-monkeys, 1.11.0 or later) with these settings:
+  **sdlc skill** (code-monkeys, 1.14.0 or later) with these settings:
 
   <!-- sdlc:begin -->
   tracker: gitea
   release.model: train
   roles.coordinator: claude-coord
   roles.builder: claude-builder
-  skill.min_version: 1.11.0
+  skill.min_version: 1.14.0
   setup.roles: coordinated
   setup.hub: oocs
   setup.model: none
@@ -99,8 +99,16 @@ The owner's rule: test in proportion to the change. The testing effort is what l
   - **`quick` and `full` in a job** are a run with a command of its own (`gate start ... --cmd 'sh tools/check.sh
     quick'`): a try, which leaves no mark. The release check as gate runs, each under the job's 90 minutes: one
     with `--args all`, one with `--args slow`.
+  - **A timed run asks for a quiet host** (gate scaffold 4): an ordinary job shares its build host with one other,
+    so a figure taken beside it means nothing. The speed script is a whole run on a quiet host: `gate start
+    ooe-6502 --ref BRANCH --sha SHA --cmd 'tools/bench/speed.sh' --quiet-host` (its log says "quiet: the gate lock
+    is held exclusive"); one timed step inside a command is `/gate/gate-quiet CMD` (the runbook's "A quiet host
+    for a timed step"). A quiet job is still capped at 12 cores and 14 GB; `tools/check.sh` sizes its builds and
+    test runs by the cores the job's cgroup allows, not by `nproc`, which still says 24. Cycle counts, the perf
+    ledger and the cycle profiler are emulated time, not the host's, and need no quiet host.
   - **What stays off the runner:** the Mac app (built and tested on a Mac: [apps/mac/README.md](apps/mac/README.md)),
-    the e2e smoke set against a published page (`--url`: a desk's, at a deploy), and anything timed.
+    and the e2e smoke set against a published page (`--url`: a desk's, at a deploy). If the runner is down, tell
+    the owner.
 - **What the gate takes today:** `tools/check.sh changed` took 10 minutes at the median of its 8 recent passing runs
   in the gate logs on 2026-12-25 (under 1 to 51, lock waits included). Reported, not pinned. Those were on the
   fleet's gate tool, with the builds kept on the host; a job on the runner builds from nothing each time. `quick`
@@ -110,8 +118,9 @@ The owner's rule: test in proportion to the change. The testing effort is what l
 - **Before staging:** `tools/check.sh quick`. **`tools/check.sh full`** (the `emu` suites under ASan/UBSan) only for
   a release whose emulator C++ changed; on this shared host always with `--jobs 4`. e2e runs Chromium in full and
   WebKit's smoke set only, best effort.
-- **One gate on a host at a time.** A run on the runner waits for the build host's lock by itself; at a desk, queue
-  a check behind another: parallel ones cause the flakes.
+- **A gate shares its build host with one other job** (the host's gate lock held shared; a timed run holds it
+  exclusive, above). A run on the runner waits for the lock by itself; at a desk, queue a check behind another:
+  parallel ones cause the flakes.
 - **Content** (a README, a doc line, a page's text): edit, run the one suite that reads it or none, no gate.
 - **New tests** only for behaviour someone could plausibly break on real use. No mutants by default: one only when
   a guard protects real behaviour and its ability to fail isn't plain from reading it. No tests that pin incidental

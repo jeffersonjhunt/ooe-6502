@@ -69,6 +69,17 @@
 # node_modules by one, as a worktree gets them.
 set -u
 
+# cores: the workers a build or a test run starts. nproc, or fewer where the job's cgroup caps its CPU time: a gate
+# job on a build host is capped at 12 cores while nproc still says the host's 24 (sdlc 1.14.0, gate scaffold 4), and
+# more workers than the cap only queue, so the suites near their time limits run out of it. No cap (a desk): nproc.
+cores() {
+    n=$(nproc)
+    if [ -r /sys/fs/cgroup/cpu.max ] && read -r q p </sys/fs/cgroup/cpu.max && [ "$q" != max ]; then
+        case $q$p in *[!0-9]*) ;; *) [ "$p" -gt 0 ] && c=$(((q + p - 1) / p)) && [ "$c" -ge 1 ] && [ "$c" -lt "$n" ] && n=$c ;; esac
+    fi
+    echo "$n"
+}
+
 names=
 case ${1:-} in
 quick | full | changed) tier=$1 ;;
@@ -97,7 +108,7 @@ while [ $# -gt 0 ]; do
 done
 [ "$tier" != names ] || [ -n "$names" ] || names=" all"
 [ -n "$jobs" ] || { case $tier in changed | names) jobs=4 ;; *) jobs=all ;; esac; }
-[ "$jobs" = all ] && jobs=$(nproc)
+[ "$jobs" = all ] && jobs=$(cores)
 case $jobs in '' | *[!0-9]* | 0) tier=bad ;; esac
 case $tier in
 quick | full | changed | names) ;;
@@ -236,7 +247,7 @@ kit() { python3 -I -B "$repo/tools/check_kit.py"; }
 # The committed test ROMs rebuilt from their sources with oocc's ca65 and ld65 (the folder above) and compared byte
 # for byte (test/host/roms/Makefile's check, ooe-6502 issue 153): every tier, as the kit's sums are.
 roms() { make -C "$repo/test/host/roms" check OOCC="$oocc"; }
-build() { cd "$emu" && cmake --preset "$1" ${oocc:+"-DEMU_OOCC_DIR=$oocc"} && cmake --build --preset "$1" -j"$(nproc)"; }
+build() { cd "$emu" && cmake --preset "$1" ${oocc:+"-DEMU_OOCC_DIR=$oocc"} && cmake --build --preset "$1" -j"$(cores)"; }
 # skips LOG: "N entries, S skipped, R not run" from a ctest run's output; the names of the skipped after.
 skips() {
     n=$(grep -cE '^ *[0-9]+/[0-9]+ Test +#' "$1")
@@ -247,7 +258,7 @@ skips() {
 }
 native() { # $1: the preset; $2: the jobs; then ctest's own arguments (-L, -R)
     preset=$1
-    j=${2:-$(nproc)}
+    j=${2:-$(cores)}
     shift 2
     # The summary counts this run's skipped parts, not an earlier run's: emptied before anything can fail.
     last=$emu/build/$preset/Testing/Temporary/LastTest.log
@@ -381,7 +392,7 @@ if [ "$tier" = changed ] || [ "$tier" = names ]; then
     step kit kit
     step test_roms_match_sources roms
     if [ -s "$logs/select/suites" ]; then
-        step native-fast native fast "$(nproc)" -R "$(regex "$logs/select/suites")"
+        step native-fast native fast "$(cores)" -R "$(regex "$logs/select/suites")"
     fi
     if [ -s "$logs/select/sanitize" ]; then
         preset="fast dev"
@@ -407,7 +418,7 @@ else
     step kit kit
     step test_roms_match_sources roms
     preset=fast
-    step native-fast native fast "$(nproc)"
+    step native-fast native fast "$(cores)"
     if [ "$tier" = full ]; then
         preset="fast dev"
         step native-dev native dev "$jobs" -L '^emu$'
