@@ -156,7 +156,8 @@ test/host/perf_ledger.h                         test_bios test_bios_diag test_se
 test/perf.json                                  none
 test/host/sd/                                   sd oodos web
 test/host/mp3/                                  sound web
-# Our own Apple-1 and Eater test ROMs (their sums: tools/check_kit.py, every tier): the suites that run them.
+# Our own Apple-1 and Eater test ROMs (their sums: tools/check_kit.py; rebuilt from their sources and compared:
+# tools/check.sh's step test_roms_match_sources; both every tier): the suites that run them.
 # The OO-2 proof machine's ROM (oo2proof.s, its layout, the image) is its suite's alone.
 test/host/roms/oo2proof*                        test_oo2_proof
 test/host/roms/                                 test_rom_boot test_eater test_app_tty test_app_debug test_app_eater

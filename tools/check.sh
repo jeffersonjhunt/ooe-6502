@@ -22,7 +22,8 @@
 #   nearly every path differs); if the fetch fails, origin/main as last fetched; with no origin/main, the
 #   local main; either way it says so, and the line naming the base gives its commit. The paths are mapped
 #   to labels by tools/test-map.txt (tools/test_map.py); it prints which path chose which labels and
-#   suites. Then the OO-1 kit's and the test ROMs' sums (tools/check_kit.py), the fast build and the
+#   suites. Then the OO-1 kit's and the test ROMs' sums (tools/check_kit.py), the test ROMs rebuilt from their
+#   sources with oocc's tools and compared byte for byte (test_roms_match_sources), the fast build and the
 #   suites chosen (ctest, the `fast` preset); the WebAssembly build, vitest, the page build, the whole e2e suite on Chromium and
 #   WebKit's smoke set if web is chosen, and the same for the OO-2's page (its build, VITE_MACHINE=oo2, and its own
 #   e2e projects over e2e/oo2/: docs/plans/oo2-web.md). If a path is
@@ -232,6 +233,9 @@ step() {
 }
 
 kit() { python3 -I -B "$repo/tools/check_kit.py"; }
+# The committed test ROMs rebuilt from their sources with oocc's ca65 and ld65 (the folder above) and compared byte
+# for byte (test/host/roms/Makefile's check, ooe-6502 issue 153): every tier, as the kit's sums are.
+roms() { make -C "$repo/test/host/roms" check OOCC="$oocc"; }
 build() { cd "$emu" && cmake --preset "$1" ${oocc:+"-DEMU_OOCC_DIR=$oocc"} && cmake --build --preset "$1" -j"$(nproc)"; }
 # skips LOG: "N entries, S skipped, R not run" from a ctest run's output; the names of the skipped after.
 skips() {
@@ -375,6 +379,7 @@ if [ "$tier" = changed ] || [ "$tier" = names ]; then
     steps=$(tr '\n' ' ' <"$logs/select/steps") # one line: the case patterns below match " name "
     preset=fast
     step kit kit
+    step test_roms_match_sources roms
     if [ -s "$logs/select/suites" ]; then
         step native-fast native fast "$(nproc)" -R "$(regex "$logs/select/suites")"
     fi
@@ -400,6 +405,7 @@ if [ "$tier" = changed ] || [ "$tier" = names ]; then
     fi
 else
     step kit kit
+    step test_roms_match_sources roms
     preset=fast
     step native-fast native fast "$(nproc)"
     if [ "$tier" = full ]; then
