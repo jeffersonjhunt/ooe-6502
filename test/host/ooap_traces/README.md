@@ -15,7 +15,8 @@ sees. The tool's docstring describes the format and the steps.
 covered by `example.trace` and `deep.trace`. That is:
 
 - every SEQ instruction (each one that tests COND, both ways; JZ, through a reset that comes back);
-- every COND, MI and EI source, function and destination, CARRY, DSRC, ALIGN, SGN, and product byte (MSEL 0-15);
+- every COND, both ways, but HALT (the host's halt request, CONTROL's RUN clear), which is tested false only;
+- every MI and EI source, function and destination, CARRY, DSRC, ALIGN, SGN, and product byte (MSEL 0-15);
 - every VMEM code (LDPTR inside its handle and outside it) and every HOST code, with and without FLAGS;
 - every RSEL, both in a scalar command (REGSEL) and in a job (SCALAR), and BRK (the card halts before the word);
 - the crossbar in every format, 0-15 (format 9 ARGS and format 10 BYTE included), through OPBUF and through vector

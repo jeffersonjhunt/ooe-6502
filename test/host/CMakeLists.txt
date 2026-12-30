@@ -517,17 +517,25 @@ set(EMU_TEST_ROMS "${CMAKE_CURRENT_LIST_DIR}/roms")
 # - EMU_OOCC_DIR given (tools/check.sh gives the folder oocc.sh printed): it must hold oocc built at this pin, or the
 #   configure stops. So a gate never skips the round trips for want of them (R144-1).
 # - Not given (a desk configure): the folder oocc.sh would make, if it is there; if not, the round trips skip.
+# A -D is for that configure only: it is taken out of the cache once read, so a later configure of the same build
+# folder without it (tools/bench/speed.sh, `check.sh changed --list`) takes the desk branch, not the strict one with
+# an old folder (R146-2). And the pin is a configure dependency, so a build after a pin move configures again and
+# picks up the new pin's folder (R146-3).
 target_compile_definitions(test_disasm PRIVATE EMU_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../../tools/oocc.pin")
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../../tools/oocc.pin" EMU_OOCC_PIN)
 string(REGEX REPLACE "[ \t\r\n]" "" EMU_OOCC_PIN "${EMU_OOCC_PIN}") # (as oocc.sh reads it)
 set(emu_oocc_built "")
-if(DEFINED EMU_OOCC_DIR)
-    if(EXISTS "${EMU_OOCC_DIR}/.built")
-        file(READ "${EMU_OOCC_DIR}/.built" emu_oocc_built)
+set(emu_oocc_dir "")
+if(DEFINED CACHE{EMU_OOCC_DIR})
+    set(emu_oocc_dir "$CACHE{EMU_OOCC_DIR}")
+    unset(EMU_OOCC_DIR CACHE)
+    if(EXISTS "${emu_oocc_dir}/.built")
+        file(READ "${emu_oocc_dir}/.built" emu_oocc_built)
         string(STRIP "${emu_oocc_built}" emu_oocc_built)
     endif()
     if(NOT emu_oocc_built STREQUAL EMU_OOCC_PIN)
-        message(FATAL_ERROR "test_disasm: EMU_OOCC_DIR (${EMU_OOCC_DIR}) holds no oocc built at tools/oocc.pin "
+        message(FATAL_ERROR "test_disasm: EMU_OOCC_DIR (${emu_oocc_dir}) holds no oocc built at tools/oocc.pin "
                 "(${EMU_OOCC_PIN}): run tools/oocc.sh and give the folder it prints")
     endif()
 else()
@@ -538,14 +546,13 @@ else()
     endif()
     if(EXISTS "${emu_oocc_dir}/.built")
         set(emu_oocc_built "${EMU_OOCC_PIN}")
-        set(EMU_OOCC_DIR "${emu_oocc_dir}")
     else()
         message(STATUS "test_disasm: no oocc at ${emu_oocc_dir}, so its round trips skip (sh tools/oocc.sh builds it)")
     endif()
 endif()
 if(emu_oocc_built)
     target_compile_definitions(test_disasm PRIVATE
-            EMU_CA65="${EMU_OOCC_DIR}/bin/ca65" EMU_LD65="${EMU_OOCC_DIR}/bin/ld65")
+            EMU_CA65="${emu_oocc_dir}/bin/ca65" EMU_LD65="${emu_oocc_dir}/bin/ld65")
 endif()
 
 target_compile_definitions(test_rom_boot PRIVATE EMU_A1MON_ROM="${EMU_TEST_ROMS}/a1mon.rom")

@@ -2,8 +2,9 @@
 """The reference traces test_ooap_engine holds the emulator's microcode engine to: each made by ooap's own simulator,
 tools/usim.py, from an ooap checkout at the pinned release (ooap/ooap.pin), over the vendored bank-0 image.
 
-    OOAP_TREE=../ooap python3 -I tools/ooap_traces.py           # write test/host/ooap_traces/
-    OOAP_TREE=../ooap python3 -I tools/ooap_traces.py --check   # the committed ones are what usim.py makes
+    python3 -m venv /tmp/ooap-venv && /tmp/ooap-venv/bin/pip install -r ../ooap/tools/requirements.txt
+    OOAP_TREE=../ooap /tmp/ooap-venv/bin/python3 -I tools/ooap_traces.py           # write test/host/ooap_traces/
+    OOAP_TREE=../ooap /tmp/ooap-venv/bin/python3 -I tools/ooap_traces.py --check   # the committed ones are usim.py's
 
 A trace is ooap's docs/trace.md format, a line a microcycle. Its comments carry the run that made it, so the C++ test
 needs no copy of the steps: `# > ` lines are the host's steps, in order, and `# = ` lines what the host saw after
@@ -24,7 +25,12 @@ The example overlay (ooap's ucode/examples/example.uc) and deep.mc (ooap's test_
 path) are assembled against the vendored calls.sym, and written beside the traces; so is scratch.mc, which no trace
 runs: test_ooap_overlays' overlay that wrongly keeps a value in R9 across jnext (ooap issue 29, RD29-14), and
 mid.mc, its copy with words between an element's read and its store, where a command is written (ooap issue 37); and
-acc.mc, an overlay that keeps a sum in R2 across its jnext, where a command is served (R150-1). The standard library only; ooap's tools are read from OOAP_TREE, which must be at the pin.
+acc.mc, an overlay that keeps a sum in R2 across its jnext, where a command is served (R150-1). cover.mc is a bank-0
+image of its own, which cover.trace boots: it runs every code of every field the other traces leave out (ooe-6502
+issue 143).
+
+ooap's tools are read from OOAP_TREE, which must be at the pin. The Python that runs this needs ooap's
+tools/requirements.txt (mpmath), in a scratch virtualenv as above: cover.mc's constant ROM is crom.py's.
 """
 
 import argparse
