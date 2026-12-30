@@ -11,17 +11,21 @@
  * FLD and FST in each format and mode, the traps, SYNC) and ooap's example overlay (a walk by LDPTR with a scalar
  * command served at a jnext, an add through the call table, a probe outside its handle), the deepest call path uasm
  * allows, and cover.mc, a bank-0 image of its own that runs every code of every field the others leave out
- * (ooe-6502 issue 143; ooap_traces/README.md). The failure it guards: the emulator's engine and ooap's differing on
- * any microcycle (ooe-6502 issue 136; ooap issue 29, D9). What either engine does is compared, never a count of
- * cycles.
+ * (ooe-6502 issue 143; ooap_traces/README.md), firmware 0.3's new codes among them (ooe-6502 issue 159). The
+ * failure it guards: the emulator's engine and ooap's differing on any microcycle (ooe-6502 issue 136; ooap issue 29,
+ * D9). What either engine does is compared, never a count of cycles.
  */
 
 #include "harness.h"
 #include "ooap_engine.h"
 
+#include "../../ooap/0.7/microword.h"
+
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
 
@@ -65,33 +69,38 @@ namespace
         std::string trace;
         std::string seen; ///< the `# = ` lines
 
-        /// A JOB's record handed over as the front end does: each operand's first element (slot x 2 + half with
-        /// PACKED), its stride, and its handle's bounds; a handle of 0 has none, so its unit starts outside.
-        Engine::JobStart start(const std::vector<uint8_t> &j)
+        /// A JOB's 44 bytes handed over as the front end does (usim.py's job_units): each operand's first element,
+        /// in elements of its width, its stride, its handle's bounds (handle 0 has none, so its unit starts
+        /// outside) and its pitch; and each unit's mode from a built-in operation, as the step's `units` gives it.
+        Engine::JobStart start(const std::vector<uint8_t> &j, std::istringstream &in)
         {
+            static constexpr unsigned WIDTH_BYTES[4] = {8, 4, 2, 1};
             auto u16 = [&](size_t at) { return static_cast<uint16_t>(j[at] | j[at + 1] << 8); };
+            auto u24 = [&](size_t at) { return static_cast<uint32_t>(j[at] | j[at + 1] << 8 | j[at + 2] << 16); };
             Engine::JobStart s;
-            s.op = j[0];
-            s.flags = j[1];
-            s.count = u16(2);
-            s.scalar = j[19];
-            s.param = j[20];
-            s.fmt = j[21];
-            const bool packed = s.flags & 0x10;
-            const int64_t per = packed ? 2 : 1;
+            s.op = j[0], s.flags = j[1], s.widths = j[2], s.fmt = j[3];
+            s.count = u16(4), s.rows = u16(6), s.scalar = j[8], s.modes = j[9], s.param = u16(10);
+            std::string word;
+            in >> word; // "units"
             for (unsigned k = 0; k < 3; ++k)
             {
-                const unsigned h = u16(4 + 4 * k), off = u16(6 + 4 * k);
-                auto &u = s.units[k];
+                const size_t at = 12 + 10 * k;
+                const unsigned h = u16(at);
+                const int64_t w = WIDTH_BYTES[(s.widths >> (2 * k)) & 3];
                 const auto it = handles.find(h);
-                const int64_t slot = h && it != handles.end() ? it->second.first : 0;
-                const int64_t slots = h && it != handles.end() ? it->second.second : 0;
-                const int64_t first = (off & 0x7FFF) * per + (packed ? off >> 15 : 0);
-                u.index = u.start = h ? slot * per + first : 0;
-                u.stride = static_cast<int8_t>(j[16 + k]);
-                u.lo = slot * per;
-                u.size = slots * per;
-                u.outside = !(u.index - u.lo >= 0 && u.index - u.lo < u.size);
+                const bool named = h && it != handles.end();
+                auto &u = s.units[k];
+                u.lo = named ? int64_t{it->second.first} * SLOT_BYTES / w : 0;
+                u.size = named ? int64_t{it->second.second} * SLOT_BYTES / w : 0;
+                u.index = h ? u.lo + u24(at + 2) : 0;
+                u.stride = static_cast<int16_t>(u16(at + 5));
+                const uint32_t pitch = u24(at + 7);
+                u.pitch = static_cast<int64_t>(pitch) - (pitch & 0x800000 ? int64_t{1} << 24 : 0);
+                std::string mode; // W,O,I
+                in >> mode;
+                unsigned gw = 1, own = 0, indexed = 0;
+                std::sscanf(mode.c_str(), "%u,%u,%u", &gw, &own, &indexed);
+                u.w = gw, u.own_rows = own, u.indexed = indexed != 0;
             }
             return s;
         }
@@ -186,7 +195,7 @@ namespace
                 std::string v;
                 in >> v;
                 engine.clear_job_ends();
-                if (!engine.submit_job(start(unhex(v))))
+                if (!engine.submit_job(start(unhex(v), in)))
                 {
                     std::printf("  %s: refused\n", line.c_str());
                     return false;
@@ -268,15 +277,16 @@ namespace
         host.engine.set_trace(&host.trace);
 
         std::vector<std::string> want_trace, want_seen;
+        bool stuck = false; // a step that couldn't be taken: the traces are still compared, to show where they part
         for (const auto &l : want)
         {
             if (l.rfind("# > ", 0) == 0)
             {
-                if (!host.take(l.substr(4), folder))
+                if (!stuck && !host.take(l.substr(4), folder))
                 {
                     std::printf("  %s: a step couldn't be taken\n", name.c_str());
                     CHECK(false);
-                    return;
+                    stuck = true;
                 }
             }
             else if (l.rfind("# = ", 0) == 0)
@@ -284,7 +294,8 @@ namespace
             else if (l.empty() || l[0] != '#')
                 want_trace.push_back(l);
         }
-        host.the_end();
+        if (!stuck)
+            host.the_end();
 
         std::vector<std::string> got_trace;
         for (const auto &l : lines_of(host.trace))
@@ -305,6 +316,8 @@ namespace
         }
         CHECK_EQ(got_trace.size(), want_trace.size());
         CHECK_EQ(first, want_trace.size());
+        if (stuck)
+            return;
 
         CHECK_EQ(got_seen.size(), want_seen.size());
         for (size_t i = 0; i < want_seen.size() && i < got_seen.size(); ++i)
@@ -322,6 +335,58 @@ TEST(the_engine_matches_usim_trace_for_trace)
 {
     for (const char *name : {"kernel.trace", "example.trace", "deep.trace", "cover.trace"})
         compare(name);
+}
+
+namespace
+{
+    /// A trace's microcycle lines' words, as they ran: (the upc, the word).
+    std::vector<Microword> words_run(const std::string &name)
+    {
+        const auto bytes = read_file(std::string(EMU_OOAP_TRACES) + "/" + name);
+        std::vector<Microword> out;
+        for (const auto &l : lines_of(std::string(bytes.begin(), bytes.end())))
+            if (!l.empty() && l[0] != '#' && l.size() > 34)
+                out.push_back(Microword::from_bytes(unhex(l.substr(16, 18)).data()));
+        return out;
+    }
+
+    unsigned field(const Microword &w, unsigned shift, unsigned width) { return w.field(shift, width); }
+#define FIELD(w, NAME) field((w), OOAP_UW_##NAME##_SHIFT, OOAP_UW_##NAME##_WIDTH)
+} // namespace
+
+// Firmware 0.3's new codes (ooap-0.7; ooap issue 46), each in a word cover.trace runs, and the engine agreeing with
+// usim.py on that trace: the product's parts (HI40, FIX, LO32, HI32), the aligner's bit shifts (RIMM and LIMM by 0,
+// 1, 7, 8, 39 and 40; REXP past 40), SGN DSTEP (with N clear and set, so both its add and its subtract) and TSTLT,
+// the raw formats (RAWS and RAWU), INT32HI and ARGS2 loaded into the format latch, and COND AODD. Of these the other
+// traces run only the aligner's bit shifts (kernel.trace, example.trace and deep.trace: RIMM and LLZC, the kernel's
+// LIMM too, by the shifts bank 0's float words need), so cover.trace is the one that holds them. The failure it
+// guards: the C++ engine and usim.py disagreeing on any of them (a product part's bits off, a shift off by one,
+// DSTEP's fill or carry, TSTLT's N, a raw format's extension, ARGS2's bytes), and a cover.trace written again that
+// no longer runs one, so that the comparison would prove nothing about it.
+TEST(engine_new_codes_match_usim)
+{
+    const auto words = words_run("cover.trace");
+    CHECK(!words.empty());
+    auto ran = [&words](const std::function<bool(const Microword &)> &is) {
+        return std::any_of(words.begin(), words.end(), is);
+    };
+    for (const unsigned part : {OOAP_PROD_HI40, OOAP_PROD_FIX, OOAP_PROD_LO32, OOAP_PROD_HI32})
+        CHECK(ran([part](const Microword &w) { return FIELD(w, DSRC) == OOAP_DSRC_PROD && FIELD(w, MSEL) == part; }));
+    for (const unsigned mode : {OOAP_ALIGN_RIMM, OOAP_ALIGN_LIMM})
+        for (const unsigned k : {0u, 1u, 7u, 8u, 39u, 40u})
+            CHECK(ran([mode, k](const Microword &w) {
+                return FIELD(w, DSRC) == OOAP_DSRC_ALIGN && FIELD(w, ALIGN) == mode && FIELD(w, NEXT) == k;
+            }));
+    for (const unsigned sgn : {OOAP_SGN_DSTEP, OOAP_SGN_TSTLT})
+        CHECK(ran([sgn](const Microword &w) {
+            return FIELD(w, DSRC) != OOAP_DSRC_PROD && FIELD(w, MSEL) == sgn && (FIELD(w, HOST) & OOAP_HOST_FLAGS);
+        }));
+    for (const unsigned fmt : {OOAP_FMT_INT32HI, OOAP_FMT_RAWS, OOAP_FMT_RAWU, OOAP_FMT_ARGS2})
+        CHECK(ran([fmt](const Microword &w) {
+            return FIELD(w, DSRC) == OOAP_DSRC_IMM && FIELD(w, VMEM) == OOAP_VMEM_LDFMT && FIELD(w, NEXT) == fmt;
+        }));
+    CHECK(ran([](const Microword &w) { return FIELD(w, COND) == OOAP_COND_AODD; }));
+    compare("cover.trace");
 }
 
 namespace
