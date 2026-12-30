@@ -44,7 +44,7 @@ TEST(the_card_says_what_it_is)
     CHECK_EQ(c.peek(dp::FWVER + 1), OOAP_HOST_MINOR);
     CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
     CHECK_EQ(c.read(0x00), 0xFF);
-    CHECK_EQ(c.read(0x10), 0xFF);
+    CHECK_EQ(c.read(0x10), 0); // PRECMD (host 0.4): 0, none, after a reset
     CHECK_EQ(c.read(0x60), 0xFF);
 }
 

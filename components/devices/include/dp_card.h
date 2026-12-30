@@ -4,7 +4,7 @@
  * @file dp_card.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's device protocol, once: the base every protocol card's model is built on.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -74,7 +74,9 @@
  * base, its firmware speaking the class's dialect; revision 3's own front end stays for the OO-1, unchanged. The
  * hooks a typed store needs are the class's: what a transfer brought checked (class_transfer_result()), a handle's
  * object let go as it is freed (class_free()), writes into an object refused (class_write_refused()), and
- * CHECKSUM's whole object (class_extent()).
+ * CHECKSUM's whole object (class_extent()). 0.5.0 (the OO-AP 0.7, ooe-6502 issue 159): a class may refuse a
+ * MEM_FREE or a MEM_ALLOC's name (class_free_refused(), class_alloc_refused()), and lets go of what it keeps first
+ * at a FREEALL (class_free_all()).
  */
 
 #include <array>
@@ -439,6 +441,22 @@ namespace ooe::emu
         /// Handle `h` is being freed (MEM_FREE, FREEALL, or the class's release_handle()): what the class made of
         /// it goes first.
         virtual void class_free(uint16_t h) { (void)h; }
+        /// MEM_FREE of handle `h`: 0, or the class's refusal (0.5.0; the OO-AP's E_BUSY for a handle a prepared
+        /// program names).
+        virtual uint8_t class_free_refused(uint16_t h) const
+        {
+            (void)h;
+            return 0;
+        }
+        /// MEM_ALLOC of the name `h`: 0, or the class's refusal (0.5.0; the OO-AP's reserved handle, E_HANDLE).
+        virtual uint8_t class_alloc_refused(uint16_t h) const
+        {
+            (void)h;
+            return 0;
+        }
+        /// FREEALL, after class_stop() and before the handles are freed (0.5.0): what the class keeps that names them
+        /// goes first.
+        virtual void class_free_all() {}
         /// MEM_WRITE, MEM_FILL or MEM_COPY would write into handle `h`: 0, or the class's refusal.
         virtual uint8_t class_write_refused(uint16_t h) const
         {

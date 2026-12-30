@@ -100,6 +100,15 @@ namespace ooe::emu::ooap
 
     // Fixed point, 16.16 (ooap's docs/spec.md, section 5), on the registers' 32-bit patterns.
     uint32_t fixed_mul(uint32_t a, uint32_t b);
-    uint32_t fixed_div(uint32_t a, uint32_t b);
+    /// FixedDiv as the card gives it (host 0.4): id's answer, and where id's code has none (a divide by 0, or
+    /// INT32_MIN by a divisor of magnitude under 1.0) its saturation, with DZ or OPERR ORed into `err`.
+    uint32_t fixed_div(uint32_t a, uint32_t b, uint8_t &err);
     uint32_t fixed_recip(uint32_t x);
+
+    // An integer to and from a register, as FLD and FST take the integer formats (host 0.4, "Integer arithmetic").
+    /// `n` / 2^`frac_bits` (16 for FIXED, else 0) into a register: exact in 32 bits, rounded to 24 under SINGLE by
+    /// the mode's conversion rule.
+    Value from_integer(int64_t n, unsigned frac_bits, Mode m, uint8_t &err);
+    /// `v` x 2^`frac_bits`, truncated toward 0, held to [lo, hi] with OPERR.
+    int64_t to_integer(Value v, unsigned frac_bits, int64_t lo, int64_t hi, uint8_t &err);
 } // namespace ooe::emu::ooap

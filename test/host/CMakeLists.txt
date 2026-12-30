@@ -440,6 +440,13 @@ target_compile_definitions(test_ooap_engine PRIVATE EMU_OOAP_DIR="${PROJECT_SOUR
 emu_add_test(test_ooap_overlays)
 target_compile_definitions(test_ooap_overlays PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
         EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
+# Its lane unit (ooap_lanes.h, ooe-6502 issue 159) against ooap's ref.lanes (test/host/ooap_lanes, made by
+# tools/ooap_lanes.py), and its direct mode through its registers.
+emu_add_test(test_ooap_lanes)
+target_compile_definitions(test_ooap_lanes PRIVATE EMU_OOAP_LANES="${CMAKE_CURRENT_LIST_DIR}/ooap_lanes")
+emu_add_test(test_ooap_direct)
+target_compile_definitions(test_ooap_direct PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+        EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
 emu_add_test(test_ooap_diag)
 target_link_libraries(test_ooap_diag PRIVATE emu_test_api)
 target_compile_definitions(test_ooap_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
@@ -769,6 +776,8 @@ set(EMU_TEST_LABELS
     test_ooap_2910              "emu ooap"
     test_ooap_engine            "emu ooap"
     test_ooap_overlays          "emu dp ooap"
+    test_ooap_lanes             "emu ooap"
+    test_ooap_direct            "emu dp ooap"
     test_ooap_diag              "dp oo2 ooap" # no emu: never under the sanitizers, where it times out (2026-12-30)
     test_ooap_monitor           "dp oo2 ooap"
     test_video_rev2             "emu video bridge dma debug backplane"

@@ -824,6 +824,7 @@ namespace ooe::emu
             if (transfer_open())
                 close_transfer(E_ABORTED);
             class_stop();
+            class_free_all();
             free_all();
             break;
         case EVENTS:
@@ -922,6 +923,8 @@ namespace ooe::emu
         case MEM_ALLOC:
         {
             Handle *h = nullptr;
+            if ((r.status = class_alloc_refused(c.u16(0))) != 0)
+                break;
             r.status = allocate(c.u16(0), c.u32(2), c.args[6], h);
             if (!r.status)
                 r.u32(h->size);
@@ -930,7 +933,7 @@ namespace ooe::emu
         case MEM_FREE:
             if (!find_handle(c.u16(0)))
                 r.status = E_HANDLE;
-            else
+            else if ((r.status = class_free_refused(c.u16(0))) == 0)
                 free_handle(c.u16(0));
             break;
         case MEM_INFO:

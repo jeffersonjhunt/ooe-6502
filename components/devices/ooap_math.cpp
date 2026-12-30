@@ -529,15 +529,57 @@ namespace ooe::emu::ooap
         return static_cast<uint32_t>((int64_t{signed32(a)} * signed32(b)) >> 16);
     }
 
-    uint32_t fixed_div(uint32_t a, uint32_t b)
+    uint32_t fixed_div(uint32_t a, uint32_t b, uint8_t &err)
     {
-        // The C definition's 32-bit abs() and its arithmetic shift, so INT32_MIN's "magnitude" is negative.
+        // id's FixedDiv (its 32-bit abs() and its arithmetic shift, so INT32_MIN's "magnitude" is negative), with the
+        // card's answers where id's code has none (host 0.4, ooap issue 46's D1): by 0, the clamp by a's sign with DZ;
+        // INT32_MIN by a b of magnitude under 1.0, saturated toward the true quotient's sign with OPERR.
+        const int32_t sa = signed32(a), sb = signed32(b);
+        if (!sb)
+        {
+            err |= DZ;
+            return sa < 0 ? 0x80000000u : 0x7FFFFFFFu;
+        }
+        if (a == 0x80000000u && sb >= -65536 && sb < 65536)
+        {
+            err |= OPERR;
+            return sb > 0 ? 0x80000000u : 0x7FFFFFFFu;
+        }
         if ((signed32(abs32(a)) >> 14) >= signed32(abs32(b)))
             return (a ^ b) >> 31 ? 0x80000000u : 0x7FFFFFFFu;
-        if (!b)
-            return 0x80000000u; // INT32_MIN / 0, which the test above lets by: ooap's docs/ref.md
-        return static_cast<uint32_t>(int64_t{signed32(a)} * 65536 / signed32(b));
+        return static_cast<uint32_t>(int64_t{sa} * 65536 / sb);
     }
 
     uint32_t fixed_recip(uint32_t x) { return x ? 0xFFFFFFFFu / x : 0xFFFFFFFFu; }
+
+    Value from_integer(int64_t n, unsigned frac_bits, Mode m, uint8_t &err)
+    {
+        const bool neg = n < 0;
+        const uint64_t mag = neg ? uint64_t{0} - static_cast<uint64_t>(n) : static_cast<uint64_t>(n);
+        // mag / 2^frac_bits = mag / 2^64 x 2^(64 - frac_bits)
+        return settle(Wideval{neg, 128 + 64 - static_cast<int>(frac_bits), mag, false}, m.bits(), conversion(m), err);
+    }
+
+    int64_t to_integer(Value v, unsigned frac_bits, int64_t lo, int64_t hi, uint8_t &err)
+    {
+        if (v.zero())
+            return 0;
+        // |v| x 2^frac_bits = mant x 2^(exp - 160 + frac_bits), truncated toward 0
+        const int shift = int{v.exp} - 160 + static_cast<int>(frac_bits);
+        uint64_t mag = 0;
+        bool huge = false;
+        if (shift >= 31)
+            huge = true; // 2^62 or more: past every format's range
+        else if (shift >= 0)
+            mag = uint64_t{v.mant} << shift;
+        else if (shift > -32)
+            mag = uint64_t{v.mant} >> -shift;
+        const int64_t n = huge ? (v.neg ? INT64_MIN : INT64_MAX) : v.neg ? -static_cast<int64_t>(mag) : static_cast<int64_t>(mag);
+        if (n < lo || n > hi)
+        {
+            err |= OPERR;
+            return n < lo ? lo : hi;
+        }
+        return n;
+    }
 } // namespace ooe::emu::ooap

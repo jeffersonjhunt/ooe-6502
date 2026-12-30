@@ -116,6 +116,7 @@ namespace ooe::emu
     Ooap::Ooap(timebase::ClockDomain clock) : DpCard(identity_of()), clock_(clock)
     {
         engine_.attach_memory(memory(), memory_size());
+        engine_.attach_registers(vregs_[0].data(), VREGS * VREG_SIZE);
         engine_.set_hle([this] {
             // the command served at the CJV: the HLE runs it as it was written (its REGSEL, FMT and mode), on the
             // registers as the overlay has left them (R150-1)
@@ -132,6 +133,8 @@ namespace ooe::emu
 
     uint8_t Ooap::own_peek(uint32_t o) const
     {
+        if ((o >= DWIN && o < DWIN + DWIN_SIZE) || (o >= DIN && o <= DCTL))
+            return direct_peek(o);
         if (o >= OPBUF && o < OPBUF + state_.opbuf.size())
             return state_.opbuf[o - OPBUF];
         if (o >= TEXT && o < TEXT + TEXT_SIZE)
@@ -159,7 +162,7 @@ namespace ooe::emu
             return static_cast<uint8_t>((ID & 0x0F) << 4 | (firmware_revision_ & 0x0F));
         case STATUS:
         {
-            const bool jobs = overlay_ == Overlay::Running;
+            const bool jobs = engine_job();
             return static_cast<uint8_t>((busy_ ? ST_BUSY : 0) | (done_ ? ST_DONE : 0) |
                                         (done_ && errcode_ ? ST_ERR : 0) | (irq_ ? ST_IRQ : 0) |
                                         (jobs ? ST_JOBS : ST_IDLE) |
@@ -168,6 +171,8 @@ namespace ooe::emu
         }
         case CONTROL:
             return control_;
+        case PRECMD:
+            return precmd_;
         case ERRCODE:
             return errcode_;
         case UPC:
@@ -190,8 +195,14 @@ namespace ooe::emu
         if (o >= OPBUF && o < OPBUF + state_.opbuf.size())
         {
             state_.opbuf[o - OPBUF] = data;
+            // PRECMD (host 0.4): the write of OPBUF's last byte starts it, as a CMD write of it would; a 16-bit
+            // store to $0E-$0F writes $0E first, so it starts on the second byte
+            if (o == OPBUF + state_.opbuf.size() - 1 && precmd_)
+                start(precmd_);
             return;
         }
+        if (direct_write(o, data))
+            return;
         if (o >= TEXT && o < TEXT + TEXT_SIZE)
         {
             state_.text[o - TEXT] = data;
@@ -204,6 +215,9 @@ namespace ooe::emu
             break;
         case CMD:
             start(data);
+            break;
+        case PRECMD:
+            precmd_ = data;
             break;
         case REGSEL:
             regsel_ = data;
@@ -233,7 +247,7 @@ namespace ooe::emu
         const bool was = control_ & CT_RUN, runs = data & CT_RUN;
         control_ = data & (CT_RUN | CT_IEN | CT_ROUND | CT_SINGLE);
         engine_.set_control(control_);
-        if (overlay_ == Overlay::Running || cmd_in_engine_)
+        if (engine_job() || cmd_in_engine_)
         {
             // the engine's time: RUN goes on from the next edge, a halt (RUN clear, or UBRK met) at RUN or STEP
             if (runs && (!was || engine_.halted()))
@@ -265,6 +279,7 @@ namespace ooe::emu
 
     void Ooap::reset_scalar()
     {
+        precmd_ = 0; // after every reset, CONTROL's RESET among them (spec, section 4)
         busy_ = done_ = irq_ = false;
         errcode_ = 0;
         cmd_in_engine_ = false;
@@ -280,6 +295,15 @@ namespace ooe::emu
         engine_.reset();
         engine_.set_control(control_);
         overlay_ = Overlay::Idle;
+        if (direct_engine_ || run_.on)
+        {
+            // a program's overlay step on the engine stops at once with it (DP_CTRL's RESET, /RESET)
+            direct_engine_ = false;
+            run_ = Run{};
+            direct_error(dp::E_ABORTED);
+            ddone_ = true;
+            reset_pointers();
+        }
         if (loading_)
             empty_overlay();
         loading_ = false;
@@ -288,6 +312,7 @@ namespace ooe::emu
 
     void Ooap::class_empty()
     {
+        clear_direct();
         state_ = {};
         ubrk_ = 0;
         regsel_ = fmt_ = 0;
@@ -304,7 +329,9 @@ namespace ooe::emu
 
     DpCard::Tick Ooap::class_next_event() const
     {
-        const Tick hle = busy_ && !cmd_in_engine_ && (control_ & CT_RUN) ? clock_.time_of(end_) : NO_EVENT;
+        Tick hle = busy_ && !cmd_in_engine_ && (control_ & CT_RUN) ? clock_.time_of(end_) : NO_EVENT;
+        if (run_timed())
+            hle = std::min(hle, clock_.time_of(run_.at));
         return engine_runs() ? std::min(hle, clock_.time_of(engine_at_)) : hle;
     }
 
@@ -312,10 +339,21 @@ namespace ooe::emu
     {
         if (busy_ && !cmd_in_engine_ && (control_ & CT_RUN) && clock_.time_of(end_) <= t)
             finish();
-        while (engine_runs() && clock_.time_of(engine_at_) <= t)
+        for (;;)
         {
-            ++engine_at_;
-            engine_step();
+            // the engine and the direct mode, in time order (the engine first on a tie: a ring job's end is seen
+            // by a direct JOB step waiting for it at that tick)
+            const Tick e = engine_runs() ? clock_.time_of(engine_at_) : NO_EVENT;
+            const Tick d = run_timed() ? clock_.time_of(run_.at) : NO_EVENT;
+            if (e <= t && e <= d)
+            {
+                ++engine_at_;
+                engine_step();
+            }
+            else if (d <= t)
+                run_step();
+            else
+                break;
         }
     }
 
@@ -333,7 +371,7 @@ namespace ooe::emu
             finish();
             return;
         }
-        if (overlay_ == Overlay::Running)
+        if (engine_job())
         {
             // written while an overlay op runs: BUSY now, and served at its jnext (ooap issue 29, D9.2)
             busy_ = cmd_in_engine_ = true;
@@ -381,9 +419,9 @@ namespace ooe::emu
             return err & ooap::BADOP ? REFUSED : 12;
         case FXMUL:
             put32(buf, ooap::fixed_mul(get32(buf, 0), get32(buf, 4)));
-            return 30;
+            return 8;
         case FXDIV:
-            put32(buf, ooap::fixed_div(get32(buf, 0), get32(buf, 4)));
+            put32(buf, ooap::fixed_div(get32(buf, 0), get32(buf, 4), err)); // OPERR and DZ (host 0.4, D1)
             return 45;
         case FXRECIP:
             put32(buf, ooap::fixed_recip(get32(buf, 0)));
@@ -442,19 +480,19 @@ namespace ooe::emu
             {
             case FADD:
                 d = ooap::add(d, src, mode, err);
-                return 16;
+                return 8;
             case FSUB:
                 d = ooap::subtract(d, src, mode, err);
-                return 16;
+                return 8;
             case FMUL:
                 d = ooap::multiply(d, src, mode, err);
-                return 30;
+                return 8;
             case FDIV:
                 d = ooap::divide(d, src, mode, err);
                 return 45;
             case FCMP:
                 buf[0] = static_cast<uint8_t>(ooap::compare(d, src)); // $FF, $00 or $01
-                return 16;
+                return 8;
             case FSQRT:
                 d = ooap::square_root(src, mode, err);
                 return 80;
@@ -556,7 +594,7 @@ namespace ooe::emu
 
     bool Ooap::engine_runs() const
     {
-        return (overlay_ == Overlay::Running || cmd_in_engine_) && (control_ & CT_RUN) && !engine_.halted();
+        return (engine_job() || cmd_in_engine_) && (control_ & CT_RUN) && !engine_.halted();
     }
 
     void Ooap::engine_step()
@@ -571,10 +609,23 @@ namespace ooe::emu
         }
         if (!engine_.job_ends().empty())
         {
-            ended_ = engine_.job_ends().front();
+            const ooap::Engine::JobEnd end = engine_.job_ends().front();
             engine_.clear_job_ends();
             from_engine();
+            if (direct_engine_)
+            {
+                direct_engine_ = false; // a program's overlay step: the run goes on from its last microcycle
+                direct_step_ended(end);
+                return;
+            }
+            ended_ = end;
             overlay_ = Overlay::Ended;
+            if (run_.on && run_.waiting) // a direct JOB step waiting for it goes first (spec, section 7)
+            {
+                run_.waiting = false;
+                run_.at = engine_at_ - 1; // the cycle the overlay's last microcycle ended
+                run_step();
+            }
             pump(); // its REPLY, at its last microcycle's tick
         }
     }
