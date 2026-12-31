@@ -711,16 +711,22 @@ namespace ooe::emu
                 status = dp::E_HANDLE; // no seek on (the contract leaves it open)
                 return 0;
             }
+            if (seek_at_ >= hd->size)
+            {
+                status = dp::E_RANGE; // the handle, freed and allocated again, no longer holds the seek (R161-3)
+                return 0;
+            }
             uint8_t *m = memory() + hd->addr;
             if (op == VGATHER)
             {
-                const uint32_t entries = (hd->size - seek_at_) / bytes;
+                // the table: the handle as it is now, from the seek on; the sums in 64 bits
+                const uint64_t entries = (uint64_t{hd->size} - seek_at_) / bytes;
                 for (unsigned i = 0; i < vl; ++i)
                 {
                     const int64_t idx = lane_value(a.data() + i * bytes, bytes, uns);
                     int64_t v = 0;
-                    if (idx >= 0 && idx < int64_t{entries})
-                        v = lane_value(m + seek_at_ + static_cast<uint32_t>(idx) * bytes, bytes, uns);
+                    if (idx >= 0 && static_cast<uint64_t>(idx) < entries)
+                        v = lane_value(m + uint64_t{seek_at_} + static_cast<uint64_t>(idx) * bytes, bytes, uns);
                     else
                         exception(static_cast<int>(i), ooap::OPERR);
                     put_lane(out.data() + i * bytes, bytes, v);

@@ -773,6 +773,57 @@ TEST(direct_errors)
     CHECK(vreg(c, 2) == v2);
 }
 
+TEST(vgather_bounds_after_realloc)
+{
+    // The failure it guards: a vector lookup reading outside its block after the block is freed and allocated again
+    // smaller than the seek's offset (R161-3): the table's size taken from the old block, or sums that wrap.
+    Card c;
+    Seen seen;
+    alloc(c, seen, 1, 128);
+    alloc(c, seen, 2, 64);
+    CHECK(c.handle_write(2, 0, std::vector<uint8_t>(64, 0xAB)));
+    const auto seek = [&c](uint16_t h, uint32_t at) {
+        const auto b = le(h, 2), o = le(at, 3);
+        c.write(OOAP_DSEEK + 0, b[0]);
+        c.write(OOAP_DSEEK + 1, b[1]);
+        for (unsigned i = 0; i < 3; ++i)
+            c.write(OOAP_DSEEK + 2 + i, o[i]);
+    };
+    std::vector<uint8_t> idx(64, 0);
+    const uint32_t lanes[4] = {0, 7, 4096, 0x7FFFFFF0};
+    for (unsigned i = 0; i < 4; ++i)
+        put(idx, 4 * i, lanes[i], 4);
+    din(c, 1, 0, idx);
+    const auto before = vreg(c, 4);
+
+    seek(1, 100);
+    CHECK_EQ(c.peek(OOAP_DERR), 0);
+    CHECK_EQ(call(c, seen, dp::MEM_FREE, le(1, 2)).status, 0);
+    alloc(c, seen, 1, 8);
+    c.write(OOAP_VL, 4);
+    issue(c, dop(OOAP_OP_VGATHER, OOAP_DM_W32 | OOAP_DM_UNSIGNED, 4, 1, 0));
+    finish(c, seen);
+    CHECK_EQ(c.peek(OOAP_DERR), dp::E_RANGE); // the seek is no longer inside its handle
+    CHECK(vreg(c, 4) == before);              // nothing read
+
+    // a seek inside the smaller handle: its two words, and an index past them reads 0 with OPERR
+    CHECK(c.handle_write(1, 0, {1, 0, 0, 0, 2, 0, 0, 0}));
+    clear(c, seen);
+    put(idx, 0, 0, 4);
+    put(idx, 4, 1, 4);
+    put(idx, 8, 2, 4);
+    put(idx, 12, 0xFFFFFFFF, 4);
+    din(c, 1, 0, idx); // before the seek: after it, DIN writes go to the seek's handle
+    seek(1, 0);
+    issue(c, dop(OOAP_OP_VGATHER, OOAP_DM_W32 | OOAP_DM_UNSIGNED, 4, 1, 0));
+    finish(c, seen);
+    const auto got = vreg(c, 4);
+    CHECK(std::vector<uint8_t>(got.begin(), got.begin() + 16) ==
+          (std::vector<uint8_t>{1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+    CHECK_EQ(c.peek(OOAP_DERR), OOAP_E_OPERR);
+    CHECK_EQ(delem(c), 2);
+}
+
 TEST(prog_handle_free_refused)
 {
     // The failure it guards: MEM_FREE of a handle a defined program names succeeding, so the program's step runs on
