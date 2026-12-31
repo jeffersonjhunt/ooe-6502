@@ -166,6 +166,8 @@ test/host/README.md                             none
 test/host/test_api_consumer/                    test_test_api
 # The microcode engine's reference traces, made by ooap's usim.py (tools/ooap_traces.py, a desk tool: OOAP_TREE).
 test/host/ooap_traces/                          test_ooap_engine test_ooap_overlays
+# The lane unit's reference vectors, made by ooap's ref.lanes (tools/ooap_lanes.py, a desk tool: OOAP_TREE).
+test/host/ooap_lanes/                           test_ooap_lanes
 test/host/test_*                                self
 # (an image file of the builder image's too: test_gate holds the list)
 tools/fetch_fixtures.py                         test_fetch_fixtures test_gate
@@ -255,6 +257,7 @@ tools/mksndfw.py                                sound tools
 tools/sndflash/                                 sound web
 tools/check_kit.py                              tools
 tools/ooap_traces.py                            test_ooap_engine test_ooap_overlays
+tools/ooap_lanes.py                             test_ooap_lanes
 # The gate on the fleet's runner: the workflow, the builder image's files and the runbook, held by test_gate.
 tools/builder/                                  test_gate
 .gitea/workflows/                               test_gate

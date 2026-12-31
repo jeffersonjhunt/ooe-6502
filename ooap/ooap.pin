@@ -1,7 +1,7 @@
-5bd066d7a6b7dfe06e4156d8c09c6fa0237506e8
-release   ooap-0.6
-host      0.3
-firmware  0.2
-vectors   0.2
+49970beae15289715542318380eb6c4b3d22e786
+release   ooap-0.7
+host      0.4
+firmware  0.3
+vectors   0.3
 gwbasic   0.1
-# the ooap release this repository uses (ooap's docs/plan.md, section 4): vendored in ooap/0.6/
+# the ooap release this repository uses (ooap's docs/plan.md, section 4): vendored in ooap/0.7/

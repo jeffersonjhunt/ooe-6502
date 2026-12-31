@@ -44,8 +44,8 @@ TEST(a_command_is_busy_for_its_microcycles_at_either_clock)
         Ooap c(clock);
         REQUIRE(up(c));
         busy_for(c, clock, FLD, 12);
-        busy_for(c, clock, FADD, 16);
-        busy_for(c, clock, FMUL, 30);
+        busy_for(c, clock, FADD, 8); // the spec's section 7: FADD and FMUL 8, the one-cycle multiplier
+        busy_for(c, clock, FMUL, 8);
         busy_for(c, clock, FDIV, 45);
         busy_for(c, clock, FSQRT, 80);
     }
@@ -74,7 +74,7 @@ TEST(run_clear_halts_a_command_and_step_moves_it)
     c.write(Ooap::CMD, FADD);
     CHECK(c.next_event() == Device::NO_EVENT); // halted: nothing scheduled that could finish it
     CHECK(c.peek(Ooap::STATUS) & Ooap::ST_BUSY);
-    for (unsigned i = 0; i < 15; ++i)
+    for (unsigned i = 0; i < 7; ++i) // FADD's 8 microcycles, all but the last
         c.write(Ooap::CONTROL, Ooap::CT_STEP);
     CHECK(c.peek(Ooap::STATUS) & Ooap::ST_BUSY);
     c.write(Ooap::CONTROL, Ooap::CT_STEP);
@@ -110,7 +110,7 @@ TEST(the_machine_files_line)
         Ooap *ap = dynamic_cast<Ooap *>(card);
         REQUIRE(ap != nullptr);
         REQUIRE(up(*ap));
-        busy_for(*ap, *timebase::ClockDomain::rational({hz, 1}), FADD, 16);
+        busy_for(*ap, *timebase::ClockDomain::rational({hz, 1}), FADD, 8);
     }
     for (const char *bad : {"engine=rtl", "hz=0", "hz=fast", "hz=999999999"})
         for (const bool ooap : {true, false}) // a wrong line is refused with the switch off too

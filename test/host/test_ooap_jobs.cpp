@@ -1,6 +1,6 @@
 /**
  * @file test_ooap_jobs.cpp
- * @brief The OO-AP's JOB against ooap's job vectors (its contracts/vectors.md, 0.2, the set `job`).
+ * @brief The OO-AP's JOB against ooap's job vectors (its contracts/vectors.md, 0.3, the set `job`: host 0.4's 44-byte JOB).
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * Every record as the contract's "What a build does with a record" says: each handle allocated by its name and size
@@ -47,13 +47,13 @@ namespace
         return {};
     }
 
-    /// A job file's records: its header checked (contract (c) 0.2: record length 0, format $FF, set "job").
+    /// A job file's records: its header checked (contract (c) 0.3: record length 0, format $FF, set "job").
     std::vector<uint8_t> read_jobs(const std::filesystem::path &path, size_t &count)
     {
         std::ifstream in(path, std::ios::binary);
         const std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         const std::vector<uint8_t> f(raw.begin(), raw.end());
-        const bool ok = f.size() > JOB_HEADER && !std::memcmp(f.data(), "OOAPVEC", 8) && f[8] == 0 && f[9] == 2 &&
+        const bool ok = f.size() > JOB_HEADER && !std::memcmp(f.data(), "OOAPVEC", 8) && f[8] == 0 && f[9] == 3 &&
                         f[10] == JOB_HEADER && f[12] == 0 && f[13] == 0 && f[19] == 0xFF &&
                         !std::memcmp(f.data() + 72, "job", 4);
         CHECK(ok);
@@ -72,8 +72,8 @@ namespace
     bool run_job(Card &c, const uint8_t *r, const std::string &where)
     {
         std::vector<Handle> hs;
-        const uint8_t *p = r + 128;
-        for (unsigned i = 0; i < r[113]; ++i)
+        const uint8_t *p = r + 152;
+        for (unsigned i = 0; i < r[137]; ++i)
         {
             const uint32_t bytes = u16(p + 2) * 8u;
             hs.push_back({u16(p), bytes, p + 8, p + 8 + bytes});
@@ -101,19 +101,19 @@ namespace
         for (unsigned i = 0; i < 8; ++i)
         {
             uint8_t b[8] = {};
-            std::memcpy(b, r + 32 + 5 * i, 5);
+            std::memcpy(b, r + 56 + 5 * i, 5);
             c.operand(b);
             c.write(Ooap::REGSEL, static_cast<uint8_t>(i << 4));
             c.command(FLD);
         }
 
-        const DpCard::Event reply = call(c, Ooap::JOB, std::vector<uint8_t>(r + 8, r + 32));
+        const DpCard::Event reply = call(c, Ooap::JOB, std::vector<uint8_t>(r + 8, r + 52));
         char got[64];
         std::snprintf(got, sizeof got, "REPLY %02x %u %04x, want %02x %u %04x", reply.status,
                       reply.data.size() >= 4 ? u16(&reply.data[0]) : 0u, reply.data.size() >= 4 ? u16(&reply.data[2]) : 0u,
-                      r[112], u16(r + 114), u16(r + 116));
-        if (reply.status != r[112] || reply.data.size() != 4 || u16(&reply.data[0]) != u16(r + 114) ||
-            u16(&reply.data[2]) != u16(r + 116))
+                      r[136], u16(r + 138), u16(r + 140));
+        if (reply.status != r[136] || reply.data.size() != 4 || u16(&reply.data[0]) != u16(r + 138) ||
+            u16(&reply.data[2]) != u16(r + 140))
             fail(got);
 
         for (unsigned i = 0; i < 8; ++i)
@@ -123,8 +123,8 @@ namespace
             uint8_t b[5];
             for (unsigned k = 0; k < 5; ++k)
                 b[k] = c.peek(Ooap::OPBUF + k);
-            if (std::memcmp(b, r + 72 + 5 * i, 5))
-                fail("R" + std::to_string(i) + " " + hex(b, 5) + ", want " + hex(r + 72 + 5 * i, 5));
+            if (std::memcmp(b, r + 96 + 5 * i, 5))
+                fail("R" + std::to_string(i) + " " + hex(b, 5) + ", want " + hex(r + 96 + 5 * i, 5));
         }
         c.write(dp::CTRL, dp::CTRL_DRQ);
         for (const Handle &h : hs)
@@ -151,7 +151,7 @@ namespace
         }
         static int shown = 0;
         if (!ok && shown++ < 20)
-            std::printf("  %s: job %s: %s\n", where.c_str(), hex(r + 8, 24).c_str(), why.c_str());
+            std::printf("  %s: job %s: %s\n", where.c_str(), hex(r + 8, 44).c_str(), why.c_str());
         return ok;
     }
 } // namespace
@@ -170,8 +170,8 @@ TEST(every_job_record_gives_its_reply_its_registers_and_its_memory)
         for (size_t i = 0; i < count; ++i, ++ran)
         {
             const uint32_t len = at + 8 <= f.size() ? u32(&f[at + 4]) : 0;
-            CHECK(len >= 128 && at + len <= f.size());
-            if (len < 128 || at + len > f.size())
+            CHECK(len >= 152 && at + len <= f.size());
+            if (len < 152 || at + len > f.size())
                 break;
             wrong += !run_job(c, &f[at], name + " #" + std::to_string(i));
             at += len;

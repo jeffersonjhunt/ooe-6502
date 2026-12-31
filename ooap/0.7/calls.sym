@@ -1,0 +1,23 @@
+; calls.sym: bank 0's call table, made by ooap's tools/uasm.py: name = address depth changes
+; 21 entries, bank 0 revision 3
+jargs = $0080 depth=0 changes=R8,R12,sticky,fmt
+jrest = $0081 depth=0 changes=R8,sticky,fmt
+jnext = $0082 depth=3 changes=R0-R7,R8,R9,R10,R11,Q,sticky,flags,fmt,rom,ma,mb
+jend = $0083 depth=3 changes=R0-R7,R8,R9,R10,R11,Q,sticky,flags,fmt,rom,ma,mb noreturn
+norm = $0084 depth=0 changes=R9,flags
+round = $0085 depth=0 changes=R9,R10,sticky,flags
+range = $0086 depth=0 changes=R9,flags
+zero = $0087 depth=0 changes=R9
+max = $0088 depth=0 changes=R9,flags
+denorm = $0089 depth=0 changes=R9,Q,sticky,flags
+toint = $008A depth=1 changes=R9,R11,Q,sticky,flags
+fldv = $008B depth=1 changes=R9,R10,R11,sticky,flags,ptrA
+fstv = $008C depth=2 changes=R8,R9,R10,R11,Q,sticky,flags,fmt,ptrD
+fxmul = $008D depth=0 changes=R9,ma,mb
+fxdiv = $008E depth=0 changes=R9,R10,R11,Q,sticky,flags
+imul = $008F depth=0 changes=R9,R11,sticky,flags,ma,mb
+idiv = $0090 depth=0 changes=R9,R10,Q,sticky,flags
+ildv = $0091 depth=0 changes=R9,sticky,flags,fmt,ptrA
+istv = $0092 depth=0 changes=sticky,fmt,ptrD
+icmp = $0093 depth=0 changes=flags
+jargs2 = $0094 depth=0 changes=R13,sticky,fmt

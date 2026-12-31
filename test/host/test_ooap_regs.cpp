@@ -3,13 +3,13 @@
  * @brief The OO-AP's model (ooap.h): its identity, its own registers, its resets, its interrupt and its refusals.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * Held to ooap's vendored host contract (ooap/0.6/ooap.h), whose names and numbers it checks the model by.
+ * Held to ooap's vendored host contract (ooap/0.7/ooap.h), whose names and numbers it checks the model by.
  */
 
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.6/ooap.h"
+#include "../../ooap/0.7/ooap.h"
 
 using namespace ooapvec;
 
@@ -44,7 +44,7 @@ TEST(the_card_says_what_it_is)
     CHECK_EQ(c.peek(dp::FWVER + 1), OOAP_HOST_MINOR);
     CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
     CHECK_EQ(c.read(0x00), 0xFF);
-    CHECK_EQ(c.read(0x10), 0xFF);
+    CHECK_EQ(c.read(0x10), 0); // PRECMD (host 0.4): 0, none, after a reset
     CHECK_EQ(c.read(0x60), 0xFF);
 }
 

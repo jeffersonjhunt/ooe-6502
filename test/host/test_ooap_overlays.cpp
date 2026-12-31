@@ -4,7 +4,7 @@
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * ooe-6502 issue 139 (APE4b; ooap issue 29's design, D3-D5 and D9), held to ooap's vendored host contract
- * (ooap/0.6/ooap.h). The overlays are the trace runs' (test/host/ooap_traces, made by tools/ooap_traces.py with
+ * (ooap/0.7/ooap.h). The overlays are the trace runs' (test/host/ooap_traces, made by tools/ooap_traces.py with
  * ooap's uasm.py): example.mc (BSEARCH at $80, IADD at $81), deep.mc ($80 a copy through fldv and fstv) and
  * scratch.mc ($80 a copy that wrongly keeps each element in R9 across its jnext), mid.mc (a copy with words between
  * its read and its store) and acc.mc ($80 a sum kept in R2 across its jnext). Every transfer goes a byte at a
@@ -16,7 +16,7 @@
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.6/ooap.h"
+#include "../../ooap/0.7/ooap.h"
 
 #include <array>
 #include <cstddef>
@@ -171,19 +171,21 @@ namespace
         return out;
     }
 
-    /// JOB's 24 bytes: the op, COUNT, A, B and D (handle, offset 0, stride), FMT 4 (INT32).
+    /// JOB's 44 bytes: the op, COUNT, A, B and D (handle, first element 0, stride), FMT 4 (INT32), slot widths.
     std::vector<uint8_t> job(uint8_t op, uint16_t count, uint16_t a, uint16_t b, uint16_t d, int8_t strb = 1)
     {
         std::vector<uint8_t> j(OOAP_J_LEN, 0);
-        j[0] = op;
-        put16(j, 2, count);
-        put16(j, 4, a);
-        put16(j, 8, b);
-        put16(j, 12, d);
-        j[16] = 1;
-        j[17] = static_cast<uint8_t>(strb);
-        j[18] = 1;
-        j[21] = OOAP_FMT_INT32;
+        j[OOAP_J_OP] = op;
+        j[OOAP_J_FMT] = OOAP_FMT_INT32;
+        put16(j, OOAP_J_COUNT, count);
+        const int8_t strides[3] = {1, strb, 1};
+        const uint16_t handles[3] = {a, b, d};
+        const unsigned at[3] = {OOAP_J_A, OOAP_J_B, OOAP_J_D};
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            put16(j, at[k] + OOAP_JO_HANDLE, handles[k]);
+            put16(j, at[k] + OOAP_JO_STRIDE, static_cast<uint16_t>(static_cast<int16_t>(strides[k])));
+        }
         return j;
     }
 
