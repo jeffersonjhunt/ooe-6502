@@ -19,3 +19,8 @@ apps/mac/*.xcodeproj/
 # the Mac app's per-developer signing (apps/mac/Makefile)
 apps/mac/.devteam
 apps/mac/.signid
+# the same at the root: the apple-xcodebuild skill's xc-remote.py links a Mac clone's there, and a release's checkout
+# must stay clean (apps/mac/Makefile, need-clean)
+/.devteam
+/.signid
+/.device

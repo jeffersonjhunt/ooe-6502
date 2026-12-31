@@ -35,7 +35,13 @@ XCODEGEN ?= $(or $(firstword $(wildcard $(HOME)/Library/Caches/apple-xcodebuild/
 # Signing, per developer and per Mac, as Solitaire's: the team from the gitignored .devteam (or DEV_TEAM=), and over
 # SSH a signing keychain and an App Store Connect API key from api.env (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH,
 # SIGNING_KEYCHAIN, SIGNING_KEYCHAIN_PASS_FILE). Nothing here prints them.
-DEV_TEAM ?= $(shell cat .devteam 2>/dev/null)
+# The team file is apps/mac/.devteam, else the repository root's: where the apple-xcodebuild skill's xc-remote.py
+# links the Mac build host's clone's (docs/mac-releasing.md). The team reaches a recipe only from the environment
+# ("$$DEV_TEAM"), never in its text, so make's echo of a line (and make -n) never shows it; xcodebuild's own echo of
+# its settings and the audit's lines go through tools/hide-team.sh (ooe-6502 issue 171).
+DEV_TEAM ?= $(shell cat .devteam 2>/dev/null || cat ../../.devteam 2>/dev/null)
+export DEV_TEAM
+HIDE_TEAM := TEAM="$$DEV_TEAM" tools/hide-team.sh
 ASC_ENV  ?= $(HOME)/.config/appstoreconnect/api.env
 -include $(ASC_ENV)
 ifneq ($(strip $(ASC_KEY_ID)),)
@@ -73,13 +79,13 @@ ifeq ($(SIGN),adhoc)
   ARCHIVE_SIGN := CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual
   APP := $(ARCHIVE)/Products/Applications/$(PRODUCT).app
 else ifeq ($(EXPORT_SIGNING),automatic)
-  ARCHIVE_SIGN := CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=$(DEV_TEAM) $(KEYCHAIN_FLAG) -allowProvisioningUpdates $(ASC_AUTH)
+  ARCHIVE_SIGN := CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$$DEV_TEAM" $(KEYCHAIN_FLAG) -allowProvisioningUpdates $(ASC_AUTH)
   APP := $(EXPORT_DIR)/$(PRODUCT).app
 else
-  ARCHIVE_SIGN := CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$(DEVID)" DEVELOPMENT_TEAM=$(DEV_TEAM) $(KEYCHAIN_FLAG)
+  ARCHIVE_SIGN := CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$(DEVID)" DEVELOPMENT_TEAM="$$DEV_TEAM" $(KEYCHAIN_FLAG)
   APP := $(EXPORT_DIR)/$(PRODUCT).app
 endif
-CHECK := VERSION=$(VERSION) TEAM=$(DEV_TEAM) SIGN=$(SIGN) tools/check-release.sh
+CHECK := VERSION=$(VERSION) TEAM="$$DEV_TEAM" SIGN=$(SIGN) tools/check-release.sh
 
 .PHONY: help generate archive export dmg check notarize staple check-notarized sha256 release adhoc clean \
         need-team need-asc need-xcodegen need-clean gate test test-card test-candidate
@@ -97,8 +103,9 @@ endif
 	@rm -rf $(RELEASE_DIR) && mkdir -p $(RELEASE_DIR) && echo $(BUILD_NUMBER) > $(RELEASE_DIR)/build-number
 	@git rev-parse HEAD > $(RELEASE_DIR)/commit
 	@echo ">> archiving $(VERSION) ($(BUILD_NUMBER)), $(SIGN), at $$(cat $(RELEASE_DIR)/commit)"
-	$(UNLOCK) $(RELEASE_XCB) -archivePath $(ARCHIVE) CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(ARCHIVE_SIGN) archive \
-	  > $(RELEASE_DIR)/archive.log 2>&1 || { tail -30 $(RELEASE_DIR)/archive.log; exit 1; }
+	{ $(UNLOCK) $(RELEASE_XCB) -archivePath $(ARCHIVE) CURRENT_PROJECT_VERSION=$(BUILD_NUMBER) $(ARCHIVE_SIGN) archive \
+	  2>&1; echo $$? > $(RELEASE_DIR)/archive.rc; } | $(HIDE_TEAM) > $(RELEASE_DIR)/archive.log; \
+	  [ "$$(cat $(RELEASE_DIR)/archive.rc)" = 0 ] || { tail -30 $(RELEASE_DIR)/archive.log; exit 1; }
 	@echo ">> archived: $(ARCHIVE)"
 
 export: need-team ## Export the archive as Developer ID (method developer-id), then the app's check
@@ -109,24 +116,26 @@ ifeq ($(EXPORT_SIGNING),automatic)
 	  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 	  '<plist version="1.0"><dict>' \
 	  '<key>method</key><string>developer-id</string><key>destination</key><string>export</string>' \
-	  '<key>teamID</key><string>$(DEV_TEAM)</string><key>signingStyle</key><string>automatic</string>' \
+	  '<key>teamID</key><string>'"$$DEV_TEAM"'</string><key>signingStyle</key><string>automatic</string>' \
 	  '</dict></plist>' > $(RELEASE_DIR)/ExportOptions.plist
 	rm -rf $(EXPORT_DIR)
-	$(UNLOCK) xcodebuild -exportArchive -archivePath $(ARCHIVE) -exportPath $(EXPORT_DIR) \
+	{ $(UNLOCK) xcodebuild -exportArchive -archivePath $(ARCHIVE) -exportPath $(EXPORT_DIR) \
 	  -exportOptionsPlist $(RELEASE_DIR)/ExportOptions.plist -allowProvisioningUpdates $(ASC_AUTH) \
-	  > $(RELEASE_DIR)/export.log 2>&1 || { tail -20 $(RELEASE_DIR)/export.log; exit 1; }
+	  2>&1; echo $$? > $(RELEASE_DIR)/export.rc; } | $(HIDE_TEAM) > $(RELEASE_DIR)/export.log; \
+	  [ "$$(cat $(RELEASE_DIR)/export.rc)" = 0 ] || { tail -20 $(RELEASE_DIR)/export.log; exit 1; }
 else
 	@printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 	  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 	  '<plist version="1.0"><dict>' \
 	  '<key>method</key><string>developer-id</string><key>destination</key><string>export</string>' \
-	  '<key>teamID</key><string>$(DEV_TEAM)</string><key>signingStyle</key><string>manual</string>' \
+	  '<key>teamID</key><string>'"$$DEV_TEAM"'</string><key>signingStyle</key><string>manual</string>' \
 	  '<key>signingCertificate</key><string>$(DEVID)</string>' \
 	  '</dict></plist>' > $(RELEASE_DIR)/ExportOptions.plist
 	rm -rf $(EXPORT_DIR)
-	$(UNLOCK) xcodebuild -exportArchive -archivePath $(ARCHIVE) -exportPath $(EXPORT_DIR) \
+	{ $(UNLOCK) xcodebuild -exportArchive -archivePath $(ARCHIVE) -exportPath $(EXPORT_DIR) \
 	  -exportOptionsPlist $(RELEASE_DIR)/ExportOptions.plist \
-	  > $(RELEASE_DIR)/export.log 2>&1 || { tail -20 $(RELEASE_DIR)/export.log; exit 1; }
+	  2>&1; echo $$? > $(RELEASE_DIR)/export.rc; } | $(HIDE_TEAM) > $(RELEASE_DIR)/export.log; \
+	  [ "$$(cat $(RELEASE_DIR)/export.rc)" = 0 ] || { tail -20 $(RELEASE_DIR)/export.log; exit 1; }
 endif
 	$(CHECK) --app "$(APP)" $$(cat $(RELEASE_DIR)/build-number)
 
@@ -232,11 +241,11 @@ test-candidate: ## test-card driving the app in the DMG at DMG_URL (its sum DMG_
 	hdiutil attach -quiet -nobrowse -readonly -mountpoint $(TEST_DIR)/candidate/mnt $(TEST_DIR)/candidate/app.dmg
 	@s=0; ditto "$(TEST_DIR)/candidate/mnt/$(APP_NAME).app" "$(TEST_DIR)/candidate/$(APP_NAME).app" || s=$$?; \
 	  hdiutil detach -quiet $(TEST_DIR)/candidate/mnt; exit $$s
-	@codesign -dv "$(TEST_DIR)/candidate/$(APP_NAME).app" 2>&1 | grep -E '^(Identifier|Authority|Timestamp)=' || true
+	@codesign -dv "$(TEST_DIR)/candidate/$(APP_NAME).app" 2>&1 | grep -E '^(Identifier|Authority|Timestamp)=' | $(HIDE_TEAM) || true
 	@$(MAKE) --no-print-directory test-card UI_APP="$(CURDIR)/$(TEST_DIR)/candidate/$(APP_NAME).app"
 
 need-team:
-	@test -n "$(strip $(DEV_TEAM))" || { echo "Needs the Apple team ID: echo XXXXXXXXXX > .devteam"; exit 1; }
+	@test -n "$$DEV_TEAM" || { echo "Needs the Apple team ID: echo XXXXXXXXXX > .devteam"; exit 1; }
 need-asc:
 	@test -n "$(strip $(ASC_KEY_ID))" || { echo "Needs App Store Connect API settings in $(ASC_ENV) (docs/mac-releasing.md)."; exit 1; }
 need-xcodegen:

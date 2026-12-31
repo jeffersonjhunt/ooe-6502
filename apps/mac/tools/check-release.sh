@@ -12,12 +12,14 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 VERSION=${VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)}
-TEAM=${TEAM:-$(cat .devteam 2>/dev/null)}
+TEAM=${TEAM:-$(cat .devteam 2>/dev/null || cat ../../.devteam 2>/dev/null)}
 SIGN=${SIGN:-developer-id}
 ROOT=../..
 fail=0
-ok()  { echo "  ok   $*"; }
-bad() { echo "  FAIL $*"; fail=1; }
+# Every line it prints goes through tools/hide-team.sh: the team ID stays out of the audit's log (issue 171).
+hide() { TEAM="$TEAM" tools/hide-team.sh; }
+ok()  { echo "  ok   $*" | hide; }
+bad() { echo "  FAIL $*" | hide; fail=1; }
 
 # universal "<lipo -archs>": both arm64 and x86_64.
 universal() { case " $1 " in *" arm64 "*) ;; *) return 1 ;; esac; case " $1 " in *" x86_64 "*) return 0 ;; esac; return 1; }
@@ -146,7 +148,7 @@ check_dmg() {
 check_notarized() {
   local dmg=$1 mnt copy pid i
   echo "notarized: $dmg"
-  spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | sed 's/^/       /'
+  spctl -a -vv -t open --context context:primary-signature "$dmg" 2>&1 | sed 's/^/       /' | hide
   spctl -a -t open --context context:primary-signature "$dmg" 2>/dev/null && ok "spctl accepts the DMG" || bad "spctl rejects the DMG"
   xcrun stapler validate "$dmg" >/dev/null 2>&1 && ok "stapler validate" || bad "no valid stapled ticket"
   mnt=$(mktemp -d /tmp/ooe-dmg.XXXXXX); copy=$(mktemp -d /tmp/ooe-quarantine.XXXXXX)
@@ -155,7 +157,7 @@ check_notarized() {
   ditto "$mnt/One Off Emulator.app" "$copy/One Off Emulator.app"
   hdiutil detach -quiet "$mnt"; rmdir "$mnt" 2>/dev/null
   xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$copy/One Off Emulator.app"
-  spctl -a -vv -t exec "$copy/One Off Emulator.app" 2>&1 | sed 's/^/       /'
+  spctl -a -vv -t exec "$copy/One Off Emulator.app" 2>&1 | sed 's/^/       /' | hide
   spctl -a -t exec "$copy/One Off Emulator.app" 2>/dev/null && ok "spctl accepts the quarantined app" || bad "spctl rejects the quarantined app"
   # A quarantined app opened from where it lies runs from a random read-only copy (App Translocation), so the new
   # process is found by its name, and its path checked: the copy's, or a translocated "One Off Emulator.app".
