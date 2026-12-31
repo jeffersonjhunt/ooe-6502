@@ -190,21 +190,29 @@ UI_APP       ?=
 DMG_URL      ?=
 DMG_SHA256   ?=
 SUMMARY      := python3 -I tools/test-summary.py
+# One scheme's run: xcodebuild's whole output in $(TEST_DIR)/<name>.log, and in the job's log as it goes, each test's
+# line (XCTest's and Swift Testing's), the card checks' findings (OOE-UI) and the errors; then the summary. $(1) is
+# the name, $(2) the scheme, $(3) the environment before xcodebuild. Exit: xcodebuild's, or 1 when the summary
+# says the tests did not pass.
+define RUN_SCHEME
+s=0; { $(3) $(TEST_XCB) -scheme $(2) -resultBundlePath $(TEST_DIR)/$(1).xcresult test 2>&1; \
+  echo $$? > $(TEST_DIR)/$(1).rc; } | tee $(TEST_DIR)/$(1).log \
+  | grep --line-buffered -E '^(Test Case .*(passed|failed|skipped)|\*\* |.*: error:|OOE-UI )|^[^ ]+ Test .* (passed|failed|skipped)' \
+  || true; s=$$(cat $(TEST_DIR)/$(1).rc 2>/dev/null || echo 1); \
+  $(SUMMARY) $(TEST_DIR)/$(1).xcresult || s=1; exit $$s
+endef
 
 gate: ## The Mac runner's default: test, then test-card (both run; either failing fails it)
 	@echo ">> $$(sw_vers -productName) $$(sw_vers -productVersion); $$(xcodebuild -version | head -1); XcodeGen $(XCODEGEN_VERSION)"
 	@$(MAKE) --no-print-directory -k test test-card
 
 test: generate ## OOEKitTests and OOEUITests: scheme OneOffEmulator, Debug, ad hoc
-	@mkdir -p $(TEST_DIR) && rm -rf $(TEST_DIR)/app.xcresult
+	@mkdir -p $(TEST_DIR) && rm -rf $(TEST_DIR)/app.xcresult $(TEST_DIR)/app.rc
 	@echo ">> test: scheme OneOffEmulator (Debug)"
-	@s=0; $(TEST_XCB) -scheme OneOffEmulator -resultBundlePath $(TEST_DIR)/app.xcresult test \
-	  > $(TEST_DIR)/app.log 2>&1 || s=$$?; \
-	  grep -E '^(\*\* |Test Suite .*(passed|failed)|.*error:)' $(TEST_DIR)/app.log | tail -40; \
-	  $(SUMMARY) $(TEST_DIR)/app.xcresult || s=1; exit $$s
+	@$(call RUN_SCHEME,app,OneOffEmulator,)
 
 test-card: generate ## OOEOO2CardUITests: scheme OODOSCard, Release, on CARD (default: the published pointer's card)
-	@mkdir -p $(TEST_DIR) && rm -rf $(TEST_DIR)/card.xcresult
+	@mkdir -p $(TEST_DIR) && rm -rf $(TEST_DIR)/card.xcresult $(TEST_DIR)/card.rc
 	@card='$(CARD)' sum='$(CARD_SHA256)'; \
 	  if [ -z "$$card" ]; then \
 	    curl -fsS --retry 3 -o $(TEST_DIR)/latest.json '$(OODOS_LATEST)' || { echo "test-card: no pointer at $(OODOS_LATEST)"; exit 1; }; \
@@ -214,11 +222,7 @@ test-card: generate ## OOEOO2CardUITests: scheme OODOSCard, Release, on CARD (de
 	  fi; \
 	  [ -n "$$sum" ] || { echo "test-card: CARD needs CARD_SHA256"; exit 1; }; \
 	  echo ">> test-card: scheme OODOSCard (Release), card $$card, $(if $(UI_APP),driving $(UI_APP),the app built)"; \
-	  s=0; TEST_RUNNER_OOE_UI_CARD="$$card" TEST_RUNNER_OOE_UI_CARD_SHA256="$$sum" TEST_RUNNER_OOE_UI_APP='$(UI_APP)' \
-	    $(TEST_XCB) -scheme OODOSCard -resultBundlePath $(TEST_DIR)/card.xcresult test \
-	    > $(TEST_DIR)/card.log 2>&1 || s=$$?; \
-	  grep -E '^(\*\* |Test Suite .*(passed|failed)|.*error:)' $(TEST_DIR)/card.log | tail -40; \
-	  $(SUMMARY) $(TEST_DIR)/card.xcresult || s=1; exit $$s
+	  $(call RUN_SCHEME,card,OODOSCard,TEST_RUNNER_OOE_UI_CARD="$$card" TEST_RUNNER_OOE_UI_CARD_SHA256="$$sum" TEST_RUNNER_OOE_UI_APP='$(UI_APP)')
 
 test-candidate: ## test-card driving the app in the DMG at DMG_URL (its sum DMG_SHA256): a beta's or a release's
 	@test -n '$(DMG_URL)' -a -n '$(DMG_SHA256)' || { echo "test-candidate: needs DMG_URL and DMG_SHA256"; exit 1; }

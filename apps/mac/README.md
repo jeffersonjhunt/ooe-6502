@@ -295,6 +295,36 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
   [docs/mac-releasing.md](../../docs/mac-releasing.md), "An OODOS card in the real app".
 
+## Testing: on the Mac runner
+
+The app's tests run on the fleet's **Mac runner** (ooe-6502 issue 160): a job of the workflow
+[`.gitea/workflows/mac.yaml`](../../.gitea/workflows/mac.yaml), in a fresh macOS guest made for that one job, with
+Xcode and XcodeGen and nothing of an earlier run (every run is a cold build), as the guest's user at its own
+desktop, so the UI tests take over nobody's screen. It is not the gate of record, which stays the Linux gate
+(`.gitea/workflows/gate.yaml`); a run of its default command marks the commit `mac`. With the sdlc skill's
+`forge.py`, from a pushed branch:
+
+    forge.py gate start ooe-6502 --ref BRANCH --sha "$(git rev-parse HEAD)" --workflow mac.yaml
+    forge.py gate wait ooe-6502 RUN --limit 1500      # 0 passed, 1 did not, 4 still going: wait again
+
+The default command is `make -C apps/mac gate`: `make test`, then `make test-card` (both run; either failing fails
+it), each built ad hoc (`CODE_SIGN_IDENTITY=-`: no identity, no team, no Apple account, which a guest never has;
+the app has no entitlements to lose by it):
+
+- `make test`: OOEKitTests and OOEUITests, the scheme `OneOffEmulator` (Debug);
+- `make test-card`: OOEOO2CardUITests, the scheme `OODOSCard` (Release), on the card the published pointer
+  (`latest.json`) names, fetched by its URL and checked by its sum; `CARD=` and `CARD_SHA256=` name another, a
+  release's candidate (docs/mac-releasing.md, "An OODOS card in the real app");
+- `make test-candidate DMG_URL=... DMG_SHA256=...`: a beta's or a release's DMG fetched by URL and checked, its app
+  copied out, and `test-card` driving that app (`TEST_RUNNER_OOE_UI_APP`) in place of the one built. On the runner:
+  `gate start ... --workflow mac.yaml --cmd 'make -C apps/mac test-candidate DMG_URL=<url> DMG_SHA256=<sum>'`, a try
+  that marks nothing.
+
+Each scheme's log and result bundle are in `apps/mac/build/test/` (`app.*`, `card.*`), and `tools/test-summary.py`
+prints its counts and failures in the job's log. What the tests need from the network: the assets site (the
+OODOS card, the catalog's index). The XcodeGen is the one `.xcodegen-version` pins: the apple-xcodebuild skill's
+cache, else the one on `PATH` at that version (the guest's).
+
 ## Building
 
 On a Mac with Xcode (nothing else to install: no CMake, no Homebrew), with the apple-xcodebuild skill's scripts:
@@ -302,13 +332,16 @@ On a Mac with Xcode (nothing else to install: no CMake, no Homebrew), with the a
     python3 $X/xc-build.py --project-dir apps/mac --platform macos --adhoc
     python3 $X/xc-test.py  --project-dir apps/mac --platform macos --adhoc
 
-or `swift build` / `swift test` at the top of the repository for the package alone. The project
-(`project.yml`) is XcodeGen's; the `.xcodeproj` is generated and not committed.
+or `swift build` / `swift test` at the top of the repository for the package alone, or the Makefile's `test`
+targets above. The project (`project.yml`) is XcodeGen's; the `.xcodeproj` is generated and not committed.
+**Signed builds** (`make release`) are made on the Mac build host, through the apple-xcodebuild skill's
+`xc-remote.py`, never in a runner's guest: the fleet's environment sheet names the host and the tool's settings
+(docs/mac-releasing.md, "Where it is built").
 
 ## Releasing
 
-The download (the version in `project.yml`'s `MARKETING_VERSION`, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on a
-Mac, from a clean detached checkout; `make adhoc` is the same build ad-hoc signed, with no Apple account, and
+The download (the version in `project.yml`'s `MARKETING_VERSION`, universal, Developer ID and notarized, as a DMG) is built by `make release` here, on the
+Mac build host (through `xc-remote.py`), from a clean detached checkout; `make adhoc` is the same build ad-hoc signed, with no Apple account, and
 `tools/check-release.sh` is its audit. The decisions and the steps:
 [docs/mac-releasing.md](../../docs/mac-releasing.md).
 
