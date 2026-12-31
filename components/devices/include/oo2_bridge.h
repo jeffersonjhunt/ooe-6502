@@ -5,9 +5,9 @@
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's north bridge, revision 5 (ID $D5): the 16 MB map, the boot shadow, the ROM's pages, the
  *        vectored IRQs, the timebase, the real-time clock, the random source and Apple IIe mode; and revision 6
- *        (ID $D6), the dual-816 card's.
- * @version 0.14.0
- * @date 2026-12-27
+ *        (ID $D6), the dual-816 card's; and revision 7 (ID $D7), revision 6 with the multiplier and divider.
+ * @version 0.15.0
+ * @date 2026-12-31
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
@@ -18,7 +18,7 @@
  * the poll (IRQL, IRQH), and the timebase, the RTC and the random source, carried from revision 4. 0.7.0 removes
  * EMUCTL (IOVIEW, SYSRO and ABORT, with its use of the E pin and ABORTB), as oo-2's spec did on 2026-12-04 (the
  * owner: the OO-2 runs no OO-1 software); its offset, $03, is free. 0.8.0 adds a test hook, raise_irq() (below).
- * A machine file names it as `northbridge oo2 [rev=5|6] [bootsel] [rng_chip=...]`, behind a `cpu w65c816s`.
+ * A machine file names it as `northbridge oo2 [rev=5|6|7] [bootsel] [rng_chip=...]`, behind a `cpu w65c816s`.
  *
  * The decode (route_long(), every bank of a 65816's 24-bit address, VDA or VPA set; "Module decode"):
  *
@@ -190,6 +190,36 @@
  * A CPU's internal cycles (0.12.0, ooe-6502 issue 114): on revision 6, in native and Apple IIe mode alike, they
  * never reach the backplane either (internal_shown()), so with MONSEL 0 the front panel's lights show no cycle of a CPU running in
  * RAM, and with MONSEL 1 or 2 they show that CPU's accesses alone, as its copies.
+ *
+ * Revision 7 (0.15.0, ooe-6502 issue 165; oo-2's hw/design.md at main 88d8830, "Revision 7: the multiplier and
+ * divider", and backplane.inc's NB_MD names), `northbridge oo2 rev=7`: revision 6 in everything (dual() is true for
+ * both), with ID $D7, STATUS's bits 7-4 reading 7, and the unit at NB + $100-$17F, one copy for each CPU at the same
+ * address (md_[reader_], as IVBASE's). The machine's switch (MachineOptions::muldiv, on by default) off builds
+ * revision 6 itself from the same line, so the unit off is revision 6 exactly. The block (size() 0x180 on revision 7;
+ * $080-$0FF read $FF as every free offset):
+ *
+ *   $100-$10F MDA    operand A, 128 bits, read/write; reset 0
+ *   $110-$117 MDB    operand B, 64 bits, read/write; reset 0. The write of its high byte at the width, $110 + N/8 - 1,
+ *                    starts the operation, after the byte lands; no other write starts one
+ *   $118-$11F        free: $FF, writes dropped
+ *   $120-$12F MDP    the product, 2N bits; MDQ the quotient ($120, N bits), MDREM the remainder ($128, N bits); the
+ *                    bytes past the result read 0; read only; reset 0
+ *   $130 MDCTL       WIDTH (bits 1-0: 16, 32, 64 bits; a 3 written keeps the width), DIV (bit 7); bits 6-2 read 0
+ *   $131 MDST        DZ (bit 0), OVF (bit 1) of the last operation, each start clearing both; read only
+ *   $132-$17F        reserved: $FF, writes dropped
+ *
+ * Unsigned and exact (start_md()): a multiply is A's low N bits times B's; a divide A's low 2N bits by B's low N,
+ * quotient and remainder. Divide by 0: DZ, the quotient all ones in N bits, the remainder A's low N bits. A quotient
+ * that would need more than N bits (B not 0, the dividend's high N bits B or more): OVF, the quotient all ones, the
+ * remainder 0. No read has a side effect.
+ *
+ * The time (the spec's estimate, at the 71.59 MHz master's ticks, MD_TICKS_PER_CYCLE to a CPU cycle, from the end of
+ * the cycle that writes B's high byte): a multiply MD_MUL_TICKS, a divide 1 + N ticks. The results are made at the
+ * start; what the time does is RDY: each cycle of the CPU's own to the block while its operation runs, a read or a
+ * write, is held (Route::RDY, which the decoder asks rdy_wait() about after any DMA cycle, as it asks the queue's
+ * poll_wait()) until the operation's end, so it ends no earlier than ceil(ticks / 7) cycles after the start's. The
+ * other CPU's copy never waits for it. Only the CPUs reach the block: DMA's cycles (master_route()) and an external
+ * master's (external_route()) reach none of the bridge's registers, so read $FF and drop writes there, as before.
  */
 
 #include <array>
@@ -238,6 +268,7 @@ namespace ooe::emu
                                   TBDIVL = 0x30, TBDIVH = 0x31, ID = 0x7F;
         static constexpr uint8_t ID_V5 = 0xD5;
         static constexpr uint8_t ID_V6 = 0xD6; ///< revision 6: the dual-816 card's
+        static constexpr uint8_t ID_V7 = 0xD7; ///< revision 7: revision 6 with the multiplier and divider
 
         // Revision 6's registers (hw/design.md, "Revision 6: the dual-816 card's registers"), as backplane.inc names
         // them; on revision 5 they read $FF, as every free offset.
@@ -251,6 +282,18 @@ namespace ooe::emu
         static constexpr uint8_t MONSEL_NONE = 0, MONSEL_CPU0 = 1, MONSEL_CPU1 = 2, MONSEL_BITS = 0x03;
         static constexpr uint16_t PRIVPG_ON = 0x0001;
         static constexpr uint8_t IPI_MODULE = 0x0; ///< the IPI's ID in the poll, the highest priority
+
+        // Revision 7's multiplier and divider (hw/design.md, "Revision 7: the multiplier and divider"), as
+        // backplane.inc names them; on revisions 5 and 6 the block reads $FF.
+        static constexpr uint32_t MD_BLOCK = 0x100, MD_END = 0x180; ///< the unit's block, $100-$17F
+        static constexpr uint32_t MDA = 0x100, MDB = 0x110, MDP = 0x120, MDQ = 0x120, MDREM = 0x128, MDCTL = 0x130,
+                                  MDST = 0x131;
+        static constexpr unsigned MDA_BYTES = 16, MDB_BYTES = 8, MDP_BYTES = 16;
+        static constexpr uint8_t MD_WIDTH = 0x03, MD_W16 = 0x00, MD_W32 = 0x01, MD_W64 = 0x02, MD_MUL = 0x00,
+                                 MD_DIV = 0x80, MD_DZ = 0x01, MD_OVF = 0x02;
+        /// The spec's figures, *estimated, not built*: the master's ticks to a CPU cycle, and a multiply's ticks (a
+        /// divide's are 1 + N: one to check for divide by zero and overflow, then a quotient bit a tick).
+        static constexpr unsigned MD_TICKS_PER_CYCLE = 7, MD_MUL_TICKS = 4;
         static constexpr unsigned CPUS = 2;
         static constexpr uint8_t BOOT_SHADOW = 0x01, STATUS_BOOTSEL = 0x01, STATUS_POWERON = 0x02, ROM_FLWE = 0x01;
         static constexpr uint8_t MODE_APPLE = 0x01; ///< MODE's APPLE; bit 2, SNES, is reserved
@@ -267,6 +310,7 @@ namespace ooe::emu
         static constexpr uint8_t IVBASE_ALIGN = 0xC0; ///< IVBASEL's bits that are kept: a 64-byte table
         static constexpr uint8_t REVISION = 5; ///< the frozen kits' (`northbridge oo2`)
         static constexpr uint8_t REVISION_6 = 6; ///< the dual-816 card's (`northbridge oo2 rev=6`)
+        static constexpr uint8_t REVISION_7 = 7; ///< revision 6 with the multiplier and divider (`rev=7`)
         static constexpr uint8_t DMA_MODULE = 0x8;      ///< the DMA controller's block: the CPU card's too
         static constexpr uint8_t EXTERNAL_MODULE = 0xE; ///< PS0-PS3 in the external grant and an external master's cycles
 
@@ -282,9 +326,10 @@ namespace ooe::emu
 
         /// `bootsel`: /BOOTSEL held at every reset (the bus spy loaded RAM): the shadow starts off.
         /// `rtc`: the DS3231 on the CPU card; nullptr, a new one at 2000-01-01 00:00:00 (as revision 4's).
-        /// `revision`: REVISION (5) or REVISION_6.
+        /// `revision`: REVISION (5), REVISION_6 or REVISION_7.
         explicit Oo2Bridge(bool bootsel = false, std::shared_ptr<Ds3231> rtc = nullptr, uint8_t revision = REVISION)
-            : bootsel_(bootsel), revision_(revision == REVISION_6 ? REVISION_6 : REVISION), shadow_(!bootsel),
+            : bootsel_(bootsel),
+              revision_(revision == REVISION_6 || revision == REVISION_7 ? revision : REVISION), shadow_(!bootsel),
               clock_(false, std::move(rtc))
         {
         }
@@ -298,8 +343,8 @@ namespace ooe::emu
             apple_io_.attach(decoder); // $C019's cycles, the ROM image's bytes
         }
 
-        // Device: its 128 bytes of registers, and the timebase's time.
-        size_t size() const override { return 0x80; }
+        // Device: its 128 bytes of registers (revision 7: with the unit's block, $100-$17F), and the timebase's time.
+        size_t size() const override { return muldiv() ? MD_END : 0x80; }
         uint8_t read(uint32_t offset) override;
         uint8_t peek(uint32_t offset) const override;
         void write(uint32_t offset, uint8_t data) override;
@@ -365,7 +410,7 @@ namespace ooe::emu
         IoSpace io_space() const override { return IoSpace{IO_BASE, IO_SIZE, IO_BLOCK}; }
         bool rom_space() const override { return true; }
         /// Revision 6: the backplane's write queue (backplane_queue.h); revision 5's backplane is the CPU's bus.
-        BackplaneQueue *backplane() override { return revision_ == REVISION_6 ? &queue_ : nullptr; }
+        BackplaneQueue *backplane() override { return dual() ? &queue_ : nullptr; }
         /// Revision 6: CPU `cpu`'s /IRQ ("Interrupts on the dual-816 card"): its own IPI, its own tick, DMA's ID
         /// if ROUTE sends it there, or a backplane card's ROUTE sends it there while no hold is on.
         bool cpu_irq(unsigned cpu, uint64_t cycle) const override;
@@ -386,12 +431,23 @@ namespace ooe::emu
         unsigned reader() const { return reader_; }
         /// Revision 6, in native and Apple IIe mode alike: a CPU's internal cycle never leaves the CPU card (ooe-6502
         /// issue 114; R120-4).
-        bool internal_shown() const override { return revision_ != REVISION_6; }
+        bool internal_shown() const override { return !dual(); }
+        /// Revision 7: the cycles CPU `cpu`'s cycle to its own copy of the unit's block, starting at bus cycle `n`,
+        /// waits by RDY for the operation running there to end (Route::RDY's).
+        unsigned rdy_wait(uint64_t n, unsigned cpu) const override
+        {
+            const uint64_t done = md_[cpu % CPUS].done;
+            return done > n + 1 ? static_cast<unsigned>(done - n - 1) : 0u;
+        }
         /// Revision 6: RUN1 and PARK1 (NorthBridge::CPU1_RUN, CPU1_PARK, the same bits as CPUCTL's), for CpuPair.
         uint8_t cpu1_control() const override { return static_cast<uint8_t>(cpuctl_ & (CPU_RUN1 | CPU_PARK1)); }
 
-        /// The bridge's revision: 5, or 6 (the dual-816 card's).
+        /// The bridge's revision: 5, 6 (the dual-816 card's), or 7 (6 with the multiplier and divider).
         uint8_t revision() const { return revision_; }
+        /// The dual-816 card's bridge: revision 6, or 7, which keeps all of 6.
+        bool dual() const { return revision_ >= REVISION_6; }
+        /// Revision 7: the multiplier and divider are there.
+        bool muldiv() const { return revision_ == REVISION_7; }
         /// Revision 6's CPUCTL as CPU 0 reads it, START1, ROUTE, MONSEL and PRIVPG.
         uint8_t cpuctl() const;
         uint16_t start1() const { return start1_; }
@@ -513,6 +569,23 @@ namespace ooe::emu
         /// Revision 6's registers, `$40`-`$4F`, as a peek sees them (a LOCKn read's 0 or 1, the lock not taken).
         uint8_t peek_rev6(uint32_t offset) const;
         void write_rev6(uint32_t offset, uint8_t data);
+
+        /// Revision 7: one CPU's copy of the multiplier and divider.
+        struct MulDiv
+        {
+            std::array<uint8_t, MDA_BYTES> a{};
+            std::array<uint8_t, MDB_BYTES> b{};
+            std::array<uint8_t, MDP_BYTES> result{}; ///< MDP, or MDQ and MDREM
+            uint8_t ctl{0};                           ///< MDCTL: DIV, WIDTH
+            uint8_t st{0};                            ///< MDST: OVF, DZ
+            uint64_t done{0};                         ///< the bus cycle its operation ends: RDY held before
+        };
+        std::array<MulDiv, CPUS> md_{};
+        /// The reader's copy's byte at `offset` ($100-$17F).
+        uint8_t peek_md(uint32_t offset) const;
+        void write_md(uint32_t offset, uint8_t data);
+        /// The operation B's high byte starts, on the reader's copy, MDCTL and A as they are.
+        void start_md();
 
         bool bootsel_;
         uint8_t revision_;

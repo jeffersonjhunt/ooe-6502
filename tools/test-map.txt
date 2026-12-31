@@ -224,9 +224,10 @@ oo2/0.14/                                       test_usb web mac
 oo2/0.15/LICENSE*                               none
 oo2/0.15/                                       test_oo2_kit_15 test_oo2_kit_15_carried test_oo2_diag test_ooap_diag test_ooap_monitor test_capi test_app_headless test_cpu1
 # oo2/0.16 (BIOS 0.16: the dual-816 card, north bridge revision 6, DMA revision 5, CPU 1 by the switch) is its own
-# suite's; the latest-kit suites above stay on oo2/0.15 until their own move.
+# suite's; the latest-kit suites above stay on oo2/0.15 until their own move. Its machine file is test_nb_muldiv's
+# too, with `rev=7` (north bridge revision 7, the multiplier and divider), until kit oo2/0.17 has its own.
 oo2/0.16/LICENSE*                               none
-oo2/0.16/                                       test_oo2_kit_16
+oo2/0.16/                                       test_oo2_kit_16 test_nb_muldiv
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap

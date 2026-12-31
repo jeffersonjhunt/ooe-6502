@@ -367,6 +367,11 @@ target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE
 emu_add_test(test_nb_rev6)
 target_link_libraries(test_nb_rev6 PRIVATE emu_test_api)
 target_compile_definitions(test_nb_rev6 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
+# The north bridge's revision 7, the multiplier and divider, and its switch (ooe-6502 issue 165): kit oo2/0.16's
+# machine file with `rev=7` in place of its `rev=6`, until kit oo2/0.17 has its own.
+emu_add_test(test_nb_muldiv)
+target_link_libraries(test_nb_muldiv PRIVATE emu_test_api)
+target_compile_definitions(test_nb_muldiv PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.16")
 # The dual-816 card's CPU 1 and its switch (ooe-6502 issue 113): the newest kit's machine file made the card's.
 emu_add_test(test_cpu1)
 target_link_libraries(test_cpu1 PRIVATE emu_test_api emu_debug65816)
@@ -766,6 +771,7 @@ set(EMU_TEST_LABELS
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
     test_nb_rev6                "emu oo2 bridge machine console via"
+    test_nb_muldiv              "emu oo2 bridge machine"
     test_cpu1                   "emu oo2 cpu65816 bridge dma machine"
     test_oo2_irq                "emu oo2 cpu65816 machine"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"

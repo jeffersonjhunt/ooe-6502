@@ -2,8 +2,8 @@
  * @file ooe_c.cpp
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The C API (ooe_c.h) over a Session: the web page's bindings (apps/web/bindings.cpp), call for call.
- * @version 0.5.0
- * @date 2026-12-06
+ * @version 0.6.0
+ * @date 2026-12-31
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -46,6 +46,7 @@ struct ooe_machine
     std::string sid_name, sid_author, sid_released, sid_warnings; ///< ooe_sid_info_state()'s
     bool ooap{false};              ///< ooe_set_ooap()'s, for the next ooe_open()
     bool cpu1{false};              ///< ooe_set_cpu1()'s, for the next ooe_open()
+    bool muldiv{true};             ///< ooe_set_muldiv()'s, for the next ooe_open()
 };
 
 namespace
@@ -115,6 +116,7 @@ bool ooe_open(ooe_machine *m, const char *machine, const char *rom, const char *
         config.rng_source = [device] { return static_cast<uint8_t>((*device)()); };
         config.ooap = m->ooap;
         config.cpu1 = m->cpu1;
+        config.muldiv = m->muldiv;
         m->session = Session::create(config, m->error);
         return m->session != nullptr;
     });
@@ -163,6 +165,17 @@ void ooe_set_cpu1(ooe_machine *m, bool on)
 }
 
 bool ooe_cpu1(const ooe_machine *m) { return m && m->cpu1; }
+
+void ooe_set_muldiv(ooe_machine *m, bool on)
+{
+    if (!m)
+        return;
+    m->muldiv = on;
+    if (Session *s = open(m))
+        s->set_muldiv(on); // at its next power cycle, as CPU 1's
+}
+
+bool ooe_muldiv(const ooe_machine *m) { return m && m->muldiv; }
 
 /* --- the Console card ---------------------------------------------------------------------------------- */
 
