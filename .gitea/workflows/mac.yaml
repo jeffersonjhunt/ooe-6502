@@ -1,0 +1,204 @@
+# sdlc gate scaffold: 4
+# sdlc gate test: none (not this repository's gate: see below)
+# sdlc gate runner: mac
+#
+# The Mac app's tests (apps/mac) as an Actions job on the fleet's Mac runner: the default command on a fresh clone
+# of the dispatched commit, in a macOS guest that is made for this one job and deleted after it. Started with
+# `forge.py gate start ooe-6502 --workflow mac.yaml` (ooe-6502 issue 160; apps/mac/README.md, "Testing").
+#
+# THIS IS NOT THE GATE OF RECORD: that is the Linux gate, .gitea/workflows/gate.yaml, which test/host/test_gate.py
+# holds. This file is the sdlc skill's Mac scaffold (`forge.py gate init --mac`, gate scaffold 4), written in an
+# empty repository and renamed, with these changes so that it never stands in for the Linux gate: the second line;
+# these lines; the workflow's name, `mac`; its concurrency group, `mac-<ref>` (a Linux gate on the same branch is
+# neither made to wait nor replaced); and its mark on the commit, the context `mac`, never `gate`. No test holds it
+# to the scaffold's text, and `forge.py gate init --check` reads gate.yaml, not this file. Where the scaffold's
+# words below say "gate" of the mark or the runbook, read this file's.
+#
+# A run of the default command puts the mark `mac` on the commit; a run of any other command is a try and marks
+# nothing. Whether such a run IS this project's gate is not said here: a project's gate is what its instructions
+# file says it is.
+#
+# Whoever starts a run names what it tests: the input `args` is words put after the default command (suites,
+# options), and such a run is still a gate run: it marks the commit, and the mark says the words. With no args the
+# command decides by itself. The job's clone is one commit with no history, so the command cannot work out "what
+# changed" there, and need not: that is picked at a desk and passed. The words are letters, digits,
+# `. _ - / , = : +` and spaces; anything else is refused and nothing runs, and so are args beside a command of
+# the caller's own (that command holds its own words).
+#
+# It runs on request only, once at a branch's end. This file names no host, address or account: the clone comes
+# from the server's own URL, the runner from its label. There is no `uses:`, no container, no builder image, no
+# registry and no setting to make: the one secret it reads is the job's own token, which the forge gives.
+#
+# One job, `gate`, on the Mac runner (the label `mac`: whichever of its lanes is free; a lane's own name for that
+# one). Its steps run in the guest itself, as the guest's user, in its desktop session, so a simulator and a UI
+# test have a screen. What the guest holds is the Mac image's: macOS, Xcode with one iOS simulator runtime,
+# XcodeGen, git, python3 (the runbook says where the versions are read). It holds none of this project's files,
+# no build cache and nothing of an earlier run: every run is a cold build.
+#
+# WHAT A MAC GATE MAY NOT DO: SIGN. The guest has no signing identity, no provisioning profile and no secret,
+# and none may be put there: a job guest is a new device to Apple at every run, and a build that carries
+# restricted entitlements (iCloud, Game Center, push) signed ad hoc does not launch. So this project's gate
+# command builds UNSIGNED, with the restricted entitlements off and with iCloud and Game Center stubbed. Signed
+# work (an archive, a profile, an upload, a run on a device) is not the gate's: it is done outside this runner.
+#
+# The steps named `checkout` and `commit status` and the args' check of the step `gate` are the Linux scaffold's
+# (assets/gate/gate.yaml of the sdlc skill, which has them from the forge repository's workflow), changed only
+# where a Mac guest differs: there is no build host's gate lock (a guest runs one job and is gone), and the
+# forge's certificate authority is read from the guest's system keychain. They are not edited in a project: a
+# change reaches this file by a new scaffold version. Only these in this file are this project's own: the default
+# command (twice: the input's default and GATE_DEFAULT_CMD, one text), the test's path in the second line, and
+# the gate job's time limit.
+name: mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "the check to run, from the repository's root"
+        default: "make -C apps/mac gate"
+      args:
+        description: "words put after the default command: what this run tests (letters, digits, . _ - / , = : + and spaces)"
+        default: ""
+      runner:
+        description: "mac = whichever lane of the Mac runner is free; mac-1 or mac-2 = that one"
+        default: "mac"
+
+# one gate at a time for a ref: a second dispatch for the same ref waits for the first
+concurrency:
+  group: mac-${{ gitea.ref }}
+
+env:
+  # the fleet's fixed test time (2026-12-04 12:00:00 UTC), as on the build hosts: a build stamps no wall clock
+  SOURCE_DATE_EPOCH: "1796385600"
+  # the same text as the `command` input's default. Only a run of exactly this command is the gate, and only such
+  # a run puts a mark on the commit: any other command is a try, and its result is in the run's log alone.
+  GATE_DEFAULT_CMD: "make -C apps/mac gate"
+
+jobs:
+  gate:
+    runs-on: ${{ inputs.runner }}
+    # No container: the label is a host label, and the steps run in the guest. The command gets all of the
+    # minutes below but the seconds of the checkout: there is no lock to wait for, the wait for a free lane is
+    # before the job starts. `gate init --timeout` sets them; the runner stops any job at its own limit whatever
+    # is written here (the runbook says what that is). This line is the gate job's time limit:
+    timeout-minutes: 90
+    steps:
+      # Before anything can fail: no result of an earlier run is in the job's folder, so the last step can only
+      # ever read this run's. (A guest runs one job, so there should be none; the gate step removes the file
+      # too, but only once it starts.)
+      - name: no earlier result
+        run: |
+          rm -f gate.result
+
+      # A fresh clone of exactly the dispatched commit in the job's own folder, every run. Nothing is kept from
+      # one run to the next: no clone, no build output. git trusts the forge through the guest's keychain.
+      - name: checkout
+        env:
+          REPO_URL: ${{ gitea.server_url }}/${{ gitea.repository }}.git
+          SHA: ${{ gitea.sha }}
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          set -eu
+          # the job's token goes to git through its environment, never an argument or a file
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: token $TOKEN"
+          export GIT_TERMINAL_PROMPT=0
+          rm -rf src && git init -q src && cd src
+          git fetch -q --depth 1 "$REPO_URL" "$SHA"
+          git -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SHA"
+          echo "gate: $SHA checked out"
+
+      # The command, in the clone. No lock: the guest is this job's alone, and the Mac runs as many jobs as it
+      # has lanes. The command does not get the runner's own tokens.
+      - name: gate
+        env:
+          GATE_CMD: ${{ inputs.command }}
+          GATE_ARGS: ${{ inputs.args }}
+        run: |
+          set -u
+          res=$PWD/gate.result
+          rm -f "$res"
+          [ -n "$(printf '%s' "$GATE_CMD" | tr -d '[:space:]')" ] || {
+            echo "gate: the command is empty: refused, nothing was run"; exit 2; }
+          # The args are words for the default command and are put after it as they are. Only plain characters are
+          # taken, none of which a shell reads as anything but a word or a space, so they need no quoting and cannot
+          # start a command of their own.
+          cmd=$GATE_CMD args=${GATE_ARGS:-}
+          case $args in *[!\ ]*)
+            ( LC_ALL=C; case $args in *[!A-Za-z0-9._/,=:+\ -]*) exit 1 ;; esac ) || {
+              echo "gate: the args hold a character that is not taken (letters, digits, . _ - / , = : + and spaces): refused, nothing was run"; exit 2; }
+            [ "$GATE_CMD" = "${GATE_DEFAULT_CMD:-}" ] || {
+              echo "gate: args are words for the default command, and this run names a command of its own (which holds its own words): refused, nothing was run"; exit 2; }
+            cmd="$GATE_CMD $args" ;;
+          esac
+          cd src
+          s=0
+          ( unset ACTIONS_RUNTIME_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN; exec sh -c "$cmd" ) || s=$?
+          echo "exit $s" > "$res"
+          echo "gate: exit $s"
+          exit $s
+
+      # A dispatched run makes no mark on the commit by itself, so the job posts one: context `mac`, and only for
+      # the workflow's default command that ran to its end, with or without args. Any other command, or a command
+      # that never ran (the checkout failed, the args were refused, the run was cancelled), gets NO mark, and the
+      # log says so. A refusal of the job's token is printed plainly and does not change the job's result. The
+      # first line it prints is the run's args, or that it had none: `forge.py gate show` reads it there. A mark
+      # made with args says them in its description, cut to 140 characters in all.
+      # The guest trusts the forge's certificate authority in its system keychain, which python does not read: the
+      # step writes that keychain's certificates to a file of its own, and python is given the file by name.
+      - name: commit status
+        if: always()
+        env:
+          API: ${{ gitea.api_url }}
+          REPO: ${{ gitea.repository }}
+          SHA: ${{ gitea.sha }}
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          RESULT: ${{ job.status }}
+          RUN: ${{ gitea.run_id }}
+          GATE_CMD: ${{ inputs.command }}
+          GATE_ARGS: ${{ inputs.args }}
+        run: |
+          GATE_CA=$(mktemp)
+          trap 'rm -f "$GATE_CA"' EXIT
+          security find-certificate -a -p /Library/Keychains/System.keychain > "$GATE_CA" 2>/dev/null || true
+          export GATE_CA
+          python3 -I - <<'PY' || echo "gate: the commit status step itself failed: NO mark was posted on the commit"
+          import json, os, re, ssl, sys, urllib.error, urllib.request
+          e = os.environ
+          args = " ".join(e["GATE_ARGS"].split())
+          print(f"gate: args: {args}" if args else "gate: no args")
+          try:
+              ran = re.fullmatch(r"exit (\d+)\n", open("gate.result").read())
+          except OSError:
+              ran = None
+          if e["GATE_CMD"] != e["GATE_DEFAULT_CMD"]:
+              sys.exit(print(f"gate: NO mark on {e['SHA']}: the command was not the workflow's default, so this run "
+                             f"is a try and not the gate (job {e['RESULT']})"))
+          if not ran:
+              sys.exit(print(f"gate: NO mark on {e['SHA']}: the gate's command did not run to its end (job {e['RESULT']})"))
+          if e["RESULT"] not in ("success", "failure"):
+              sys.exit(print(f"gate: NO mark on {e['SHA']}: the job is {e['RESULT']}"))
+          code = int(ran.group(1))
+          state = "success" if code == 0 else "failure"
+          said = f"gate {state}: exit {code} (Actions run {e['RUN']})"
+          if args:
+              said += f", args: {args}"
+              most = 140
+              said = said if len(said) <= most else said[:most - 3] + "..."
+          body = {"state": state, "context": "mac", "description": said}
+          req = urllib.request.Request(f"{e['API']}/repos/{e['REPO']}/statuses/{e['SHA']}", method="POST",
+                                       data=json.dumps(body).encode(),
+                                       headers={"Authorization": f"token {e['TOKEN']}", "Content-Type": "application/json"})
+          try:
+              trust = ssl.create_default_context()
+              if os.path.getsize(e["GATE_CA"]):
+                  trust.load_verify_locations(cafile=e["GATE_CA"])
+              with urllib.request.urlopen(req, timeout=30, context=trust) as r:
+                  print(f"gate: commit status '{state}' posted on {e['SHA']} (HTTP {r.status})")
+          except urllib.error.HTTPError as err:
+              print(f"gate: REFUSED: the job's token could not post the commit status (HTTP {err.code}): "
+                    f"NO mark is on {e['SHA']}; the run's own result stands")
+          except OSError as err:
+              print(f"gate: the commit status could not be sent ({err.__class__.__name__}): NO mark is on {e['SHA']}")
+          PY
+          exit 0
