@@ -309,6 +309,13 @@ emu_add_test(test_oo2_kit_16)
 target_link_libraries(test_oo2_kit_16 PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_16 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.16")
 set_tests_properties(test_oo2_kit_16 PROPERTIES TIMEOUT 600)
+# The OO-2's kit oo2/0.17 (oo-2 issue 74): BIOS 0.17 on north bridge revision 7, the multiplier and divider: the boot,
+# and the diagnostics with CPU 1 off and on, NB1 taking $D7 and NB10 the unit's test. Each diagnostics case is a whole
+# quick run.
+emu_add_test(test_oo2_kit_17)
+target_link_libraries(test_oo2_kit_17 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_17 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.17")
+set_tests_properties(test_oo2_kit_17 PROPERTIES TIMEOUT 600)
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -739,6 +746,7 @@ set(EMU_TEST_LABELS
     test_oo2_kit_15             "oo2 cpu65816 machine apple iie disk2 serial flash dma dp video usb console sd"
     test_oo2_kit_15_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
     test_oo2_kit_16             "oo2 cpu65816 machine bridge flash dma dp video sound sd serial via console usb disk2"
+    test_oo2_kit_17             "oo2 cpu65816 machine bridge flash dma dp video sound sd serial via console usb disk2"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"

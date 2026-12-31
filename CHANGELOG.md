@@ -10,8 +10,12 @@ and divider"): `northbridge oo2 rev=7` is revision 6 with ID `$D7` and the multi
 `$F8D100-$F8D17F`, one copy for each CPU at the same address: unsigned and exact at 16, 32 and 64 bits, DZ and OVF,
 and a CPU's cycles to its copy held by RDY while its operation runs (the spec's figures: a multiply never waits, a
 64-bit divide holds an absolute load straight after its start 6 cycles). It has no switch: a `rev=7` line always
-has the unit, and a machine without it says `rev=6` (the owner, 2026-12-31). `test_nb_muldiv` holds it; kit oo2/0.17
-and `test_oo2_kit_17` come with oo-2's kit.
+has the unit, and a machine without it says `rev=6` (the owner, 2026-12-31). `test_nb_muldiv` holds it.
+
+Kit oo2/0.17 (oo-2 issue 74): oo-2's machine file with `northbridge oo2 rev=7` and ROM BIOS 0.17, which takes `$D7`
+in its card table and the diagnostics' NB1, and tests the unit in NB10 (products, quotients and remainders at 16, 32
+and 64 bits, both flags, the results past the width reading 0, each CPU's own copy with CPU 1 fitted). Its suite is
+`test_oo2_kit_17`.
 
 The OO-AP 0.7 card (ooe-6502 issue 159, ooap issue 46): the model is ooap-0.7's host contract 0.4 (FWVER 0.4,
 MEMSIZE 1 MB), firmware 0.3 and vectors 0.3, vendored in `ooap/0.7`. JOB is 44 bytes: each operand's element width
