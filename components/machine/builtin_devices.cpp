@@ -456,9 +456,6 @@ namespace ooe::emu
                     const Ds3231::Time now = host_time(ms);
                     rtc = std::make_shared<Ds3231>(now, false, ms);
                 }
-                // Revision 7 with the multiplier and divider switched off (MachineOptions::muldiv) is revision 6 itself.
-                if (revision == Oo2Bridge::REVISION_7 && !options.muldiv)
-                    revision = Oo2Bridge::REVISION_6;
                 if (line.words[0] == "oo2")
                     return oo2_bridge(ctx, line, bootsel, std::move(rtc), rng_chip,
                                       revision ? revision : Oo2Bridge::REVISION, error);
@@ -998,7 +995,7 @@ namespace ooe::emu
             if (const int at = ctx.machine.cpu1_line(); at)
                 if (const Oo2Bridge *b = ctx.machine.find<Oo2Bridge>(); !b || !b->dual())
                     return ctx.origin + ":" + std::to_string(at) +
-                           ": cpu w65c816s name=cpu1: wants 'northbridge oo2 rev=6' (the dual-816 card's)";
+                           ": cpu w65c816s name=cpu1: wants 'northbridge oo2 rev=6' or 'rev=7' (the dual-816 card's)";
             return {};
         });
         // Disk II PROMs need the card.

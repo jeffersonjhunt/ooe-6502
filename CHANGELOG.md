@@ -9,10 +9,9 @@ The OO-2's north bridge revision 7 (ooe-6502 issue 165; oo-2's hw/design.md at 8
 and divider"): `northbridge oo2 rev=7` is revision 6 with ID `$D7` and the multiply and divide unit at
 `$F8D100-$F8D17F`, one copy for each CPU at the same address: unsigned and exact at 16, 32 and 64 bits, DZ and OVF,
 and a CPU's cycles to its copy held by RDY while its operation runs (the spec's figures: a multiply never waits, a
-64-bit divide holds an absolute load straight after its start 6 cycles). The switch is on by default; off
-(`--no-muldiv`, `MachineOptions::muldiv`, `Session::Config::muldiv`, the test API's `set_muldiv()` at 0.17.0, the C
-API's `ooe_set_muldiv()` at 0.15.0) the same line is revision 6 exactly. `test_nb_muldiv` holds it; kit oo2/0.17 and
-`test_oo2_kit_17` come with oo-2's kit. The Mac app's Settings toggle waits for the owner's pick of a mockup.
+64-bit divide holds an absolute load straight after its start 6 cycles). It has no switch: a `rev=7` line always
+has the unit, and a machine without it says `rev=6` (the owner, 2026-12-31). `test_nb_muldiv` holds it; kit oo2/0.17
+and `test_oo2_kit_17` come with oo-2's kit.
 
 The OO-AP 0.7 card (ooe-6502 issue 159, ooap issue 46): the model is ooap-0.7's host contract 0.4 (FWVER 0.4,
 MEMSIZE 1 MB), firmware 0.3 and vectors 0.3, vendored in `ooap/0.7`. JOB is 44 bytes: each operand's element width

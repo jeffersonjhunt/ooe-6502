@@ -194,8 +194,8 @@
  * Revision 7 (0.15.0, ooe-6502 issue 165; oo-2's hw/design.md at main 88d8830, "Revision 7: the multiplier and
  * divider", and backplane.inc's NB_MD names), `northbridge oo2 rev=7`: revision 6 in everything (dual() is true for
  * both), with ID $D7, STATUS's bits 7-4 reading 7, and the unit at NB + $100-$17F, one copy for each CPU at the same
- * address (md_[reader_], as IVBASE's). The machine's switch (MachineOptions::muldiv, on by default) off builds
- * revision 6 itself from the same line, so the unit off is revision 6 exactly. The block (size() 0x180 on revision 7;
+ * address (md_[reader_], as IVBASE's). The unit has no switch: a `rev=7` line always has it (the owner,
+ * 2026-12-31). The block (size() 0x180 on revision 7;
  * $080-$0FF read $FF as every free offset):
  *
  *   $100-$10F MDA    operand A, 128 bits, read/write; reset 0

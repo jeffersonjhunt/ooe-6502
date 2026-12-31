@@ -13,7 +13,7 @@
  *            [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...
  *            [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]
  *            [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS] [--end-on-eof]
- *            [--screen-text FILE] [--ooap] [--cpu1] [--no-muldiv] [rom]
+ *            [--screen-text FILE] [--ooap] [--cpu1] [rom]
  *
  * The machine defaults to the built-in Apple-1 (machines/apple1.machine);
  * `rom` replaces its first ROM image (default ./ibasic.rom); without it, a machine file's images are found
@@ -76,10 +76,6 @@
  *   the socket is empty (oo-2's D4; off by default, Q3). The debugger's
  *   `cpu 0|1` selects the CPU it shows and steps, its prompt naming it, and
  *   --trace's lines name their CPU (ooe-6502 issue 114).
- * - --no-muldiv switches off the north bridge revision 7's multiplier and
- *   divider: a machine file's `northbridge oo2 rev=7` is then revision 6
- *   exactly (ID $D6, the unit's block reading $FF). On by default
- *   (ooe-6502 issue 165).
  */
 
 #include <algorithm>
@@ -170,8 +166,7 @@ namespace
                              "                [--apple-rom [N=]FILE[,FILE]]... [--apple-chars [N=]FILE]...\n"
                              "                [--disk2-rom BOOT,SEQUENCER] [--disk FILE] [--sd FILE] [--lpt FILE]\n"
                              "                [--until TEXT]... [--exit-on TEXT]... [--cycles N] [--timeout SECONDS]\n"
-                             "                [--end-on-eof] [--screen-text FILE] [--ooap] [--cpu1] [--no-muldiv]\n"
-                             "                [rom]\n");
+                             "                [--end-on-eof] [--screen-text FILE] [--ooap] [--cpu1] [rom]\n");
         return 2;
     }
 
@@ -637,8 +632,6 @@ int main(int argc, char *argv[])
             options.ooap = true; // the OO-AP fitted: off by default
         else if (opt == "--cpu1")
             options.cpu1 = true; // the dual-816 card's CPU 1 fitted: off by default
-        else if (opt == "--no-muldiv")
-            options.muldiv = false; // revision 7's multiplier and divider off: revision 6 exactly
         else if (opt == "--apple-rom" || opt == "--apple-chars")
         {
             std::string list = argv[++i];

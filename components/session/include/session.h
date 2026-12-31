@@ -4,8 +4,8 @@
  * @file session.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief One running machine, driven a budget of cycles at a time: the WebUI's core.
- * @version 0.14.0
- * @date 2026-12-31
+ * @version 0.13.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -91,9 +91,6 @@
  * rule kept: one asked again before its CPU has moved lets it through), and one that matches halts the card there (ConsoleCard::host_break(): STATUS's hit, LADDR and LSTAT the fetch's), so a host's Run, Step and hit
  * read it as the card's own. breakpoint_hit() says it was one of these. Only on a 65816 machine with a Console card;
  * kept through power cycles. All additive.
- * 0.14.0 (ooe-6502 issue 165): Config::muldiv, the multiplier and divider switch (MachineOptions::muldiv; on by
- * default): off, a machine file's `northbridge oo2 rev=7` is built as revision 6. set_muldiv() sets it for the next
- * power on, as set_cpu1() does. Additive.
  */
 
 #include <array>
@@ -151,9 +148,6 @@ namespace ooe::emu
             /// The dual-816 card's CPU 1 switch (MachineOptions::cpu1): a machine file's second `cpu` line fitted, at
             /// every build, power cycles included. Off by default: the socket is empty (SEEN stays 0).
             bool cpu1{false};
-            /// (0.14.0) The multiplier and divider switch (MachineOptions::muldiv): with it on, the default, `northbridge
-            /// oo2 rev=7` is revision 7; off, revision 6 exactly. At every build, power cycles included.
-            bool muldiv{true};
             /// A caller's observer from the first machine's reset on (set_observer()), or nullptr. Not owned.
             CycleObserver *observer{nullptr};
         };
@@ -367,9 +361,6 @@ namespace ooe::emu
         /// machine keeps what it was built with. Config::cpu1's.
         void set_cpu1(bool on) { config_.cpu1 = on; }
         bool cpu1_switch() const { return config_.cpu1; }
-        /// (0.14.0) The multiplier and divider switch for the next power on, as set_cpu1(). Config::muldiv's.
-        void set_muldiv(bool on) { config_.muldiv = on; }
-        bool muldiv_switch() const { return config_.muldiv; }
         /// (0.10.0) The CPU whose fetches the Console card's compare sees: MONSEL's (revision 6), else CPU 0.
         unsigned watched_cpu() const;
         /// CPU 1 is out of reset (RUN1 set and its reset made); false with none fitted.

@@ -150,7 +150,7 @@
  *                                              it, revision 3, the OO-1's
  *   northbridge oo2 rev=6                      revision 6, ID $D6, the dual-816 card's (oo2_bridge.h)
  *   northbridge oo2 rev=7                      (0.21.0) revision 7, ID $D7: revision 6 with the multiplier and
- *                                              divider; with MachineOptions::muldiv off, revision 6 itself
+ *                                              divider, always (no switch: the owner, 2026-12-31)
  *   dma ... rev=5                              revision 5, ID $85, the dual-816 card's: its transfers run alongside
  *                                              the CPU (dma_controller.h); only with `northbridge oo2 rev=6` or 7
  *   sd ... rev=2                               the SD card's revision 2, ID $72 (sd_card.h): DATAW and word
@@ -231,10 +231,6 @@ namespace ooe::emu
         /// emulator"): a machine file's second `cpu` line is fitted only when this is on. Off, the line is read and
         /// checked, and the socket is empty, which software can't tell from a card with no CPU 1.
         bool cpu1{false};
-        /// (0.21.0, ooe-6502 issue 165) The multiplier and divider switch (oo-2's hw/design.md, "Revision 7: the
-        /// multiplier and divider"; on by default): `northbridge oo2 rev=7` builds revision 7. Off, the same line
-        /// builds revision 6 exactly (ID $D6, the unit's block reading $FF). No other line is touched.
-        bool muldiv{true};
         /// ROM A's blocks 0-5: the IIe images 0-3 and their character sets (hw/design.md, "ROM A's layout").
         static constexpr size_t FLASH_USER_BYTES = 6 * 0x4000;
     };

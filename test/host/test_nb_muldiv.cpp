@@ -1,6 +1,6 @@
 /**
  * @file test_nb_muldiv.cpp
- * @brief The OO-2's north bridge revision 7: the multiplier and divider, and its switch (ooe-6502 issue 165).
+ * @brief The OO-2's north bridge revision 7: the multiplier and divider (ooe-6502 issue 165).
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * oo-2's hw/design.md at main 88d8830, "Revision 7: the multiplier and divider", is the spec. Kit oo2/0.17, which
@@ -21,9 +21,6 @@
  *   end (65 of the master's ticks, 7 to a CPU cycle) and reads the whole quotient; a write is held too, and lands
  *   after; once the operation is over nothing waits. Guards a result read early giving a partial value instead of
  *   waiting.
- * - nb_muldiv_off_is_rev6: with the switch off the same file is revision 6: ID $D6, STATUS's revision 6, the
- *   unit's block reading $FF and dropping writes, every register of $00-$17F read as a `rev=6` file's are. Guards
- *   the switch off leaving ID $D7 or the block readable.
  */
 
 #include "harness.h"
@@ -81,9 +78,8 @@ namespace
         Rig rig;
         bool ok{false};
 
-        explicit Oo2(const std::string &rev, bool muldiv = true)
+        explicit Oo2(const std::string &rev)
         {
-            rig.set_muldiv(muldiv);
             ok = rig.load(machine(rev));
             if (!ok)
                 std::printf("  %s\n", rig.error().c_str());
@@ -312,38 +308,6 @@ TEST(nb_muldiv_early_read_waits)
     m.op(false, 64, ones(64), ~uint64_t{0});
     (void)m.rd(B::MDP);
     CHECK_EQ(m.bus().wait_states(), 0u);
-}
-
-TEST(nb_muldiv_off_is_rev6)
-{
-    Oo2 off("rev=7", false);
-    Oo2 rev6("rev=6");
-    REQUIRE(off.ok && rev6.ok);
-    CHECK_EQ(off.rd(B::ID), B::ID_V6);
-    CHECK_EQ(off.rd(B::STATUS) >> 4, 6);
-    // The block reads $FF and drops writes: operands written and a start made, nothing reads back.
-    off.op(false, 16, 0x1234, 0x5678);
-    rev6.op(false, 16, 0x1234, 0x5678); // the same cycles on both
-    // Every register, $00-$17F, as the `rev=6` file's bridge reads them, in the same order from the same reset; but
-    // the carried clock's (RTCCTL, SEC-MSSH, TBCTL-TBDIVH: revision 4's model on both, the RTC the host's time here).
-    int differ = 0, readable = 0;
-    for (uint32_t o = 0; o < B::MD_END; ++o)
-    {
-        if (o == B::RTCCTL || (o >= B::SEC && o <= B::MSSH) || (o >= B::TBCTL && o <= B::TBDIVH))
-            continue;
-        const uint8_t a = off.rd(o), b = rev6.rd(o);
-        if (a != b && ++differ <= 5)
-            std::printf("  $%03X: $%02X, revision 6's $%02X\n", static_cast<unsigned>(o), a, b);
-        if (o >= B::MD_BLOCK && a != 0xFF && ++readable <= 5)
-            std::printf("  $%03X reads $%02X\n", static_cast<unsigned>(o), a);
-    }
-    CHECK_EQ(differ, 0);
-    CHECK_EQ(readable, 0);
-    // On, the default, the same file is revision 7.
-    Oo2 on("rev=7");
-    REQUIRE(on.ok);
-    CHECK_EQ(on.rd(B::ID), B::ID_V7);
-    CHECK_EQ(on.rd(B::STATUS) >> 4, 7);
 }
 
 int main()
