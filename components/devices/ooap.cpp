@@ -571,6 +571,7 @@ namespace ooe::emu
         if (op != UCLOAD)
             return;
         loading_ = false;
+        resume_direct(); // a program's JOB step that waited for the load runs now, whatever its end (R161-1)
         uint8_t reason = 0;
         if (!status)
         {

@@ -556,6 +556,16 @@ namespace ooe::emu
             pump(); // a ring JOB that waited for the step's units
     }
 
+    void Ooap::resume_direct()
+    {
+        if (!run_.on || !run_.waiting || overlay_ == Overlay::Running || loading_)
+            return;
+        run_.waiting = false;
+        run_.at = edge();
+        run_step(); // now, before a ring JOB waiting behind the load (the direct job goes first); an overlay step
+                    // finds bank 1 as the load left it
+    }
+
     void Ooap::direct_step_ended(const ooap::Engine::JobEnd &end)
     {
         run_.engine = false;

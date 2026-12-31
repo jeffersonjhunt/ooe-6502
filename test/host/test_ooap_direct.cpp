@@ -427,6 +427,52 @@ TEST(direct_job_waits_for_ring_job)
     CHECK_EQ(dstat(c) & ~OOAP_DS_IRQ, OOAP_DS_DONE);
 }
 
+TEST(direct_job_waits_for_ucload)
+{
+    // The failure it guards: a program's JOB step reached while a UCLOAD transfer is open never running after the
+    // load ends (R161-1), so the run stays BUSY and the ring JOB behind the load never replies.
+    Card c;
+    Seen seen;
+    alloc(c, seen, 5, 64);
+    alloc(c, seen, 6, 64);
+    std::vector<uint8_t> v(64);
+    for (unsigned i = 0; i < 64; ++i)
+        v[i] = static_cast<uint8_t>(0x80 + i);
+    din(c, 0, 0, v);
+    const uint16_t V = OOAP_VREG_HANDLE;
+    const uint8_t w4 = OOAP_JW_4 << OOAP_JW_A | OOAP_JW_4 << OOAP_JW_D;
+    CHECK_EQ(call(c, seen, OOAP_PROG_DEF,
+                  prog(4, 0, OOAP_PD_NOOUT, 0, {job(OOAP_OP_VCOPY, OOAP_FMT_INT32, 16, w4, 0, {V, 0}, {}, {5})}))
+                 .status,
+             0);
+    const auto f = overlay_file("example.mc");
+    std::vector<uint8_t> a = {1, 0, 0, 0};
+    const auto l = le(static_cast<uint32_t>(f.size()), 4);
+    a.insert(a.end(), l.begin(), l.end());
+    CHECK_EQ(call(c, seen, OOAP_UCLOAD, a, 1).status, 0); // the transfer is open
+    c.write(OOAP_DRUN, 4);
+    CHECK(c.host_command(OOAP_JOB, 2, job(OOAP_OP_VCOPY, OOAP_FMT_INT32, 16, w4, 0, {5}, {}, {6})));
+    for (int i = 0; i < 64 && c.next_event() != Device::NO_EVENT; ++i)
+        c.advance_to(c.next_event());
+    seen.take(c);
+    CHECK(dstat(c) & OOAP_DS_BUSY); // the step waits for the load
+    CHECK(c.handle_read(5, 0, 64) == std::vector<uint8_t>(64, 0));
+    c.write(dp::CTRL, dp::CTRL_DRQ);
+    for (size_t i = 0; i < f.size(); ++i)
+        c.dack_write(f[i], i + 1 == f.size());
+    std::optional<DpCard::Event> x, r;
+    CHECK(run_until(c, seen, [&] {
+        x = x ? x : seen.next(dp::EV_XFERDONE, 1);
+        r = r ? r : seen.next(dp::EV_REPLY, 2);
+        return x && r && !(dstat(c) & OOAP_DS_BUSY);
+    }));
+    CHECK(x && x->status == 0);
+    CHECK(r && r->status == 0);
+    CHECK_EQ(dstat(c) & ~OOAP_DS_IRQ, OOAP_DS_DONE);
+    CHECK(c.handle_read(5, 0, 64) == v);
+    CHECK(c.handle_read(6, 0, 64) == v); // the direct job went before the ring JOB that waited behind the load
+}
+
 TEST(lane_op_beside_ring_job)
 {
     // The failure it guards: a lane instruction on the vector registers changing a running ring job's results (they

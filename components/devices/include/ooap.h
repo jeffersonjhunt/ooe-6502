@@ -310,6 +310,8 @@ namespace ooe::emu
         /// The run's next step, now; or its end.
         void run_step();
         void end_run();
+        /// A run waiting for the ring's overlay job or UCLOAD's transfer goes on from now, if neither still holds it.
+        void resume_direct();
         /// A program's overlay step ended on the engine: its exception kept, and the run goes on (or stops).
         void direct_step_ended(const ooap::Engine::JobEnd &end);
         /// Run a DOP on the registers: its microcycles, or 0 refused with `status`.
