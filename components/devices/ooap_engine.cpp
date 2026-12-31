@@ -15,7 +15,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "../../ooap/0.6/microword.h"
+#include "../../ooap/0.7/microword.h"
 
 // a microword's field, by microword.h's shift and width
 #define OOAP_FIELD(w, NAME) (w).field(OOAP_UW_##NAME##_SHIFT, OOAP_UW_##NAME##_WIDTH)
@@ -47,7 +47,8 @@ namespace ooe::emu::ooap
         }
 
         /// A format's bytes, as the crossbar places them (docs/microword.md, "The crossbar"): where they start and
-        /// how many. Codes 9-15 hold none.
+        /// how many, in a slot; a write to a narrower element changes at most its width from the element's start.
+        /// INT32HI is bytes 4-7, RAWS and RAWU an element's low 4; 9 (ARGS), 10 (BYTE, apart) and 13-15 hold none.
         struct Lanes
         {
             unsigned at, n;
@@ -65,6 +66,8 @@ namespace ooe::emu::ooap
             case 6: return {0, 4};
             case 7: return {0, 8};
             case Engine::FMT_INT32HI: return {4, 4};
+            case Engine::FMT_RAWS:
+            case Engine::FMT_RAWU: return {0, 4};
             default: return {0, 0};
             }
         }
@@ -72,17 +75,30 @@ namespace ooe::emu::ooap
         uint64_t exponent_of(int value) { return static_cast<uint64_t>(value) & E_MASK; }
 
         /// Loading: a value's bytes to (mantissa, exponent, sign), the value -1^sign x mantissa x 2^(exponent - 40),
-        /// a float's leading 1 at bit 39 and its exponent unbiased; a zero all 0.
+        /// a float's leading 1 at bit 39 and its exponent unbiased; a zero all 0. A raw format (RAWS, RAWU) gives
+        /// the element's `width` bytes (1, 2 or 4; a slot's first 4) sign- or zero-extended to 32 bits at mantissa
+        /// bits 39-8, its exponent and sign 0: the crossbar only places the bits (ooap issue 46, U4).
         struct Unpacked
         {
             uint64_t m{0}, e{0};
             unsigned sign{0};
         };
-        Unpacked unpack(unsigned fmt, const uint8_t *b)
+        Unpacked unpack(unsigned fmt, const uint8_t *b, unsigned width = 4)
         {
             Unpacked u;
             switch (fmt)
             {
+            case Engine::FMT_RAWS:
+            case Engine::FMT_RAWU:
+            {
+                const unsigned n = std::min(width, 4u);
+                uint64_t raw = 0;
+                for (unsigned i = 0; i < n; ++i)
+                    raw |= uint64_t{b[i]} << (8 * i);
+                const uint64_t v = fmt == Engine::FMT_RAWS ? static_cast<uint64_t>(sext(raw, 8 * n)) : raw;
+                u.m = (v & 0xFFFFFFFF) << 8;
+                return u;
+            }
             case 0: // MBF40: the exponent, the sign and the top 7 bits, then 24 more, most significant first
                 if (b[0] == 0)
                     return u;
@@ -219,6 +235,11 @@ namespace ooe::emu::ooap
                 }
                 return;
             }
+            case Engine::FMT_RAWS:
+            case Engine::FMT_RAWU: // mantissa bits 39-8 as they are, unrounded
+                for (unsigned i = 0; i < 4; ++i)
+                    buf[i] = static_cast<uint8_t>(mant >> (8 + 8 * i));
+                return;
             default:
                 return;
             }
@@ -308,6 +329,7 @@ namespace ooe::emu::ooap
         case Fill::ONE: fill_bit = 1; break;
         case Fill::COUT: fill_bit = out.cout ? 1 : 0; break;
         case Fill::SIGN: fill_bit = (out.f >> top) & 1; break;
+        case Fill::NOT_SIGN: fill_bit = ((out.f >> top) & 1) ^ 1; break;
         }
         const uint64_t f = out.f;
         out.y = dest == OOAP_DEST_RAMA ? av : f;
@@ -458,22 +480,106 @@ namespace ooe::emu::ooap
 
     // -- the address units --------------------------------------------------------------------------------------------
 
+    namespace
+    {
+        int64_t floor_mod(int64_t a, int64_t m)
+        {
+            const int64_t r = a % m;
+            return r < 0 ? r + m : r;
+        }
+
+        /// i with its low `bits` bits reversed and the bits above them as they are (a bit-reversed unit, H5).
+        int64_t bitrev(int64_t i, unsigned bits)
+        {
+            if (!bits)
+                return i;
+            const int64_t mask = (int64_t{1} << bits) - 1;
+            int64_t low = i & mask, out = 0;
+            for (unsigned k = 0; k < bits; ++k, low >>= 1)
+                out = out << 1 | (low & 1);
+            return (i & ~mask) | out;
+        }
+    } // namespace
+
+    int64_t AddressUnit::wrap(int64_t i) const
+    {
+        return mode == CIRCULAR && size ? lo + floor_mod(i - lo, size) : i;
+    }
+
+    void AddressUnit::place(int64_t i)
+    {
+        const int64_t rel = wrap(i) - lo;
+        if (rel >= 0 && rel < size)
+            index = lo + rel, outside = false;
+        else
+            outside = true; // the index kept
+    }
+
+    void AddressUnit::begin()
+    {
+        start = index;
+        place(index);
+        if (mode == CIRCULAR) // a circular unit's start is its first element as placed, so LDPTR counts from it
+            start = index;
+        row = group = index;
+        n = 0, part = 0, own = 0;
+    }
+
     void AddressUnit::step()
     {
-        const int64_t rel = index - lo + stride;
-        if (rel >= 0 && rel < size)
-            index = lo + rel;
+        if (part + 1 < w)
+            ++part;
         else
-            outside = true;
+        {
+            part = 0;
+            if (own_rows && ++own == own_rows)
+            {
+                next_row();
+                return;
+            }
+            const int64_t by = stride * static_cast<int64_t>(w);
+            if (mode == BITREV)
+                group = row + bitrev(++n, bits) * by;
+            else
+                group = wrap(group + by);
+        }
+        const bool was = outside;
+        place(group + part);
+        outside = outside || was;
+    }
+
+    void AddressUnit::next_row()
+    {
+        row = wrap(row + pitch * static_cast<int64_t>(w));
+        n = 0, own = 0, part = 0;
+        group = row;
+        place(row);
     }
 
     void AddressUnit::ldptr(int64_t y)
     {
-        const int64_t rel = start - lo + y;
-        if (rel >= 0 && rel < size)
-            index = lo + rel, outside = false;
-        else
-            outside = true;
+        if (indexed)
+        {
+            const int64_t k = mode == BITREV ? bitrev(y, bits) : y;
+            const int64_t target = row + k * stride * static_cast<int64_t>(w);
+            group = target, part = 0;
+            if (target - lo >= 0 && target - lo < size)
+                index = target, outside = false;
+            else
+                outside = true;
+            return;
+        }
+        if (y >= -(int64_t{1} << 20) && y < (int64_t{1} << 20))
+        {
+            const int64_t rel = start - lo + y;
+            if (rel >= 0 && rel < size)
+            {
+                group = wrap(lo + rel), part = 0;
+                place(lo + rel);
+                return;
+            }
+        }
+        outside = true;
     }
 
     // -- the .MC file -------------------------------------------------------------------------------------------------
@@ -576,6 +682,12 @@ namespace ooe::emu::ooap
         vmem_slots_ = bytes / SLOT_BYTES;
     }
 
+    void Engine::attach_registers(uint8_t *vregs, size_t bytes)
+    {
+        vregs_ = vregs;
+        vregs_bytes_ = vregs ? bytes / SLOT_BYTES * SLOT_BYTES : 0;
+    }
+
     bool Engine::boot(const McFile &image)
     {
         if (image.bank != 0)
@@ -635,7 +747,8 @@ namespace ooe::emu::ooap
         rom_index_ = 0;
         fmt_latch_ = 0;
         text_ptr_ = 0;
-        count_ = 0;
+        count_ = row_count_ = rows_left_ = 0;
+        vm_width_ = 8;
         units_ = {};
         seq_.reset();
         upc_ = 0;
@@ -679,7 +792,9 @@ namespace ooe::emu::ooap
             std::memcpy(opbuf_.data(), opbuf, 8);
         regsel_ = regsel;
         cmd_ = cmd;
-        cmd_fmt_ = fmt & 0x0F;
+        // the format latch and ARGS's exponent hold 4 bits: FMT 16 and up is taken as 15, a reserved code (ooap
+        // issue 62), so a load or a store by FMT sets BADOP as 8-15 do
+        cmd_fmt_ = fmt < 16 ? fmt : 0x0F;
         cmd_mode_ = control_ & MODE_BITS;
         errcode_ = 0;
         status_ = static_cast<uint8_t>((status_ | ST_BUSY) & ~(ST_DONE | ST_ERR));
@@ -691,16 +806,27 @@ namespace ooe::emu::ooap
 
     bool Engine::submit_job(const JobStart &j)
     {
+        static constexpr unsigned WIDTH_BYTES[4] = {8, 4, 2, 1}; // WIDTHS's codes
         if (!named_[0x100 + j.op])
             return false;
         job_ = Job{};
-        job_.op = j.op, job_.flags = j.flags, job_.scalar = j.scalar, job_.param = j.param, job_.fmt = j.fmt;
-        job_.count = j.count;
+        job_.op = j.op, job_.flags = j.flags, job_.widths = j.widths & 0x3F, job_.fmt = j.fmt;
+        job_.scalar = j.scalar, job_.modes = j.modes & 0x3F;
+        job_.count = j.count, job_.rows = j.rows, job_.param = j.param;
         job_.mode = control_ & MODE_BITS;
         units_ = j.units;
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            AddressUnit &u = units_[k];
+            u.width = WIDTH_BYTES[(j.widths >> (2 * k)) & 3];
+            u.mode = static_cast<uint8_t>((j.modes >> (2 * k)) & 3);
+            u.bits = (j.param >> 8) & 0xFF;
+            u.begin();
+        }
         job_active_ = true;
-        count_ = j.count;
-        text_ptr_ = packed() ? 4 * static_cast<unsigned>(units_[0].index & 1) : 0;
+        count_ = row_count_ = j.count;
+        rows_left_ = static_cast<uint16_t>(std::max<unsigned>(j.rows, 1) - 1);
+        text_ptr_ = static_cast<unsigned>(units_[0].address() & 7);
         job_pending_ = true;
         status_ = static_cast<uint8_t>((status_ | ST_JOBS) & ~ST_IDLE);
         return true;
@@ -736,56 +862,88 @@ namespace ooe::emu::ooap
         case OOAP_COND_HOST: return host_pending_;
         case OOAP_COND_JOB: return job_pending_;
         case OOAP_COND_Q0: return mant_.q() & 1;
-        case OOAP_COND_HALF: return packed() && (units_[0].index & 1);
+        case OOAP_COND_AODD: return units_[0].index & 1;
         case OOAP_COND_HALT: return !(control_ & CT_RUN); // the host's halt request: CONTROL's RUN clear
         default: return false; // NEVER
         }
     }
 
-    std::pair<uint64_t, unsigned> Engine::args() const
+    std::pair<uint64_t, unsigned> Engine::args(bool second) const
     {
-        // the exponent: FMT in bits 0-3, ROUND in 4 and SINGLE in 7; the mantissa: the command's (REGSEL in byte
-        // 2, CMD in byte 4) while one is served, else the job's (FLAGS, PARAM, SCALAR, FMT, OP in bytes 0-4)
+        // the exponent: FMT in bits 0-3, ROUND in 4 and SINGLE in 7, for both latches. ARGS's mantissa: the
+        // command's (REGSEL in byte 2, CMD in byte 4) while one is served, else the job's (FLAGS, WIDTHS, SCALAR,
+        // FMT, OP in bytes 0-4); ARGS2's: 0 while a command is served, else the job's PARAM (bytes 0-1), ROWS (2-3)
+        // and MODES (4) (ooap issue 46, U6)
         if (serving_)
-            return {uint64_t{regsel_} << 16 | uint64_t{cmd_} << 32, static_cast<unsigned>(cmd_fmt_ | cmd_mode_)};
+            return {second ? 0 : uint64_t{regsel_} << 16 | uint64_t{cmd_} << 32,
+                    static_cast<unsigned>(cmd_fmt_ | cmd_mode_)};
         if (job_active_)
-            return {uint64_t{job_.flags} | uint64_t{job_.param} << 8 | uint64_t{job_.scalar} << 16 |
-                        uint64_t{job_.fmt} << 24 | uint64_t{job_.op} << 32,
-                    static_cast<unsigned>((job_.fmt & 0x0F) | job_.mode)};
+        {
+            const uint64_t m = second ? uint64_t{job_.param} | uint64_t{job_.rows} << 16 | uint64_t{job_.modes} << 32
+                                      : uint64_t{job_.flags} | uint64_t{job_.widths} << 8 |
+                                            uint64_t{job_.scalar} << 16 | uint64_t{job_.fmt} << 24 |
+                                            uint64_t{job_.op} << 32;
+            return {m, static_cast<unsigned>((job_.fmt & 0x0F) | job_.mode)};
+        }
         return {0, 0};
+    }
+
+    std::pair<uint64_t, unsigned> Engine::product(unsigned part) const
+    {
+        // MA's and MB's bits 39-8, 32 bits each, multiplied whole (ooap issue 46, U1): HI40 the unsigned product's
+        // bits 63-24, the 24 below ORed into sticky; FIX, LO32 and HI32 the signed product's bits 47-16, 31-0 and
+        // 63-32 at D's bits 39-8; a reserved code 0
+        const uint64_t a = (ma_ >> 8) & 0xFFFFFFFF, b = (mb_ >> 8) & 0xFFFFFFFF;
+        if (part == OOAP_PROD_HI40)
+        {
+            const uint64_t p = a * b; // unsigned: a mantissa's
+            return {(p >> 24) & M_MASK, (p & 0xFFFFFF) ? 1u : 0u};
+        }
+        unsigned shift = 0;
+        switch (part)
+        {
+        case OOAP_PROD_FIX: shift = 16; break;
+        case OOAP_PROD_LO32: shift = 0; break;
+        case OOAP_PROD_HI32: shift = 32; break;
+        default: return {0, 0};
+        }
+        const auto p = static_cast<uint64_t>(sext(a, 32) * sext(b, 32)); // two's complement's 64 bits
+        return {((p >> shift) & 0xFFFFFFFF) << 8, 0};
     }
 
     uint64_t Engine::aligner(unsigned mode, unsigned imm, unsigned &lost) const
     {
+        // the barrel shifter (ooap issue 46, U2): the Y latch by 0-40 bits, from IMM, the E latch (0 if it isn't
+        // positive) or the leading-zero count; past 40 everything goes. A right shift's bits out go to sticky.
         const uint64_t y = y_latch_ & M_MASK;
-        unsigned n = 0;
         lost = 0;
+        uint64_t n = 0;
         switch (mode)
         {
-        case OOAP_ALIGN_RIMM: n = imm & 7; break;
+        case OOAP_ALIGN_RIMM: n = imm; break;
         case OOAP_ALIGN_REXP:
         {
             const int64_t e = sext(e_latch_, E_BITS);
-            n = e <= 0 ? 0 : static_cast<unsigned>(std::min<int64_t>(e >> 3, 5));
+            n = e <= 0 ? 0 : static_cast<uint64_t>(e);
             break;
         }
         case OOAP_ALIGN_LIMM:
         {
-            const unsigned k = imm & 7;
-            return k >= 5 ? 0 : (y << (8 * k)) & M_MASK;
+            const unsigned k = std::min(imm, M_BITS);
+            return k >= M_BITS ? 0 : (y << k) & M_MASK;
         }
         case OOAP_ALIGN_LLZC:
         {
-            const unsigned k = std::min(lzc40(y) >> 3, 5u);
-            return k >= 5 ? 0 : (y << (8 * k)) & M_MASK;
+            const unsigned k = lzc40(y);
+            return k >= M_BITS ? 0 : (y << k) & M_MASK;
         }
-        default: return y; // PASS, and the latches' codes
+        default: return y; // PASS, the reserved code and the latches' codes
         }
-        n = std::min(n, 5u);
+        n = std::min<uint64_t>(n, M_BITS);
         if (n == 0)
             return y;
-        lost = (y & bits_mask(8 * n)) ? 1 : 0; // the bytes shifted out, ORed into sticky
-        return n >= 5 ? 0 : y >> (8 * n);
+        lost = (y & bits_mask(static_cast<unsigned>(n))) ? 1 : 0;
+        return n >= M_BITS ? 0 : y >> n;
     }
 
     Engine::DBus Engine::dbus(const Microword &w, unsigned imm) const
@@ -798,15 +956,16 @@ namespace ooe::emu::ooap
             d.e = 40;
             return d;
         }
-        if (src == OOAP_DSRC_OPBUF && fmt_latch_ == FMT_ARGS)
+        if (src == OOAP_DSRC_OPBUF && (fmt_latch_ == FMT_ARGS || fmt_latch_ == FMT_ARGS2))
         {
-            const auto [m, e] = args();
+            const auto [m, e] = args(fmt_latch_ == FMT_ARGS2);
             d.m = m, d.e = e;
             return d;
         }
         if (src == OOAP_DSRC_VMEM || src == OOAP_DSRC_OPBUF)
         {
-            const Unpacked u = unpack(fmt_latch_, src == OOAP_DSRC_VMEM ? vm_latch_.data() : opbuf_.data());
+            const Unpacked u = src == OOAP_DSRC_VMEM ? unpack(fmt_latch_, vm_latch_.data(), vm_width_)
+                                                     : unpack(fmt_latch_, opbuf_.data());
             d.m = u.m, d.e = u.e, d.sign = u.sign;
             return d;
         }
@@ -821,10 +980,8 @@ namespace ooe::emu::ooap
         }
         case OOAP_DSRC_PROD:
         {
-            const unsigned msel = OOAP_FIELD(w, MSEL), i = msel / OOAP_MSEL_BYTES, j = msel % OOAP_MSEL_BYTES;
-            const uint64_t p = ((ma_ >> (8 + 8 * i)) & 0xFF) * ((mb_ >> (8 + 8 * j)) & 0xFF);
-            const unsigned at = i + j > 3 ? i + j - 3 : 0;
-            v = (p << (8 * at)) & M_MASK;
+            const auto [p, lost] = product(OOAP_FIELD(w, MSEL));
+            v = p, d.lost = lost;
             break;
         }
         case OOAP_DSRC_ALIGN: v = aligner(OOAP_FIELD(w, ALIGN), imm, d.lost); break;
@@ -840,8 +997,14 @@ namespace ooe::emu::ooap
     void Engine::job_exception(unsigned bit)
     {
         static constexpr uint8_t CLASS[] = {0x40, 0x41, 0x42, 0x43}; // OVF, UNF, DZ, OPERR
-        if (job_active_ && job_.first == NO_EXCEPTION)
-            job_.first = job_.done, job_.status = CLASS[bit & 3];
+        if (!job_active_)
+            return;
+        // the first element with one is kept, with the lowest class it raises (one compare in the card)
+        const uint8_t status = CLASS[bit & 3];
+        if (job_.first == NO_EXCEPTION)
+            job_.first = job_.done, job_.status = status;
+        else if (job_.first == job_.done && status < job_.status)
+            job_.status = status;
     }
 
     void Engine::trace_line(uint16_t upc, const Microword &w, const DBus &d, uint64_t mf, uint64_t ef)
@@ -908,12 +1071,20 @@ namespace ooe::emu::ooap
         case OOAP_CARRY_ONEF1: cin = 1, fill = Am2901::Fill::ONE; break;
         default: break; // Z
         }
-        const auto mr = mant_.compute(OOAP_FIELD(w, MI), a, b, d.m, cin, fill);
-        const auto er = exp_.compute(OOAP_FIELD(w, EI), a, b, d.e, cin, fill);
-
         // the sign unit: MSEL, when D isn't the product
-        const unsigned sa = signs_[a], sb = signs_[b];
         const unsigned sgn = dsrc == OOAP_DSRC_PROD ? 0xFFu : OOAP_FIELD(w, MSEL);
+        Am2901::Result mr;
+        if (sgn == OOAP_SGN_DSTEP)
+        {
+            // a divide step (ooap issue 46, U3), the mantissa group's: R + S when the latched N is set, else S - R,
+            // the carry-in to match; the shift's fill is the quotient bit, this cycle's F's top bit inverted
+            const unsigned mi = (OOAP_FIELD(w, MI) & ~0070u) | (flags_.n ? 0u + OOAP_FUNC_ADD : 0u + OOAP_FUNC_SUBR) << 3;
+            mr = mant_.compute(mi, a, b, d.m, flags_.n ? 0 : 1, Am2901::Fill::NOT_SIGN);
+        }
+        else
+            mr = mant_.compute(OOAP_FIELD(w, MI), a, b, d.m, cin, fill);
+        const auto er = exp_.compute(OOAP_FIELD(w, EI), a, b, d.e, cin, fill);
+        const unsigned sa = signs_[a], sb = signs_[b];
         int new_sign = -1;
         switch (sgn)
         {
@@ -925,7 +1096,7 @@ namespace ooe::emu::ooap
         case OOAP_SGN_XBAR: new_sign = static_cast<int>(d.sign); break;
         case OOAP_SGN_INV: new_sign = static_cast<int>(sb ^ 1); break;
         case OOAP_SGN_N: new_sign = static_cast<int>((mr.f >> (M_BITS - 1)) & 1); break;
-        default: break; // KEEP, TSTA and TSTX (with FLAGS, below), the reserved codes
+        default: break; // KEEP, TSTA, TSTX and TSTLT (with FLAGS, below), DSTEP, the reserved codes
         }
 
         // the host's side
@@ -963,6 +1134,7 @@ namespace ooe::emu::ooap
         // vector memory and the address units
         const unsigned vmem = OOAP_FIELD(w, VMEM);
         bool latch_vm = false;
+        unsigned vm_width = vm_width_;
         std::array<uint8_t, 8> vm{};
         const bool stepping = vmem >= OOAP_VMEM_RDA_STEP && vmem <= OOAP_VMEM_WRD_STEP;
         const unsigned access = stepping ? vmem - OOAP_VMEM_RDA_STEP + OOAP_VMEM_RDA : vmem;
@@ -971,13 +1143,17 @@ namespace ooe::emu::ooap
         if (rd || wr)
         {
             AddressUnit &u = units_[(access - OOAP_VMEM_RDA) % 3];
-            const bool pk = packed();
-            const int64_t slot = pk ? u.index >> 1 : u.index;
-            const unsigned half = pk ? static_cast<unsigned>(u.index & 1) : 0;
-            uint8_t *at = vmem_ && slot >= 0 && static_cast<size_t>(slot) < vmem_slots_
-                              ? vmem_ + static_cast<size_t>(slot) * SLOT_BYTES
-                              : nullptr;
-            if (u.outside || !at) // outside its handle: a read gives 0 and a write is dropped, each with OPERR
+            // vector memory, then the direct mode's registers after it (the reserved handle's, host 0.4)
+            const size_t bytes = vmem_slots_ * SLOT_BYTES + vregs_bytes_;
+            const unsigned width = u.width;
+            // the element's first byte, by the unit's width (H2), and its slot's
+            const size_t at = bytes ? static_cast<size_t>(floor_mod(u.address(), static_cast<int64_t>(bytes))) : 0;
+            const size_t base = at & ~size_t{7};
+            const auto byte = [this](size_t off) {
+                const size_t main = vmem_slots_ * SLOT_BYTES;
+                return off < main ? vmem_ + off : vregs_ + (off - main);
+            };
+            if (u.outside || !vmem_) // outside its handle: a read gives 0 and a write is dropped, each with OPERR
             {
                 job_exception(3);
                 latch_vm = rd;
@@ -985,37 +1161,33 @@ namespace ooe::emu::ooap
             else if (rd)
             {
                 latch_vm = true;
-                // a half's 4 bytes to the latch's 0-3, or with format 8 (INT32HI) to its 4-7, the rest 0, so a
-                // packed element reads back as written (ooap issues 40 and 44); a byte read latches the whole slot
-                if (pk && fmt_latch_ != FMT_BYTE)
-                    std::memcpy(vm.data() + (fmt_latch_ == FMT_INT32HI ? 4 : 0), at + 4 * half, 4);
+                // a slot, and a byte read, latch the whole slot; a narrower element goes to the latch's start, the
+                // rest 0, or with format 8 (INT32HI) to bytes 4-7 (its first 4 bytes)
+                if (width == 8 || fmt_latch_ == FMT_BYTE)
+                    std::memcpy(vm.data(), byte(base), 8);
+                else if (fmt_latch_ == FMT_INT32HI)
+                    std::memcpy(vm.data() + 4, byte(at), std::min(width, 4u));
                 else
-                    std::memcpy(vm.data(), at, 8);
+                    std::memcpy(vm.data(), byte(at), width);
             }
             else if (fmt_latch_ == FMT_BYTE)
             {
-                at[text_ptr_ % 8] = static_cast<uint8_t>(mr.y);
+                *byte(base + text_ptr_ % 8) = static_cast<uint8_t>(mr.y);
                 ++text_steps;
             }
             else
             {
-                // only the format's bytes change: of the slot, or of its half with PACKED; format 8 (INT32HI) is
-                // the value's bytes 4-7, into the half under PACKED; 9 and 11-15 write nothing (ooap issue 39)
+                // only the format's bytes change (docs/microword.md, "The crossbar"): its own place in a slot, or
+                // in a narrower element at most its width from the element's start; 9 and 13-15 write nothing
                 uint8_t buf[8] = {};
-                uint8_t *place = pk ? at + 4 * half : at;
-                if (pk && fmt_latch_ == FMT_INT32HI)
-                {
-                    pack(fmt_latch_, mr.y, er.y, sa, buf);
-                    std::memcpy(place, buf + 4, 4);
-                }
-                else
-                {
-                    const unsigned room = pk ? 4 : 8;
-                    std::memcpy(buf, place, room);
-                    pack(fmt_latch_, mr.y, er.y, sa, buf);
-                    std::memcpy(place, buf, room);
-                }
+                pack(fmt_latch_, mr.y, er.y, sa, buf);
+                const Lanes l = lanes(fmt_latch_);
+                if (l.n && width == 8)
+                    std::memcpy(byte(base) + l.at, buf + l.at, l.n);
+                else if (l.n)
+                    std::memcpy(byte(at), buf + l.at, std::min(l.n, width));
             }
+            vm_width = width;
             if (stepping)
                 u.step();
         }
@@ -1048,6 +1220,8 @@ namespace ooe::emu::ooap
                 n = sa != 0;
             else if (sgn == OOAP_SGN_TSTX)
                 n = (sa ^ sb) != 0;
+            else if (sgn == OOAP_SGN_TSTLT)
+                n = n != mr.ovr; // signed "less than" (ooap issue 46, U5)
             flags_.z = mr.f == 0;
             flags_.n = n;
             flags_.c = mr.cout;
@@ -1063,7 +1237,7 @@ namespace ooe::emu::ooap
         else if (align == OOAP_ALIGN_LDMB)
             mb_ = mr.y;
         if (latch_vm)
-            vm_latch_ = vm;
+            vm_latch_ = vm, vm_width_ = vm_width;
         if (vmem == OOAP_VMEM_LDROM)
             rom_index_ = static_cast<uint16_t>(mr.y & 0x1FFF);
         else if (vmem == OOAP_VMEM_LDFMT)
@@ -1077,6 +1251,14 @@ namespace ooe::emu::ooap
             count_ = static_cast<uint16_t>(count_ - 1);
             if (job_active_)
                 ++job_.done;
+            if (count_ == 0 && rows_left_) // a row's end (H4): every unit to its next row's start, and CZERO only at
+            {                              // the last row's end
+                --rows_left_;
+                count_ = row_count_;
+                for (AddressUnit &u : units_)
+                    if (!u.own_rows) // a unit that runs its rows by its own steps ignores it
+                        u.next_row();
+            }
         }
         y_latch_ = mr.y;
         e_latch_ = er.y;
@@ -1104,7 +1286,9 @@ namespace ooe::emu::ooap
         }
         else if (hcode == OOAP_HOST_JOBEND && job_active_)
         {
-            ends_.push_back({job_.op, job_.status, job_.count, job_.first});
+            // every row's elements, not one row's; none for a refusal's class
+            const auto done = static_cast<uint16_t>(job_.count * std::max<unsigned>(job_.rows, 1));
+            ends_.push_back({job_.op, job_.status, job_.status < 0x44 ? done : uint16_t{0}, job_.first});
             job_active_ = false;
             status_ = static_cast<uint8_t>((status_ & ~ST_JOBS) | ST_IDLE);
         }

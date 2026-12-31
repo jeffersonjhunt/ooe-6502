@@ -123,17 +123,20 @@ if(EMSCRIPTEN)
     foreach(name test_cpu_smoke test_pia test_via test_acia test_decoder test_machine test_loader test_debugger
                  test_backplane test_flash test_dma test_console_card test_video_rev2 test_usb test_sound test_es5503 test_sound_fw test_sound_device test_sound_stream3 test_sound_dsp test_sound_bank test_sound_music test_dpsound test_sid test_sid_audio test_sid_file test_apple test_bios test_session
                  test_disk_image test_disk2 test_sd test_sd_fat test_bios_sd test_oodos_card test_ds3231 test_rtc test_joyports test_ooap_scalar test_ooap_fixed test_ooap_jobs
-                 test_ooap_2901 test_ooap_2910 test_ooap_engine test_ooap_overlays)
+                 test_ooap_2901 test_ooap_2910 test_ooap_engine test_ooap_overlays test_ooap_lanes test_ooap_direct)
         emu_add_test(${name})
         # The tests put 64 KB buses on the stack; Emscripten's default stack is 64 KB in all.
         target_link_options(${name} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB)
     endforeach()
-    target_compile_definitions(test_ooap_scalar PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6")
-    target_compile_definitions(test_ooap_fixed PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6")
-    target_compile_definitions(test_ooap_jobs PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6")
-    target_compile_definitions(test_ooap_engine PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6"
+    target_compile_definitions(test_ooap_scalar PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
+    target_compile_definitions(test_ooap_fixed PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
+    target_compile_definitions(test_ooap_jobs PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
+    target_compile_definitions(test_ooap_engine PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
             EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
-    target_compile_definitions(test_ooap_overlays PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6"
+    target_compile_definitions(test_ooap_overlays PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+            EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
+    target_compile_definitions(test_ooap_lanes PRIVATE EMU_OOAP_LANES="${CMAKE_CURRENT_LIST_DIR}/ooap_lanes")
+    target_compile_definitions(test_ooap_direct PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
             EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
     target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
     target_compile_definitions(test_usb PRIVATE EMU_OO2_LATEST_MACHINE="${PROJECT_SOURCE_DIR}/oo2/0.14/oo-2.machine"
@@ -420,12 +423,12 @@ set(EMU_SLOW_test_oo2_diag
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
-# The OO-AP (ooap.h): ooap's vectors (ooap/0.6, vendored) through its registers, its registers, its time, and, on the
+# The OO-AP (ooap.h): ooap's vectors (ooap/0.7, vendored) through its registers, its registers, its time, and, on the
 # latest kit with the OO-AP switch on, the ROM's stage 11 and the card driven from the ROM's monitor (ooap's plan,
 # section 10).
 foreach(name test_ooap_scalar test_ooap_fixed test_ooap_jobs test_ooap_gwbasic test_ooap_regs test_ooap_timing)
     emu_add_test(${name})
-    target_compile_definitions(${name} PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6")
+    target_compile_definitions(${name} PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
 endforeach()
 target_link_libraries(test_ooap_timing PRIVATE emu_test_api)
 # The OO-AP's microcode engine (ooap_engine.h, ooe-6502 issue 136): its slices and its sequencer by hand, and the
@@ -433,12 +436,19 @@ target_link_libraries(test_ooap_timing PRIVATE emu_test_api)
 emu_add_test(test_ooap_2901)
 emu_add_test(test_ooap_2910)
 emu_add_test(test_ooap_engine)
-target_compile_definitions(test_ooap_engine PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6"
+target_compile_definitions(test_ooap_engine PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
         EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
 # Its overlays on the card (ooe-6502 issue 139): UCLOAD, OVINFO and an overlay's operations, with the trace runs'
 # overlays.
 emu_add_test(test_ooap_overlays)
-target_compile_definitions(test_ooap_overlays PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.6"
+target_compile_definitions(test_ooap_overlays PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+        EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
+# Its lane unit (ooap_lanes.h, ooe-6502 issue 159) against ooap's ref.lanes (test/host/ooap_lanes, made by
+# tools/ooap_lanes.py), and its direct mode through its registers.
+emu_add_test(test_ooap_lanes)
+target_compile_definitions(test_ooap_lanes PRIVATE EMU_OOAP_LANES="${CMAKE_CURRENT_LIST_DIR}/ooap_lanes")
+emu_add_test(test_ooap_direct)
+target_compile_definitions(test_ooap_direct PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
         EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
 emu_add_test(test_ooap_diag)
 target_link_libraries(test_ooap_diag PRIVATE emu_test_api)
@@ -769,6 +779,8 @@ set(EMU_TEST_LABELS
     test_ooap_2910              "emu ooap"
     test_ooap_engine            "emu ooap"
     test_ooap_overlays          "emu dp ooap"
+    test_ooap_lanes             "emu ooap"
+    test_ooap_direct            "emu dp ooap"
     test_ooap_diag              "dp oo2 ooap" # no emu: never under the sanitizers, where it times out (2026-12-30)
     test_ooap_monitor           "dp oo2 ooap"
     test_video_rev2             "emu video bridge dma debug backplane"
