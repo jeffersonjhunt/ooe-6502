@@ -147,7 +147,7 @@ test/host/sid_device_known_failures.txt         test_sid_corpus
 test/host/golden/romdiag*                       test_bios_diag
 test/host/fault_devices.h                       test_bios_diag
 test/host/fixture_find.h                        test_iie test_oo2_kit_15 test_disk2_prom
-test/host/oo2_diag.h                            test_oo2_diag test_ooap_diag test_oo2_kit_16
+test/host/oo2_diag.h                            test_oo2_diag test_ooap_diag test_oo2_kit_16 test_oo2_kit_17
 test/host/ooap_vectors.h                        ooap
 test/host/scratch.h                             test_machine test_bios_sd test_disk2 test_session test_cycle_profiler
 test/host/perf_ledger.h                         test_bios test_bios_diag test_session
@@ -228,6 +228,10 @@ oo2/0.15/                                       test_oo2_kit_15 test_oo2_kit_15_
 # too, with `rev=7` (north bridge revision 7, the multiplier and divider), until kit oo2/0.17 has its own.
 oo2/0.16/LICENSE*                               none
 oo2/0.16/                                       test_oo2_kit_16 test_nb_muldiv
+# oo2/0.17 (BIOS 0.17: north bridge revision 7, the multiplier and divider; NB1 taking $D7, the diagnostics' NB10) is
+# its own suite's.
+oo2/0.17/LICENSE*                               none
+oo2/0.17/                                       test_oo2_kit_17
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap

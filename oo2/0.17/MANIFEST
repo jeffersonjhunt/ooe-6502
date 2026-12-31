@@ -1,0 +1,19 @@
+# The OO-2 0.17 kit: the OO-2's machine file and its ROM BIOS, as oo-2 built them, for the emulator to run
+# (oo-2's hw/design.md, "The kit"). Written by oo-2's tools/make_kit.py; committed as built, frozen.
+# tools/check_kit.py holds each file to its sum here.
+#
+# Source: oo-2 e83e081906e8; https://github.com/jeffersonjhunt/oo-2/tree/e83e081906e86f938310c28a973e159de14d555f
+#   oo-2.machine              machine/oo-2.machine
+#   bios.rom                  make -C backplane/bios (ca65 and ld65)
+#   bios.rom.lbl              the same build: ld65 -Ln, 24-bit addresses
+#   bios-even.rom             the same build: the flash's even bytes
+#   bios-odd.rom              the same build: the flash's odd bytes
+#   LICENSE-CC-BY-SA-4.0.txt  backplane/bios/font/ (the font inside bios.rom)
+#
+# sha256                                                            file (from the repository's root)
+55db78824885a7c5665aad2bee24c4c98c0d2d72ceeab1456b7beb6a287c1624  oo2/0.17/oo-2.machine
+51041bb9f2b228e12cec0a43813b316198b7e6672f9998afa1720b1036016ab2  oo2/0.17/bios.rom
+26f01ca6538f946c0eb3f67d4bfe061e995a2ea2e17d499b3dde52c42a7190d8  oo2/0.17/bios.rom.lbl
+9e3389a638b10c7633d5fe032cc98af253b4e6780f7392228ee9de4ca773602c  oo2/0.17/bios-even.rom
+e66ee9b55119b2efffbb45d58f6391adc3747593ae60b9227f71212efbb53831  oo2/0.17/bios-odd.rom
+9348ddfd44da5a127c59141981954746a860ec8e03e0412cf3af7134af0f97e2  oo2/0.17/LICENSE-CC-BY-SA-4.0.txt
