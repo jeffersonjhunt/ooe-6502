@@ -824,6 +824,8 @@ namespace ooe::emu
             if (transfer_open())
                 close_transfer(E_ABORTED);
             class_stop();
+            if (class_stopping())
+                return Outcome::Wait; // the class's work still runs on memory it names: free once it stops
             class_free_all();
             free_all();
             break;

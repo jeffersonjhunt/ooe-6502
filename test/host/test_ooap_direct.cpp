@@ -650,6 +650,41 @@ TEST(direct_reset_table)
     }
 }
 
+TEST(free_all_during_overlay_step)
+{
+    // The failure it guards: FREEALL freeing the registers, the programs and the handles while a program's microcode
+    // step still runs and writes to them (R161-2). FREEALL's REPLY comes once the step has stopped, and then the
+    // registers are 0, as the reset table says, the step's results included.
+    Card c;
+    Seen seen;
+    load_example(c, seen);
+    bsearch_handles(c, seen);
+    din(c, 2, 0, slots32(KEYS));
+    const uint16_t V = OOAP_VREG_HANDLE;
+    const unsigned per = OOAP_VREG_SIZE / OOAP_SLOT;
+    CHECK_EQ(call(c, seen, OOAP_PROG_DEF, prog(5, 0, 3, 0, {bsearch(8, {V, 2 * per}, {2}, {V, 3 * per})})).status, 0);
+    c.write(OOAP_DRUN, 5);
+    CHECK(run_until(c, seen, [&] { return (c.peek(OOAP_STATUS) & OOAP_ST_JOBS) != 0; }));
+    CHECK(c.host_command(dp::FREEALL, 9, {}));
+    std::optional<DpCard::Event> r;
+    bool early = false;
+    CHECK(run_until(c, seen, [&] {
+        r = r ? r : seen.next(dp::EV_REPLY, 9);
+        early = early || (r && (dstat(c) & OOAP_DS_BUSY));
+        return r.has_value();
+    }));
+    CHECK(!early); // not while the step ran
+    CHECK(r && r->status == 0);
+    CHECK_EQ(dstat(c) & OOAP_DS_BUSY, 0);
+    CHECK_EQ(c.peek(OOAP_DERR), dp::E_ABORTED);
+    for (unsigned v = 0; v < 16; ++v)
+        CHECK(vreg(c, v) == std::vector<uint8_t>(64, 0));
+    CHECK(c.handle(1) == nullptr && c.handle(2) == nullptr && c.handle(3) == nullptr);
+    clear(c, seen);
+    c.write(OOAP_DRUN, 5);
+    CHECK_EQ(c.peek(OOAP_DERR), OOAP_E_BADJOB); // the program freed
+}
+
 TEST(direct_errors)
 {
     // The failure it guards: a write while BUSY, DIN past a register's end, or a bad DSEEK changing anything, or not

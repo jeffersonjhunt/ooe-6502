@@ -457,6 +457,9 @@ namespace ooe::emu
         /// FREEALL, after class_stop() and before the handles are freed (0.5.0): what the class keeps that names them
         /// goes first.
         virtual void class_free_all() {}
+        /// After class_stop(): work it asked to stop still runs (0.5.0). FREEALL waits for it, and is taken again
+        /// once it has stopped; the class pumps the ring then.
+        virtual bool class_stopping() const { return false; }
         /// MEM_WRITE, MEM_FILL or MEM_COPY would write into handle `h`: 0, or the class's refusal.
         virtual uint8_t class_write_refused(uint16_t h) const
         {

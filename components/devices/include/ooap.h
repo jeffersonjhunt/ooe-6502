@@ -181,6 +181,8 @@ namespace ooe::emu
         /// The direct mode's resets (ooap_direct.cpp): STOP's, FREEALL's, and a handle a program names.
         void class_stop() override;
         void class_free_all() override;
+        /// A program's overlay step runs on the engine, asked to stop (FREEALL waits for it: R161-2).
+        bool class_stopping() const override { return run_.on && run_.engine; }
         uint8_t class_free_refused(uint16_t h) const override;
         uint8_t class_alloc_refused(uint16_t h) const override { return h == VREG_HANDLE ? dp::E_HANDLE : 0; }
 
