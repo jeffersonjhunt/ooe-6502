@@ -4,8 +4,8 @@
  * @file decoder.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief Address decoding: CPU address -> north bridge -> device.
- * @version 0.32.0
- * @date 2026-12-27
+ * @version 0.33.0
+ * @date 2026-12-31
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -332,6 +332,10 @@ namespace ooe::emu
         /// the Console card never sees it. COPY: MONSEL's exact copy of it goes on the backplane after it, and the
         /// CPU waits for it. POLL: a read of the live poll, which waits for one that is due.
         static constexpr uint8_t BP_IO = 0x04, BP_APERTURE = 0x08, HIDDEN = 0x10, COPY = 0x20, POLL = 0x40;
+        /// (0.33.0) RDY: the bridge may hold the cycle until something of its own is done (NorthBridge::rdy_wait(),
+        /// asked as the cycle starts): revision 7's multiplier and divider, a cycle to a CPU's copy while its
+        /// operation runs.
+        static constexpr uint8_t RDY = 0x80;
         /// The flags that send a cycle to the queue.
         static constexpr uint8_t QUEUED = BP_IO | BP_APERTURE | COPY | POLL;
         bool abort() const { return flags & ABORT; }
@@ -493,6 +497,15 @@ namespace ooe::emu
         /// card see it (Decoder::last_shown()). Default: yes, the CPU's own bus is the backplane. The OO-2's revision 6
         /// says no (ooe-6502 issue 114): its CPUs' cycles stay on the CPU card, but for MONSEL's copies of accesses.
         virtual bool internal_shown() const { return true; }
+        /// (0.33.0, ooe-6502 issue 165) A cycle whose route has Route::RDY, CPU `cpu`'s, starting at bus cycle `n`
+        /// (after any cycles DMA held it for): the cycles the bridge holds it by RDY, as the OO-2's revision 7 holds
+        /// a cycle to the multiplier and divider's block until its operation ends. Default: none.
+        virtual unsigned rdy_wait(uint64_t n, unsigned cpu) const
+        {
+            (void)n;
+            (void)cpu;
+            return 0;
+        }
         /// (0.29.0, ooe-6502 issue 123's C2) route_long() is, for now, a function of a memory or flash page's address
         /// (A8-A23), RWB and the CPU making the cycle alone, while route_generation() stands, away from a vector pull:
         /// the decoder keeps each page's route (Decoder's page cache). Default: no, nothing kept.
@@ -949,6 +962,8 @@ namespace ooe::emu
         const Mapping *find(uint32_t where) const;
         /// The offset a bus address is at in mapping `m`'s device, mirrored into its size().
         uint32_t device_offset(const Mapping &m, uint32_t where) const;
+        /// (issue 130) The same for a peek, which changes nothing, so leaves the kept /IRQ answers (irq_changed()).
+        uint32_t peek_offset(const Mapping &m, uint32_t where) const;
         /// Bring a timed mapping's device up to the cycle before this access. @return its slot
         size_t catch_up(const Mapping &m);
         /// After an access to mapping `m` (or nothing): a scheduled device's event again.

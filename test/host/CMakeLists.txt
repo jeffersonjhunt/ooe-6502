@@ -122,14 +122,22 @@ endfunction()
 if(EMSCRIPTEN)
     foreach(name test_cpu_smoke test_pia test_via test_acia test_decoder test_machine test_loader test_debugger
                  test_backplane test_flash test_dma test_console_card test_video_rev2 test_usb test_sound test_es5503 test_sound_fw test_sound_device test_sound_stream3 test_sound_dsp test_sound_bank test_sound_music test_dpsound test_sid test_sid_audio test_sid_file test_apple test_bios test_session
-                 test_disk_image test_disk2 test_sd test_sd_fat test_bios_sd test_oodos_card test_ds3231 test_rtc test_joyports test_ooap_scalar test_ooap_fixed test_ooap_jobs)
+                 test_disk_image test_disk2 test_sd test_sd_fat test_bios_sd test_oodos_card test_ds3231 test_rtc test_joyports test_ooap_scalar test_ooap_fixed test_ooap_jobs
+                 test_ooap_2901 test_ooap_2910 test_ooap_engine test_ooap_overlays test_ooap_lanes test_ooap_direct)
         emu_add_test(${name})
         # The tests put 64 KB buses on the stack; Emscripten's default stack is 64 KB in all.
         target_link_options(${name} PRIVATE -sNODERAWFS=1 -sEXIT_RUNTIME=1 -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1MB)
     endforeach()
-    target_compile_definitions(test_ooap_scalar PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.5")
-    target_compile_definitions(test_ooap_fixed PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.5")
-    target_compile_definitions(test_ooap_jobs PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.5")
+    target_compile_definitions(test_ooap_scalar PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
+    target_compile_definitions(test_ooap_fixed PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
+    target_compile_definitions(test_ooap_jobs PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
+    target_compile_definitions(test_ooap_engine PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+            EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
+    target_compile_definitions(test_ooap_overlays PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+            EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
+    target_compile_definitions(test_ooap_lanes PRIVATE EMU_OOAP_LANES="${CMAKE_CURRENT_LIST_DIR}/ooap_lanes")
+    target_compile_definitions(test_ooap_direct PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+            EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
     target_compile_definitions(test_backplane PRIVATE EMU_MACHINE_DIR="${EMU_MACHINES_DIR}")
     target_compile_definitions(test_usb PRIVATE EMU_OO2_LATEST_MACHINE="${PROJECT_SOURCE_DIR}/oo2/0.14/oo-2.machine"
             EMU_OO2_KIT_13_MACHINE="${PROJECT_SOURCE_DIR}/oo2/0.13/oo-2.machine"
@@ -359,6 +367,11 @@ target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE
 emu_add_test(test_nb_rev6)
 target_link_libraries(test_nb_rev6 PRIVATE emu_test_api)
 target_compile_definitions(test_nb_rev6 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
+# The north bridge's revision 7, the multiplier and divider, and its switch (ooe-6502 issue 165): kit oo2/0.16's
+# machine file with `rev=7` in place of its `rev=6`, until kit oo2/0.17 has its own.
+emu_add_test(test_nb_muldiv)
+target_link_libraries(test_nb_muldiv PRIVATE emu_test_api)
+target_compile_definitions(test_nb_muldiv PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.16")
 # The dual-816 card's CPU 1 and its switch (ooe-6502 issue 113): the newest kit's machine file made the card's.
 emu_add_test(test_cpu1)
 target_link_libraries(test_cpu1 PRIVATE emu_test_api emu_debug65816)
@@ -415,14 +428,33 @@ set(EMU_SLOW_test_oo2_diag
 emu_add_test(test_oo2_diag)
 target_link_libraries(test_oo2_diag PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
-# The OO-AP (ooap.h): ooap's vectors (ooap/0.5, vendored) through its registers, its registers, its time, and, on the
+# The OO-AP (ooap.h): ooap's vectors (ooap/0.7, vendored) through its registers, its registers, its time, and, on the
 # latest kit with the OO-AP switch on, the ROM's stage 11 and the card driven from the ROM's monitor (ooap's plan,
 # section 10).
 foreach(name test_ooap_scalar test_ooap_fixed test_ooap_jobs test_ooap_gwbasic test_ooap_regs test_ooap_timing)
     emu_add_test(${name})
-    target_compile_definitions(${name} PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.5")
+    target_compile_definitions(${name} PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7")
 endforeach()
 target_link_libraries(test_ooap_timing PRIVATE emu_test_api)
+# The OO-AP's microcode engine (ooap_engine.h, ooe-6502 issue 136): its slices and its sequencer by hand, and the
+# whole engine against ooap's usim.py, trace for trace (test/host/ooap_traces, made by tools/ooap_traces.py).
+emu_add_test(test_ooap_2901)
+emu_add_test(test_ooap_2910)
+emu_add_test(test_ooap_engine)
+target_compile_definitions(test_ooap_engine PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+        EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
+# Its overlays on the card (ooe-6502 issue 139): UCLOAD, OVINFO and an overlay's operations, with the trace runs'
+# overlays.
+emu_add_test(test_ooap_overlays)
+target_compile_definitions(test_ooap_overlays PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+        EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
+# Its lane unit (ooap_lanes.h, ooe-6502 issue 159) against ooap's ref.lanes (test/host/ooap_lanes, made by
+# tools/ooap_lanes.py), and its direct mode through its registers.
+emu_add_test(test_ooap_lanes)
+target_compile_definitions(test_ooap_lanes PRIVATE EMU_OOAP_LANES="${CMAKE_CURRENT_LIST_DIR}/ooap_lanes")
+emu_add_test(test_ooap_direct)
+target_compile_definitions(test_ooap_direct PRIVATE EMU_OOAP_DIR="${PROJECT_SOURCE_DIR}/ooap/0.7"
+        EMU_OOAP_TRACES="${CMAKE_CURRENT_LIST_DIR}/ooap_traces")
 emu_add_test(test_ooap_diag)
 target_link_libraries(test_ooap_diag PRIVATE emu_test_api)
 target_compile_definitions(test_ooap_diag PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.15")
@@ -490,16 +522,52 @@ target_include_directories(test_pacing PRIVATE "${PROJECT_SOURCE_DIR}/apps/emu")
 #
 # Our own small programs for the Apple-1 and Eater machines (roms/: a monitor on the 6821 and on the 6551,
 # the LCD on 8 and 4 lines, a PS/2 keyboard onto the LCD, a walking bit on a 6522's port), committed built,
-# with their sums in roms/MANIFEST (tools/check_kit.py). The suites run the committed images, so no cc65 is
-# needed; `make -C test/host/roms check` reassembles them and compares.
+# with their sums in roms/MANIFEST (tools/check_kit.py). The suites run the committed images, so no assembler is
+# needed; `make -C test/host/roms check` reassembles them with oocc's ca65 and ld65 (tools/oocc.sh) and compares.
 
 set(EMU_TEST_ROMS "${CMAKE_CURRENT_LIST_DIR}/roms")
 
+# test_disasm's round trips: oocc's ca65 and ld65 at tools/oocc.pin (ooe-6502 issue 135), as tools/oocc.sh builds
+# them into the cache. Nothing is looked for on PATH, so a stock cc65 there is never used.
+# - EMU_OOCC_DIR given (tools/check.sh gives the folder oocc.sh printed): it must hold oocc built at this pin, or the
+#   configure stops. So a gate never skips the round trips for want of them (R144-1).
+# - Not given (a desk configure): the folder oocc.sh would make, if it is there; if not, the round trips skip.
+# A -D is for that configure only: it is taken out of the cache once read, so a later configure of the same build
+# folder without it (tools/bench/speed.sh, `check.sh changed --list`) takes the desk branch, not the strict one with
+# an old folder (R146-2). And the pin is a configure dependency, so a build after a pin move configures again and
+# picks up the new pin's folder (R146-3).
 target_compile_definitions(test_disasm PRIVATE EMU_TEST_TMP="${CMAKE_CURRENT_BINARY_DIR}")
-find_program(EMU_CA65 ca65)
-find_program(EMU_LD65 ld65)
-if(EMU_CA65 AND EMU_LD65)
-    target_compile_definitions(test_disasm PRIVATE EMU_CA65="${EMU_CA65}" EMU_LD65="${EMU_LD65}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/../../tools/oocc.pin")
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../../tools/oocc.pin" EMU_OOCC_PIN)
+string(REGEX REPLACE "[ \t\r\n]" "" EMU_OOCC_PIN "${EMU_OOCC_PIN}") # (as oocc.sh reads it)
+set(emu_oocc_built "")
+set(emu_oocc_dir "")
+if(DEFINED CACHE{EMU_OOCC_DIR})
+    set(emu_oocc_dir "$CACHE{EMU_OOCC_DIR}")
+    unset(EMU_OOCC_DIR CACHE)
+    if(EXISTS "${emu_oocc_dir}/.built")
+        file(READ "${emu_oocc_dir}/.built" emu_oocc_built)
+        string(STRIP "${emu_oocc_built}" emu_oocc_built)
+    endif()
+    if(NOT emu_oocc_built STREQUAL EMU_OOCC_PIN)
+        message(FATAL_ERROR "test_disasm: EMU_OOCC_DIR (${emu_oocc_dir}) holds no oocc built at tools/oocc.pin "
+                "(${EMU_OOCC_PIN}): run tools/oocc.sh and give the folder it prints")
+    endif()
+else()
+    if(NOT "$ENV{XDG_CACHE_HOME}" STREQUAL "")
+        set(emu_oocc_dir "$ENV{XDG_CACHE_HOME}/ooe-6502/oocc-${EMU_OOCC_PIN}")
+    else()
+        set(emu_oocc_dir "$ENV{HOME}/.cache/ooe-6502/oocc-${EMU_OOCC_PIN}")
+    endif()
+    if(EXISTS "${emu_oocc_dir}/.built")
+        set(emu_oocc_built "${EMU_OOCC_PIN}")
+    else()
+        message(STATUS "test_disasm: no oocc at ${emu_oocc_dir}, so its round trips skip (sh tools/oocc.sh builds it)")
+    endif()
+endif()
+if(emu_oocc_built)
+    target_compile_definitions(test_disasm PRIVATE
+            EMU_CA65="${emu_oocc_dir}/bin/ca65" EMU_LD65="${emu_oocc_dir}/bin/ld65")
 endif()
 
 target_compile_definitions(test_rom_boot PRIVATE EMU_A1MON_ROM="${EMU_TEST_ROMS}/a1mon.rom")
@@ -639,6 +707,10 @@ if(EMU_GIT)
     # tools/clock_literals.py: no clock figure written as a number outside the constants (phase 2, step 6)
     add_test(NAME test_clock_literals COMMAND "${Python3_EXECUTABLE}" -I -B "${PROJECT_SOURCE_DIR}/tools/clock_literals.py")
 endif()
+# The gate on the fleet's runner. test_gate.py (the sdlc skill's `forge.py gate init` wrote it): the workflow,
+# .gitea/workflows/gate.yaml, is the scaffold's text, and it, tools/builder/Dockerfile and the runbook beside it
+# name nothing private.
+add_test(NAME test_gate COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_LIST_DIR}/test_gate.py")
 
 # --- Labels ------------------------------------------------------------------
 #
@@ -699,6 +771,7 @@ set(EMU_TEST_LABELS
     test_dpvideo                "emu dp oo2 dma machine"
     test_oo2_faults             "emu oo2 cpu65816 machine flash dma dp sd serial via console"
     test_nb_rev6                "emu oo2 bridge machine console via"
+    test_nb_muldiv              "emu oo2 bridge machine"
     test_cpu1                   "emu oo2 cpu65816 bridge dma machine"
     test_oo2_irq                "emu oo2 cpu65816 machine"
     test_oo2_diag               "oo2 cpu65816 machine flash dma dp video sound sd serial via console usb disk2"
@@ -708,7 +781,13 @@ set(EMU_TEST_LABELS
     test_ooap_gwbasic           "emu dp ooap"
     test_ooap_regs              "emu dp ooap"
     test_ooap_timing            "emu dp ooap"
-    test_ooap_diag              "dp oo2 ooap"
+    test_ooap_2901              "emu ooap"
+    test_ooap_2910              "emu ooap"
+    test_ooap_engine            "emu ooap"
+    test_ooap_overlays          "emu dp ooap"
+    test_ooap_lanes             "emu ooap"
+    test_ooap_direct            "emu dp ooap"
+    test_ooap_diag              "dp oo2 ooap" # no emu: never under the sanitizers, where it times out (2026-12-30)
     test_ooap_monitor           "dp oo2 ooap"
     test_video_rev2             "emu video bridge dma debug backplane"
     test_usb                    "emu usb dma bridge"
@@ -751,6 +830,7 @@ set(EMU_TEST_LABELS
     test_mksndflash             "sound tools"
     test_mkbootsound            "sound tools"
     test_test_map               "tools"
+    test_gate                   "tools"
     test_clock_literals         "tools")
 
 list(LENGTH EMU_TEST_LABELS n)

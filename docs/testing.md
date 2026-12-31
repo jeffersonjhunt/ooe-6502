@@ -163,16 +163,20 @@ matches nothing, a label no suite carries, or a suite's label no rule chooses.
 BASE and HEAD to the working tree (committed or not; a new file counts once it is added; an untracked
 file fails it, named, unless `--allow-untracked`). BASE is by default Gitea's main: origin/main, fetched first
 (if the fetch fails, as last fetched; with no origin/main, the local main; it says which, and names the commit).
-A local `main` is often far behind, and then nearly every path differs. `--list` prints the paths and stops
-before the build. Otherwise it builds `fast`,
+A local `main` is often far behind, and then nearly every path differs. `--list` prints the paths and what they
+choose, configures the fast build to read the suites from, and stops before any build; its last line, `names: ...`,
+is that choice as words for `tools/check.sh NAME...`, which is how a job on the fleet's runner is told what to test
+(its clone is one commit, with no history to compare: `AGENTS.md`, "Testing"). Otherwise it builds `fast`,
 then prints each path, its rule, its labels and how many suites they choose, and the labels, the suites and the
 sanitizer suites in all. It runs the chosen suites (`ctest --preset fast -R` with their exact names: the same as
 `-L` with those labels, and it takes the suites a path names by `self` too); the oodos checks if `oodos` is
 chosen, `make -C docs check` if `docs` is, the WebAssembly build, vitest, the page build, the whole e2e suite on
 Chromium and WebKit's smoke set if `web` is, interop if `oodos` or `sd` is, and the GW-BASIC locale check
 (`tools/gwlocale.sh`, the step `gwbasic-locale`) if `gwlocale` is. Before any of it, it checks for the
-tools those need (ca65, ld65 and cc65 from the build's cache; vasm when a chosen entry carries `eater`, whatever
-path chose it; docker for the web steps and interop) and fails naming what's missing; it fails on a path whose
+tools those need (docker for the WebAssembly build when no emcc is on the PATH; oocc's ca65 and ld65 for
+`test_disasm`, built by `tools/oocc.sh` at `tools/oocc.pin` before any configure, on every tier; the same tools
+assemble the test ROMs in `test/host/roms`, `make -C test/host/roms check`, though no suite needs them to, as the
+images are committed) and fails naming what's missing; it fails on a path whose
 rule isn't `none` but chose no suite and no step (a `test_foo.cpp` no CMake file registers); and when every
 chosen CTest entry skipped. A misspelt `--exclude` fails the step. Every
 tier's summary counts the entries skipped or not run, by name. If a path is the emulator's C++ or its build (`emulator/**/*.cpp`, `.h`, the CMake files; not
@@ -679,6 +683,24 @@ rounded to the ms, the threshold set to n.
 cycles, its bound 1,000-9,000), `the_stream_s_cost_to_the_host`, the full budget's end line with a stream playing,
 the diagnostics' quick run (60.3 s), `pb_vis_costs`.
 
+## North bridge revision 7's tests ##
+
+Status: **built** (2026-12-31, ooe-6502 issue 165, feat/165-nb-muldiv; the tests agreed by the owner on the issue,
+2026-12-31). Each case was seen failing under its mutant, on its own, and put back. The unit is [oo-2's
+hw/design.md, "Revision 7: the multiplier and divider"](https://github.com/jeffersonjhunt/oo-2/blob/main/hw/design.md).
+Kit oo2/0.17 isn't made yet, so the suite runs kit oo2/0.16's machine file with `rev=7` in place of `rev=6`;
+`test_oo2_kit_17` (kit 0.17 boots its BIOS and names the unit) comes with the kit.
+
+**The bridge** (`test_nb_muldiv`, new):
+
+| Case | The real failure it guards | Must fail under |
+|---|---|---|
+| `nb_muldiv_exact` | a product, quotient or remainder differing from the exact integer at the edges (0, 1, all ones, the top bit) at each width | a divide's dividend taken as A's low N bits, not 2N |
+| `nb_muldiv_flags` | divide by zero or quotient overflow not flagged | overflow only when the dividend's high half is above B, not equal to it |
+| `nb_muldiv_per_cpu` | one CPU's operands or result seen by the other | one copy of the unit for both CPUs |
+| `nb_muldiv_early_read_waits` | a result read straight after the last operand giving a partial value instead of waiting | no RDY hold on the block |
+| `nb_muldiv_off_is_rev6` | the switch off leaving ID $D7 or the block readable | `rev=7` built as revision 7 whatever the switch |
+
 ## The 8.18 MHz clock's tests ##
 
 Status: **built** (2026-11-28, `feat/clock-818`, the roadmap's phase 2, step 6). Each must-fail case was seen failing
@@ -726,7 +748,8 @@ The ledger holds the emulator-level costs only (the owner, 2026-12-01: OODOS's c
 budget alone) and the BIOS's boot to its greeting in frames (test_session; its 15-frame budget, a quarter second,
 stays). The emulator's own speed (emulated MHz) is not in it: it is the host's as much as the code's, so a figure in
 a reviewed file would change with every machine it ran on. The web build's speed is printed by `boot-oo2.mjs`, never held,
-and `trace_probe SCENARIO --bench` measures it by hand.
+and `trace_probe SCENARIO --bench` measures it by hand. A speed figure is the host's: on the fleet's runner it is a
+run on a quiet host (`tools/bench/speed.sh` with `--quiet-host`, AGENTS.md).
 
 `OOE_MEASURE=1` (the owner, 2026-12-18, from the test audit): the measurements kept out of the gate are taken and
 printed, never checked: the demo's golden frames (`test_bios`) and the OO-2 web build's speed (`boot-oo2.mjs`).

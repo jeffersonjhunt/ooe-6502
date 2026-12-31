@@ -1,6 +1,7 @@
 /**
  * @file oo2_bridge.cpp
- * @brief The OO-2's north bridge, revision 5: its decode, the vectored IRQs, Apple IIe mode and its registers.
+ * @brief The OO-2's north bridge, revision 5: its decode, the vectored IRQs, Apple IIe mode and its registers; 6's and
+ *        7's (the multiplier and divider) additions.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  */
 
@@ -94,6 +95,7 @@ namespace ooe::emu
         queue_.reset(); // nothing queued, no hold
         live_ = 0;
         live_at_ = 0;
+        md_.fill(MulDiv{}); // revision 7: both copies of the unit at the table's values, nothing running
     }
 
     void Oo2Bridge::rewire() const
@@ -197,6 +199,8 @@ namespace ooe::emu
                 const uint32_t reg = off % IO_BLOCK;
                 if (module == MODULE && (reg == IRQWHO || reg == IRQL || reg == IRQH))
                     r.flags |= Route::POLL;
+                else if (module == MODULE && muldiv() && reg >= MD_BLOCK && reg < MD_END)
+                    r.flags |= Route::RDY; // the unit's block: held while the reader's operation runs
             }
             else
             {
@@ -336,7 +340,7 @@ namespace ooe::emu
         (void)last_write;
         const bool native = !(status & BusCycle::STATUS_E);
         const auto a = static_cast<uint16_t>(addr);
-        if (revision_ == REVISION_6 && reader_ == 1 && a == RESET_VECTOR)
+        if (dual() && reader_ == 1 && a == RESET_VECTOR)
         {
             cpu1_seen(); // CPU 1 fetched its reset vector: START1, route_long()'s
             return;
@@ -346,7 +350,7 @@ namespace ooe::emu
             if (decoder_)
             {
                 decoder_->sync(); // the poll cycle: every card as of now
-                if (revision_ == REVISION_6) // the live poll, once the poll that is due has been made
+                if (dual()) // the live poll, once the poll that is due has been made
                     (void)live(decoder_->now() + queue_.poll_wait(decoder_->now(), reader_));
             }
             vector_[reader_] = static_cast<uint16_t>(ivbase_[reader_] + poll_id() * IV_ENTRY);
@@ -362,7 +366,7 @@ namespace ooe::emu
         uint16_t v = 0xFFFF; // the weak pull-ups: no card
         if (!decoder_)
             return v;
-        if (revision_ == REVISION_6) // the live poll: the cards as last polled, the CPU card's own as they are
+        if (dual()) // the live poll: the cards as last polled, the CPU card's own as they are
         {
             uint16_t cards = 0, own = 0;
             lines_now(cards, own);
@@ -376,7 +380,7 @@ namespace ooe::emu
             if (m.irq_wired && m.module < MODULE_IDS &&
                 (m.device == this ? clock_.tick_irq(reader_) : m.device->irq()))
                 v = static_cast<uint16_t>(v & ~(1u << m.module)); // D(ID) pulled low (the bridge's: its tick's)
-        if (revision_ == REVISION_6 && ipi_[reader_])
+        if (dual() && ipi_[reader_])
             v = static_cast<uint16_t>(v & ~(1u << IPI_MODULE)); // the reader's own IPI
 #ifdef EMU_FAULT_HOOKS
         v = static_cast<uint16_t>(v & ~faults_.poll_low); // a line stuck low
@@ -389,7 +393,7 @@ namespace ooe::emu
     uint8_t Oo2Bridge::poll_id() const
     {
         uint16_t lines = poll();
-        if (revision_ == REVISION_6) // only what is sent to the reader: ROUTE's IDs, its IPI and its tick
+        if (dual()) // only what is sent to the reader: ROUTE's IDs, its IPI and its tick
             for (uint8_t id = 0; id < IV_SPURIOUS; ++id)
                 if (id != IPI_MODULE && id != MODULE && target(id) != reader_) // the IPI and the tick: the reader's
                     lines = static_cast<uint16_t>(lines | 1u << id);
@@ -478,7 +482,9 @@ namespace ooe::emu
 
     uint8_t Oo2Bridge::read(uint32_t offset)
     {
-        if (revision_ == REVISION_6 && offset >= LOCK0 && offset < LOCK0 + LOCKS)
+        if (offset >= MD_BLOCK)
+            return peek(offset); // revision 7's unit: no read side effects; past 128 bytes nothing else
+        if (dual() && offset >= LOCK0 && offset < LOCK0 + LOCKS)
         {
             uint8_t &holder = lock_[offset - LOCK0];
             if (holder != FREE)
@@ -508,6 +514,8 @@ namespace ooe::emu
 
     uint8_t Oo2Bridge::peek(uint32_t offset) const
     {
+        if (offset >= MD_BLOCK)
+            return muldiv() && offset < MD_END ? peek_md(offset) : 0xFF;
         if (clock_register(offset))
         {
 #ifdef EMU_FAULT_HOOKS
@@ -516,7 +524,7 @@ namespace ooe::emu
             return clock_.peek(offset);
 #endif
         }
-        if (revision_ == REVISION_6 && offset >= CPUID && offset <= PRIVPGH)
+        if (dual() && offset >= CPUID && offset <= PRIVPGH)
             return peek_rev6(offset);
         switch (offset)
         {
@@ -552,7 +560,7 @@ namespace ooe::emu
         case ROMCTL:
             return romctl_;
         case ID:
-            return revision_ == REVISION_6 ? ID_V6 : ID_V5;
+            return revision_ == REVISION_7 ? ID_V7 : revision_ == REVISION_6 ? ID_V6 : ID_V5;
         default:
             return 0xFF; // a free offset, $40-$4F's reserve among them
         }
@@ -560,6 +568,12 @@ namespace ooe::emu
 
     void Oo2Bridge::write(uint32_t offset, uint8_t data)
     {
+        if (offset >= MD_BLOCK) // revision 7's unit: no route changes; on 5 and 6 (and past it) a free offset
+        {
+            if (muldiv() && offset < MD_END)
+                write_md(offset, data);
+            return;
+        }
         route_changed(); // any register: BOOTCTL, ROMPG, ROMCTL, MODE, MONSEL and PRIVPG among them
         if (clock_register(offset))
         {
@@ -570,7 +584,7 @@ namespace ooe::emu
             clock_.write(offset, data);
             return;
         }
-        if (revision_ == REVISION_6 && offset >= CPUID && offset <= PRIVPGH)
+        if (dual() && offset >= CPUID && offset <= PRIVPGH)
         {
             write_rev6(offset, data);
             return;
@@ -710,5 +724,99 @@ namespace ooe::emu
         default:
             break; // CPUID, MEMMODEL: read only
         }
+    }
+
+    uint8_t Oo2Bridge::peek_md(uint32_t offset) const
+    {
+        const MulDiv &md = md_[reader_];
+        if (offset < MDB)
+            return md.a[offset - MDA];
+        if (offset < MDB + MDB_BYTES)
+            return md.b[offset - MDB];
+        if (offset >= MDP && offset < MDP + MDP_BYTES)
+            return md.result[offset - MDP];
+        if (offset == MDCTL)
+            return md.ctl;
+        if (offset == MDST)
+            return md.st;
+        return 0xFF; // $118-$11F free, $132-$17F reserved
+    }
+
+    void Oo2Bridge::write_md(uint32_t offset, uint8_t data)
+    {
+        MulDiv &md = md_[reader_];
+        if (offset < MDB)
+            md.a[offset - MDA] = data;
+        else if (offset < MDB + MDB_BYTES)
+        {
+            md.b[offset - MDB] = data;
+            const unsigned bytes = 2u << (md.ctl & MD_WIDTH); // N / 8: 2, 4 or 8
+            if (offset == MDB + bytes - 1)
+                start_md(); // B's high byte at the width: the last operand's last byte
+        }
+        else if (offset == MDCTL)
+        {
+            const uint8_t width = (data & MD_WIDTH) == MD_WIDTH ? static_cast<uint8_t>(md.ctl & MD_WIDTH)
+                                                                : static_cast<uint8_t>(data & MD_WIDTH);
+            md.ctl = static_cast<uint8_t>((data & MD_DIV) | width); // 3 reserved: the width as it was
+        }
+        // The results and MDST are read only; the free and reserved bytes drop writes.
+    }
+
+    void Oo2Bridge::start_md()
+    {
+        __extension__ typedef unsigned __int128 U128; // the operands' and the product's width (-Wpedantic)
+        MulDiv &md = md_[reader_];
+        const unsigned n = 16u << (md.ctl & MD_WIDTH); // N: 16, 32 or 64
+        const U128 mask_n = (U128{1} << n) - 1;
+        const U128 mask_2n = n == 64 ? ~U128{0} : (U128{1} << (2 * n)) - 1;
+        U128 a = 0;
+        for (unsigned i = MDA_BYTES; i-- > 0;)
+            a = a << 8 | md.a[i];
+        uint64_t b64 = 0;
+        for (unsigned i = MDB_BYTES; i-- > 0;)
+            b64 = b64 << 8 | md.b[i];
+        const U128 b = U128{b64} & mask_n;
+        U128 low = 0, high = 0; // the result's two halves: $120-$127, $128-$12F
+        md.st = 0;
+        unsigned ticks = MD_MUL_TICKS;
+        if (!(md.ctl & MD_DIV))
+        {
+            const U128 p = (a & mask_n) * b; // exact: 2N bits, at most 128
+            low = static_cast<uint64_t>(p);
+            high = p >> 64;
+        }
+        else
+        {
+            ticks = 1 + n; // the check, then a quotient bit a tick
+            const U128 dividend = a & mask_2n;
+            U128 q = 0, rem = 0;
+            if (b == 0)
+            {
+                md.st = MD_DZ;
+                q = mask_n;
+                rem = a & mask_n;
+            }
+            else if ((dividend >> n) >= b)
+            {
+                md.st = MD_OVF;
+                q = mask_n;
+            }
+            else
+            {
+                q = dividend / b;
+                rem = dividend % b;
+            }
+            low = q;
+            high = rem;
+        }
+        for (unsigned i = 0; i < MDP_BYTES / 2; ++i)
+        {
+            md.result[i] = static_cast<uint8_t>(low >> (8 * i));
+            md.result[MDP_BYTES / 2 + i] = static_cast<uint8_t>(high >> (8 * i));
+        }
+        // RDY: the CPU's cycles to its block wait until the end, counted from the end of this write's cycle.
+        const uint64_t end = decoder_ ? decoder_->now() : 0;
+        md.done = end + (ticks + MD_TICKS_PER_CYCLE - 1) / MD_TICKS_PER_CYCLE;
     }
 } // namespace ooe::emu

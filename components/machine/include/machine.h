@@ -4,8 +4,8 @@
  * @file machine.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A machine built from a plain-text description.
- * @version 0.20.0
- * @date 2026-12-19
+ * @version 0.21.0
+ * @date 2026-12-31
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -119,7 +119,7 @@
  *
  * The dual-816 card's CPU 1 (ooe-6502 issue 113; oo-2's hw/design.md, "The dual-816 card in the emulator") is a second
  * `cpu` line, `cpu w65c816s name=cpu1`, after the first, which must name w65c816s too, and only behind `northbridge oo2
- * rev=6`. It is read and checked always, and fitted only with the switch on (MachineOptions::cpu1, as the OO-AP's
+ * rev=6` (or 7). It is read and checked always, and fitted only with the switch on (MachineOptions::cpu1, as the OO-AP's
  * line): cpu1() says so, and the caller builds the core and its CpuPair (cpu_pair.h). Off, the socket is empty: the
  * machine is the same, and SEEN stays 0. (0.19.0) The line may end `lock=address` or `lock=card`. (0.20.0, ooe-6502
  * issue 125) The lock by bytes, oo-2's hw/design.md's "The lock" (oo-2 pull request 61), is the card's rule and the
@@ -148,8 +148,11 @@
  *   dma ... rev=4                              the DMA controller's revision 4, ID $84 (dma_controller.h):
  *                                              ASPACE and DSPACE, /TOPRAM and the flash by DMA (M3); without
  *                                              it, revision 3, the OO-1's
+ *   northbridge oo2 rev=6                      revision 6, ID $D6, the dual-816 card's (oo2_bridge.h)
+ *   northbridge oo2 rev=7                      (0.21.0) revision 7, ID $D7: revision 6 with the multiplier and
+ *                                              divider; with MachineOptions::muldiv off, revision 6 itself
  *   dma ... rev=5                              revision 5, ID $85, the dual-816 card's: its transfers run alongside
- *                                              the CPU (dma_controller.h); only with `northbridge oo2 rev=6`
+ *                                              the CPU (dma_controller.h); only with `northbridge oo2 rev=6` or 7
  *   sd ... rev=2                               the SD card's revision 2, ID $72 (sd_card.h): DATAW and word
  *                                              grants (M3); without it, revision 1, the OO-1's
  *
@@ -228,6 +231,10 @@ namespace ooe::emu
         /// emulator"): a machine file's second `cpu` line is fitted only when this is on. Off, the line is read and
         /// checked, and the socket is empty, which software can't tell from a card with no CPU 1.
         bool cpu1{false};
+        /// (0.21.0, ooe-6502 issue 165) The multiplier and divider switch (oo-2's hw/design.md, "Revision 7: the
+        /// multiplier and divider"; on by default): `northbridge oo2 rev=7` builds revision 7. Off, the same line
+        /// builds revision 6 exactly (ID $D6, the unit's block reading $FF). No other line is touched.
+        bool muldiv{true};
         /// ROM A's blocks 0-5: the IIe images 0-3 and their character sets (hw/design.md, "ROM A's layout").
         static constexpr size_t FLASH_USER_BYTES = 6 * 0x4000;
     };

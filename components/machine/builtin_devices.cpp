@@ -377,9 +377,11 @@ namespace ooe::emu
                                                                                          ctx.options.rng_source));
             bridge->attach(&ctx.bus); // the poll's cards, the timebase's timeline
             ctx.bus.set_bridge(bridge.get());
+            // Its registers (revision 7: with the multiplier and divider's block, to $17F); ID $D in the poll: the
+            // timebase's tick.
             ctx.bus.map(Mapping{bus_address(Space::Io, Oo2Bridge::REGISTERS),
-                                bus_address(Space::Io, Oo2Bridge::REGISTERS + 0x7F), bridge.get(), Oo2Bridge::MODULE,
-                                true}); // ID $D in the poll: the timebase's tick
+                                bus_address(Space::Io, Oo2Bridge::REGISTERS + static_cast<uint32_t>(bridge->size()) - 1),
+                                bridge.get(), Oo2Bridge::MODULE, true});
             // Apple IIe mode's $C000 page, past the I/O region's blocks: the bridge sends it there only in that mode.
             ctx.bus.map(Mapping{bus_address(Space::Io, Oo2Bridge::APPLE_PAGE),
                                 bus_address(Space::Io, Oo2Bridge::APPLE_PAGE + 0xFFF), &bridge->apple_io(),
@@ -402,7 +404,7 @@ namespace ooe::emu
             t.default_clocks = oo1_clocks;
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 const std::string want = "northbridge: want 'northbridge backplane [bootsel] "
-                                         "[rng_chip=locked|unlocked|none]' or 'northbridge oo2 [rev=5|6] [bootsel] "
+                                         "[rng_chip=locked|unlocked|none]' or 'northbridge oo2 [rev=5|6|7] [bootsel] "
                                          "[rng_chip=locked|unlocked|none]'";
                 if (line.words.empty() || (line.words[0] != "backplane" && line.words[0] != "oo2"))
                 {
@@ -411,14 +413,17 @@ namespace ooe::emu
                 }
                 bool bootsel = false;
                 std::string rng_chip; // the random number chip: locked (the default), unlocked, none
-                uint8_t revision = 0; // the OO-2's: 5 (the default) or 6, the dual-816 card's
+                uint8_t revision = 0; // the OO-2's: 5 (the default), 6 the dual-816 card's, 7 with the multiplier
                 for (size_t i = 1; i < line.words.size(); ++i)
                 {
                     const std::string &word = line.words[i];
                     if (word == "bootsel" && !bootsel)
                         bootsel = true;
-                    else if (line.words[0] == "oo2" && (word == "rev=5" || word == "rev=6") && !revision)
-                        revision = word == "rev=6" ? Oo2Bridge::REVISION_6 : Oo2Bridge::REVISION;
+                    else if (line.words[0] == "oo2" && (word == "rev=5" || word == "rev=6" || word == "rev=7") &&
+                             !revision)
+                        revision = word == "rev=7"   ? Oo2Bridge::REVISION_7
+                                   : word == "rev=6" ? Oo2Bridge::REVISION_6
+                                                     : Oo2Bridge::REVISION;
                     else if ((word == "rng_chip=locked" || word == "rng_chip=unlocked" || word == "rng_chip=none") &&
                              rng_chip.empty())
                         rng_chip = word.substr(9);
@@ -451,6 +456,9 @@ namespace ooe::emu
                     const Ds3231::Time now = host_time(ms);
                     rtc = std::make_shared<Ds3231>(now, false, ms);
                 }
+                // Revision 7 with the multiplier and divider switched off (MachineOptions::muldiv) is revision 6 itself.
+                if (revision == Oo2Bridge::REVISION_7 && !options.muldiv)
+                    revision = Oo2Bridge::REVISION_6;
                 if (line.words[0] == "oo2")
                     return oo2_bridge(ctx, line, bootsel, std::move(rtc), rng_chip,
                                       revision ? revision : Oo2Bridge::REVISION, error);
@@ -508,9 +516,9 @@ namespace ooe::emu
                 if (rev == 5)
                 {
                     const Oo2Bridge *nb = ctx.machine.find<Oo2Bridge>();
-                    if (!nb || nb->revision() != Oo2Bridge::REVISION_6)
+                    if (!nb || !nb->dual())
                     {
-                        error = "dma: rev=5 is the dual-816 card's, under northbridge oo2 rev=6";
+                        error = "dma: rev=5 is the dual-816 card's, under northbridge oo2 rev=6 or rev=7";
                         return {};
                     }
                 }
@@ -986,9 +994,9 @@ namespace ooe::emu
                 return ctx.origin + ": console rev=2: wants 'cpu w65c816s' (its grant is the OO-2's CPU card's)";
             // North bridge revision 6 builds with the kit's DMA, revision 4, or none; dma rev=5 is the dual-816
             // card's and checks for revision 6 when its line is made (ooe-6502 issue 112).
-            // CPU 1's line is the dual-816 card's: only behind revision 6 (ooe-6502 issue 113).
+            // CPU 1's line is the dual-816 card's: only behind revision 6 or 7 (ooe-6502 issues 113 and 165).
             if (const int at = ctx.machine.cpu1_line(); at)
-                if (const Oo2Bridge *b = ctx.machine.find<Oo2Bridge>(); !b || b->revision() != Oo2Bridge::REVISION_6)
+                if (const Oo2Bridge *b = ctx.machine.find<Oo2Bridge>(); !b || !b->dual())
                     return ctx.origin + ":" + std::to_string(at) +
                            ": cpu w65c816s name=cpu1: wants 'northbridge oo2 rev=6' (the dual-816 card's)";
             return {};

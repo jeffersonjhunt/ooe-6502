@@ -5,8 +5,8 @@
 // with the C API (ooe_c.h) as the only thing Swift sees. It lives at the top of the repository because a
 // package's targets can't reach outside its folder, and the core is in components/.
 //
-//   OOECoreConfig  apps/mac/Core: CMake's generated files, copied (emu_build_config.h, apple1_machine.inc and
-//                  the plain variant's layout symbol)
+//   OOECoreConfig  apps/mac/Core: CMake's generated files, copied (emu_build_config.h, apple1_machine.inc,
+//                  ooap_firmware.inc and the plain variant's layout symbol)
 //   OOEMiniMP3     the sound card's MP3 codec, with the flags CMake gives it
 //   OOECore        the core and the C API; its public header is ooe_c.h
 //   OOEKit         Swift over the C API: Machine (apps/mac/Kit)
@@ -58,7 +58,11 @@ let cxxSources = [
     "components/devices/minimp3.cpp",
     "components/devices/oo2_bridge.cpp",
     "components/devices/ooap.cpp",
+    "components/devices/ooap_builtin.cpp",
+    "components/devices/ooap_direct.cpp",
+    "components/devices/ooap_engine.cpp",
     "components/devices/ooap_jobs.cpp",
+    "components/devices/ooap_lanes.cpp",
     "components/devices/ooap_math.cpp",
     "components/devices/ooap_text.cpp",
     "components/devices/ooap_trans.cpp",

@@ -3,13 +3,13 @@
  * @brief The OO-AP's model (ooap.h): its identity, its own registers, its resets, its interrupt and its refusals.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
- * Held to ooap's vendored host contract (ooap/0.5/ooap.h), whose names and numbers it checks the model by.
+ * Held to ooap's vendored host contract (ooap/0.7/ooap.h), whose names and numbers it checks the model by.
  */
 
 #include "ooap_vectors.h"
 
 #define OOAP 0 // the registers' names as offsets in the card's block
-#include "../../ooap/0.5/ooap.h"
+#include "../../ooap/0.7/ooap.h"
 
 using namespace ooapvec;
 
@@ -39,12 +39,12 @@ TEST(the_card_says_what_it_is)
     CHECK_EQ(c.peek(dp::DEVICE) | c.peek(dp::DEVICE + 1) << 8, OOAP_DEVICE);
     CHECK_EQ(c.peek(dp::MEMSIZE) | c.peek(dp::MEMSIZE + 1) << 8, OOAP_MEMSIZE);
     CHECK_EQ(c.peek(dp::FEATURES), dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_SELFTEST);
-    CHECK_EQ(c.peek(dp::FEATURES + 2), OOAP_F_JOBS); // JOB, and no UCLOAD yet
+    CHECK_EQ(c.peek(dp::FEATURES + 2), OOAP_F_JOBS | OOAP_F_OVERLAYS); // JOB and UCLOAD
     CHECK_EQ(c.peek(dp::FWVER), OOAP_HOST_MAJOR);
     CHECK_EQ(c.peek(dp::FWVER + 1), OOAP_HOST_MINOR);
     CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
     CHECK_EQ(c.read(0x00), 0xFF);
-    CHECK_EQ(c.read(0x10), 0xFF);
+    CHECK_EQ(c.read(0x10), 0); // PRECMD (host 0.4): 0, none, after a reset
     CHECK_EQ(c.read(0x60), 0xFF);
 }
 
@@ -56,12 +56,12 @@ TEST(the_allocation_unit_is_a_slot)
     CHECK(size == (std::vector<uint8_t>{2 * OOAP_SLOT, 0, 0, 0}));
 }
 
-TEST(a_job_of_no_operation_is_refused_and_ucload_is_unknown)
+TEST(a_job_of_no_operation_is_refused)
 {
+    // (UCLOAD's own refusals are test_ooap_overlays', since host 0.3)
     Card c;
     CHECK_EQ(call(c, OOAP_JOB, std::vector<uint8_t>(OOAP_J_LEN, 0)), OOAP_E_BADJOB);
     CHECK_EQ(call(c, OOAP_JOB, std::vector<uint8_t>(OOAP_J_LEN + 4, 0)), dp::E_LENGTH);
-    CHECK_EQ(call(c, OOAP_UCLOAD, std::vector<uint8_t>(8, 0)), dp::E_UNKNOWN);
 }
 
 TEST(the_plans_exchange_at_the_monitor)
@@ -188,6 +188,32 @@ TEST(a_reset_puts_control_back_and_keeps_vector_memory)
     c.write(OOAP_CMD, OOAP_C_NOP);
     CHECK_EQ(c.peek(OOAP_ERRCODE), OOAP_EC_NOUCODE);
     CHECK(c.handle(1) == nullptr);
+}
+
+// VER's low nibble is the booted image's .MC revision (ooap.h, VER). The failure it guards: that nibble reading 0, or
+// a revision other than the booted image's, at power-on or after a firmware restart, which boots bank 0 again (ooe-6502
+// issue 151 item 3's bug; issue 153). It reads the vendored image's own revision byte (the .MC header's byte 8), so an
+// ooap pin move needs no change here and no figure is pinned.
+TEST(ver_names_the_booted_images_revision)
+{
+    std::ifstream in(EMU_OOAP_DIR "/ap.mc", std::ios::binary);
+    const std::vector<uint8_t> image((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(image.size() > 8);
+    if (image.size() <= 8)
+        return;
+    CHECK(Ooap::firmware_image() == image); // the card boots the vendored image
+    const uint8_t revision = image[8];
+    CHECK(revision != 0); // else a nibble of 0 (nothing booted) would pass for it
+
+    Card c;
+    CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
+    CHECK_EQ(c.peek(OOAP_VER) & 0x0F, revision);
+
+    c.write(dp::CTRL, dp::CTRL_FWRESTART);
+    CHECK(up(c));
+    CHECK_EQ(status(c) & OOAP_ST_UCODE, OOAP_ST_UCODE);
+    CHECK_EQ(c.peek(OOAP_VER) >> 4, 1);
+    CHECK_EQ(c.peek(OOAP_VER) & 0x0F, revision);
 }
 
 int main() { return ooe::test::run_all(); }

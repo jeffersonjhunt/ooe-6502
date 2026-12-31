@@ -6,7 +6,15 @@
 #   make adhoc                an ad-hoc signed universal build, its DMG and the audit's non-signature checks: no
 #                             Apple account touched (SIGN=adhoc)
 #
-# Everyday builds and tests stay the apple-xcodebuild skill's (README.md, "Building").
+# The tests, as the Mac runner runs them (.gitea/workflows/mac.yaml; README.md, "Testing"), ad hoc, no Apple account:
+#
+#   make gate                 test, then test-card: the Mac workflow's default command
+#   make test                 OOEKitTests and OOEUITests (scheme OneOffEmulator, Debug)
+#   make test-card            OOEOO2CardUITests (scheme OODOSCard, Release) on CARD (default: the card the published
+#                             pointer names, by its URL and sum); UI_APP drives another app
+#   make test-candidate       test-card driving the app in the DMG at DMG_URL (DMG_SHA256: its sum), not the one built
+#
+# Everyday builds and tests at a desk can stay the apple-xcodebuild skill's (README.md, "Building").
 
 VERSION := $(shell sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml)
 
@@ -19,7 +27,10 @@ DMG_BASE := OneOffEmulator-$(VERSION)
 
 # The XcodeGen pinned in .xcodegen-version, as the apple-xcodebuild skill builds it (its cache); run the skill's
 # xc-build.py once on a Mac that hasn't one.
-XCODEGEN ?= $(firstword $(wildcard $(HOME)/Library/Caches/apple-xcodebuild/xcodegen/$(shell cat .xcodegen-version)-*/bin/xcodegen))
+# Else the one on PATH when it is that version (the Mac runner's guest has it in /usr/local/bin).
+XCODEGEN_VERSION := $(shell cat .xcodegen-version)
+XCODEGEN ?= $(or $(firstword $(wildcard $(HOME)/Library/Caches/apple-xcodebuild/xcodegen/$(XCODEGEN_VERSION)-*/bin/xcodegen)),$(shell \
+              x=$$(command -v xcodegen) && "$$x" --version 2>/dev/null | grep -qx 'Version: $(XCODEGEN_VERSION)' && echo "$$x"))
 
 # Signing, per developer and per Mac, as Solitaire's: the team from the gitignored .devteam (or DEV_TEAM=), and over
 # SSH a signing keychain and an App Store Connect API key from api.env (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH,
@@ -71,7 +82,7 @@ endif
 CHECK := VERSION=$(VERSION) TEAM=$(DEV_TEAM) SIGN=$(SIGN) tools/check-release.sh
 
 .PHONY: help generate archive export dmg check notarize staple check-notarized sha256 release adhoc clean \
-        need-team need-asc need-xcodegen need-clean
+        need-team need-asc need-xcodegen need-clean gate test test-card test-candidate
 
 help: ## Show the targets
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*## "}{printf "  %-16s %s\n", $$1, $$2}'
@@ -162,6 +173,67 @@ release: archive export dmg check notarize staple check-notarized sha256 ## The 
 
 adhoc: ## An ad-hoc universal build, its DMG and the audit (no signature checks): no Apple account
 	$(MAKE) --no-print-directory SIGN=adhoc archive dmg check
+
+# --- the tests (README.md, "Testing") ----------------------------------------------------------------------------
+# Ad hoc (no identity, no team, no account): what a Mac runner's guest can do, and the app has no entitlements to
+# lose. Each scheme's result bundle is build/test/<name>.xcresult; tools/test-summary.py prints its counts and
+# failures. A failing scheme fails the target; `gate` runs test-card even after test fails (make -k), so one run
+# says both.
+TEST_DIR  := build/test
+TEST_XCB  := xcodebuild -project $(PROJECT) -destination 'platform=macOS' -derivedDataPath $(TEST_DIR)/derived \
+             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+# The pointer the app reads (Kit/OO2Card.swift): CARD and CARD_SHA256 default to the card it names, by URL.
+OODOS_LATEST ?= https://assets.oneoffendeavors.com/oo-2/oodos/latest.json
+CARD         ?=
+CARD_SHA256  ?=
+UI_APP       ?=
+DMG_URL      ?=
+DMG_SHA256   ?=
+SUMMARY      := python3 -I tools/test-summary.py
+# One scheme's run: xcodebuild's whole output in $(TEST_DIR)/<name>.log, and in the job's log as it goes, each test's
+# line (XCTest's and Swift Testing's), the card checks' findings (OOE-UI) and the errors; then the summary. $(1) is
+# the name, $(2) the scheme, $(3) the environment before xcodebuild. Exit: xcodebuild's, or 1 when the summary
+# says the tests did not pass.
+define RUN_SCHEME
+s=0; { $(3) $(TEST_XCB) -scheme $(2) -resultBundlePath $(TEST_DIR)/$(1).xcresult test 2>&1; \
+  echo $$? > $(TEST_DIR)/$(1).rc; } | tee $(TEST_DIR)/$(1).log \
+  | grep --line-buffered -E '^(Test Case .*(passed|failed|skipped)|\*\* |.*: error:|OOE-UI )|^[^ ]+ Test .* (passed|failed|skipped)' \
+  || true; s=$$(cat $(TEST_DIR)/$(1).rc 2>/dev/null || echo 1); \
+  $(SUMMARY) $(TEST_DIR)/$(1).xcresult || s=1; exit $$s
+endef
+
+gate: ## The Mac runner's default: test, then test-card (both run; either failing fails it)
+	@echo ">> $$(sw_vers -productName) $$(sw_vers -productVersion); $$(xcodebuild -version | head -1); XcodeGen $(XCODEGEN_VERSION)"
+	@$(MAKE) --no-print-directory -k test test-card
+
+test: generate ## OOEKitTests and OOEUITests: scheme OneOffEmulator, Debug, ad hoc
+	@mkdir -p $(TEST_DIR) && rm -rf $(TEST_DIR)/app.xcresult $(TEST_DIR)/app.rc
+	@echo ">> test: scheme OneOffEmulator (Debug)"
+	@$(call RUN_SCHEME,app,OneOffEmulator,)
+
+test-card: generate ## OOEOO2CardUITests: scheme OODOSCard, Release, on CARD (default: the published pointer's card)
+	@mkdir -p $(TEST_DIR) && rm -rf $(TEST_DIR)/card.xcresult $(TEST_DIR)/card.rc
+	@card='$(CARD)' sum='$(CARD_SHA256)'; \
+	  if [ -z "$$card" ]; then \
+	    curl -fsS --retry 3 -o $(TEST_DIR)/latest.json '$(OODOS_LATEST)' || { echo "test-card: no pointer at $(OODOS_LATEST)"; exit 1; }; \
+	    card=$$(plutil -extract url raw $(TEST_DIR)/latest.json) && sum=$$(plutil -extract gzipSha256 raw $(TEST_DIR)/latest.json) \
+	      || { echo "test-card: the pointer names no url and gzipSha256"; exit 1; }; \
+	    echo ">> test-card: the pointer's card, OODOS $$(plutil -extract version raw $(TEST_DIR)/latest.json) for kit $$(plutil -extract kit raw $(TEST_DIR)/latest.json)"; \
+	  fi; \
+	  [ -n "$$sum" ] || { echo "test-card: CARD needs CARD_SHA256"; exit 1; }; \
+	  echo ">> test-card: scheme OODOSCard (Release), card $$card, $(if $(UI_APP),driving $(UI_APP),the app built)"; \
+	  $(call RUN_SCHEME,card,OODOSCard,TEST_RUNNER_OOE_UI_CARD="$$card" TEST_RUNNER_OOE_UI_CARD_SHA256="$$sum" TEST_RUNNER_OOE_UI_APP='$(UI_APP)')
+
+test-candidate: ## test-card driving the app in the DMG at DMG_URL (its sum DMG_SHA256): a beta's or a release's
+	@test -n '$(DMG_URL)' -a -n '$(DMG_SHA256)' || { echo "test-candidate: needs DMG_URL and DMG_SHA256"; exit 1; }
+	@rm -rf $(TEST_DIR)/candidate && mkdir -p $(TEST_DIR)/candidate/mnt
+	curl -fsS --retry 3 -o $(TEST_DIR)/candidate/app.dmg '$(DMG_URL)'
+	@echo '$(DMG_SHA256)  $(TEST_DIR)/candidate/app.dmg' | shasum -a 256 -c -
+	hdiutil attach -quiet -nobrowse -readonly -mountpoint $(TEST_DIR)/candidate/mnt $(TEST_DIR)/candidate/app.dmg
+	@s=0; ditto "$(TEST_DIR)/candidate/mnt/$(APP_NAME).app" "$(TEST_DIR)/candidate/$(APP_NAME).app" || s=$$?; \
+	  hdiutil detach -quiet $(TEST_DIR)/candidate/mnt; exit $$s
+	@codesign -dv "$(TEST_DIR)/candidate/$(APP_NAME).app" 2>&1 | grep -E '^(Identifier|Authority|Timestamp)=' || true
+	@$(MAKE) --no-print-directory test-card UI_APP="$(CURDIR)/$(TEST_DIR)/candidate/$(APP_NAME).app"
 
 need-team:
 	@test -n "$(strip $(DEV_TEAM))" || { echo "Needs the Apple team ID: echo XXXXXXXXXX > .devteam"; exit 1; }

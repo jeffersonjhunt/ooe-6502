@@ -19,7 +19,7 @@
  * - interrupts off from the first instruction (a reset sets I) to the one after CLI.
  *
  * The profiler is put on the test API's Rig, and must stay on through power_cycle() and a reload: every count then
- * doubles, then triples.
+ * doubles, then triples. Switching the Session's trace mid-run leaves the profiler's report as it was (R140-2).
  */
 
 #include "harness.h"
@@ -255,6 +255,38 @@ TEST(a_small_rom_s_counts_are_exact_and_survive_a_power_cycle_and_a_reload)
     REQUIRE(rig.power_cycle());
     REQUIRE(rig.run(10000).why == Session::Stop::Stopped); // the program run to its STP, unseen
     check_counts(profiler, 3);
+}
+
+TEST(profiler_report_is_the_same_with_the_trace_toggled_mid_run)
+{
+    // (R140-2) Switching the Session's trace wires its ring onto the CPU's observers or off them; it must leave a
+    // caller's profiler attached, its open calls, interrupt and interrupts-off span as they were. The program run 10
+    // cycles at a time, the trace switched at each stop (inside the calls, the DMA's setup and the handler), against
+    // the same steps that never switch it: the same report, line for line.
+    const std::string file = machine();
+    const auto report = [&file](bool toggle) {
+        CycleProfiler profiler;
+        Rig rig;
+        rig.set_observer(&profiler);
+        if (!rig.load(file))
+            return std::string("no machine");
+        bool on = false;
+        for (unsigned i = 0; i < 1000; ++i)
+        {
+            if (rig.run(10).why == Session::Stop::Stopped)
+            {
+                std::ostringstream out;
+                profiler.write(out);
+                return out.str();
+            }
+            if (toggle)
+                rig.session().set_trace(on = !on);
+        }
+        return std::string("no STP");
+    };
+    const std::string plain = report(false), toggled = report(true);
+    CHECK(plain.find("total") != std::string::npos);
+    CHECK(toggled == plain);
 }
 
 int main()

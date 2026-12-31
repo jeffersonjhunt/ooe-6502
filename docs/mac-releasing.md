@@ -54,9 +54,41 @@ still to come is on the OOCS board.
   (the catalog, the OODOS card) need no entitlement outside the sandbox; it records no audio, loads no plug-ins and
   compiles no code but its Metal shader (the GPU's, which the runtime allows).
 
-## The release steps (`apps/mac/Makefile`, on a Mac)
+## Where it is built and tested (ooe-6502 issue 160)
 
-From a clean detached checkout at the release commit (a clone or worktree of its own, removed after), in
+- **The tests run on the fleet's Mac runner,** in a fresh macOS guest for each job: the workflow
+  `.gitea/workflows/mac.yaml`, started with `forge.py gate start ooe-6502 --workflow mac.yaml` (apps/mac/README.md,
+  "Testing"). Its default, `make -C apps/mac gate`, runs the app's tests and the OODOS card's checks, ad hoc. A
+  guest has no signing identity and no secret, and is deleted after its job: nothing signed is made there.
+- **The signed build is made on the Mac build host,** the Mac whose signing keychain holds the Developer ID
+  identity and whose settings file holds the App Store Connect key: through the apple-xcodebuild skill's
+  `xc-remote.py`, which sends the pushed release commit to a worktree beside the host's clone and runs the command
+  there, under the host's lock. The fleet's environment sheet names the host and the tool's settings (`XC_HOST`,
+  `XC_HOST_USER`, `XC_REMOTE_ROOT`, `XC_WHO`); nothing here does. A signed build is run on the owner's word.
+
+      python3 $X/xc-remote.py --committed --fetch apps/mac/build/release/OneOffEmulator-<v>.dmg \
+        --fetch apps/mac/build/release/OneOffEmulator-<v>.dmg.sha256 -- make -C apps/mac release
+      python3 $X/xc-remote.py --clean       # when the branch is done: no worktree is left on the host
+
+  The host's clone needs the team file, `.devteam`, before its first signed build (the tool links it into each
+  run's worktree): that is the owner's to give. A UI test is not run on the host itself (it would take over its
+  screen): the release's DMG, once uploaded as a candidate, is tested on the runner (below).
+- **A beta's or a release's DMG in the runner** (oocs docs/releases.md, step 6): once it is on the assets site, a
+  run with a command of its own fetches it by URL, checks its sum, and drives the app in it with the OODOS card's
+  checks (`TEST_RUNNER_OOE_UI_APP`, below):
+
+      forge.py gate start ooe-6502 --ref BRANCH --sha SHA --workflow mac.yaml \
+        --cmd 'make -C apps/mac test-candidate DMG_URL=<the DMG on the assets site> DMG_SHA256=<its .sha256>'
+
+  BRANCH and SHA are the commit the DMG was built from (a beta's `release/mac-<v>-uat`), so the checks are the ones
+  that app was made with: main's checks can ask an older app for what it does not have yet (the 1.6 DMG under main's
+  checks, 2026-12-31, failed each check it reached: the app 1.6 has no test state, `OOE_TEST_STATE`, which main's
+  checks wait on). `CARD=` and `CARD_SHA256=` added to that command name a candidate card in place of the published
+  pointer's. A run with `--cmd` is a try: it marks nothing, and its result is the run's.
+
+## The release steps (`apps/mac/Makefile`, on the Mac build host)
+
+From a clean detached checkout at the release commit (`xc-remote.py`'s worktree, removed after with `--clean`), in
 `apps/mac`, with the team ID in `.devteam` (gitignored) and the Mac's `~/.config/appstoreconnect/api.env`:
 
 | Step | Target | What it does |
@@ -106,8 +138,9 @@ web pages' (the owner: it protected against nothing, and only caused problems). 
   signing keychain** (made from a CSR, as the skill's Apple Development identity was; only the Account Holder can
   create one), used for the app (`EXPORT_SIGNING=manual`: no provisioning profile, none needed without restricted
   entitlements) and the DMG. `notarytool` takes the same API key.
-- **The build Mac:** it has no `api.env`, no signing keychain and no identity (checked 2026-12-06): Solitaire
-  signs elsewhere. The signed steps run on whichever Mac has them, or the build Mac once it is given them.
+- **The Mac build host** holds `api.env`, the signing keychain and the Developer ID Application identity (the owner,
+  2026-12-30); the signed steps run there through `xc-remote.py` ("Where it is built and tested", above). Its
+  clone's `.devteam` is the owner's to give before the first signed build. A Mac runner's guest never signs.
 
 ## An OODOS card in the real app (oocs docs/releases.md, step 6)
 
@@ -152,18 +185,23 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
     MODE gives no size skips it.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
-result bundle's attachments. On the build Mac, awake, unlocked and idle, from a checkout of the app to test
-(`main`, or the release's commit), with the candidate's file and its sha256 (the `.sha256` beside it):
+result bundle's attachments. On the Mac runner, from a pushed branch of the app to test (`main`, or the release's
+commit), with the candidate's URL and its sha256 (the `.sha256` beside it):
 
-    TEST_RUNNER_OOE_UI_CARD=/path/to/oodos2-<v>.img.gz TEST_RUNNER_OOE_UI_CARD_SHA256=<that file's sha256> \
-      python3 $X/xc-test.py --project-dir apps/mac --platform macos --adhoc --scheme OODOSCard
-    xcrun xcresulttool export attachments --path apps/mac/build/xc/results/<newest>.xcresult --output-path <folder>
+    forge.py gate start ooe-6502 --ref BRANCH --sha SHA --workflow mac.yaml \
+      --cmd 'make -C apps/mac test-card CARD=<the candidate card URL> CARD_SHA256=<its sha256>'
 
-- `OOE_UI_CARD` is a path or a URL (`file:` or `https:`) of the card, `.img` or `.img.gz`; the test checks the sum,
+The Mac workflow's default command runs the same checks on the card the published pointer names. Each check's
+findings are printed to the job's log too; the screenshots stay in the guest's result bundle, which is deleted
+with the guest. At a desk with a Mac of one's own, the same `make test-card CARD=... CARD_SHA256=...` in
+`apps/mac` keeps them (`apps/mac/build/test/card.xcresult`; `xcrun xcresulttool export attachments`).
+
+- `OOE_UI_CARD` (`CARD=` of the Makefile) is a path or a URL (`file:` or `https:`) of the card, `.img` or `.img.gz`; the test checks the sum,
   unzips a gzip, and puts a copy in, so the file named is never written. Without it the card is the one the app opens
   with for a person, the published pointer's (else the app's own pin, OODOS 2.12's from 1.5): that run needs the network.
-- `TEST_RUNNER_OOE_UI_APP=/path/to/One\ Off\ Emulator.app` drives that app in place of the one built (the release
-  people have), with the same tests.
+- `TEST_RUNNER_OOE_UI_APP=/path/to/One\ Off\ Emulator.app` (`UI_APP=` of the Makefile; `make test-candidate` sets
+  it to the app of the DMG it fetched) drives that app in place of the one built (the release people have), with
+  the same tests.
 - The scheme `OODOSCard` runs only these tests, on a Release build, as people have the app: under a Debug core the
   OO-2 runs too slowly for them (keys lag by seconds and some are lost), so the app's own scheme leaves them out.
 - Run against the app 1.2 (which read the USB card's mouse registers at the OO-1's addresses), the checks fail and

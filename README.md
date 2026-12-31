@@ -197,6 +197,10 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   two bytes its first locked read names, and the other CPU and DMA wait only to write them or lock them. The line may
   end `lock=address`, which names that rule, or `lock=card`, the design's first rule, which held off every write of
   the other CPU's and DMA's for the whole locked instruction.
+- `--no-muldiv` switches off the north bridge revision 7's multiplier and divider (oo-2's hw/design.md, "Revision 7:
+  the multiplier and divider"): a machine file's `northbridge oo2 rev=7` is then revision 6 exactly, ID `$D6` with the
+  unit's block, `$F8D100-$F8D17F`, reading `$FF`. It is on by default. The C API's `ooe_set_muldiv()` and the test
+  API's `set_muldiv()` are the same switch.
 - `--ooap` fits the OO-AP, the OO-2's optional math card: a machine file's `ooap` line (kit `oo2/0.15`'s, at
   module 5, `$F85000`). It is off by default, and then the line is read and its module left empty, so a machine is
   as it was without the card (the owner, 2026-12-06). The C API's `ooe_set_ooap()` and the test API's `set_ooap()`
@@ -215,8 +219,17 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   *F85008.F8500B              00 00 70 82, 3.75
   ```
 
-  The model is ooap 0.5's (`ooap/0.5`): every scalar command, the transcendentals, FTOA and ATOF included, and JOB's
-  vector operations over the card's 256 KB, held bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`).
+  The model is ooap's host contract 0.4, the 0.7 card, vendored from ooap-0.7 (`ooap/0.7`). A high-level engine (HLE)
+  runs every scalar command, the transcendentals, FTOA and ATOF included, and JOB's built-in vector operations (the
+  44-byte JOB: element widths, rows, circular and bit-reversed address units, the typed integers) over the card's
+  1 MB, held bit for bit to ooap's vectors (`test_ooap_scalar`, `test_ooap_jobs`); its lane unit to ooap's
+  `ref.lanes` (`test_ooap_lanes`); and its direct mode, the sixteen vector registers with DIN, DSEEK, DWIN, DOP and
+  prepared programs (PROG_DEF, DRUN), beside the ring (`test_ooap_direct`). The card's microcode engine
+  (`ooap_engine.h`: the Am2901 slices, the Am2910 sequencer, the address units and the trace) runs a microcode
+  overlay's operations over the vendored bank-0 image (`ap.mc`, compiled in), held to ooap's own simulator microcycle
+  by microcycle (`test_ooap_engine`): UCLOAD loads an overlay by DMA, OVINFO names it, and its JOB holds the ring for
+  the card's own microcycles; a scalar command written meanwhile is served at the overlay's jnext by the HLE
+  (`test_ooap_overlays`; ooe-6502 issue 139).
 
 ## Running headless
 
@@ -410,7 +423,7 @@ machines/      plain-text machine descriptions (apple1.machine is the built-in d
                w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1-M5 with its test ROM, test/host/roms/oo2proof.s)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
 oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.16 the newest, the dual-816 card's), each with its MANIFEST
-ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's header, test vectors and GW-BASIC's data
+ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's headers, bank 0's image, test vectors, GW-BASIC's data
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player
 apps/trace_probe/ fixed OO-1 runs with every bus cycle digested, to compare a change's before and after

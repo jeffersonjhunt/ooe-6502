@@ -1,17 +1,27 @@
 # The emulator's test ROMs: our own small programs for the Apple-1 and Eater machines, and the OO-2 proof
 # machine's 65816 ROM (oo2proof.s, its own layout oo2proof.cfg: eleven 64 KB flash pages), assembled with
-# cc65's ca65 and ld65 (V2.18 or later). The built images are committed with their sums (MANIFEST, held by
-# tools/check_kit.py), so the suites need no cc65; this Makefile is for changing a source. The proof ROM's pages
-# 9-10 are the boot sound's object, made here by tools/mkbootsound.py (python3) as bootsound.bin, not committed.
+# oocc's own ca65 and ld65, at the commit in tools/oocc.pin, which tools/oocc.sh fetches, builds once per pin into
+# the cache and names (ooe-6502 issue 145); no stock cc65 is used. OOCC, the folder oocc.sh printed, skips asking
+# it again. The built images are committed with their sums (MANIFEST, held by tools/check_kit.py), so the suites
+# need no assembler; this Makefile is for changing a source. The proof ROM's pages 9-10 are the boot sound's
+# object, made here by tools/mkbootsound.py (python3) as bootsound.bin, not committed.
 #
 #   make             assemble every ROM here (then update MANIFEST: sha256sum *.rom *.lbl)
 #   make check       assemble into a scratch folder and compare with the committed images
 
-CA65 ?= ca65
-LD65 ?= ld65
 PYTHON ?= python3
 OUT  ?= .
 TOOLS = ../../../tools
+ifeq ($(filter clean,$(MAKECMDGOALS)),)
+ifeq ($(origin OOCC),undefined)
+OOCC := $(shell $(TOOLS)/oocc.sh)
+endif
+ifeq ($(wildcard $(OOCC)/.built),)
+$(error no oocc at '$(OOCC)' (tools/oocc.sh))
+endif
+endif
+CA65 = $(OOCC)/bin/ca65
+LD65 = $(OOCC)/bin/ld65
 
 ROMS = a1mon.rom sermon.rom lcd8.rom lcd4.rom kbd.rom blink.rom oo2proof.rom
 OBJS = $(ROMS:.rom=.o)
@@ -40,7 +50,7 @@ $(OUT)/bootsound.bin: $(TOOLS)/mkbootsound.py $(TOOLS)/sndflash/wave.bin $(TOOLS
 	$(PYTHON) -I $(TOOLS)/mkbootsound.py $@
 
 check:
-	@tmp=$$(mktemp -d) && $(MAKE) --no-print-directory -s OUT=$$tmp all && \
+	@tmp=$$(mktemp -d) && $(MAKE) --no-print-directory -s OUT=$$tmp OOCC=$(OOCC) all && \
 	  bad=0; for f in $(ROMS) $(LBLS); do cmp -s $$tmp/$$f $$f || { echo "$$f: differs from its source"; bad=1; }; done; \
 	  for f in $(ROMS) $(OBJS) $(LBLS) bootsound.bin; do rm -f "$$tmp/$$f"; done; rmdir "$$tmp"; \
 	  [ $$bad = 0 ] && echo "test ROMs: all $(words $(ROMS)) match their sources"

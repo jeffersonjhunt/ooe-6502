@@ -156,21 +156,34 @@ test/host/perf_ledger.h                         test_bios test_bios_diag test_se
 test/perf.json                                  none
 test/host/sd/                                   sd oodos web
 test/host/mp3/                                  sound web
-# Our own Apple-1 and Eater test ROMs (their sums: tools/check_kit.py, every tier): the suites that run them.
+# Our own Apple-1 and Eater test ROMs (their sums: tools/check_kit.py; rebuilt from their sources and compared:
+# tools/check.sh's step test_roms_match_sources; both every tier): the suites that run them.
 # The OO-2 proof machine's ROM (oo2proof.s, its layout, the image) is its suite's alone.
 test/host/roms/oo2proof*                        test_oo2_proof
 test/host/roms/                                 test_rom_boot test_eater test_app_tty test_app_debug test_app_eater
 test/host/fixtures/                             none
 test/host/README.md                             none
 test/host/test_api_consumer/                    test_test_api
+# The microcode engine's reference traces, made by ooap's usim.py (tools/ooap_traces.py, a desk tool: OOAP_TREE).
+test/host/ooap_traces/                          test_ooap_engine test_ooap_overlays
+# The lane unit's reference vectors, made by ooap's ref.lanes (tools/ooap_lanes.py, a desk tool: OOAP_TREE).
+test/host/ooap_lanes/                           test_ooap_lanes
 test/host/test_*                                self
-tools/fetch_fixtures.py                         test_fetch_fixtures
+# (an image file of the builder image's too: test_gate holds the list)
+tools/fetch_fixtures.py                         test_fetch_fixtures test_gate
 # The OODOS card (src/oo2-card.json's) for the OO-2 page's e2e (docs/plans/oo2-web.md, W3).
 tools/fetch_oo2_card.py                         web
 tools/make_sd_images.sh                         sd
 tools/make_mp3_fixtures.sh                      sound
 tools/web_build.sh                              web
 tools/perf_ledger.py                            none
+tools/bench/                                    none
+# oocc's ca65 and ld65 at their pin, test_disasm's round trips' (tools/oocc.sh; tools/check.sh builds it and gives
+# every configure its folder). A pin move, and a change to how the pin is taken, is gated with no names, the whole
+# gate (the hub's rule, R144-2): a rule of `all` gives `native sanitize web`, the whole gate, for any path
+# (tools/test_map.py select, R146-1), so `tools/check.sh changed` chooses the same.
+tools/oocc.sh                                   all
+tools/oocc.pin                                  all
 
 # --- the OO-1 1.0 kit (frozen: tools/check_kit.py holds it to its MANIFEST) ---------------------------
 # The machine file builds every backplane suite's machine; the ROM is what they boot (Apple II mode the IIe suite's;
@@ -211,9 +224,10 @@ oo2/0.14/                                       test_usb web mac
 oo2/0.15/LICENSE*                               none
 oo2/0.15/                                       test_oo2_kit_15 test_oo2_kit_15_carried test_oo2_diag test_ooap_diag test_ooap_monitor test_capi test_app_headless test_cpu1
 # oo2/0.16 (BIOS 0.16: the dual-816 card, north bridge revision 6, DMA revision 5, CPU 1 by the switch) is its own
-# suite's; the latest-kit suites above stay on oo2/0.15 until their own move.
+# suite's; the latest-kit suites above stay on oo2/0.15 until their own move. Its machine file is test_nb_muldiv's
+# too, with `rev=7` (north bridge revision 7, the multiplier and divider), until kit oo2/0.17 has its own.
 oo2/0.16/LICENSE*                               none
-oo2/0.16/                                       test_oo2_kit_16
+oo2/0.16/                                       test_oo2_kit_16 test_nb_muldiv
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap
@@ -243,6 +257,11 @@ tools/mksndfw.py                                sound tools
 # The boot sound's samples and tables: the sound card's firmware plays them from its flash (mksndflash.py).
 tools/sndflash/                                 sound web
 tools/check_kit.py                              tools
+tools/ooap_traces.py                            test_ooap_engine test_ooap_overlays
+tools/ooap_lanes.py                             test_ooap_lanes
+# The gate on the fleet's runner: the workflow, the builder image's files and the runbook, held by test_gate.
+tools/builder/                                  test_gate
+.gitea/workflows/                               test_gate
 tools/release/                                  none
 
 # --- prose, licenses and settings ----------------------------------------------------------------------

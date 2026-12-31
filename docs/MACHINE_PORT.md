@@ -31,6 +31,10 @@ Everything in the port is something the real board can also do:
 | A tune | `playSid`, `playSong`, `stopSid`, `FrameState.soundRunning` | a `.sid` file onto the sound card (emulator only, `caps.sid`: on the board a program on the CPU would load it) |
 | Pacing | `setClock`, `onFrame`, `connect`'s `hz` and `speeds` | the clock select, from the machine's `speeds` (its file's `speeds` line, else 1.02 MHz, "native" and "max"; "native": the machine's own, its file's `clock cpu` line, which `connect` reports); the ESP32's report rate |
 
+**Not in it yet:** the north bridge revision 7's multiplier and divider switch (ooe-6502 issue 165). The core has
+it (`Session::Config::muldiv`, the C API's `ooe_set_muldiv()`), on by default, so a page whose machine file says
+`northbridge oo2 rev=7` has the unit; a `setMuldiv` call comes only if the owner asks for it on the site.
+
 The UI never calls the emulator's debugger. Breakpoints are the Console
 card's BPADDR/BPCTRL comparator, written through `cardWrite`; Run, Halt and
 Step are the HALT switch and CONT. So whatever works in the browser works

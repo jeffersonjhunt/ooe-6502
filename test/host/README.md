@@ -3,7 +3,7 @@
 Tests for the CPU cores, the devices, the machines (the OO-1 on its 1.0 kit, the OO-2 on its kits and its proof
 machine, the Apple-1, Ben Eater's) and the apps. They need a C++20 compiler; `python3` (for the app and tools suites) is optional. The Apple-1 and
 Eater suites run our own test ROMs, committed built in `roms/` with their sums (`roms/MANIFEST`, held by
-`tools/check_kit.py`; `make -C test/host/roms check` reassembles them with cc65 and compares). From the
+`tools/check_kit.py`; `make -C test/host/roms check` reassembles them with oocc's ca65 and ld65 and compares). From the
 repository's root:
 
 ```sh
@@ -50,10 +50,15 @@ A selection, the suites most often asked about; every suite and its labels is a 
 | `test_oo2_kit_15` | the latest kit, oo2/0.15 (the OO-AP's line in its machine file, fitted only with the switch on; the video card's firmware 1.1): what each ROM BIOS from 0.5 to 0.15 added, every case still true of BIOS 0.15 (the earlier kits are frozen, held by `tools/check_kit.py` alone). BIOS 0.5's Apple IIe launcher (oo-2's hw/bios.md, "Apple IIe mode"): the monitor's I, switch 20 and BIOS_APPLE; with the owner's IIe ROMs, the image in bank $0E, the character set on the video card, banks $00-$05 cleared, Applesoft's prompt and its banner drawn, a typed line, the speaker, Ctrl-Reset and START, DOS 3.3 from slot 6; with no image, the monitor kept and carry set; the flash kept through a power cycle. BIOS 0.6's NB + $03 reading $FF. BIOS 0.7's OS boot ("The OS boot"): a FAT card made in the test with a hand-assembled 65816 `BOOT.BIN` that prints what the call handed it and the boot record, checked against the machine; a key in the window, no card, no FAT volume, no `BOOT.BIN` and one over 64 KB; a 64 KB `BOOT.BIN`; the monitor's S and B. BIOS 0.8's `BIOS_MONITOR` and `BIOS_APPLE` after a `BOOT.BIN` wrecked bank 0 ("Leaving to the ROM"). BIOS 0.9's IRQ handlers keeping Y (decision 32): an MVN interrupted by a COM1 byte and a USB key copies whole; A, X, Y come back. BIOS 0.11's USB card at `$B2` with firmware 1.1: Caps Lock on and lit from power-up, and kept off through START. BIOS 0.12's dump stopping at `FFFFFF` (decisions 41-42): `FFFFF0.FFFFFF`, `FFFFFF.FFFFFF` then `.000F`, and `1000.101F`. Its diagnostics are `test_oo2_diag`'s | `apple2e`, `disks` (the IIe's cases say SKIP without them) |
 | `test_oo2_kit_15_carried` | BIOS 0.1's, 0.2's and 0.4's behaviour on oo2/0.15: the banner and the card table on COM1 and the screen, the monitor typed on the USB keyboard, B with no card, `load_kit()` refusing two machine files; the splash from flash page 8 and over by itself, the monitor's W to a free page and of the BIOS's pages (asked twice, a no writing nothing, a yes starting the new BIOS); the splash's sound from flash pages 9-10, Break stopping it, no sound card, BEL ringing the card's bell, BEEP and STOP | none |
 | `test_oo2_kit_16` | kit oo2/0.16, the dual-816 card's (oo-2 issue 56): BIOS 0.16's diagnostics passing with CPU 1 off and on (NB1 taking $D6, D1 $85, NB9 SKIP or PASS); NB9 saying "CPU 1 NOT FITTED" with it off, the run going on to its end and a key to the monitor; CPU 1, started from the monitor's R and counting, held when its program goes to the monitor by BIOS_MONITOR and by BRK, its count still | none |
-| `test_ooap_scalar`, `test_ooap_fixed` | the OO-AP's model (`ooap.h`) against ooap's vendored test vectors (`ooap/0.5`), every record through the card's registers: result and ERRCODE bit for bit, FTOA's text byte for byte, FATAN2's second result; the transcendentals bit for bit against the card's own algorithms (the set `card`) and within their ulps of the true value (`bound`) | none |
-| `test_ooap_jobs` | the OO-AP's JOB against ooap's job vectors (`ooap/0.5/vectors/job`): each record's handles moved in and out by MEM_WRITE and MEM_READ a word at a time through the DMA side, R0-R7, then the REPLY, the registers and every handle's bytes | none |
-| `test_ooap_gwbasic` | the OO-AP's model against GW-BASIC's own answers (ooap's contract (d), `ooap/0.5/gwbasic`), with the differences the owner ruled on and no other | none |
+| `test_ooap_scalar`, `test_ooap_fixed` | the OO-AP's model (`ooap.h`) against ooap's vendored test vectors (`ooap/0.7`), every record through the card's registers: result and ERRCODE bit for bit, FTOA's text byte for byte, FATAN2's second result; the transcendentals bit for bit against the card's own algorithms (the set `card`) and within their ulps of the true value (`bound`) | none |
+| `test_ooap_jobs` | the OO-AP's JOB against ooap's job vectors (`ooap/0.7/vectors/job`): each record's handles moved in and out by MEM_WRITE and MEM_READ a word at a time through the DMA side, R0-R7, then the REPLY, the registers and every handle's bytes | none |
+| `test_ooap_gwbasic` | the OO-AP's model against GW-BASIC's own answers (ooap's contract (d), `ooap/0.7/gwbasic`), with the differences the owner ruled on and no other | none |
 | `test_ooap_regs`, `test_ooap_timing` | the OO-AP's identity, registers, resets, interrupt and refusals, held to ooap's vendored `ooap.h`; BUSY in the card's microcycles, RUN and STEP, the machine file's `ooap` line | none |
+| `test_ooap_2901`, `test_ooap_2910` | the microcode engine's Am2901 slice group (every source, function and destination, the carry, overflow, shifters and fills, both widths) and its Am2910 (every instruction on pass and fail, the stack full and empty, the bank kept beside each entry, the 12-bit counter), each against hand-worked cases from ooap's spec, section 8 | none |
+| `test_ooap_engine` | the microcode engine (`ooap_engine.h`) over the vendored bank-0 image against ooap's `usim.py`, trace for trace (`ooap_traces/`, made by `tools/ooap_traces.py` from an ooap checkout at the pin): bank 0's kernel, FLD and FST in each format and mode, the traps, SYNC; ooap's example overlay (LDPTR's walk, a scalar command served at a jnext, an add through the call table, a probe outside its handle); the deepest call path; `cover.trace`, on `cover.mc`'s own bank 0, every code of every field of the microword the others leave out | none |
+| `test_ooap_overlays` | the OO-AP's overlays (ooe-6502 issue 139): UCLOAD by DMA against the same file loaded directly, its refusals in host.md's order with their reasons, a JOB behind a UCLOAD seeing the new overlay and waiting for its XFERDONE, an abort or reset mid-transfer leaving bank 1 empty, an overlay's REPLY at its last microcycle (against a second engine's count), OVINFO and UPC as the debugger reads them, an overlay that keeps state in R9 across jnext failing as on the card, a command written mid-element leaving the job's format latch, CONTROL's RESET leaving a running overlay job, and a command served at jnext keeping the overlay's registers (`ooap_traces/`'s overlays) | none |
+| `test_ooap_lanes` | the OO-AP's lane unit (`ooap_lanes.h`) against ooap's `ref.lanes`, case by case (`ooap_lanes/lanes.txt`, made by `tools/ooap_lanes.py` from an ooap checkout at the pin): every L operation at each lane width and FIXED, with SAT and UNSIGNED, and the reductions | none |
+| `test_ooap_direct` | the OO-AP's direct mode (ooe-6502 issue 159): a program against the same work as ring jobs, DWIN read with no side effect, DSEEK seen by the next instruction (while a ring job runs too), a program's JOB step waiting for a ring job and going before the next, lane instructions beside a ring job, the reset table, the errors, MEM_FREE refused for a program's handle, PRECMD on OPBUF's last byte, and an overlay's operation in a program over the vector registers | none |
 | `test_ooap_diag` | the ROM's diagnostics' stage 11 on the kit's machine with the OO-AP switch on | none |
 | `test_ooap_monitor` | the OO-AP switch on the latest kit (ooap's plan, section 10): off, module 5 is empty; on, scalar add, multiply and divide typed at the ROM's monitor on COM1, and a divide by 0's DZ | none |
 | `test_pia` | the 6821: DDR select, input/output mixing, read-only flags, clear-on-read, write handler, IRQ enable | none |
@@ -72,7 +77,7 @@ A selection, the suites most often asked about; every suite and its labels is a 
 | `test_machine` | machine descriptions: the Apple-1 map they build, options, the `flash` line (two chips, an even size, the ROM override), `space=`, `wait=`, the `drq` flag (and `drq=N` refused, naming CARD), the `northbridge`, `dma` and `console` lines, every parse error naming its line, the built-in default; the 6522/6551 and peripheral lines and their errors; consoles | none |
 | `test_eater` | our test ROMs on the Eater machines: two lines on the LCD on 8 lines and on a 4-bit wiring described inline, every write after the busy flag read back; `kbd.rom` typing every printable character through the PS/2 keyboard and CA1 interrupts onto the LCD; the test monitor over the 6551; a bit walking up port B | `roms/` (committed) |
 | `test_loader` | `load_image`: short files, missing files, images that don't fit; `load_hex` (Wikipedia's worked example, CRLF, bad checksum, truncation, data past $FFFF, extended addresses); ld65 label files, 24-bit ones and `resolve_long` | none |
-| `test_disasm` | lengths against how far the core actually moves PC, every opcode of both models; every opcode reassembled by ca65 to the same bytes, three operand patterns | round trip needs `ca65`/`ld65`, else skipped |
+| `test_disasm` | lengths against how far the core actually moves PC, every opcode of both models; every opcode reassembled by ca65 to the same bytes, three operand patterns | round trip needs oocc's `ca65`/`ld65` at `tools/oocc.pin` (`sh tools/oocc.sh`), else skipped |
 | `test_debugger` | each command, breakpoints in the run loop and `step`, fetch without side effects, store obeying ROM; bus trace lines character for character, through a north bridge; the 65816's Debugger816 on the OO-2 proof machine (step, list, 24-bit breakpoints and labels, fetch, store under the guard, register edits) | none |
 | `web_boot_oo2` (`--preset web`) | `apps/web/test/boot-oo2.mjs`: the OO-2's WebAssembly module under node. The OO-1's module's own calls (open errors, frame budgets, bytes as Latin-1, the video card's frame and memory, a breakpoint through the SPI registers, the trace, an SD save that fails) are vitest's, in `apps/web/ui/src/port/wasm-port.test.ts` beside WasmPort's (`web_boot`'s `boot.mjs` until 2026-12-18) | Docker (`tools/web_build.sh`) |
 | `test_session` | the WebUI's core on the backplane with the BIOS, in 60 Hz frame budgets: boot to the monitor, a serial round trip, HALT/CONT/run through the panel, a breakpoint on a label set through the SPI registers, output arriving while halted, the card's IRQ ending a WAI, lamps, the trace ring, START and power cycling, STP, a machine without a panel, errors | the kit |
@@ -104,6 +109,42 @@ the CPU test suites hasn't run them. `test_harte` fails, rather than passes,
 if its fixture directory exists but holds no cases.
 
 ## Fixtures
+
+What the tests can use that is not in the repository. All of it goes in `test/host/fixtures/`, which is gitignored
+whole: nothing there is ever committed. Two kinds: the public CPU test suites, which a script fetches, and ROMs,
+disks and tunes that are someone's copyright, which **you supply yourself, from your own copies**.
+
+| In `test/host/fixtures/` | What it is | How it gets there | The suites that use it | Without it |
+| --- | --- | --- | --- | --- |
+| `6502_functional_test.bin`, `65C02_extended_opcodes_test.bin` | Dormann's functional tests for the 6502 and the 65C02, two 64 KB images | `tools/fetch_fixtures.py` | `test_dormann_*` | they skip |
+| `harte/` | Harte's single-step cases for the NMOS 6502 and the WDC 65C02, a folder a CPU | `tools/fetch_fixtures.py` | `test_harte_6502`, `test_harte_wdc65c02` | they skip |
+| `harte65816/` | Harte's single-step cases for the 65816, native and emulation mode | `tools/fetch_fixtures.py` | `test_harte65816_native`, `test_harte65816_emulation` | they skip |
+| `apple2e/` | Apple IIe ROMs: the enhanced IIe's 16 KB main ROM, its 4 KB video character ROM, and the Disk II card's two 256-byte PROMs (boot and sequencer) | your own | `test_iie`, `test_disk2_prom`, the IIe's cases of `test_oo2_kit_15`, the page's e2e `iie.spec.ts` | they skip (a case says SKIP) |
+| `disks/` | Apple II disk images the IIe tests boot: a DOS 3.3 `.dsk` (143,360 bytes) and a `.woz`, each booting to a hi-res menu | your own | `test_iie`, the IIe's cases of `test_oo2_kit_15`, `iie.spec.ts` | those cases skip |
+| `SIDs/` | `.sid` tunes, at any depth | your own | `test_sid_corpus` (a sample of them) | it skips the sample |
+
+- **The files of your own are found by their bytes, never by a name:** a suite asks for each by its size and a hash
+  ([fixture_find.h](fixture_find.h) has the list), so a file may have any name, and a file that is another
+  revision or another disk is not found: its cases skip, as if it were absent. No test says a file's name.
+- **A skip passes.** Suites with fixtures exit 77 when theirs are absent, which CTest reports as Skipped: read the
+  skipped count. So `tools/check.sh` (every tier, and a run by names) **refuses to run unless all seven are
+  there** and the folders are not empty: it says which are missing and stops. `ctest` by itself runs without them.
+- **A worktree or a fresh clone** gets them as links to a checkout or folder that has them: one link for each
+  folder and for each of the two images, never file by file.
+- **From an address, in place of by hand.** The gate's builder image ([tools/builder/](../../tools/builder/README.md))
+  is one more user of this section: when it is built, `tools/fetch_fixtures.py` fetches the public suites, and
+  one step copies the builder's own ROMs, disks and tunes from private storage into these same places. That step
+  reads a list, one entry a line: an address, a tab, and a destination that is one of the three places above
+  (exactly one tab between the two; either side may hold spaces):
+
+      <an address ending in /><TAB>apple2e/           a folder there, into this folder
+      <an address><TAB>disks/<a name>                 one file, to that path
+      <an address ending in /><TAB>SIDs/
+
+  Blank lines and lines starting with `#` are skipped. The list names where someone keeps their copies, so it is a
+  private setting of whoever builds the image and is never committed; nothing it fetches is listed or named in a
+  log. To use it for your own image, keep your copies where a read-only key can reach them and give the build
+  that list and the key ([tools/builder/gate-data.sh](../../tools/builder/gate-data.sh) says how it reads them).
 
 `tools/fetch_fixtures.py` fetches both from pinned commits into `fixtures/`,
 which is gitignored. Neither is vendored: Dormann's tests are GPL-3.0 and the

@@ -3,6 +3,86 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
+## Unreleased
+
+The OO-2's north bridge revision 7 (ooe-6502 issue 165; oo-2's hw/design.md at 88d8830, "Revision 7: the multiplier
+and divider"): `northbridge oo2 rev=7` is revision 6 with ID `$D7` and the multiply and divide unit at
+`$F8D100-$F8D17F`, one copy for each CPU at the same address: unsigned and exact at 16, 32 and 64 bits, DZ and OVF,
+and a CPU's cycles to its copy held by RDY while its operation runs (the spec's figures: a multiply never waits, a
+64-bit divide holds an absolute load straight after its start 6 cycles). The switch is on by default; off
+(`--no-muldiv`, `MachineOptions::muldiv`, `Session::Config::muldiv`, the test API's `set_muldiv()` at 0.17.0, the C
+API's `ooe_set_muldiv()` at 0.15.0) the same line is revision 6 exactly. `test_nb_muldiv` holds it; kit oo2/0.17 and
+`test_oo2_kit_17` come with oo-2's kit. The Mac app's Settings toggle waits for the owner's pick of a mockup.
+
+The OO-AP 0.7 card (ooe-6502 issue 159, ooap issue 46): the model is ooap-0.7's host contract 0.4 (FWVER 0.4,
+MEMSIZE 1 MB), firmware 0.3 and vectors 0.3, vendored in `ooap/0.7`. JOB is 44 bytes: each operand's element width
+(a slot, 4, 2 or 1 bytes), ROWS with a pitch, circular and bit-reversed address units, and the integer formats typed
+(wrap or SAT with OVF, UNSIGNED, a multiply's shift and rounding, ACC's guard bits); the built-in operations are
+ref.jobs' at 0.7, the new ones included (VABS to VAVG, VSCATTER, VSCAN, VHIST, VCMP, VSEL, VCOMPRESS, VEXPAND,
+VCOUNT, the shifts and logic, VRAMP, VFIR, VBIQUAD, VCROSS, VRAND), and VFXMUL and VFXDIV are gone (VMUL and VDIV on
+FIXED). The lane unit runs a slot of 8, 16 or 32-bit lanes as ref.lanes does. The direct mode: sixteen vector
+registers, DIN, DSEEK, DWIN, DOP and the prepared programs (PROG_DEF $21, PROG_FREE $22, DRUN and AUTO), with
+host.md's errors, first-error rule and reset table; a program's JOB step names the registers as handle $FFFF, waits
+for a ring job under way and goes before the next; MEM_FREE of a handle a program names is E_BUSY. PRECMD ($10)
+starts its command on OPBUF's last byte. FXDIV sets OPERR and DZ. FADD, FSUB, FCMP and FMUL take 8 microcycles, FXMUL
+8. The microcode engine is firmware 0.3's (the product parts, bit shifts, DSTEP, TSTLT, the raw formats and ARGS2;
+COND AODD), and its traces are written again at ooap-0.7; an overlay's operation in a program runs on the engine over
+the registers.
+
+Microcode overlays on the OO-AP (ooe-6502 issue 139, ooap issue 29's APE4b): the card is host 0.3 (FWVER), with
+DP_FEATURES's OVERLAYS. UCLOAD checks its command (E_PARAM changes nothing; OOAP_U_EMPTY empties bank 1), empties bank 1
+as its transfer opens, and at XFERDONE checks the `.MC` file whole, in host.md's order, before it writes the entries
+and OVINFO ($20-$2F), or refuses it with E_DATA or E_UCNEED and the reason at +4 and leaves bank 1 empty, as an XABORT
+or a reset during the transfer does. Every JOB waits while the transfer is open. An overlay operation ($80-$BF) has the
+front end's checks and runs on the microcode engine over bank 0's image, compiled in from the vendored `ap.mc` (the
+Mac's copy in `apps/mac/Core/gen`), holding the ring until its last microcycle, whose tick its REPLY comes at. A scalar
+command written meanwhile is BUSY at once and served at the overlay's jnext by the HLE, on the registers as the
+overlay left them; only what it wrote (R[d], R[d+1] for FATAN2, OPBUF, TEXT) goes back to the engine, which then sets
+the scratch state a scalar routine may change to one fixed pattern. UPC shows the engine's address with its bank, and UBRK
+halts it. The engine follows ooap's main (issue 37): a command's register selection, argument latch, format latch and
+text pointer take effect when CJV serves it, and HOST ERR goes to ERRCODE only then; a job's format latch loads at its
+JMAP. CONTROL's RESET leaves a running overlay job to go on (DP_CTRL's RESET stops it), RUN clear halts the engine and
+is COND E's halt request, and the `.MC` reader refuses an unknown `needs` bit and an overlay's `k` past bank 0's call
+table. `test_ooap_overlays` holds it to the design's cases; the machine files and kits are unchanged.
+
+The OO-AP's microcode engine (ooe-6502 issue 136, ooap issue 29's APE4a): `ooap_engine.h`, the card's datapath one
+microword a microcycle, written from ooap's spec (section 8) and `docs/microword.md`: the 40- and 12-bit Am2901 slice
+groups, the Am2910 with its 5-deep stack and a bank bit beside each entry, the D bus and its sources, the crossbar, the
+aligner, the multiplier, the sign unit, the address units held to their handles (LDPTR), and the trace in ooap's
+`docs/trace.md` format. It runs bank 0's image, vendored with ooap-0.6 (`ooap/0.6`, in 0.5's place: `ap.mc`,
+`calls.sym`, `crom.bin` beside the headers and vectors), and an overlay in bank 1. `test_ooap_2901` and
+`test_ooap_2910` hold the slices and the sequencer to hand-worked cases; `test_ooap_engine` holds the engine to traces
+ooap's `usim.py` wrote of bank 0's kernel and ooap's example overlay (`test/host/ooap_traces`, made by
+`tools/ooap_traces.py`), every microcycle. The HLE still runs every built-in command and job, and the card still says
+host 0.2 (FWVER): host 0.3's UCLOAD and OVINFO, and overlay operations on the engine, are issue 139's.
+
+Two busy CPUs, issue 130's step 2: a cycle of the resumable cores' that the lock has nothing to do with (by bytes,
+nothing held, waited for or landing, no locked pins, no vector pull, not CPU 1's write while both run) takes its turn
+and is made at once (`CpuPair::quick()`, `quiet()`, `made()`), in the core's `start_cycle()` and where the pair resumes
+a core; every other cycle goes the whole way, as before. The cycles and their order are unchanged. `tools/bench/` holds
+the measuring script (`speed.sh`: the host's settings, callgrind's counts where the image has valgrind, native MHz and
+the web build's speed lines), run on the runner with a command of its own; the builder image now has valgrind for it.
+The figures are in the issue, not pinned.
+
+Issue 130's step 4: a peek (the debugger's, the pair's look at what CPU 1's write replaces) no longer counts as an
+access to a device's registers, so the /IRQ answers the decoder keeps (issue 126) stay kept through it; with two busy
+CPUs, CPU 1's writes had dropped them at every one. And the Session's trace ring is on the CPUs' observers only while it
+records (`set_trace()` wires it in and out, between runs, and leaves a caller's observer attached): off, it saw every
+cycle and kept none. The external grant's cycles still set what the Console card sees with no grant observer on the
+bus (R140-1). Every cycle, its order and every
+interrupt are where they were.
+
+`test_disasm` reassembles its round trips with oocc's own `ca65` and `ld65` (ooe-6502 issue 135), at oocc 1.15.0's
+commit (`tools/oocc.pin`): `tools/oocc.sh` fetches it from the forge and builds it into the cache once per pin, and
+`tools/check.sh` runs it before it configures. Stock cc65 is gone from the builder image and the dev container, and
+nothing looks for a `ca65` on the PATH. The test links by a config of its own (oocc's `ld65` has no built-in one for
+`-t none`) and names the W65C02S's CPU `W65C02` (oocc's `65C02` is Rockwell's, without WAI and STP). The bytes it
+compares are unchanged, and every round trip gives them on oocc's tools as it did on cc65 2.19's. `tools/check.sh` gives every
+configure the folder `oocc.sh` printed (`EMU_OOCC_DIR`), and the configure stops when that folder holds no oocc built
+at the pin, so a gate can't skip the round trips (R144-1); a change to the pin or to `oocc.sh` is gated whole (R144-2):
+`tools/test_map.py select` now gives a path whose rule is `all` the whole gate, `native sanitize web`, the sanitizer
+tier too, whether or not the path is the emulator's C++ (R146-1).
+
 ## Mac app 1.7 (2026-12-31, with OODOS 2.17)
 
 Kit `oo2/0.16` in place of `oo2/0.14`: the dual-816 card's CPU 1 (Settings ▸ Machine ▸ CPU 1, at the next power on),
