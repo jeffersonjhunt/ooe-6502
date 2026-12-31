@@ -683,6 +683,24 @@ rounded to the ms, the threshold set to n.
 cycles, its bound 1,000-9,000), `the_stream_s_cost_to_the_host`, the full budget's end line with a stream playing,
 the diagnostics' quick run (60.3 s), `pb_vis_costs`.
 
+## North bridge revision 7's tests ##
+
+Status: **built** (2026-12-31, ooe-6502 issue 165, feat/165-nb-muldiv; the tests agreed by the owner on the issue,
+2026-12-31). Each case was seen failing under its mutant, on its own, and put back. The unit is [oo-2's
+hw/design.md, "Revision 7: the multiplier and divider"](https://github.com/jeffersonjhunt/oo-2/blob/main/hw/design.md).
+Kit oo2/0.17 isn't made yet, so the suite runs kit oo2/0.16's machine file with `rev=7` in place of `rev=6`;
+`test_oo2_kit_17` (kit 0.17 boots its BIOS and names the unit) comes with the kit.
+
+**The bridge** (`test_nb_muldiv`, new):
+
+| Case | The real failure it guards | Must fail under |
+|---|---|---|
+| `nb_muldiv_exact` | a product, quotient or remainder differing from the exact integer at the edges (0, 1, all ones, the top bit) at each width | a divide's dividend taken as A's low N bits, not 2N |
+| `nb_muldiv_flags` | divide by zero or quotient overflow not flagged | overflow only when the dividend's high half is above B, not equal to it |
+| `nb_muldiv_per_cpu` | one CPU's operands or result seen by the other | one copy of the unit for both CPUs |
+| `nb_muldiv_early_read_waits` | a result read straight after the last operand giving a partial value instead of waiting | no RDY hold on the block |
+| `nb_muldiv_off_is_rev6` | the switch off leaving ID $D7 or the block readable | `rev=7` built as revision 7 whatever the switch |
+
 ## The 8.18 MHz clock's tests ##
 
 Status: **built** (2026-11-28, `feat/clock-818`, the roadmap's phase 2, step 6). Each must-fail case was seen failing
