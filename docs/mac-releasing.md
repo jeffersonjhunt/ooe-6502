@@ -33,8 +33,8 @@ still to come is on the OOCS board.
 - **The OODOS card isn't bundled:** the app runs the latest OODOS 2.x, which the pointer
   `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json` names (apps/mac/README.md, "The OODOS card"), and
   `oo2-card.json` pins the card it falls back on, for the kit the app carries: from 1.7 OODOS 2.16's for kit
-  `oo2/0.16` (`https://assets.oneoffendeavors.com/oo-2/oodos/2.16/oodos2-2.16.img.gz`; until 2.16 is published,
-  `latest.json` names 2.14.1 for kit `oo2/0.14`, and the app says so and runs its own 2.16); 1.6 pinned OODOS 2.14's
+  `oo2/0.16` (`https://assets.oneoffendeavors.com/oo-2/oodos/2.16/oodos2-2.16.img.gz`; 2.16 was never published,
+  and since 2026-12-31 `latest.json` names OODOS 2.17 for kit `oo2/0.16`, which the app runs); 1.6 pinned OODOS 2.14's
   for kit `oo2/0.14` (oodos issue 183); 1.5 pinned OODOS 2.12's for kit `oo2/0.12`
   (`https://assets.oneoffendeavors.com/oo-2/oodos/2.12/oodos2-2.12.img.gz`, its gzip's and image's sha256s in the
   file). 1.4 pinned OODOS 2.8's, 1.2 to 1.3.1 OODOS 2.4's, and until 1.1 OODOS 2.2's, for kit `oo2/0.11`.
@@ -70,9 +70,13 @@ still to come is on the OOCS board.
         --fetch apps/mac/build/release/OneOffEmulator-<v>.dmg.sha256 -- make -C apps/mac release
       python3 $X/xc-remote.py --clean       # when the branch is done: no worktree is left on the host
 
-  The host's clone needs the team file, `.devteam`, before its first signed build (the tool links it into each
-  run's worktree): that is the owner's to give. A UI test is not run on the host itself (it would take over its
-  screen): the release's DMG, once uploaded as a candidate, is tested on the runner (below).
+  The host's clone needs the team file, `.devteam`, at its root before its first signed build: that is the owner's
+  to give. `xc-remote.py` links a clone's `.devteam` into the root of each run's worktree, not into `apps/mac`, and
+  the Makefile reads `apps/mac/.devteam`, else the root's, so the command above needs no step of its own for it
+  (ooe-6502 issue 171). That was chosen over a link made in the command because there is then nothing to remember
+  at each release, and the same file serves a desk's `apps/mac/.devteam`; the root's signing files are gitignored,
+  so the link leaves the checkout clean for `need-clean`. A UI test is not run on the host itself (it would take
+  over its screen): the release's DMG, once uploaded as a candidate, is tested on the runner (below).
 - **A beta's or a release's DMG in the runner** (oocs docs/releases.md, step 6): once it is on the assets site, a
   run with a command of its own fetches it by URL, checks its sum, and drives the app in it with the OODOS card's
   checks (`TEST_RUNNER_OOE_UI_APP`, below):
@@ -89,7 +93,12 @@ still to come is on the OOCS board.
 ## The release steps (`apps/mac/Makefile`, on the Mac build host)
 
 From a clean detached checkout at the release commit (`xc-remote.py`'s worktree, removed after with `--clean`), in
-`apps/mac`, with the team ID in `.devteam` (gitignored) and the Mac's `~/.config/appstoreconnect/api.env`:
+`apps/mac`, with the team ID in `.devteam` (gitignored; `apps/mac/.devteam`, else the root's, where `xc-remote.py`
+links the host clone's) and the Mac's `~/.config/appstoreconnect/api.env`. **The team ID stays out of every log**
+(ooe-6502 issue 171): a recipe takes it from the environment, never in its text, so neither make's echo of a line
+nor `make -n` shows it; the archive's and export's logs (xcodebuild prints its settings and the signing identity),
+the audit's lines and `test-candidate`'s codesign lines go through `apps/mac/tools/hide-team.sh`, which writes
+`<team>` in its place:
 
 | Step | Target | What it does |
 |---|---|---|
@@ -140,7 +149,8 @@ web pages' (the owner: it protected against nothing, and only caused problems). 
   entitlements) and the DMG. `notarytool` takes the same API key.
 - **The Mac build host** holds `api.env`, the signing keychain and the Developer ID Application identity (the owner,
   2026-12-30); the signed steps run there through `xc-remote.py` ("Where it is built and tested", above). Its
-  clone's `.devteam` is the owner's to give before the first signed build. A Mac runner's guest never signs.
+  clone's `.devteam`, at its root, is the owner's to give before the first signed build. A Mac runner's guest never
+  signs.
 
 ## An OODOS card in the real app (oocs docs/releases.md, step 6)
 
