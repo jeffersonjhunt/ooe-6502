@@ -171,7 +171,6 @@ namespace ooe::test_api
         config.observer = observer_;
         config.ooap = ooap_;
         config.cpu1 = cpu1_;
-        config.muldiv = muldiv_;
         auto s = Session::create(config, error);
         if (!s)
         {

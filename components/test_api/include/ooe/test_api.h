@@ -4,8 +4,8 @@
  * @file ooe/test_api.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The test API (phase B, B-5): a machine from its file, run for durations and driven as a user would.
- * @version 0.17.0
- * @date 2026-12-31
+ * @version 0.16.1
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -55,9 +55,7 @@
  * power_cycle(); cpu1_fitted() and cpu1_started(); and CPU 1's registers, count and WAI beside CPU 0's, regs816(cpu),
  * cycles(cpu) and waiting(cpu), and its breaks, break_at_long(cpu, ...), at the same labels (one ROM). The calls without
  * a CPU mean CPU 0, as before. 0.16.1 (issue 115, the cores interleaved cycle by cycle): break_at_long(1, ...) stops
- * only with CPU 1 between instructions (Session::at_boundary()), as CPU 0's always has. 0.17.0 (additive) the north
- * bridge revision 7's multiplier and divider (ooe-6502 issue 165): set_muldiv(), its switch (Session::Config::muldiv),
- * on by default, for every later load() and power_cycle(): off, a machine file's `northbridge oo2 rev=7` is revision 6.
+ * only with CPU 1 between instructions (Session::at_boundary()), as CPU 0's always has.
  */
 
 #include "ooe/test_time.h"
@@ -150,11 +148,6 @@ namespace ooe::test_api
         /// load_kit(), and the loaded machine's power_cycle() keeps the switch it was loaded with.
         void set_cpu1(bool on) { cpu1_ = on; }
         bool cpu1() const { return cpu1_; }
-        /// (0.17.0) The north bridge revision 7's multiplier and divider switch (Session::Config::muldiv; on by
-        /// default): off, a machine file's `northbridge oo2 rev=7` is built as revision 6 exactly. It takes effect at
-        /// the next load() or load_kit(), and the loaded machine's power_cycle() keeps the switch it was loaded with.
-        void set_muldiv(bool on) { muldiv_ = on; }
-        bool muldiv() const { return muldiv_; }
 
         // ---- time --------------------------------------------------------------------------------------------
 
@@ -499,7 +492,6 @@ namespace ooe::test_api
         ooe::emu::CycleObserver *observer_{nullptr}; ///< set_observer()'s, for each machine
         bool ooap_{false}; ///< set_ooap()'s, for each load()
         bool cpu1_{false}; ///< set_cpu1()'s, for each load()
-        bool muldiv_{true}; ///< set_muldiv()'s, for each load()
         std::string output_; ///< taken from the session, not yet by take_output()
         std::map<uint8_t, std::vector<ooe::emu::DpCard::Event>> kept_; ///< dp_reply()'s other events, by module
         Labels labels_;

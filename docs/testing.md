@@ -689,7 +689,8 @@ Status: **built** (2026-12-31, ooe-6502 issue 165, feat/165-nb-muldiv; the tests
 2026-12-31). Each case was seen failing under its mutant, on its own, and put back. The unit is [oo-2's
 hw/design.md, "Revision 7: the multiplier and divider"](https://github.com/jeffersonjhunt/oo-2/blob/main/hw/design.md).
 Kit oo2/0.17 isn't made yet, so the suite runs kit oo2/0.16's machine file with `rev=7` in place of `rev=6`;
-`test_oo2_kit_17` (kit 0.17 boots its BIOS and names the unit) comes with the kit.
+`test_oo2_kit_17` (kit 0.17 boots its BIOS and names the unit) comes with the kit. The unit has no switch (the
+owner, 2026-12-31), so the agreed case `nb_muldiv_off_is_rev6` went with it, the owner agreeing.
 
 **The bridge** (`test_nb_muldiv`, new):
 
@@ -699,7 +700,6 @@ Kit oo2/0.17 isn't made yet, so the suite runs kit oo2/0.16's machine file with 
 | `nb_muldiv_flags` | divide by zero or quotient overflow not flagged | overflow only when the dividend's high half is above B, not equal to it |
 | `nb_muldiv_per_cpu` | one CPU's operands or result seen by the other | one copy of the unit for both CPUs |
 | `nb_muldiv_early_read_waits` | a result read straight after the last operand giving a partial value instead of waiting | no RDY hold on the block |
-| `nb_muldiv_off_is_rev6` | the switch off leaving ID $D7 or the block readable | `rev=7` built as revision 7 whatever the switch |
 
 ## The 8.18 MHz clock's tests ##
 

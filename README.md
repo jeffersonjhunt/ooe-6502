@@ -197,10 +197,6 @@ python3 tools/trace_diff.py --symbols test/host/roms/a1mon.lbl board.trace run.t
   two bytes its first locked read names, and the other CPU and DMA wait only to write them or lock them. The line may
   end `lock=address`, which names that rule, or `lock=card`, the design's first rule, which held off every write of
   the other CPU's and DMA's for the whole locked instruction.
-- `--no-muldiv` switches off the north bridge revision 7's multiplier and divider (oo-2's hw/design.md, "Revision 7:
-  the multiplier and divider"): a machine file's `northbridge oo2 rev=7` is then revision 6 exactly, ID `$D6` with the
-  unit's block, `$F8D100-$F8D17F`, reading `$FF`. It is on by default. The C API's `ooe_set_muldiv()` and the test
-  API's `set_muldiv()` are the same switch.
 - `--ooap` fits the OO-AP, the OO-2's optional math card: a machine file's `ooap` line (kit `oo2/0.15`'s, at
   module 5, `$F85000`). It is off by default, and then the line is read and its module left empty, so a machine is
   as it was without the card (the owner, 2026-12-06). The C API's `ooe_set_ooap()` and the test API's `set_ooap()`

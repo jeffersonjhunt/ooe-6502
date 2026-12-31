@@ -367,7 +367,7 @@ target_compile_definitions(test_oo2_faults PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE
 emu_add_test(test_nb_rev6)
 target_link_libraries(test_nb_rev6 PRIVATE emu_test_api)
 target_compile_definitions(test_nb_rev6 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.1")
-# The north bridge's revision 7, the multiplier and divider, and its switch (ooe-6502 issue 165): kit oo2/0.16's
+# The north bridge's revision 7, the multiplier and divider (ooe-6502 issue 165): kit oo2/0.16's
 # machine file with `rev=7` in place of its `rev=6`, until kit oo2/0.17 has its own.
 emu_add_test(test_nb_muldiv)
 target_link_libraries(test_nb_muldiv PRIVATE emu_test_api)

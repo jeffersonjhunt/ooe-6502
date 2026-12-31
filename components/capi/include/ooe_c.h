@@ -4,8 +4,8 @@
  * @file ooe_c.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief A C API over a Session (session.h): what the web page's bindings expose, for a host that isn't C++.
- * @version 0.15.0
- * @date 2026-12-31
+ * @version 0.14.0
+ * @date 2026-12-27
  *
  * @copyright Copyright (c) 2024-2026 Jefferson J. Hunt (MIT)
  *
@@ -85,10 +85,6 @@
  * ooe_clear_breakpoints() and ooe_breakpoint_hit(), for either CPU. On the OO-2's north bridge revision 6 the Console
  * card's own compare never sees a fetch from the CPU card's RAM or flash unless MONSEL names that CPU, as on the real
  * card; these do, and halt the card as its compare would. Additions only: every 0.13 call is as it was.
- *
- * 0.15.0 added ooe_set_muldiv() and ooe_muldiv(), at the end of the machine's group: the OO-2's north bridge revision
- * 7's multiplier and divider switch (ooe-6502 issue 165; on by default), a setting as ooe_set_cpu1() is. Additions
- * only: every 0.14 call is as it was.
  */
 
 #include <stdbool.h>
@@ -100,7 +96,7 @@ extern "C" {
 #endif
 
 #define OOE_C_VERSION_MAJOR 0
-#define OOE_C_VERSION_MINOR 15
+#define OOE_C_VERSION_MINOR 14
 #define OOE_C_VERSION_PATCH 0
 
 /** The video card's frame by default (and the OO-1's always): 640 x 480 pixels, R G B A bytes each, row by row.
@@ -296,14 +292,6 @@ bool ooe_ooap(const ooe_machine *m);
  */
 void ooe_set_cpu1(ooe_machine *m, bool on);
 bool ooe_cpu1(const ooe_machine *m);
-/**
- * The multiplier and divider switch (0.15.0): on, the default, a machine file's `northbridge oo2 rev=7` is the north
- * bridge revision 7, ID $D7, with its multiply and divide unit; off, the same line is revision 6 exactly (ID $D6, the
- * unit's block reading $FF). Set before ooe_open(), or for the open machine's next ooe_power_cycle() (or a new
- * cartridge), as ooe_set_cpu1() is. ooe_muldiv() says how the switch is set now.
- */
-void ooe_set_muldiv(ooe_machine *m, bool on);
-bool ooe_muldiv(const ooe_machine *m);
 
 /* --- the Console card (the front panel) -------------------------------------------------------------- */
 
