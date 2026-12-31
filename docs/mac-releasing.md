@@ -80,8 +80,11 @@ still to come is on the OOCS board.
       forge.py gate start ooe-6502 --ref BRANCH --sha SHA --workflow mac.yaml \
         --cmd 'make -C apps/mac test-candidate DMG_URL=<the DMG on the assets site> DMG_SHA256=<its .sha256>'
 
-  `CARD=` and `CARD_SHA256=` added to that command name a candidate card in place of the published pointer's. A
-  run with `--cmd` is a try: it marks nothing, and its result is the run's.
+  BRANCH and SHA are the commit the DMG was built from (a beta's `release/mac-<v>-uat`), so the checks are the ones
+  that app was made with: main's checks can ask an older app for what it does not have yet (the 1.6 DMG under main's
+  checks, 2026-12-31, failed each check it reached: the app 1.6 has no test state, `OOE_TEST_STATE`, which main's
+  checks wait on). `CARD=` and `CARD_SHA256=` added to that command name a candidate card in place of the published
+  pointer's. A run with `--cmd` is a try: it marks nothing, and its result is the run's.
 
 ## The release steps (`apps/mac/Makefile`, on the Mac build host)
 
