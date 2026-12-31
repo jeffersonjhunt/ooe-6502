@@ -82,6 +82,18 @@ at the pin, so a gate can't skip the round trips (R144-1); a change to the pin o
 `tools/test_map.py select` now gives a path whose rule is `all` the whole gate, `native sanitize web`, the sanitizer
 tier too, whether or not the path is the emulator's C++ (R146-1).
 
+## Mac app 1.7 (2026-12-31, with OODOS 2.17)
+
+Kit `oo2/0.16` in place of `oo2/0.14`: the dual-816 card's CPU 1 (Settings ▸ Machine ▸ CPU 1, at the next power on),
+bitmap 256's WIDE and BANK; the debugger's fetch breakpoints on either CPU; two busy CPUs run faster; OODOS 2.16's card
+as the one it falls back on.
+
+The card the app falls back on is OODOS 2.16's (`apps/mac/OneOffEmulator/oo2-card.json`, for kit `oo2/0.16`; 1.6
+named 2.14's, for kit `oo2/0.14`): it goes in only offline, or with a bad pointer, and no card kept for the kit. The
+published pointer names OODOS 2.17, for kit `oo2/0.16`, from its publish. The kits are `oo1/1.0` and `oo2/0.16`. The
+1.7 beta (build 202612290015) was accepted with OODOS 2.17's build 116 card on 2026-12-29; the release differs from it
+only in its version, with no "beta" label.
+
 The Mac app runs the OO-2 on kit `oo2/0.16` (ooe-6502 issue 127), in place of `oo2/0.14`: bitmap 256's WIDE and BANK,
 and the dual-816 card's CPU 1, which Settings ▸ Machine ▸ CPU 1 fits at the next power on. Its own OODOS card is OODOS
 2.16's. On 0.16's north bridge (revision 6) the CPU card's RAM and flash cycles never reach the backplane, so the Console
