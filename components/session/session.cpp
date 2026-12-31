@@ -145,6 +145,7 @@ namespace ooe::emu
         options.rng_source = config_.rng_source;
         options.ooap = config_.ooap;
         options.cpu1 = config_.cpu1;
+        options.muldiv = config_.muldiv;
         std::unique_ptr<Machine> machine = Machine::load(config_.machine, options, error);
         if (!machine)
             return false;

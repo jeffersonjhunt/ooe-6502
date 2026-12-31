@@ -5,6 +5,15 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+The OO-2's north bridge revision 7 (ooe-6502 issue 165; oo-2's hw/design.md at 88d8830, "Revision 7: the multiplier
+and divider"): `northbridge oo2 rev=7` is revision 6 with ID `$D7` and the multiply and divide unit at
+`$F8D100-$F8D17F`, one copy for each CPU at the same address: unsigned and exact at 16, 32 and 64 bits, DZ and OVF,
+and a CPU's cycles to its copy held by RDY while its operation runs (the spec's figures: a multiply never waits, a
+64-bit divide holds an absolute load straight after its start 6 cycles). The switch is on by default; off
+(`--no-muldiv`, `MachineOptions::muldiv`, `Session::Config::muldiv`, the test API's `set_muldiv()` at 0.17.0, the C
+API's `ooe_set_muldiv()` at 0.15.0) the same line is revision 6 exactly. `test_nb_muldiv` holds it; kit oo2/0.17 and
+`test_oo2_kit_17` come with oo-2's kit. The Mac app's Settings toggle waits for the owner's pick of a mockup.
+
 The OO-AP 0.7 card (ooe-6502 issue 159, ooap issue 46): the model is ooap-0.7's host contract 0.4 (FWVER 0.4,
 MEMSIZE 1 MB), firmware 0.3 and vectors 0.3, vendored in `ooap/0.7`. JOB is 44 bytes: each operand's element width
 (a slot, 4, 2 or 1 bytes), ROWS with a pitch, circular and bit-reversed address units, and the integer formats typed

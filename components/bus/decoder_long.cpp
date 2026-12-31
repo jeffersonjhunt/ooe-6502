@@ -163,8 +163,10 @@ namespace ooe::emu
         }
         const unsigned card_wait = m ? m->wait : 0u;
         // The bridge's own, then a card's /WAIT; on revision 6 a backplane cycle's go through its queue.
-        const unsigned waits = queue_ && (r.flags & Route::QUEUED) ? queued_waits(r, card_wait, write)
-                                                                   : r.wait + card_wait;
+        unsigned waits = queue_ && (r.flags & Route::QUEUED) ? queued_waits(r, card_wait, write)
+                                                             : r.wait + card_wait;
+        if (r.flags & Route::RDY) [[unlikely]] // the bridge's RDY hold: revision 7's unit, its operation running
+            waits += bridge_->rdy_wait(now_, cpu_);
         last_flags_ = r.flags;
         now_ += 1 + waits;
         last_wait_ = stolen + waits;
