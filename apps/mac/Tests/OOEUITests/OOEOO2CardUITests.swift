@@ -356,7 +356,9 @@ final class OOEOO2CardUITests: XCTestCase {
         let main = app.windows.containing(.image, identifier: "screen").firstMatch
         note("at the prompt: \(main.title)")
         let version = shell(app, "ver").trimmingCharacters(in: .whitespacesAndNewlines)
-        let commands = shell(app, "dir /system/commands").uppercased()
+        // EDIT.APP and BASIC.APP are in /System/Commands before OODOS 2.18 and in /Applications from 2.18 (oodos
+        // issue 291): either folder's listing counts.
+        let commands = (shell(app, "dir /system/commands") + "\n" + shell(app, "dir /applications")).uppercased()
         let has = CardHas(version: version, edit: commands.contains("EDIT.APP"), basic: commands.contains("BASIC.APP"))
         note("VER: \(version.replacingOccurrences(of: "\n", with: " ")); EDIT.APP \(has.edit ? "on the card" : "not on it"); BASIC.APP \(has.basic ? "on the card" : "not on it")")
         // The terminal closed; the machine's window to the front by its title bar; a click on the picture at the
