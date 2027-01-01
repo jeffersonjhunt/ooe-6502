@@ -3,7 +3,18 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
-## Unreleased
+## Mac app 1.8 (2026-12-31, with OODOS 2.17)
+
+The screen (ooe-6502 issue 175): pixel-clear in every mode, 640 x 480 and 800 x 600, with the CRT look on or off;
+Settings ▸ Display's CRT Look, Scaling and Phosphor; the web page's monitor as the CRT look; the mouse mapped in the
+mode's own pixels. The core has the OO-2's north bridge revision 7 (the multiply and divide unit) and the OO-AP 0.7
+card.
+
+The kits the app carries are still `oo1/1.0` and `oo2/0.16`, and the card it falls back on is still OODOS 2.16's
+(`apps/mac/OneOffEmulator/oo2-card.json`, for kit `oo2/0.16`), as in 1.7: it goes in only offline, or with a bad
+pointer, and no card kept for the kit. The published pointer names OODOS 2.17, for kit `oo2/0.16`. Kit `oo2/0.17`
+(below) is in the repository, and its machine runs on 1.8's core, but it isn't bundled. The 1.8 beta (build
+202701010100) was accepted on 2026-12-31; the release differs from it only in its version, with no "beta" label.
 
 The Mac app's screen (ooe-6502 issue 175): pixel-clear in every mode, 640 x 480 and the OO-2's 800 x 600, with the CRT
 look on or off. Settings ▸ Display (the owner's layout B) holds the CRT Look (also View ▸ CRT Look, ⇧⌘K), Scaling
