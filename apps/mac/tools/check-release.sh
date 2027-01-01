@@ -65,20 +65,20 @@ check_app() {
   # Nothing from a fixtures folder: no path inside the bundle names one.
   if find "$app" -iname '*fixture*' | grep -q .; then bad "a path in the bundle names fixtures"; else ok "no fixtures path"; fi
 
-  # The kits: the OO-1 1.0 kit as the folder 1.0 and the OO-2 0.16 kit as 0.16, each the checkout's frozen kit
+  # The kits: the OO-1 1.0 kit as the folder 1.0 and the OO-2 0.17 kit as 0.17, each the checkout's frozen kit
   # (tools/check_kit.py holds those to their MANIFESTs), and no other kit or ROM.
   diff -rq "$ROOT/oo1/1.0" "$res/1.0" >/dev/null 2>&1 && ok "kit oo1/1.0 as the checkout's" || bad "Resources/1.0 differs from oo1/1.0"
-  diff -rq "$ROOT/oo2/0.16" "$res/0.16" >/dev/null 2>&1 && ok "kit oo2/0.16 as the checkout's" || bad "Resources/0.16 differs from oo2/0.16"
+  diff -rq "$ROOT/oo2/0.17" "$res/0.17" >/dev/null 2>&1 && ok "kit oo2/0.17 as the checkout's" || bad "Resources/0.17 differs from oo2/0.17"
   local extra; extra=$(find "$app" \( -iname '*.rom' -o -iname '*.bin' -o -iname '*.machine' -o -iname '*.sparse' -o -iname '*.img' \
     -o -iname '*.dsk' -o -iname '*.woz' -o -iname '*.do' -o -iname '*.po' -o -iname '*.sid' -o -iname '*.gz' -o -iname '*.zip' \) \
-    ! -path "$res/1.0/*" ! -path "$res/0.16/*" | wc -l | tr -d ' ')
+    ! -path "$res/1.0/*" ! -path "$res/0.17/*" | wc -l | tr -d ' ')
   [ "$extra" = 0 ] && ok "no ROM, card, disk or tune outside the two kits" || bad "$extra ROM, card, disk or tune files outside the kits"
   # Resources holds only what project.yml puts there, and Xcode's own (the asset catalog, the package's bundles).
   local unknown="" e
   for e in "$res"/*; do
     e=${e##*/}
     case "$e" in
-      1.0|0.16|licenses|LICENSE|TRADEMARKS.md|oo2-card.json|Assets.car|AppIcon.icns|*.bundle|en.lproj) ;;
+      1.0|0.17|licenses|LICENSE|TRADEMARKS.md|oo2-card.json|Assets.car|AppIcon.icns|*.bundle|en.lproj) ;;
       *) unknown="$unknown $e" ;;
     esac
   done
@@ -89,16 +89,16 @@ check_app() {
     [ "$e" = InfoPlist.strings ] || unknown="$unknown en.lproj/$e"
   done
   [ -z "$unknown" ] && ok "Resources: the kits, the card's JSON, the notices, the localised name only" || { bad "Resources has more: $(echo $unknown)"; }
-  # The card the app falls back on, for the kit it carries: oo2/0.16's (from 1.7: OODOS 2.16's, ooe-6502 issue 127;
+  # The card the app falls back on, for the kit it carries: oo2/0.17's (from 1.8: OODOS 2.18's; 2.16's for oo2/0.16 in 1.7, ooe-6502 issue 127;
   # 2.14's for oo2/0.14 in 1.6, oodos issue 183; 2.12's for oo2/0.12 in 1.5, 2.8's in 1.4, 2.4's before). Until that
   # card is published and named in oo2-card.json, this fails, so no release goes out with a card for another kit.
-  grep -q '"kit": "oo2/0.16"' "$res/oo2-card.json" 2>/dev/null \
-    && ok "the OODOS card: for kit oo2/0.16" || bad "oo2-card.json doesn't name an OODOS card for kit oo2/0.16"
+  grep -q '"kit": "oo2/0.17"' "$res/oo2-card.json" 2>/dev/null \
+    && ok "the OODOS card: for kit oo2/0.17" || bad "oo2-card.json doesn't name an OODOS card for kit oo2/0.17"
 
   # The notices.
   local n missing=""
   for n in LICENSE TRADEMARKS.md licenses/mos6502_LICENSE licenses/minimp3_LICENSE 1.0/LICENSE-CC-BY-SA-4.0.txt \
-           1.0/LICENSE-gwbasic.txt 0.16/LICENSE-CC-BY-SA-4.0.txt; do
+           1.0/LICENSE-gwbasic.txt 0.17/LICENSE-CC-BY-SA-4.0.txt; do
     [ -s "$res/$n" ] || missing="$missing $n"
   done
   [ -z "$missing" ] && ok "notices in the app" || bad "notices missing from the app:$missing"

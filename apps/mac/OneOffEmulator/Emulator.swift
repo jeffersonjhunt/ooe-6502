@@ -1,4 +1,4 @@
-// Emulator.swift — the app's machine: the OO-2 0.16 kit by default, or the OO-1 1.0 kit or a machine file
+// Emulator.swift — the app's machine: the OO-2 0.17 kit by default, or the OO-1 1.0 kit or a machine file
 // (Machines.swift), run a budget of cycles each display frame, as the web page runs it (apps/web/ui/src/port/
 // wasm-port.ts).
 //
