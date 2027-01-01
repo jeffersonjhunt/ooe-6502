@@ -44,8 +44,8 @@ test tiers, the test map and why they are as they are, in [docs/testing.md](docs
   web steps if the page's core or the page changed; the emulator's own suites (label `emu`) under ASan/UBSan too if
   its C++ changed.
 - **`tools/check.sh quick`**, before a build goes to staging: the kit's sums, every native suite in the `fast`
-  build, the WebAssembly build and its tests, vitest, the page build and the e2e smoke set.
-- **`tools/check.sh full`**, for a release whose emulator C++ changed: `quick`'s steps, the `emu` suites under
+  build but the diagnostics' slow shares, the WebAssembly build and its tests, vitest, the page build and the e2e smoke set.
+- **`tools/check.sh full`**, for a release whose emulator C++ changed: `quick`'s steps with the slow shares, the `emu` suites under
   ASan/UBSan, and the whole e2e suite on Chromium with WebKit's smoke set.
 
 The fixtures (`test/host/fixtures/`, never committed) are the CPU test suites `fetch_fixtures.py` downloads and the
@@ -105,9 +105,9 @@ machine only through `MachinePort` ([docs/MACHINE_PORT.md](docs/MACHINE_PORT.md)
 
 ## The Mac app
 
-The same core again, for macOS (`apps/mac`, stage 1; its own [README](apps/mac/README.md)): a SwiftUI app that runs
+The same core again, for macOS (`apps/mac`, stage 3; its own [README](apps/mac/README.md)): a SwiftUI app that runs
 the OO-1 1.0 kit with its screen, keyboard, sound, an SD card from a file, power, reset and the page's speeds, and
-the OO-2 0.12 kit with the latest OODOS 2.x card (fetched from the assets site and checked, never bundled). It
+the OO-2 0.17 kit with the latest OODOS 2.x card (fetched from the assets site and checked, never bundled). It
 reaches the core only through the C API, [`ooe_c.h`](components/capi/include/ooe_c.h) (`components/capi`, which
 carries its version: reported, never checked), which is the web page's bindings call for call. Swift Package Manager builds the
 core on the Mac from [`Package.swift`](Package.swift); nothing else is installed there. On Linux, `test_capi` holds
@@ -418,7 +418,7 @@ components/
 machines/      plain-text machine descriptions (apple1.machine is the built-in default; eater*.machine; clock-proof/;
                w65c816-proof/, a W65C816S's; oo2-proof/, the OO-2's M1-M5 with its test ROM, test/host/roms/oo2proof.s)
 oo1/1.0/       the OO-1 1.0 kit: bios.rom and its files, backplane.machine, the licences, MANIFEST
-oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.16 the newest, the dual-816 card's), each with its MANIFEST
+oo2/           the OO-2's kits, one folder a BIOS version (oo2/0.17 the newest, north bridge revision 7's), each with its MANIFEST
 ooap/          an ooap release, vendored (its MANIFEST; ooap.pin): the OO-AP's headers, bank 0's image, test vectors, GW-BASIC's data
 apps/emu/      terminal keyboard/display, run loop, main
 apps/sidcheck/ the .sid player

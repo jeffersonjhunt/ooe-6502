@@ -48,7 +48,7 @@ still to come is on the OOCS board.
   From 1.3 the standard panel shows it whole as its credits (they scroll), under the title One Off Emulator
   (CFBundleDisplayName); the bundle name, `OOE6502`, is the executable's. The support folder (`One Off Emulator`,
   named in the code) and the defaults (the bundle identifier's) don't depend on either name.
-- **The DMG** (`OneOffEmulator-1.0.dmg`, HFS+, UDZO, volume "One Off Emulator 1.0"): `One Off Emulator.app`, an
+- **The DMG** (`OneOffEmulator-<version>.dmg`, HFS+, UDZO, volume "One Off Emulator <version>"): `One Off Emulator.app`, an
   `Applications` link, `LICENSE.txt`, `TRADEMARKS.md`, and `Third-Party Notices/` (mos6502, minimp3, the font's
   CC BY-SA 4.0, GW-BASIC's MIT).
 - **Hardened runtime, no entitlements.** Not sandboxed (Developer ID doesn't need it). The app's network reads
@@ -110,7 +110,7 @@ the audit's lines and `test-candidate`'s codesign lines go through `apps/mac/too
 | 5 | `notarize` | `xcrun notarytool submit --wait` with the API key; the notary's log kept beside it. |
 | 6 | `staple` | `xcrun stapler staple` on the DMG. |
 | 7 | `check-notarized` | `spctl -a -vv -t open --context context:primary-signature` on the DMG, `stapler validate`, and the app run from a quarantined copy (`xattr -w com.apple.quarantine`), then quit. |
-| 8 | `sha256` | `OneOffEmulator-1.0.dmg.sha256` beside the DMG. |
+| 8 | `sha256` | `OneOffEmulator-<version>.dmg.sha256` beside the DMG. |
 
 `make release` runs 1-8. `make adhoc` runs 1, 3 and 4 ad-hoc signed (`SIGN=adhoc`): no Apple account, every
 check but the signature's authority and timestamp.
@@ -212,7 +212,7 @@ with the guest. At a desk with a Mac of one's own, the same `make test-card CARD
 
 - `OOE_UI_CARD` (`CARD=` of the Makefile) is a path or a URL (`file:` or `https:`) of the card, `.img` or `.img.gz`; the test checks the sum,
   unzips a gzip, and puts a copy in, so the file named is never written. Without it the card is the one the app opens
-  with for a person, the published pointer's (else the app's own pin, OODOS 2.12's from 1.5): that run needs the network.
+  with for a person, the published pointer's (else the app's own pin, OODOS 2.18's from 1.8): that run needs the network.
 - `TEST_RUNNER_OOE_UI_APP=/path/to/One\ Off\ Emulator.app` (`UI_APP=` of the Makefile; `make test-candidate` sets
   it to the app of the DMG it fetched) drives that app in place of the one built (the release people have), with
   the same tests.

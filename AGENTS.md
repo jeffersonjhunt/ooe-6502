@@ -52,7 +52,7 @@ emulator as it ran OODOS 1.0 on the OO-1). The OO-1's hardware and ROM are in th
   downloads and the owner's own ROMs, disks and tunes. It is never committed, and its contents are never listed,
   opened or named, in code, tests, logs, commit messages or reports: a suite reads what it needs and says only
   whether it found it. A worktree or a fresh clone gets them as one directory symlink per subfolder (`SIDs`,
-  `apple2e`, `disks`, `harte`) and one per CPU test `.bin`, to the checkout that has them, never file
+  `apple2e`, `disks`, `harte`, `harte65816`) and one per CPU test `.bin`, to the checkout that has them, never file
   by file (a per-file link breaks `test_sid_corpus`'s known-failures list). No page, gallery or screenshot shows
   third-party software or ROMs. The gate's builder image holds them too: the owner's own are fetched into it from
   the private bucket when it is built, silently ([tools/builder/gate-data.sh](tools/builder/gate-data.sh)), and the
