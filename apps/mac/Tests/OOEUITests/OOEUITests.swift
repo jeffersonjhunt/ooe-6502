@@ -3,7 +3,8 @@
 // window, an SD card's file gets the machine's writes when the card is ejected, the menu bar names the app, and the
 // About box shows its title, its version (with "beta" in a pre-release) and the products' statement whole; Settings ▸
 // Controllers sets which controller is which gamepad, and its picture shows a held button as the mapping has it; Machine
-// ▸ Debug Lines opens the Debug window with its controls. (Stage 2b's pieces are in
+// ▸ Debug Lines opens the Debug window with its controls; and Settings ▸ Display's CRT Look, Scaling and Phosphor are
+// kept through a quit. (Stage 2b's pieces are in
 // OOEStage2bUITests.swift.)
 //
 // The apple-xcodebuild skill's rules for macOS UI tests: click, never tap; setup through launchEnvironment (an
@@ -249,5 +250,91 @@ final class OOEUITests: XCTestCase {
         shot.name = "settings-controllers"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    /// Settings ▸ Display (ooe-6502 issue 175): the CRT look, the scaling and the phosphor set in the pane are what the
+    /// app has after a quit and a launch. Kept in a defaults domain of the test's own (OOE_DEFAULTS_SUITE), so a run
+    /// changes nothing a person has set; each choice is set to one other than the one kept, so a choice that isn't kept
+    /// can't pass by being there already. No OOE_CRT: the look is the kept one.
+    func testTheScreenChoicesAreRememberedAfterAQuit() {
+        let env = ["OOE_DEFAULTS_SUITE": "com.oneoffendeavors.ooe6502.uitests.display"]
+        var app = launch(environment: env)
+        XCTAssertTrue(eventually { self.screenValue(app) == "lit" })
+        var pane = displayPane(app)
+        let crt = !pane.crt()
+        let scaling = pane.chosen("scaling", ["Integer", "Sharp", "Stretch"]) == "Sharp" ? "Stretch" : "Sharp"
+        let phosphor = pane.chosen("phosphor", ["Colour", "P1", "P3", "P4"]) == "P3" ? "P1" : "P3"
+        pane.setCrt(crt)
+        pane.choose("scaling", scaling)
+        pane.choose("phosphor", phosphor)
+        XCTAssertEqual(pane.crt(), crt, "the CRT Look switch didn't change")
+        XCTAssertEqual(pane.chosen("scaling", ["Integer", "Sharp", "Stretch"]), scaling)
+        XCTAssertEqual(pane.chosen("phosphor", ["Colour", "P1", "P3", "P4"]), phosphor)
+        let paneShot = pane.window.screenshot()
+        let shot = XCTAttachment(screenshot: paneShot)
+        shot.name = "settings-display"
+        shot.lifetime = .keepAlways
+        add(shot)
+        if recordShots { logScreenshot(paneShot, "settings-display") }
+        XCTAssertTrue(eventually(5) { app.images["screen"].label.contains("CRT") == crt }, app.images["screen"].label)
+
+        // Quit (⌘Q: the OO-1 with nothing unsaved quits at once), and launch again.
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 30), "the app didn't quit")
+        app = launch(environment: env)
+        XCTAssertTrue(eventually { self.screenValue(app) == "lit" })
+        XCTAssertTrue(eventually(5) { app.images["screen"].label.contains("CRT") == crt },
+                      "the CRT look wasn't kept: \(app.images["screen"].label)")
+        pane = displayPane(app)
+        XCTAssertEqual(pane.crt(), crt, "the CRT look wasn't kept")
+        XCTAssertEqual(pane.chosen("scaling", ["Integer", "Sharp", "Stretch"]), scaling, "the scaling wasn't kept")
+        XCTAssertEqual(pane.chosen("phosphor", ["Colour", "P1", "P3", "P4"]), phosphor, "the phosphor wasn't kept")
+    }
+
+    /// Settings (⌘,) on its Display pane.
+    private func displayPane(_ app: XCUIApplication) -> DisplayPane {
+        app.typeKey(",", modifierFlags: .command)
+        let tab = app.toolbars.buttons["Display"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "no Display pane")
+        tab.click()
+        let pane = DisplayPane(app: app)
+        XCTAssertTrue(pane.element("crt-switch").waitForExistence(timeout: 10), "no CRT Look switch")
+        return pane
+    }
+}
+
+/// Settings ▸ Display's controls, by their identifiers (SettingsView.swift): the switch, and the two choices' segments
+/// by their titles.
+@MainActor
+private struct DisplayPane {
+    let app: XCUIApplication
+
+    func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    var window: XCUIElement { app.windows.containing(.any, identifier: "crt-switch").firstMatch }
+
+    /// A control's on or selected state, from its value (1 or 0).
+    private func on(_ e: XCUIElement) -> Bool {
+        if e.isSelected { return true }
+        if let n = e.value as? NSNumber { return n.boolValue }
+        if let t = e.value as? String { return t == "1" }
+        return false
+    }
+
+    func crt() -> Bool { on(element("crt-switch")) }
+
+    func setCrt(_ to: Bool) {
+        if crt() != to { element("crt-switch").click() }
+    }
+
+    private func segment(_ id: String, _ title: String) -> XCUIElement {
+        element(id).descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+    }
+
+    func chosen(_ id: String, _ titles: [String]) -> String? { titles.first { on(segment(id, $0)) } }
+
+    func choose(_ id: String, _ title: String) {
+        let s = segment(id, title)
+        XCTAssertTrue(s.waitForExistence(timeout: 5), "no \(title) in \(id)")
+        s.click()
     }
 }

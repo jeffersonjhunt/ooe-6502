@@ -1,16 +1,20 @@
 // ScreenView.swift — the video card's frame on a layer, the keyboard, the mouse and the joysticks' keys.
 //
-// The display is Core Graphics on Core Animation: each new 640 x 480 RGBA frame becomes a CGImage set as a
-// layer's contents, scaled with nearest-neighbour filtering. The frame is finished on the CPU by the emulated
-// card, so there is nothing for the GPU to compute; Core Animation already composites the layer on the GPU. With
-// the CRT look on (View ▸ CRT Look, Crt.swift) a Metal layer takes the picture's place instead, and the frame
-// goes to it as a texture; off, the Metal side isn't made at all.
+// The display is Core Graphics on Core Animation: each new RGBA frame (640 x 480, or the card's screen mode's: the
+// OO-2's 800 x 600) becomes a CGImage, through the phosphor (Emulator's), set as a layer's contents, scaled with
+// nearest-neighbour filtering. The frame is finished on the CPU by the emulated card, so there is nothing for the GPU
+// to compute; Core Animation already composites the layer on the GPU. With the CRT look on (View ▸ CRT Look,
+// Settings ▸ Display), or the Sharp scaling, a Metal layer over the whole view takes the picture's place instead, and
+// the frame goes to it as a texture (Crt.swift); otherwise the Metal side isn't made at all.
 //
-// The view fills the window's content and is black; the picture's layer is the largest 4:3 rectangle that fits,
-// centred, its edges on whole device pixels, so a window of another shape is letterboxed in black. The window
-// opens with its content 4:3 (its height set from its width once, at the first layout), so the picture fills
-// it exactly. With the power off the screen is dark. In Apple II mode the picture is the IIe's 560 x 384, cut
-// from the card's frame and filling the screen, as the page shows it (an Apple's picture filled its TV).
+// The view fills the window's content and is black (or, with the CRT look, the monitor's case). Where the picture goes
+// is OOEKit's ScreenFit's (ooe-6502 issue 175), in device pixels, from the frame's size now: by Settings ▸ Display's
+// Scaling, Integer (the default: the largest whole scale that fits, centred, letterboxed in black), Sharp (the largest
+// that fits, shaded by coverage) or Stretch (the largest that fits, at a fraction). The window's content is fitted to
+// a whole multiple of the mode (ScreenFit.windowFit) once at the first layout, and again when the mode or the CRT look
+// changes: the smallest at least the size the person last gave it (or its first), else the largest the screen has
+// room for. With the power off the screen is dark. In Apple II mode the picture is the IIe's 560 x 384, cut from the
+// card's frame and filling the screen, as the page shows it (an Apple's picture filled its TV).
 //
 // The view is the first responder for the keys: key down and up, and flagsChanged for the modifiers, go to
 // the joysticks' keys while they are on and the key is theirs, else to the USB keyboard (OOEKit's UsbKeyboard,
@@ -35,13 +39,13 @@ struct ScreenView: NSViewRepresentable {
         let view = ScreenNSView()
         view.emulator = emulator
         emulator.onFrame = { [weak view] image in view?.show(image) }
-        view.setCrt(emulator.crt)
+        view.setDisplay(crt: emulator.crt, scaling: emulator.scaling, phosphor: emulator.phosphor)
         view.show(emulator.frameImage)
         return view
     }
 
     func updateNSView(_ nsView: ScreenNSView, context: Context) {
-        nsView.setCrt(emulator.crt)
+        nsView.setDisplay(crt: emulator.crt, scaling: emulator.scaling, phosphor: emulator.phosphor)
         nsView.setApple(emulator.appleMode)
     }
 }
@@ -50,8 +54,18 @@ final class ScreenNSView: NSView {
     var emulator: Emulator?
     private var link: CADisplayLink?
     private let screen = CALayer()
-    /// The CRT look's renderer while it is on.
+    /// The Metal renderer, while the CRT look or the Sharp scaling needs it.
     private var crt: CrtRenderer?
+    /// Settings ▸ Display's choices, as last set.
+    private var look = false
+    private var scaling = Scaling.integer
+    private var phosphor = Phosphor.colour
+    /// The frame's size the picture is laid out for: the last frame shown's.
+    private var mode = (width: Machine.videoWidth, height: Machine.videoHeight)
+    /// Where the picture is now, in device pixels from the view's top left.
+    private var placed = ScreenFit.Layout(picture: .zero, glass: .zero, scale: 1)
+    /// The content size the window is fitted from: its first, or the one the person last dragged it to.
+    private var preferred: CGSize?
     private var apple = false
     private var closing: NSObjectProtocol?
     private var cursorHidden = false
@@ -90,7 +104,7 @@ final class ScreenNSView: NSView {
         return emulator.testState(focus: focus, over: pointerOver)
     }
 
-    /// The window's content made 4:3 once, from its width, so the picture fills it at the start.
+    /// The window's content fitted once, at the first layout, so the picture fills it at the start.
     private var shaped = false
 
     @available(*, unavailable)
@@ -98,10 +112,16 @@ final class ScreenNSView: NSView {
 
     // MARK: the picture
 
-    /// The CRT look on or off: the Metal layer made or dropped, the Core Graphics layer the other way.
-    func setCrt(_ on: Bool) {
-        guard on != (crt != nil) else { return }
-        if on {
+    /// Settings ▸ Display's choices: the Metal layer made or dropped as the look or Sharp needs it, the Core
+    /// Graphics layer the other way, and the picture laid out again; the window fitted again for a change of look.
+    func setDisplay(crt on: Bool, scaling: Scaling, phosphor: Phosphor) {
+        guard on != look || scaling != self.scaling || phosphor != self.phosphor else { return }
+        let refit = on != look
+        look = on
+        self.scaling = scaling
+        self.phosphor = phosphor
+        let metal = on || scaling == .sharp
+        if metal, crt == nil {
             do {
                 let renderer = try CrtRenderer()
                 renderer.apple = apple
@@ -113,17 +133,22 @@ final class ScreenNSView: NSView {
                     machine.withVideoFrame { renderer.upload($0, size: machine.videoSize) }
                 }
             } catch {
-                emulator?.failure = "The CRT look needs Metal: \(error)"
-                emulator?.crt = false
+                emulator?.failure = "The CRT look and Sharp scaling need Metal: \(error)"
+                if on { emulator?.crt = false }
+                if scaling == .sharp { emulator?.scaling = .integer }
                 return
             }
-        } else {
-            crt?.layer.removeFromSuperlayer()
+        } else if !metal, let renderer = crt {
+            renderer.layer.removeFromSuperlayer()
             crt = nil
             screen.isHidden = false
         }
+        crt?.crt = on
+        crt?.sharp = scaling == .sharp
+        crt?.phosphor = phosphor
         setAccessibilityLabel(on ? "The OO-1's screen, CRT look" : "The OO-1's screen")
         layoutPicture()
+        if refit { fitWindowSoon() }
     }
 
     /// Apple II mode: the IIe's picture cut from the frame.
@@ -152,22 +177,63 @@ final class ScreenNSView: NSView {
     private func layoutPicture() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let rect = pictureRect()
-        screen.frame = rect
+        let scale = window?.backingScaleFactor ?? 2
+        let view = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        placed = ScreenFit.layout(view: view, frame: mode, scaling: scaling, crt: look)
+        // The layer's geometry is the view's, from the bottom left.
+        let r = placed.picture
+        screen.frame = CGRect(x: r.minX / scale, y: (view.height - r.maxY) / scale, width: r.width / scale,
+                              height: r.height / scale)
         if let crt {
-            let scale = window?.backingScaleFactor ?? 2
-            crt.layer.frame = rect
+            crt.layer.frame = bounds
             crt.layer.contentsScale = scale
-            crt.layer.drawableSize = CGSize(width: rect.width * scale, height: rect.height * scale)
+            crt.layer.drawableSize = view
+            crt.layout = placed
+            crt.points = scale
         }
         CATransaction.commit()
         crt?.draw()
     }
 
-    /// The window's height set so the view is 4:3 at its width, the top left kept: the picture fills it.
+    /// The window fitted again after this turn of the run loop (not while a frame or a layout is going on).
+    private func fitWindowSoon() {
+        guard shaped else { return }
+        DispatchQueue.main.async { [weak self] in self?.fitWindow() }
+    }
+
+    /// The window's content made a whole multiple of the mode (ScreenFit.windowFit), the top left kept and the window
+    /// kept on the screen; left as it is in full screen, while the person drags it, or when no multiple fits.
+    private func fitWindow() {
+        guard let window, let display = window.screen, !window.styleMask.contains(.fullScreen), !inLiveResize,
+              bounds.width > 0 else { return }
+        let preferred = self.preferred ?? bounds.size
+        self.preferred = preferred
+        // What the window has besides this view (its title bar and toolbar), which the screen must have room for too.
+        let chrome = CGSize(width: window.frame.width - bounds.width, height: window.frame.height - bounds.height)
+        let visible = display.visibleFrame
+        let room = CGSize(width: visible.width - chrome.width, height: visible.height - chrome.height)
+        guard let want = ScreenFit.windowFit(preferred: preferred, frame: mode, backing: window.backingScaleFactor,
+                                             room: room, crt: look) else { return }
+        let grow = CGSize(width: want.width - bounds.width, height: want.height - bounds.height)
+        guard abs(grow.width) >= 0.5 || abs(grow.height) >= 0.5 else { return }
+        var frame = window.frame
+        frame.size.width += grow.width
+        frame.size.height += grow.height
+        frame.origin.y -= grow.height
+        if frame.maxX > visible.maxX { frame.origin.x = max(visible.minX, visible.maxX - frame.width) }
+        if frame.minY < visible.minY { frame.origin.y = visible.minY }
+        if frame.maxY > visible.maxY { frame.origin.y = visible.maxY - frame.height }
+        window.setFrame(frame, display: true)
+    }
+
+    /// At the first layout: the window fitted; if no multiple fits, its height set so the view is 4:3 at its width
+    /// (the top left kept), as the app before 1.8 did.
     private func shapeWindow() {
         guard let window, !window.styleMask.contains(.fullScreen), !inLiveResize else { return }
-        let want = (bounds.width * CGFloat(Machine.videoHeight) / CGFloat(Machine.videoWidth)).rounded()
+        let before = window.frame
+        fitWindow()
+        guard window.frame == before else { return }
+        let want = (bounds.width * CGFloat(mode.height) / CGFloat(mode.width)).rounded()
         let grow = want - bounds.height
         guard abs(grow) >= 1 else { return }
         var frame = window.frame
@@ -176,16 +242,18 @@ final class ScreenNSView: NSView {
         window.setFrame(frame, display: true)
     }
 
-    /// The largest 4:3 rectangle in the bounds, centred, on whole device pixels.
-    private func pictureRect() -> CGRect {
-        let w = CGFloat(Machine.videoWidth), h = CGFloat(Machine.videoHeight)
-        let scale = min(bounds.width / w, bounds.height / h)
-        let size = CGSize(width: w * scale, height: h * scale)
-        let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
-        return backingAlignedRect(rect, options: .alignAllEdgesNearest)
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        preferred = bounds.size // the person's size: the next fit starts from it
     }
 
     func show(_ image: CGImage?) {
+        // A new screen mode: the picture laid out for it, and the window fitted to it.
+        if image != nil, let size = emulator?.machine.videoSize, size != mode, size.width > 0, size.height > 0 {
+            mode = size
+            layoutPicture()
+            fitWindowSoon()
+        }
         if let crt {
             // The card's own buffer, straight into the texture (it is good until the next run).
             if image != nil, let machine = emulator?.machine {
@@ -341,13 +409,12 @@ final class ScreenNSView: NSView {
         tracking = area
     }
 
-    /// The event's point on the 640 x 480 picture, and whether it is on it.
+    /// The event's point on the frame (its size now: the card's mode's), and whether it is on the picture.
     private func picturePoint(_ event: NSEvent) -> (x: Int, y: Int, inside: Bool) {
         let p = convert(event.locationInWindow, from: nil)
-        let r = pictureRect()
-        let x = Int(((p.x - r.minX) / r.width * CGFloat(Machine.videoWidth)).rounded(.down))
-        let y = Int(((r.maxY - p.y) / r.height * CGFloat(Machine.videoHeight)).rounded(.down))
-        return (x, y, r.contains(p))
+        let scale = window?.backingScaleFactor ?? 2
+        let device = CGPoint(x: p.x * scale, y: (bounds.height - p.y) * scale) // from the top left, as the layout's
+        return ScreenFit.picturePoint(device, picture: placed.picture, frame: mode)
     }
 
     /// Bit 0 left, 1 right, 2 middle: the Mac's pressed buttons are HID's order.
@@ -360,7 +427,7 @@ final class ScreenNSView: NSView {
         guard let emulator else { return }
         let p = picturePoint(event)
         pointerOver = p.inside
-        if p.inside || NSEvent.pressedMouseButtons != 0 { emulator.mouse(x: p.x, y: p.y, buttons: buttons) }
+        if p.inside || NSEvent.pressedMouseButtons != 0 { emulator.mouse(x: p.x, y: p.y, size: mode, buttons: buttons) }
         // A program drawing its own pointer: the Mac's hides over the picture, so one shows.
         let hide = p.inside && emulator.machineHasPointer
         if hide != cursorHidden {

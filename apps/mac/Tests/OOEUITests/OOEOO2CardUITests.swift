@@ -42,6 +42,10 @@
 //      EDIT, by the name OODOS gives it, or a full-screen program, has COM1, the mouse on) and draws its menu bar
 //      there; Send Break (⌘.) ends it, the shell saying so, the first screen back with the mouse off; and ⌘. at the
 //      prompt gives a new prompt. A card before 2.14 (MODE says no size) skips it.
+//  15. at 800 x 600 (ooe-6502 issue 175): MODE 1 typed on the picture, the window fitted to it, then EDIT: the Mac's
+//      pointer hovered at the middle, near each corner and at two more of the picture's pixels, where the picture is
+//      by the Integer rule (ScreenGeometry.swift) for 800 x 600, is given the USB card at that pixel (the app's
+//      state's `mouse`, in the card's units: the pixel scaled to its limits, MAXX and MAXY), that pixel exactly.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -87,10 +91,10 @@ struct Picture {
         self.at = at
         var px = [UInt8](repeating: 0, count: Self.width * Self.height * 4)
         if let cg = shot.image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            // The picture is the largest 4:3 rectangle in the screen's view, letterboxed (README.md, "The screen").
+            // The picture at the largest whole scale in the screen's view, letterboxed (Integer: ScreenGeometry.swift).
             let w = CGFloat(cg.width), h = CGFloat(cg.height)
-            let pw = min(w, h * 4 / 3), ph = pw * 3 / 4
-            let ox = (w - pw) / 2, oy = (h - ph) / 2, k = CGFloat(Self.width) / pw
+            let r = integerPicture(in: CGSize(width: w, height: h), frame: CGSize(width: Self.width, height: Self.height))
+            let ph = r.height, ox = r.minX, oy = r.minY, k = CGFloat(Self.width) / r.width
             px.withUnsafeMutableBytes { buf in
                 guard let ctx = CGContext(data: buf.baseAddress, width: Self.width, height: Self.height, bitsPerComponent: 8,
                                           bytesPerRow: Self.width * 4, space: CGColorSpaceCreateDeviceRGB(),
@@ -251,6 +255,9 @@ final class OOEOO2CardUITests: XCTestCase {
         let env = ProcessInfo.processInfo.environment
         let app = env["OOE_UI_APP"].flatMap { $0.isEmpty ? nil : XCUIApplication(url: URL(fileURLWithPath: $0)) } ?? XCUIApplication()
         app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
+        // Settings ▸ Display's defaults, Integer and Colour, whatever the Mac's user has set (the argument domain: kept
+        // nowhere). The pictures are read by the Integer rule (ScreenGeometry.swift).
+        app.launchArguments += ["-screenScaling", "integer", "-phosphor", "colour"]
         // OOE_CMD_KEYS: Settings ▸ Keyboard's defaults, on (check 7), whatever the Mac's user has set.
         var setup = ["OOE_SUPPORT_DIR": support.path, "OOE_CRT": "0", "OOE_MACHINE": "oo2", "OOE_CMD_KEYS": "1"]
             .merging(testStateOn) { $1 }
@@ -460,10 +467,10 @@ final class OOEOO2CardUITests: XCTestCase {
 
     /// A cell's middle on the screen element, as XCUITest's normalized offset (the picture letterboxed in the view).
     private func at(_ screen: XCUIElement, _ cell: Cell) -> XCUICoordinate {
-        let f = screen.frame
-        let pw = min(f.width, f.height * 4 / 3), ph = pw * 3 / 4
-        let x = ((f.width - pw) / 2 + (CGFloat(cell.col * 8) + 4) * pw / 640) / f.width
-        let y = ((f.height - ph) / 2 + (CGFloat(cell.row * 16) + 8) * ph / 480) / f.height
+        let f = screen.frame, s = devicePixelsPerPoint
+        let r = integerPicture(in: CGSize(width: f.width * s, height: f.height * s), frame: CGSize(width: 640, height: 480))
+        let x = (r.minX + (CGFloat(cell.col * 8) + 4) * r.width / 640) / s / f.width
+        let y = (r.minY + (CGFloat(cell.row * 16) + 8) * r.height / 480) / s / f.height
         return screen.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
     }
 
@@ -831,6 +838,101 @@ final class OOEOO2CardUITests: XCTestCase {
         try start(app, screen, "edit uitest.txt", "EDIT")
         typeLines(app, lines(6, numbered: false))
         mouseChecks(app, screen, "EDIT")
+    }
+
+    /// Check 15: at 800 x 600, the Mac's pointer goes to the USB card as the OO-2's pixel under it (the picture found by
+    /// the Integer rule for 800 x 600, which the app must lay it out by, and the point mapped in that mode's pixels).
+    func testTheMouseLandsWhereItIsAt800x600() throws {
+        let (app, screen, has) = try boot()
+        defer { keepNotes("mouse-800x600-notes") }
+        guard has.edit else { throw CardTestError("the card has no EDIT.APP (OODOS 2.5 or later has)") }
+        try mode(app, screen, 1, "800x600")
+        // EDIT takes the mouse in absolute mode, so the app gives the card its position (`mouse` in the state).
+        app.typeText("edit uitest.txt")
+        app.typeKey(.return, modifierFlags: [])
+        until("EDIT to take the mouse in absolute mode: \(machineState(app))") { self.machineState(app).flag("abs") }
+        let f = screen.frame, s = devicePixelsPerPoint
+        let r = integerPicture(in: CGSize(width: f.width * s, height: f.height * s), frame: CGSize(width: 800, height: 600))
+        let k = r.width / 800
+        note("[15] the screen \(Int(f.width)) x \(Int(f.height)) points at \(s)x: the picture at \(r) device pixels, \(k)x; limits \(machineState(app)["limits"] ?? "?")")
+        // A point inside the pixel's square, in points: a whole one where the square holds one (a pointer's event is
+        // at whole points), else its middle.
+        let inside = { (v: Int, origin: CGFloat) -> CGFloat in
+            let a = (origin + CGFloat(v) * k) / s, b = (origin + CGFloat(v + 1) * k) / s
+            let whole = (a + 0.01).rounded(.up)
+            return whole < b - 0.01 ? whole : (a + b) / 2
+        }
+        for (x, y) in [(400, 300), (2, 2), (797, 2), (2, 597), (797, 597), (123, 456), (641, 101)] {
+            let point = CGVector(dx: inside(x, r.minX), dy: inside(y, r.minY))
+            screen.coordinate(withNormalizedOffset: .zero).withOffset(point).hover()
+            var got = ""
+            let landed = until("[15] the card's mouse at the pixel (\(x),\(y)): \(machineState(app))", bound: 10) {
+                let st = self.machineState(app)
+                got = st["mouse"] ?? ""
+                let at = got.split(separator: ",").compactMap { Int($0) }
+                let lim = (st["limits"] ?? "").split(separator: ",").compactMap { Int($0) }
+                // The pixel in the card's units: scaled to its limits, MAXX and MAXY.
+                return at.count == 2 && lim.count == 2 && at[0] == x * (lim[0] + 1) / 800 && at[1] == y * (lim[1] + 1) / 600
+            }
+            note("[15] hovered at the pixel (\(x),\(y)): the card was given \(got) \(landed ? "" : "(wrong)")")
+        }
+    }
+
+    /// MODE n typed at the shell's prompt on the picture, until the frame is `size` ("800x600") and the window fitted
+    /// to it (the screen's frame the same over half a second of the machine's time: a span, as nothing says the
+    /// window's fit, a turn of the run loop after the frame, is over).
+    private func mode(_ app: XCUIApplication, _ screen: XCUIElement, _ n: Int, _ size: String) throws {
+        app.typeText("mode \(n)")
+        app.typeKey(.return, modifierFlags: [])
+        let moded = until("MODE \(n): the frame at \(size): \(machineState(app))") { self.machineState(app)["video"] == size }
+        guard moded else { throw CardTestError("MODE \(n) typed on the picture: the frame isn't \(size)") }
+        keysTaken(app)
+        var before = screen.frame
+        for _ in 0..<10 {
+            framesPass(app, 30)
+            if screen.frame == before { break }
+            before = screen.frame
+        }
+        note("MODE \(n): the frame \(size), the screen \(Int(screen.frame.width)) x \(Int(screen.frame.height)) points")
+    }
+
+    /// Not a check: the screen with the CRT look on at 640 x 480 and 800 x 600, and off at 800 x 600, for the record
+    /// (ooe-6502 issue 175's side-by-side with the web page). Only with OOE_SHOTS=1 (TEST_RUNNER_OOE_SHOTS=1 from
+    /// xcodebuild). The shots are the result's attachments, and each is printed to the log too as base64 PNG, in lines
+    /// "OOE-UI SHOT <name> <n>/<count> <text>", since a Mac runner's guest is deleted with its result bundle.
+    func testScreenshotsOfTheScreenForTheRecord() throws {
+        guard recordShots else { throw XCTSkip("OOE_SHOTS=1 takes these") }
+        let (app, screen, _) = try boot()
+        defer { keepNotes("screen-shots-notes") }
+        func shoot(_ name: String) {
+            framesPass(app, 30)
+            let shot = screen.screenshot()
+            let a = XCTAttachment(screenshot: shot)
+            a.name = name
+            a.lifetime = .keepAlways
+            add(a)
+            logScreenshot(shot, name)
+            note("shot \(name): the screen \(Int(screen.frame.width)) x \(Int(screen.frame.height)) points at \(devicePixelsPerPoint)x, \(machineState(app)["video"] ?? "?")")
+        }
+        // The same commands as the web page's shots: the screen cleared, VER and the system's commands listed.
+        let show = {
+            for line in ["cls", "ver", "dir /system/commands"] {
+                app.typeText(line)
+                app.typeKey(.return, modifierFlags: [])
+                self.keysTaken(app)
+                self.framesPass(app, 30)
+            }
+        }
+        menu(app, "View", "CRT Look")
+        until("the CRT look on") { screen.label.contains("CRT") }
+        show()
+        shoot("mac-crt-640x480")
+        try mode(app, screen, 1, "800x600")
+        show()
+        shoot("mac-crt-800x600")
+        menu(app, "View", "CRT Look")
+        until("the CRT look off") { !screen.label.contains("CRT") }
+        shoot("mac-plain-800x600")
     }
 
     /// Check 7: Settings ▸ Keyboard's defaults in EDIT: ⌘F is Ctrl+F, Find, whose dialog opens over the text (many

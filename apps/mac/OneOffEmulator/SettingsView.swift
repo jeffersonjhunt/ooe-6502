@@ -25,7 +25,14 @@
 //
 // The Machine pane (ooe-6502 issue 114): CPU 1, the dual-816 card's second CPU, off by default (Emulator.cpu1), and
 // whether the machine open has its socket. It takes effect at the next power on. Identifier: `cpu1-switch`.
+//
+// The Display pane (ooe-6502 issue 175, the owner's option B): the screen's three choices, each with a line saying what
+// it does, each kept at once (Emulator's crt, scaling and phosphor; Display in Emulator.swift): CRT Look, the same
+// setting as View ▸ CRT Look (⇧⌘K); Scaling, Integer (the default), Sharp or Stretch (OOEKit's ScreenFit); and
+// Phosphor, Colour (the default) or a monochrome monitor's, P1, P3 or P4, in the web page's colours, with the look on
+// or off. Identifiers: `crt-switch`, `scaling` and `phosphor` (the choices are their titles).
 
+import AppKit
 import OOEKit
 import SwiftUI
 
@@ -43,6 +50,9 @@ struct SettingsView: View {
             MachineSettings(emulator: emulator)
                 .frame(width: 520, height: 240)
                 .tabItem { Label("Machine", systemImage: "cpu") }
+            DisplaySettings(emulator: emulator)
+                .frame(width: 560, height: 400)
+                .tabItem { Label("Display", systemImage: "display") }
         }
     }
 }
@@ -385,5 +395,102 @@ struct MachineSettings: View {
         if !emulator.is65816 { return what + " This machine has a 6502: no CPU 1." }
         if !emulator.machine.cpu1Socket { return what + " This machine's file has no CPU 1 line, so the socket stays empty." }
         return what + (emulator.machine.cpu1Fitted ? " Fitted now." : " Not fitted now.")
+    }
+}
+
+/// The Display pane: the CRT look, the scaling and the phosphor.
+struct DisplaySettings: View {
+    @ObservedObject var emulator: Emulator
+
+    var body: some View {
+        Form {
+            Section("Screen") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("CRT Look", isOn: $emulator.crt)
+                        .accessibilityIdentifier("crt-switch")
+                    caption("Scanlines, the vignette, the glass and the bezel, as the web page's monitor draws them. Also View ▸ CRT Look (⇧⌘K).")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Scaling", selection: $emulator.scaling) {
+                        ForEach(Scaling.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("scaling")
+                    caption("Integer: each of the machine's pixels is the same whole number of the display's, with black around the picture. Sharp: that, then smoothed to fill the window. Stretch: fills the window, with some pixels wider than others.")
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    // AppKit's own segments: SwiftUI's segmented Picker drops an item's image, and each has its swatch.
+                    LabeledContent("Phosphor") {
+                        PhosphorSegments(selection: $emulator.phosphor).fixedSize()
+                    }
+                    caption("Colour, or a monochrome monitor's: P1 green, P3 amber, P4 white (the web page's colours).")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .padding(12)
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A phosphor's swatch for its choice: its colour, or red, green and blue for Colour.
+    static func swatch(_ p: Phosphor) -> NSImage {
+        let image = NSImage(size: NSSize(width: 11, height: 11), flipped: false) { rect in
+            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+            if let rgb = p.rgb {
+                NSColor(srgbRed: CGFloat(rgb.r) / 255, green: CGFloat(rgb.g) / 255, blue: CGFloat(rgb.b) / 255, alpha: 1).setFill()
+                path.fill()
+            } else {
+                NSGradient(colors: [NSColor(srgbRed: 0.93, green: 0.2, blue: 0.2, alpha: 1),
+                                    NSColor(srgbRed: 0.2, green: 0.8, blue: 0.2, alpha: 1),
+                                    NSColor(srgbRed: 0.2, green: 0.4, blue: 1, alpha: 1)])?.draw(in: path, angle: 0)
+            }
+            NSColor.black.withAlphaComponent(0.35).setStroke()
+            path.lineWidth = 0.5
+            path.stroke()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+}
+
+/// The phosphors as a segmented control, each segment its swatch and its title (accessibility: a radio group,
+/// `phosphor`, of radio buttons named by the titles).
+struct PhosphorSegments: NSViewRepresentable {
+    @Binding var selection: Phosphor
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let all = Phosphor.allCases
+        let control = NSSegmentedControl(labels: all.map(\.title), trackingMode: .selectOne, target: context.coordinator,
+                                         action: #selector(Coordinator.changed(_:)))
+        for (i, p) in all.enumerated() {
+            control.setImage(DisplaySettings.swatch(p), forSegment: i)
+            control.setImageScaling(.scaleNone, forSegment: i)
+        }
+        control.setAccessibilityIdentifier("phosphor")
+        control.selectedSegment = all.firstIndex(of: selection) ?? 0
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        control.selectedSegment = Phosphor.allCases.firstIndex(of: selection) ?? 0
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: PhosphorSegments
+        init(_ parent: PhosphorSegments) { self.parent = parent }
+
+        @objc func changed(_ sender: NSSegmentedControl) {
+            let all = Phosphor.allCases
+            guard all.indices.contains(sender.selectedSegment) else { return }
+            parent.selection = all[sender.selectedSegment]
+        }
     }
 }

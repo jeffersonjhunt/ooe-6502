@@ -171,10 +171,11 @@ extension Emulator {
         objectWillChange.send()
     }
 
-    /// The mouse at a point on the 640 x 480 picture, with the buttons held (nil: unchanged).
-    func mouse(x: Int, y: Int, buttons: UInt8?) {
+    /// The mouse at a point on the picture, a frame `size` pixels big (the card's mode's: 640 x 480, or the OO-2's
+    /// 800 x 600), with the buttons held (nil: unchanged).
+    func mouse(x: Int, y: Int, size: (width: Int, height: Int), buttons: UInt8?) {
         guard powered, !appleMode, machine.hasUsb else { return }
-        let at = machine.usbMouseAt(pictureX: x, y: y)
+        let at = machine.usbMouseAt(pictureX: x, y: y, size: size)
         mouseSent = machine.usbMouseAbsolute ? at : nil
         if let buttons { machine.usbMouseButtons(buttons) }
     }
