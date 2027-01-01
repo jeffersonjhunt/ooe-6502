@@ -25,14 +25,15 @@ still to come is on the OOCS board.
 
 - **The app** (`OOE6502.app`, shown and shipped as `One Off Emulator.app`; `com.oneoffendeavors.ooe6502`): the
   core, OOEKit and the SwiftUI app, one universal executable.
-- **The kits:** the OO-1 1.0 kit (`oo1/1.0`, as the folder `1.0`) and the OO-2 0.16 kit (`oo2/0.16`, as `0.16`, from 1.7:
+- **The kits:** the OO-1 1.0 kit (`oo1/1.0`, as the folder `1.0`) and the OO-2 0.17 kit (`oo2/0.17`, as `0.17`, from 1.8: the north bridge's revision 7, its multiply and divide unit; `oo2/0.16` in 1.7:
   bitmap 256's WIDE and BANK, and the dual-816 card's CPU 1, ooe-6502 issue 127; `oo2/0.14` in 1.6, `oo2/0.12` in 1.2
   to 1.5, `oo2/0.11` until 1.1),
   byte for byte as the repository holds them (`tools/check_kit.py` holds them to their MANIFESTs). Nothing else of
   `oo1/`, `oo2/`, `test/` or any fixtures folder; no Apple ROM (Apple II mode takes the owner's own, as ever).
 - **The OODOS card isn't bundled:** the app runs the latest OODOS 2.x, which the pointer
   `https://assets.oneoffendeavors.com/oo-2/oodos/latest.json` names (apps/mac/README.md, "The OODOS card"), and
-  `oo2-card.json` pins the card it falls back on, for the kit the app carries: from 1.7 OODOS 2.16's for kit
+  `oo2-card.json` pins the card it falls back on, for the kit the app carries: from 1.8 OODOS 2.18's for kit `oo2/0.17`
+  (`https://assets.oneoffendeavors.com/oo-2/oodos/2.18/oodos2-2.18.img.gz`); 1.7 pinned OODOS 2.16's for kit
   `oo2/0.16` (`https://assets.oneoffendeavors.com/oo-2/oodos/2.16/oodos2-2.16.img.gz`; 2.16 was never published,
   and since 2026-12-31 `latest.json` names OODOS 2.17 for kit `oo2/0.16`, which the app runs); 1.6 pinned OODOS 2.14's
   for kit `oo2/0.14` (oodos issue 183); 1.5 pinned OODOS 2.12's for kit `oo2/0.12`
@@ -123,8 +124,8 @@ Fails the release on any of these:
 - no path in the bundle naming fixtures; no ROM, card, disk, tune or archive (`.rom .bin .machine .sparse .img .dsk
   .woz .do .po .sid .gz .zip`) outside the two kit folders; Resources holding only the kits, the card's JSON,
   the notices and `en.lproj/InfoPlist.strings` (and Xcode's own);
-- the kits: `Resources/1.0` and `Resources/0.16` identical to the checkout's `oo1/1.0` and `oo2/0.16`;
-- `oo2-card.json` naming a card for kit `oo2/0.16`;
+- the kits: `Resources/1.0` and `Resources/0.17` identical to the checkout's `oo1/1.0` and `oo2/0.17`;
+- `oo2-card.json` naming a card for kit `oo2/0.17`;
 - the About box's statement (NSHumanReadableCopyright) naming the MIT License and One Off Endeavors, LLC's trademarks,
   and ending with its source; its title, CFBundleDisplayName, One Off Emulator; the menu bar's name, the localised
   CFBundleName and CFBundleDisplayName in `en.lproj/InfoPlist.strings`, One Off Emulator;

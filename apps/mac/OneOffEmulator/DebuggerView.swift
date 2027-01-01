@@ -638,7 +638,7 @@ struct DebuggerWindow: View {
             }
             .accessibilityIdentifier("dbg-bp-list")
             Text(emulator.is65816
-                 ? "The Console card's comparator: one armed at a time, 24 bits (A0-A23, the CPU's address as the OO-2 puts it on the bus). The card forgets at power off; the armed one is written again at power on. A fetch one halts either CPU, in ROM or RAM: the emulator's own breakpoint does it where the card can't see the fetch. On a revision 6 bridge with MONSEL 0 (kit 0.16 after a reset) an NMI fetch breakpoint fires only for what the backplane carries: the emulator doesn't raise the NMI itself."
+                 ? "The Console card's comparator: one armed at a time, 24 bits (A0-A23, the CPU's address as the OO-2 puts it on the bus). The card forgets at power off; the armed one is written again at power on. A fetch one halts either CPU, in ROM or RAM: the emulator's own breakpoint does it where the card can't see the fetch. On a revision 6 or 7 bridge with MONSEL 0 (kit 0.16 or 0.17 after a reset) an NMI fetch breakpoint fires only for what the backplane carries: the emulator doesn't raise the NMI itself."
                  : "The Console card's comparator: one armed at a time, 20 bits (A20-A23 0). The card forgets at power off; the armed one is written again at power on.")
                 .font(.caption).foregroundStyle(.secondary)
         }

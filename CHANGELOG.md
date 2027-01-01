@@ -3,18 +3,18 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
-## Mac app 1.8 (2026-12-31, with OODOS 2.17)
+## Mac app 1.8 (2026-12-31, with OODOS 2.18)
 
-The screen (ooe-6502 issue 175): pixel-clear in every mode, 640 x 480 and 800 x 600, with the CRT look on or off;
-Settings ▸ Display's CRT Look, Scaling and Phosphor; the web page's monitor as the CRT look; the mouse mapped in the
-mode's own pixels. The core has the OO-2's north bridge revision 7 (the multiply and divide unit) and the OO-AP 0.7
-card.
+Kit `oo2/0.17` in place of `oo2/0.16`: the OO-2's north bridge revision 7 and its multiply and divide unit, ROM BIOS
+0.17 (File ▸ OO-2 0.17 Kit); the screen (ooe-6502 issue 175): pixel-clear in every mode, 640 x 480 and 800 x 600, with
+the CRT look on or off, Settings ▸ Display's CRT Look, Scaling and Phosphor, the web page's monitor as the CRT look,
+and the mouse mapped in the mode's own pixels; the OO-AP 0.7 card in the core; OODOS 2.18's card as the one it falls
+back on.
 
-The kits the app carries are still `oo1/1.0` and `oo2/0.16`, and the card it falls back on is still OODOS 2.16's
-(`apps/mac/OneOffEmulator/oo2-card.json`, for kit `oo2/0.16`), as in 1.7: it goes in only offline, or with a bad
-pointer, and no card kept for the kit. The published pointer names OODOS 2.17, for kit `oo2/0.16`. Kit `oo2/0.17`
-(below) is in the repository, and its machine runs on 1.8's core, but it isn't bundled. The 1.8 beta (build
-202701010100) was accepted on 2026-12-31; the release differs from it only in its version, with no "beta" label.
+The card the app falls back on is OODOS 2.18's (`apps/mac/OneOffEmulator/oo2-card.json`, for kit `oo2/0.17`; 1.7
+named 2.16's, for kit `oo2/0.16`): it goes in only offline, or with a bad pointer, and no card kept for the kit. While
+the published pointer names a card for another kit (OODOS 2.17, for kit `oo2/0.16`), the app keeps to its own card for
+`oo2/0.17` and its subtitle says so. The kits are `oo1/1.0` and `oo2/0.17`.
 
 The Mac app's screen (ooe-6502 issue 175): pixel-clear in every mode, 640 x 480 and the OO-2's 800 x 600, with the CRT
 look on or off. Settings ▸ Display (the owner's layout B) holds the CRT Look (also View ▸ CRT Look, ⇧⌘K), Scaling
