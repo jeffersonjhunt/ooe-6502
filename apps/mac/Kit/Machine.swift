@@ -376,15 +376,17 @@ public final class Machine {
         let mode = usbMouseMode
         return (mode.maxX, mode.maxY)
     }
-    /// The mouse at a point on the 640 x 480 picture, clamped to it: in absolute mode scaled to the card's limits.
+    /// The mouse at a point on the picture, a frame `size` pixels big (640 x 480, or the card's mode's: the OO-2's
+    /// 800 x 600), clamped to it: in absolute mode scaled to the card's limits, so every pixel of the frame is reached.
     /// @return the point given the card, in its units
     @discardableResult
-    public func usbMouseAt(pictureX x: Int, y: Int) -> (x: Int, y: Int) {
-        var px = max(0, min(639, x)), py = max(0, min(479, y))
+    public func usbMouseAt(pictureX x: Int, y: Int, size: (width: Int, height: Int) = (640, 480)) -> (x: Int, y: Int) {
+        let w = max(size.width, 1), h = max(size.height, 1)
+        var px = max(0, min(w - 1, x)), py = max(0, min(h - 1, y))
         let mode = usbMouseMode
         if mode.absolute {
-            px = px * (mode.maxX + 1) / 640
-            py = py * (mode.maxY + 1) / 480
+            px = px * (mode.maxX + 1) / w
+            py = py * (mode.maxY + 1) / h
         }
         usbMouseTo(x: Int32(px), y: Int32(py))
         return (px, py)

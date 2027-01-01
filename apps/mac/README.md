@@ -12,9 +12,18 @@ without its screen. Closing the machine's window is quitting, and it stays open 
 Don't Quit at the unsaved-changes prompt leaves it open and the machine running (`ScreenView.swift`'s
 `CloseGuard`).
 
-- **The screen** fills the window's content: the picture is the largest 4:3 rectangle that fits, letterboxed in
-  black, and the window opens 4:3 (its height set from its width) so the picture fills it exactly. With the power
-  off it is dark.
+- **The screen** fills the window's content, pixel-clear in every mode, 640 x 480 and the OO-2's 800 x 600 (ooe-6502
+  issue 175; `Kit/ScreenFit.swift`, in device pixels, from the frame's size now): by Settings ▸ Display's Scaling,
+  Integer (the default: the largest whole scale that fits, centred, letterboxed in black; a fraction only below 1x),
+  Sharp (the largest picture that fits, each display pixel shaded by how much of it each of the machine's covers: a
+  whole-number prescale, then a smooth fit) or Stretch (the largest that fits, at a fraction, as before 1.8). The
+  window's content is fitted to a whole multiple of the mode at the start and when the mode or the CRT look changes:
+  the smallest at least the size last given the window (or its first), else the largest the screen has room for, so
+  the default window shows 640 x 480 at 3x and 800 x 600 at 3x where the screen has room, else 2x with a black
+  border. The mouse is mapped in the mode's own pixels, so every one of them is reached. Settings ▸ Display's Phosphor
+  is Colour (the default) or a monochrome monitor's, P1 green, P3 amber or P4 white, the web page's colours and luma
+  (`crt.ts`'s `PHOSPHORS` and `drawVideo()`), with the CRT look on or off. The three choices are kept in UserDefaults.
+  With the power off the screen is dark.
 - **The SD card's changes go back to its file** (`Kit/SdFile.swift`): when the card is ejected, when the power
   goes off, when the app quits, by Machine ▸ Save SD Card (⌘S), and while the machine runs once a changed card
   has had no command for two seconds. Machine ▸ Save SD Card As… (⇧⌘S) keeps a copy: the card's changes written
@@ -206,12 +215,15 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   hex digits, LOAD ADRS, EXAM, DEP, CONT, HALT/ENABLE, S INST/S BUS CYCLE and START; the keyswitch (OFF, RUN,
   LOCK); the SWR, ADDR and DATA readouts. The debugger's Run, Halt and Step move the same HALT switch. The card
   counts the lamps only while the panel's window is open.
-- **The CRT look** (`OneOffEmulator/Crt.swift`; View ▸ CRT Look, ⇧⌘K; off by default, remembered) draws the screen through
-  Metal with a small shader after the page's monitor (`crt.css`): a dark line under each of the picture's rows
-  (faded when the window is too small for them), the vignette, the glass's reflection and rounded corners, a
-  soft glow and a slight curve. Each frame goes from the card's buffer into a texture and is drawn once; nothing
-  is drawn between frames. Off, the screen is the Core Graphics layer, and no Metal is set up. The shader is
-  compiled from source at run time, so the build needs no Metal toolchain.
+- **The CRT look** (`OneOffEmulator/Crt.swift`; View ▸ CRT Look, ⇧⌘K, and Settings ▸ Display's switch, one setting; off
+  by default, remembered) draws the screen through Metal as the page's monitor draws it (`crt.css`, with its numbers;
+  ooe-6502 issue 175): the dark case, the glass with 5% / 7% rounded corners and its rims, the picture inset 4% in it
+  (the overscan) at the chosen scaling, and over the glass the phosphor's halo, scanlines at a fixed 3-point pitch,
+  the vignette and the reflection, each ramping linearly as CSS gradients do. No curve and no bloom (before 1.8 it
+  had both). Each frame goes from the card's buffer into a texture and is drawn once; nothing is drawn between
+  frames. Without the look the screen is the Core Graphics layer, and no Metal is set up (but for Sharp, which the
+  same shader draws without the monitor). The shader is compiled from source at run time, so the build needs no
+  Metal toolchain.
 
 - **The core** is built by Swift Package Manager from [`Package.swift`](../../Package.swift) at the top of the
   repository: the same C++ sources CMake builds for the C API, [`components/capi`](../../components/capi)
@@ -249,7 +261,10 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   keeps, and the Control press the USB card is sent; and the arrows: each chord's key, Shift passed through, the
   chords not mapped, one turned off, ⌥⇧← and ⌥⇧→ as Alt+Shift by default (the arrow with Alt and Shift held) or
   Ctrl+Shift, whatever ⌥← and ⌥→ are set to, ⇧⌘↑ and ⇧⌘↓ as Shift+Page Up and Shift+Page Down (OODOS's
-  scrollback), on by default and apart from ⌘↑ and ⌘↓, what UserDefaults keeps, and the whole press with Shift kept).
+  scrollback), on by default and apart from ⌘↑ and ⌘↓, what UserDefaults keeps, and the whole press with Shift kept);
+  and where the picture goes (`ScreenFitTests`: 800 x 600 at a whole 2x in the default window, with the CRT look too;
+  640 x 480 at 3x as before; the mouse mapped onto 800 x 600's picture to its edges; the window's fit a whole multiple
+  of the mode that fits the screen).
 - **UI tests** ([`Tests/OOEUITests`](Tests/OOEUITests)): XCUITest on the built app, by the apple-xcodebuild
   skill's macOS rules (click, setup in `launchEnvironment`, `-ApplePersistenceIgnoreState YES`): the app starts
   to a lit screen, the power goes off and on, the terminal shows the greeting, takes typing and closes with the
@@ -267,11 +282,12 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   monitor, its 65816 halted, stepped and run in the debugger and stopped by a breakpoint at `putc`, `MKDIR`
   changing the card, which Save SD Card As… copies and Eject writes back; at the OO-2's monitor (a blank card, no
   fetch) the panel's 24 bits with DEP and EXAM at `$123456` seen by the monitor, and Q typed on the screen in the Mac's case, and ⌘Z on the screen reaching a program of the monitor's as Ctrl+Z (`1A`) with Settings ▸
-  Keyboard on and nothing once its master switch is turned off in the pane (where the arrows' eight switches show, on, and ⌥⇧← and ⌥⇧→ as Alt+Shift); and the OO-1's front panel's lamps and switches. The app reads
+  Keyboard on and nothing once its master switch is turned off in the pane (where the arrows' eight switches show, on, and ⌥⇧← and ⌥⇧→ as Alt+Shift); the OO-1's front panel's lamps and switches; and Settings ▸ Display's CRT Look, Scaling and Phosphor kept through a quit (`OOEUITests`). The app reads
   `OOE_SD_IMAGE` (a card to put in at the start, in place of the OO-2's OODOS card), `OOE_SD_AUTOSAVE` (the quiet seconds before a save; 0 for
   none), `OOE_DISK_AUTOSAVE` (the same for disks), `OOE_SUPPORT_DIR` (the support folder; a run with one keeps no
   breakpoints), `OOE_APPLE_ROMS` (ROM files, colon-separated), `OOE_DISK1` (a disk for drive 1), `OOE_CRT` (1 or
-  0: the look at the start), `OOE_MACHINE` (`oo1`, `oo2`, or a machine file: the one to start with; the OO-1's
+  0: the look at the start), `OOE_DEFAULTS_SUITE` (a defaults domain to keep Settings ▸ Display's choices in, in place
+  of the app's own: a test's, so a run changes nothing a person set), `OOE_MACHINE` (`oo1`, `oo2`, or a machine file: the one to start with; the OO-1's
   tests name `oo1`), `OOE_CMD_KEYS` (1 or 0: Settings ▸ Keyboard's defaults with the master switch so, nothing
   kept), `OOE_OODOS_LATEST` (the pointer's URL, a `file:` one for a test; empty for none, as
   offline) and `OOE_TEST_STATE` (1: the screen's accessibility title is the machine's state, read only, so a test
@@ -290,7 +306,10 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   in EDIT's Compare (a card whose EDIT has it) ⌥⇧→ copies a difference to the right with the defaults, and selects a
   word once the pane sets it to Ctrl+Shift+→; Shift with → and ← marks EDIT's text, and Shift+Home selects as ⇧⌘←
   does; and on a card with DBGT (oodos's test card `dbgcard.img`, from OODOS 2.14; a release's card skips it),
-  `dbgt levels` on COM1 puts a line at each level in the Debug window and none, nor a marker, in COM1's terminal. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
+  `dbgt levels` on COM1 puts a line at each level in the Debug window and none, nor a marker, in COM1's terminal; and
+  at 800 x 600 (MODE 1) the Mac's pointer is given the USB card at the pixel under it, the picture found by the Integer
+  rule (check 15). With `TEST_RUNNER_OOE_SHOTS=1` it also takes the screen with the CRT look on at 640 x 480 and
+  800 x 600 and off at 800 x 600, printed to the log as base64 PNG (`OOE-UI SHOT` lines), for the record. The card is `TEST_RUNNER_OOE_UI_CARD` (a path or URL, `.img` or
   `.img.gz`) with `TEST_RUNNER_OOE_UI_CARD_SHA256`, else the one the app opens with (the published pointer's: the
   network); `TEST_RUNNER_OOE_UI_APP` may name another app to drive. How a release runs it:
   [docs/mac-releasing.md](../../docs/mac-releasing.md), "An OODOS card in the real app".

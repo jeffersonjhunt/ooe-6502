@@ -5,6 +5,15 @@ tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-r
 
 ## Unreleased
 
+The Mac app's screen (ooe-6502 issue 175): pixel-clear in every mode, 640 x 480 and the OO-2's 800 x 600, with the CRT
+look on or off. Settings ▸ Display (the owner's layout B) holds the CRT Look (also View ▸ CRT Look, ⇧⌘K), Scaling
+(Integer, the default: the largest whole scale that fits, black around it; Sharp: that, smoothed to fill the window;
+Stretch: as before) and Phosphor (Colour, the default, or P1, P3 and P4, the web page's), each kept. The window is
+fitted to a whole multiple of the mode at the start and when the mode or the look changes, so 800 x 600 is no longer
+drawn at 2.4x with uneven columns. The CRT look is now the web page's monitor with its numbers (the case, the glass
+and its rims, the 4% overscan, the halo, 3-point scanlines, the vignette and the reflection), without the old curve
+and bloom. The mouse is mapped in the mode's own pixels, so at 800 x 600 every pixel is reached.
+
 The OO-2's north bridge revision 7 (ooe-6502 issue 165; oo-2's hw/design.md at 88d8830, "Revision 7: the multiplier
 and divider"): `northbridge oo2 rev=7` is revision 6 with ID `$D7` and the multiply and divide unit at
 `$F8D100-$F8D17F`, one copy for each CPU at the same address: unsigned and exact at 16, 32 and 64 bits, DZ and OVF,

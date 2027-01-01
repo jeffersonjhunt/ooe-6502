@@ -96,9 +96,22 @@ final class Emulator: ObservableObject {
     @Published var cartridge: Cartridge?
     /// The Disk II's drives: what is in each, and its light.
     @Published var drives: [DriveState] = [DriveState(), DriveState()]
-    /// The screen through Metal with the CRT look (View ▸ CRT Look); off, Core Graphics as before.
-    @Published var crt = Crt.startsOn {
-        didSet { UserDefaults.standard.set(crt, forKey: Crt.defaultsKey) }
+    /// Settings ▸ Display (ooe-6502 issue 175): the CRT look (also View ▸ CRT Look, ⇧⌘K: one setting), the scaling
+    /// and the phosphor, each kept at once (Display's). The phosphor applies with the look on or off: the Core Graphics
+    /// picture is made through it here, the Metal one in its shader.
+    @Published var crt = Display.startsOn {
+        didSet { Display.defaults.set(crt, forKey: Display.crtKey) }
+    }
+    @Published var scaling = Display.startingScaling {
+        didSet { Display.defaults.set(scaling.rawValue, forKey: Display.scalingKey) }
+    }
+    @Published var phosphor = Display.startingPhosphor {
+        didSet {
+            Display.defaults.set(phosphor.rawValue, forKey: Display.phosphorKey)
+            guard powered, frameImage != nil else { return }
+            videoSeen = .max // the picture made again through the new phosphor, even with the machine halted
+            showVideo()
+        }
     }
     /// Settings ▸ Machine: the dual-816 card's CPU 1 (ooe-6502 issue 114), off by default, kept in UserDefaults (not
     /// under the UI tests' OOE_SUPPORT_DIR). It takes effect at the next power on, or the next machine opened: a
@@ -361,16 +374,17 @@ final class Emulator: ObservableObject {
 
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-    /// A frame the card finished since the last one shown, copied out as a CGImage.
+    /// A frame the card finished since the last one shown, copied out as a CGImage, through the phosphor.
     private func showVideo() {
         let frames = machine.videoFrames
         guard frames != videoSeen else { return }
         videoSeen = frames
         let size = machine.videoSize // the frame's: 640 x 480, or the card's screen mode's (800 x 600)
+        let phosphor = self.phosphor
         let image = machine.withVideoFrame { px -> CGImage? in
-            guard let data = CFDataCreate(nil, px.baseAddress, px.count), let provider = CGDataProvider(data: data) else {
-                return nil
-            }
+            var bytes = Data(buffer: px)
+            if phosphor != .colour { bytes.withUnsafeMutableBytes { phosphor.apply($0.bindMemory(to: UInt8.self)) } }
+            guard let provider = CGDataProvider(data: bytes as CFData) else { return nil }
             return CGImage(width: size.width, height: size.height, bitsPerComponent: 8, bitsPerPixel: 32,
                            bytesPerRow: size.width * 4, space: Self.colorSpace,
                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
@@ -779,7 +793,8 @@ extension Emulator {
     ///   `sdcmds`, the commands the card has started; `disk1`, drive 1's writes;
     /// - `tx`, COM1's transmitter empty (LSR's TEMT); `splash`, the video card's SPLASH (the boot splash playing);
     ///   `cursor`, the OO-2's text cursor's cell (CURX and CURY, "col,row" of its layer's map; "-" on the OO-1),
-    ///   whose blink is the card's, and `curshow`, CURCTL's SHOW;
+    ///   whose blink is the card's, and `curshow`, CURCTL's SHOW; `video`, the last frame's size ("800x600": the
+    ///   card's screen mode); `limits`, the USB card's MAXX and MAXY (absolute mode's);
     /// - and the view's own: `focus`, the screen has the keys (its window key, the view its first responder); `over`,
     ///   the Mac's pointer over the picture.
     func testState(focus: Bool, over: Bool) -> String {
@@ -804,7 +819,8 @@ extension Emulator {
             "abs=\(b(ioPeek(usb + 0x10) & 1 != 0))", "mouse=\(mouse)", "read=\(word(usb + 0x12)),\(word(usb + 0x14))",
             "sd=\(b(machine.sdInfo?.changed ?? false))", "sdbusy=\(b(sdBusy))", "sdcmds=\(machine.sdCommands)",
             "disk1=\(machine.diskWrites(0))", "tx=\(b(ioPeek(com1 + 5) & 0x40 != 0))", "splash=\(ioPeek(video + 0x09) & 1)", "cursor=\(cursor)", "curshow=\(b(is65816 && ioPeek(video + 0x70) & 1 != 0))",
-            "focus=\(b(focus))", "over=\(b(over))",
+            "focus=\(b(focus))", "over=\(b(over))", "video=\(machine.videoSize.width)x\(machine.videoSize.height)",
+            "limits=\(machine.usbMouseLimits.x),\(machine.usbMouseLimits.y)",
         ].joined(separator: " ")
     }
 }
@@ -827,5 +843,30 @@ struct Com1Status: Equatable {
         mouse = t.mouse != .off
         fullScreen = t.alternate
         title = t.title
+    }
+}
+
+/// Settings ▸ Display's choices as UserDefaults keeps them (ooe-6502 issue 175): the CRT look (off by default), the
+/// scaling (Integer) and the phosphor (Colour). OOE_CRT ("1" on, "0" off) starts the look so, for the UI tests and a
+/// measurement, and OOE_DEFAULTS_SUITE names another defaults domain to keep all three in (a UI test's, so a test
+/// run never changes what a person has set).
+enum Display {
+    static let crtKey = "crtLook"
+    static let scalingKey = "screenScaling"
+    static let phosphorKey = "phosphor"
+
+    static var defaults: UserDefaults {
+        let suite = ProcessInfo.processInfo.environment["OOE_DEFAULTS_SUITE"] ?? ""
+        return suite.isEmpty ? .standard : UserDefaults(suiteName: suite) ?? .standard
+    }
+
+    static var startsOn: Bool {
+        if let v = ProcessInfo.processInfo.environment["OOE_CRT"], !v.isEmpty { return v == "1" }
+        return defaults.bool(forKey: crtKey)
+    }
+
+    static var startingScaling: Scaling { defaults.string(forKey: scalingKey).flatMap(Scaling.init(rawValue:)) ?? .integer }
+    static var startingPhosphor: Phosphor {
+        defaults.string(forKey: phosphorKey).flatMap(Phosphor.init(rawValue:)) ?? .colour
     }
 }

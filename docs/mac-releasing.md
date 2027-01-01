@@ -193,6 +193,9 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
     bar: the program, by the name OODOS gives it, or else a full-screen program, has COM1, the mouse on); Send Break
     (⌘.) ends it, the shell saying so and the first screen back; ⌘. at the prompt gives a new prompt. A card whose
     MODE gives no size skips it.
+15. At 800 x 600 (ooe-6502 issue 175): MODE 1 typed at the shell's prompt on the picture, then EDIT; the Mac's pointer
+    hovered at the picture's middle, near each corner and at two more pixels (the picture where the Integer scaling
+    puts it) is given the USB card at that pixel, in the card's units (the pixel scaled to MAXX and MAXY), within one.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the Mac runner, from a pushed branch of the app to test (`main`, or the release's
