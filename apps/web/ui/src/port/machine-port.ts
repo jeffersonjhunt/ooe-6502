@@ -476,7 +476,7 @@ export interface MachinePort {
   stopTyping(): void;
   /**
    * The USB card's own Caps Lock: on from power-up on the OO-1's card and the OO-2's before firmware 1.2, off on
-   * firmware 1.2 (kit oo2/0.14), which keeps none; false without a card. The keyboard sends a letter with Shift when
+   * firmware 1.2 (kits oo2/0.14 to 0.17), which keeps none; false without a card. The keyboard sends a letter with Shift when
    * the host's character's case differs from it, so the host's character comes out.
    */
   usbCapsLock(): boolean;

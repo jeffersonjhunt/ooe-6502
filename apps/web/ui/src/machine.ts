@@ -122,7 +122,7 @@ const OO2: MachineProfile = {
   ioSize: 0x10000,
   usbIo: 0xb000,
   breakKey: true,
-  // The card's firmware 1.2 (kit oo2/0.14) keeps no Caps Lock: letters come as your keyboard makes them.
+  // The card's firmware 1.2 (kits oo2/0.14 to 0.17) keeps no Caps Lock: letters come as your keyboard makes them.
   keyboardNote: "The USB card's keyboard is a US layout; on another layout, Terminal types yours",
   panelBits: 24,
   topram: true,

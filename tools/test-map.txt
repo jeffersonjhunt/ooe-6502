@@ -213,11 +213,10 @@ oo2/0.11/                                       test_capi
 oo2/0.12/LICENSE*                               none
 oo2/0.12/                                       none
 oo2/0.13/                                       test_usb
-# oo2/0.14 (BIOS 0.14: the USB card's firmware 1.2, no Caps Lock in the card) is the web build's and the Mac app's until
-# their own move to a later kit, so `web` and `mac`, and test_usb's apps' typing on it; the OO-2's page carries the
-# font's licence (ui/scripts/copy-core.mjs's licenses.txt), so its LICENSE too.
-oo2/0.14/LICENSE*                               web
-oo2/0.14/                                       test_usb web mac
+# oo2/0.14 (BIOS 0.14: the USB card's firmware 1.2, no Caps Lock in the card) is test_usb's apps' typing on it. The
+# web build and the Mac app were on it until their move to oo2/0.17 (Mac app 1.8; the page with OODOS 2.18).
+oo2/0.14/LICENSE*                               none
+oo2/0.14/                                       test_usb
 # oo2/0.15 (BIOS 0.15: the video card's firmware 1.1, bitmap 256's WIDE) is its suites', the diagnostics' (their slow
 # share in the full check alone), the OO-AP's on the kit, test_capi's switch and test_app_headless's: they run on the
 # latest kit.
@@ -229,9 +228,10 @@ oo2/0.15/                                       test_oo2_kit_15 test_oo2_kit_15_
 oo2/0.16/LICENSE*                               none
 oo2/0.16/                                       test_oo2_kit_16 test_nb_muldiv
 # oo2/0.17 (BIOS 0.17: north bridge revision 7, the multiplier and divider; NB1 taking $D7, the diagnostics' NB10) is
-# its own suite's.
-oo2/0.17/LICENSE*                               none
-oo2/0.17/                                       test_oo2_kit_17
+# its own suite's, and the web build's and the Mac app's, so `web` and `mac`; the OO-2's page carries the font's
+# licence (ui/scripts/copy-core.mjs's licenses.txt), and the Mac app's Resources too, so its LICENSE too.
+oo2/0.17/LICENSE*                               web mac
+oo2/0.17/                                       test_oo2_kit_17 web mac
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap

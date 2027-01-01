@@ -145,8 +145,8 @@ const hex6 = (n) => n.toString(16).toUpperCase().padStart(6, "0");
 check("physicalLong: RAM", m.physicalLong(0x123456) === 0x123456, hex6(m.physicalLong(0x123456)));
 check("physicalLong: the ROM", m.physicalLong(0xff04b5) === 0xff04b5, hex6(m.physicalLong(0xff04b5)));
 check("physicalLong: I/O", m.physicalLong(0xf8b07f) === 0xf8b07f, hex6(m.physicalLong(0xf8b07f)));
-// resolveLong: a label of the ROM's (kit oo2/0.14's monitor_entry, $FF04B8), 24-bit hex in each form, and neither.
-check("resolveLong: a label", m.resolveLong("monitor_entry") === 0xff04b8, String(m.resolveLong("monitor_entry")));
+// resolveLong: a label of the ROM's (kit oo2/0.17's monitor_entry, $FF04F1), 24-bit hex in each form, and neither.
+check("resolveLong: a label", m.resolveLong("monitor_entry") === 0xff04f1, String(m.resolveLong("monitor_entry")));
 check("resolveLong: hex", m.resolveLong("$F8B07F") === 0xf8b07f && m.resolveLong("FF:4B5") === 0xff04b5);
 check("resolveLong: neither", m.resolveLong("NO_SUCH_LABEL") === -1 && m.resolveLong("1234567") === -1);
 
@@ -198,17 +198,15 @@ if (fetchAt >= 0) {
 m.delete();
 
 // The dual-816 card's two CPUs (ooe-6502 issue 113, E1's measurement), with OOE_MEASURE=1 only: the embedded machine
-// made the card's (north bridge revision 6, DMA revision 5, CPU 1's line, started from RAM), each CPU running E1's
+// (kit oo2/0.17's: the card's north bridge, revision 7, DMA revision 5 and CPU 1's line) started from RAM, each CPU running E1's
 // loop on its own data (a load, an add and a store, indexed; a locked 16-bit INC; a JSR to a direct-page read and RTS;
 // two INY, a compare and branches), 60 one-frame budgets. CPU 1 four ways beside CPU 0's loop: the switch off (CPU 0
-// alone, run_core() on revision 6: the machine, not CPU 1, against the prompt's figure on the kit's revision 5); fitted
+// alone, run_core() on revision 7: the machine, not CPU 1); fitted
 // and never started; started and in WAI, where OODOS keeps an idle CPU 1; and busy with the loop of its own (R118-3).
 if (measuring) {
   const text = oo2.FS.readFile("/machines/oo-2.machine", { encoding: "utf8" })
     .replace("name=flash  bios.rom", "name=flash  /roms/bios.rom")
-    .replace("northbridge  oo2  rng_chip=locked", "northbridge  oo2  rev=6  bootsel  rng_chip=locked")
-    .replace("name=dma  irq  rev=4", "name=dma  irq  rev=5")
-    .replace("cpu          w65c816s\n", "cpu          w65c816s\ncpu          w65c816s  name=cpu1\n");
+    .replace("northbridge  oo2  rev=7  rng_chip=locked", "northbridge  oo2  rev=7  bootsel  rng_chip=locked");
   oo2.FS.writeFile("/machines/dual.machine", text);
   const lo = (v) => v & 0xff, hi = (v) => (v >> 8) & 0xff;
   // A CPU's loop at `at`, its data at `data`, its direct page `dp` and stack `stack`.
