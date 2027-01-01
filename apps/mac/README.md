@@ -95,7 +95,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
 - **Apple II mode** (`OneOffEmulator/AppleII.swift`, `Kit/Cartridge.swift`): the app carries no Apple ROM. Apple II ▸ Load
   IIe ROMs… takes the owner's (the 16 KB ROM or its two halves, the character ROM, the Disk II's PROMs, told
   apart by size and contents as `cartridge.ts` does), or the catalog gives its stand-in; they are kept in the
-  app's support folder (`~/Library/Application Support/OO-1/Apple II`) for next time and sent nowhere. Start
+  app's support folder (`~/Library/Application Support/One Off Emulator/Apple II`) for next time and sent nowhere. Start
   Apple IIe, Reset and Reboot are the page's. Two drives each take .woz, .dsk, .do and .po from a file or the
   catalog, with Write-Protect, Save Disk As… (its own format while it fits, else WOZ) and Eject. The picture in
   the mode is the IIe's 560 x 384, as the page shows it.
@@ -167,9 +167,9 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
     the image's. The app reads it at each open of the OO-2 (a plain HTTPS GET, the catalog's generic User-Agent, 10
     seconds' wait at most). `oodos-v2-latest.img.gz` beside it is for people; the app doesn't use it.
   - **The card it names,** for the app's kit, goes in from the support folder, `~/Library/Application Support/One
-    Off Emulator/Cards/oodos2-2.12.img`, its changes and all, with no fetch. The first time, it is fetched, the
+    Off Emulator/Cards/oodos2-<version>.img`, its changes and all, with no fetch. The first time, it is fetched, the
     gzip's sum checked before anything is unzipped, then the image's, and kept there as a new file, with its
-    record beside it (`oodos2-2.12.img.json`, the pointer's JSON). Its changes are written back to it as any card's
+    record beside it (`oodos2-<version>.img.json`, the pointer's JSON). Its changes are written back to it as any card's
     are.
   - **A new OODOS is a new file:** the cards kept before it stay in `Cards/` as they were, the machine's changes
     to them and all; nothing of them is copied to the new card. The subtitle says so the first time, and
@@ -275,7 +275,7 @@ Don't Quit at the unsaved-changes prompt leaves it open and the machine running 
   (that one reads the site's public index); a changed disk's file written back when it is ejected, a quit
   refused at the unsaved-changes prompt leaving the machine's window open and running (⌘Q and the close
   button), the OO-2 opened at launch, its card fetched and booted to `SYSTEM:/>`, `VER` answering
-  `OODOS 2.12`, and File ▸ OO-1 1.0 Kit and OO-2 0.17 Kit switching; a pointer of the test's naming another OODOS for kit 0.17
+  as OODOS (its version isn't checked), and File ▸ OO-1 1.0 Kit and OO-2 0.17 Kit switching; a pointer of the test's naming another OODOS for kit 0.17
   booting that card at launch instead (OOE_UI_CARD's, a candidate's or a card built from oodos main for 0.17;
   skipped without one) (`OOEOO2UITests`, which need the network for the card, and read no published
   pointer), Break (F15, then ⌘. twice) to the ROM's
