@@ -30,7 +30,7 @@
 .set-sec h3 { margin: 0 0 4px; scroll-margin-top: 12px; }
 .set-sec h3:focus { outline: none; }
 .set-sec h3:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
-.set-sec:not(.set-roms):not(.set-display):not(.set-about):not(:has(.row-wrap:not([hidden]))) { display: none; }
+.set-sec:not(.set-roms):not(.set-display):not(.set-about):not(.set-cpu):not(:has(.row-wrap:not([hidden]))) { display: none; }
 .set-about { border-top: 1px solid var(--line2); padding-top: 12px; margin-top: auto; }
 .row { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--line2); }
 .row.plain { border-top: 0; }
