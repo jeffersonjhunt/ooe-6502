@@ -195,7 +195,7 @@ OO-2 on the card and drives EDIT, and BASIC when the card has it, with the Mac's
     MODE gives no size skips it.
 15. At 800 x 600 (ooe-6502 issue 175): MODE 1 typed at the shell's prompt on the picture, then EDIT; the Mac's pointer
     hovered at the picture's middle, near each corner and at two more pixels (the picture where the Integer scaling
-    puts it) is given the USB card at that pixel, in the card's units (the pixel scaled to MAXX and MAXY), within one.
+    puts it) is given the USB card at that pixel, in the card's units (the pixel scaled to MAXX and MAXY), exactly.
 
 Each failure says its check's number; the screenshots of every step, and each check's findings as text, are the
 result bundle's attachments. On the Mac runner, from a pushed branch of the app to test (`main`, or the release's

@@ -419,13 +419,10 @@ struct DisplaySettings: View {
                     caption("Integer: each of the machine's pixels is the same whole number of the display's, with black around the picture. Sharp: that, then smoothed to fill the window. Stretch: fills the window, with some pixels wider than others.")
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Picker("Phosphor", selection: $emulator.phosphor) {
-                        ForEach(Phosphor.allCases) { p in
-                            Label { Text(p.title) } icon: { Image(nsImage: Self.swatch(p)) }.tag(p)
-                        }
+                    // AppKit's own segments: SwiftUI's segmented Picker drops an item's image, and each has its swatch.
+                    LabeledContent("Phosphor") {
+                        PhosphorSegments(selection: $emulator.phosphor).fixedSize()
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("phosphor")
                     caption("Colour, or a monochrome monitor's: P1 green, P3 amber, P4 white (the web page's colours).")
                 }
             }
@@ -439,7 +436,7 @@ struct DisplaySettings: View {
     }
 
     /// A phosphor's swatch for its choice: its colour, or red, green and blue for Colour.
-    private static func swatch(_ p: Phosphor) -> NSImage {
+    static func swatch(_ p: Phosphor) -> NSImage {
         let image = NSImage(size: NSSize(width: 11, height: 11), flipped: false) { rect in
             let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
             if let rgb = p.rgb {
@@ -457,5 +454,43 @@ struct DisplaySettings: View {
         }
         image.isTemplate = false
         return image
+    }
+}
+
+/// The phosphors as a segmented control, each segment its swatch and its title (accessibility: a radio group,
+/// `phosphor`, of radio buttons named by the titles).
+struct PhosphorSegments: NSViewRepresentable {
+    @Binding var selection: Phosphor
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let all = Phosphor.allCases
+        let control = NSSegmentedControl(labels: all.map(\.title), trackingMode: .selectOne, target: context.coordinator,
+                                         action: #selector(Coordinator.changed(_:)))
+        for (i, p) in all.enumerated() {
+            control.setImage(DisplaySettings.swatch(p), forSegment: i)
+            control.setImageScaling(.scaleNone, forSegment: i)
+        }
+        control.setAccessibilityIdentifier("phosphor")
+        control.selectedSegment = all.firstIndex(of: selection) ?? 0
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.parent = self
+        control.selectedSegment = Phosphor.allCases.firstIndex(of: selection) ?? 0
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var parent: PhosphorSegments
+        init(_ parent: PhosphorSegments) { self.parent = parent }
+
+        @objc func changed(_ sender: NSSegmentedControl) {
+            let all = Phosphor.allCases
+            guard all.indices.contains(sender.selectedSegment) else { return }
+            parent.selection = all[sender.selectedSegment]
+        }
     }
 }

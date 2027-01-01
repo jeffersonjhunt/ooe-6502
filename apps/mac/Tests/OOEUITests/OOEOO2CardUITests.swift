@@ -45,7 +45,7 @@
 //  15. at 800 x 600 (ooe-6502 issue 175): MODE 1 typed on the picture, the window fitted to it, then EDIT: the Mac's
 //      pointer hovered at the middle, near each corner and at two more of the picture's pixels, where the picture is
 //      by the Integer rule (ScreenGeometry.swift) for 800 x 600, is given the USB card at that pixel (the app's
-//      state's `mouse`, in the card's units: the pixel scaled to its limits, MAXX and MAXY), within a pixel.
+//      state's `mouse`, in the card's units: the pixel scaled to its limits, MAXX and MAXY), that pixel exactly.
 //
 // The card: OOE_UI_CARD, a path or URL (file: or https:) of an OODOS card image, `.img` or `.img.gz` as a release
 // makes it, with OOE_UI_CARD_SHA256, that file's sha256; the test checks the sum, unzips a gzip and puts the image
@@ -855,8 +855,15 @@ final class OOEOO2CardUITests: XCTestCase {
         let r = integerPicture(in: CGSize(width: f.width * s, height: f.height * s), frame: CGSize(width: 800, height: 600))
         let k = r.width / 800
         note("[15] the screen \(Int(f.width)) x \(Int(f.height)) points at \(s)x: the picture at \(r) device pixels, \(k)x; limits \(machineState(app)["limits"] ?? "?")")
-        for (x, y) in [(400, 300), (2, 2), (797, 2), (2, 597), (797, 597), (123, 456), (640, 100)] {
-            let point = CGVector(dx: (r.minX + (CGFloat(x) + 0.5) * k) / s, dy: (r.minY + (CGFloat(y) + 0.5) * k) / s)
+        // A point inside the pixel's square, in points: a whole one where the square holds one (a pointer's event is
+        // at whole points), else its middle.
+        let inside = { (v: Int, origin: CGFloat) -> CGFloat in
+            let a = (origin + CGFloat(v) * k) / s, b = (origin + CGFloat(v + 1) * k) / s
+            let whole = (a + 0.01).rounded(.up)
+            return whole < b - 0.01 ? whole : (a + b) / 2
+        }
+        for (x, y) in [(400, 300), (2, 2), (797, 2), (2, 597), (797, 597), (123, 456), (641, 101)] {
+            let point = CGVector(dx: inside(x, r.minX), dy: inside(y, r.minY))
             screen.coordinate(withNormalizedOffset: .zero).withOffset(point).hover()
             var got = ""
             let landed = until("[15] the card's mouse at the pixel (\(x),\(y)): \(machineState(app))", bound: 10) {
@@ -864,12 +871,8 @@ final class OOEOO2CardUITests: XCTestCase {
                 got = st["mouse"] ?? ""
                 let at = got.split(separator: ",").compactMap { Int($0) }
                 let lim = (st["limits"] ?? "").split(separator: ",").compactMap { Int($0) }
-                guard at.count == 2, lim.count == 2 else { return false }
-                // The pixel in the card's units, and the one either side of it (a point can fall on its edge).
-                let near = { (v: Int, got: Int, limit: Int, size: Int) in
-                    (v - 1...v + 1).contains { got == $0 * (limit + 1) / size }
-                }
-                return near(x, at[0], lim[0], 800) && near(y, at[1], lim[1], 600)
+                // The pixel in the card's units: scaled to its limits, MAXX and MAXY.
+                return at.count == 2 && lim.count == 2 && at[0] == x * (lim[0] + 1) / 800 && at[1] == y * (lim[1] + 1) / 600
             }
             note("[15] hovered at the pixel (\(x),\(y)): the card was given \(got) \(landed ? "" : "(wrong)")")
         }
