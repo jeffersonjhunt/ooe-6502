@@ -898,7 +898,7 @@ final class OOEOO2CardUITests: XCTestCase {
     /// xcodebuild). The shots are the result's attachments, and each is printed to the log too as base64 PNG, in lines
     /// "OOE-UI SHOT <name> <n>/<count> <text>", since a Mac runner's guest is deleted with its result bundle.
     func testScreenshotsOfTheScreenForTheRecord() throws {
-        guard ProcessInfo.processInfo.environment["OOE_SHOTS"] == "1" else { throw XCTSkip("OOE_SHOTS=1 takes these") }
+        guard recordShots else { throw XCTSkip("OOE_SHOTS=1 takes these") }
         let (app, screen, _) = try boot()
         defer { keepNotes("screen-shots-notes") }
         func shoot(_ name: String) {
@@ -908,15 +908,7 @@ final class OOEOO2CardUITests: XCTestCase {
             a.name = name
             a.lifetime = .keepAlways
             add(a)
-            let text = shot.pngRepresentation.base64EncodedString()
-            let size = 4000, count = (text.count + size - 1) / size
-            var i = text.startIndex, n = 1
-            while i < text.endIndex {
-                let j = text.index(i, offsetBy: size, limitedBy: text.endIndex) ?? text.endIndex
-                print("OOE-UI SHOT \(name) \(n)/\(count) \(text[i..<j])")
-                i = j
-                n += 1
-            }
+            logScreenshot(shot, name)
             note("shot \(name): the screen \(Int(screen.frame.width)) x \(Int(screen.frame.height)) points at \(devicePixelsPerPoint)x, \(machineState(app)["video"] ?? "?")")
         }
         // The same commands as the web page's shots: the screen cleared, VER and the system's commands listed.

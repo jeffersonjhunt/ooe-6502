@@ -270,10 +270,12 @@ final class OOEUITests: XCTestCase {
         XCTAssertEqual(pane.crt(), crt, "the CRT Look switch didn't change")
         XCTAssertEqual(pane.chosen("scaling", ["Integer", "Sharp", "Stretch"]), scaling)
         XCTAssertEqual(pane.chosen("phosphor", ["Colour", "P1", "P3", "P4"]), phosphor)
-        let shot = XCTAttachment(screenshot: pane.window.screenshot())
+        let paneShot = pane.window.screenshot()
+        let shot = XCTAttachment(screenshot: paneShot)
         shot.name = "settings-display"
         shot.lifetime = .keepAlways
         add(shot)
+        if recordShots { logScreenshot(paneShot, "settings-display") }
         XCTAssertTrue(eventually(5) { app.images["screen"].label.contains("CRT") == crt }, app.images["screen"].label)
 
         // Quit (⌘Q: the OO-1 with nothing unsaved quits at once), and launch again.
