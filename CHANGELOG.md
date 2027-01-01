@@ -14,7 +14,9 @@ back on.
 The card the app falls back on is OODOS 2.18's (`apps/mac/OneOffEmulator/oo2-card.json`, for kit `oo2/0.17`; 1.7
 named 2.16's, for kit `oo2/0.16`): it goes in only offline, or with a bad pointer, and no card kept for the kit. While
 the published pointer names a card for another kit (OODOS 2.17, for kit `oo2/0.16`), the app keeps to its own card for
-`oo2/0.17` and its subtitle says so. The kits are `oo1/1.0` and `oo2/0.17`.
+`oo2/0.17` and its subtitle says so. The kits are `oo1/1.0` and `oo2/0.17`. The 1.8 beta (build 202701010534)
+was accepted with OODOS 2.18's card on 2027-01-01; the release's app differs from it only in having no "beta"
+label (the card checks' test was fixed after it: EDIT.APP and BASIC.APP are in `/Applications` from OODOS 2.18).
 
 The Mac app's screen (ooe-6502 issue 175): pixel-clear in every mode, 640 x 480 and the OO-2's 800 x 600, with the CRT
 look on or off. Settings ▸ Display (the owner's layout B) holds the CRT Look (also View ▸ CRT Look, ⇧⌘K), Scaling
