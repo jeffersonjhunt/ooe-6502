@@ -104,6 +104,12 @@ export interface CoreMachine {
   cpuState(cpu: number): number;
   /** The debugger's step of either CPU: run()'s why. */
   stepCpu(cpu: number): number;
+  /** The emulator's own fetch breakpoints (ooe-6502 issue 127): armed at a 24-bit PBR:PC, either CPU. */
+  addBreakpoint(addr: number): boolean;
+  removeBreakpoint(addr: number): boolean;
+  clearBreakpoints(): void;
+  /** -1, or halted at one: the CPU that fetched in bits 24 and up, its PBR:PC below. */
+  breakpointHit(): number;
   /** What A0-A23 carry for a 24-bit address (W4's: a 65C816's). */
   physicalLong(addr: number): number;
   /** A label or 24-bit hex to its address, or -1 (W4's). */
@@ -400,6 +406,14 @@ export class WasmPort implements MachinePort {
 
   stepCpu(cpu: number): void {
     if (this.powered) this.m?.stepCpu(cpu);
+  }
+
+  addBreakpoint(addr: number): void {
+    if (this.wide) this.m?.addBreakpoint(addr & 0xffffff);
+  }
+
+  clearBreakpoints(): void {
+    if (this.wide) this.m?.clearBreakpoints();
   }
 
   /** CPU 1 as the frame finds it: null unless it is fitted. */

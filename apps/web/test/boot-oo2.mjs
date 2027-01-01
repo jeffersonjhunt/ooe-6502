@@ -179,11 +179,14 @@ if (measuring) { // a measurement of the host as much as the core: asked for, ne
 }
 
 // A fetch breakpoint at a 24-bit ROM address (the Console card's revision 2): the monitor's loop's fetch, from the
-// trace, halts the CPU with PBR:PC on it, and the lamps show it (A0-A23 lit to match).
+// trace, halts the CPU with PBR:PC on it, and the lamps show it (A0-A23 lit to match). Armed as the page arms one: the
+// card's registers, and the emulator's own breakpoint (addBreakpoint, ooe-6502 issue 127), since on kit oo2/0.17's
+// north bridge with MONSEL 0 the ROM's fetches never reach the backplane for the card's compare to see.
 if (fetchAt >= 0) {
   const at = m.physicalLong(fetchAt);
   for (let i = 0; i < 3; ++i) m.cardWrite(0x08 + i, (at >> (8 * i)) & 0xff); // BPADDR
   m.cardWrite(0x0b, 0x03); // BPCTRL: ENABLE, FETCH
+  check("breakpoint: the emulator's armed", m.addBreakpoint(fetchAt));
   for (let i = 0; i < 60 && !m.halted(); ++i) m.run(FRAME);
   const h = m.regs816();
   check("breakpoint: it halts", m.halted());

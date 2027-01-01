@@ -36,6 +36,13 @@
  * debugger's step of either CPU (Session::step_cpu(): with the card halted, CONT's instructions until that CPU has made
  * one), its why as run()'s. A trace row's flags have bit 6 (64) for a cycle of CPU 1's.
  *
+ * The emulator's own fetch breakpoints (Session 0.13.0, ooe-6502 issue 127, as the Mac app's C API 0.14.0 has them):
+ * addBreakpoint(addr) arms one at a 24-bit PBR:PC for either CPU, removeBreakpoint(addr) and clearBreakpoints() disarm,
+ * and breakpointHit() is -1, or, halted at one, the CPU that fetched there in bits 24 and up and its PBR:PC below. A
+ * match halts the Console card as its own compare would (STATUS's hit, LADDR, LDATA, LSTAT), where the card can't see
+ * the fetch: on the dual-816 card's north bridge (kit oo2/0.16 on) with MONSEL 0 the CPU card's RAM and flash cycles
+ * never reach the backplane, as on the real card. False (none armed) on a 6502 machine or one with no Console card.
+ *
  * speeds() is the toolbar's list, in the machine's order: its file's `speeds` line, else the default (1,020,484,
  * "native", "max"); each entry a clock in Hz, "native" or "max", as the page's Clock is.
  *
@@ -292,6 +299,21 @@ namespace
         {
             const Registers816 &r = session_->regs816(cpu);
             return Regs816{r.pc, r.pbr, r.a, r.x, r.y, r.s, r.d, r.dbr, r.p, r.e};
+        }
+        bool add_breakpoint(uint32_t addr) { return session_ && session_->add_breakpoint(addr & 0xffffffu); }
+        bool remove_breakpoint(uint32_t addr) { return session_ && session_->remove_breakpoint(addr & 0xffffffu); }
+        void clear_breakpoints()
+        {
+            if (session_)
+                session_->clear_breakpoints();
+        }
+        double breakpoint_hit() const
+        {
+            unsigned cpu = 0;
+            uint32_t addr = 0;
+            if (!session_ || !session_->breakpoint_hit(cpu, addr))
+                return -1;
+            return static_cast<double>(cpu) * 0x1000000 + (addr & 0xffffffu);
         }
         unsigned cpu_state(unsigned cpu) const
         {
@@ -985,6 +1007,10 @@ EMSCRIPTEN_BINDINGS(oo1)
         .function("regs816Cpu", &WebMachine::regs816_cpu)
         .function("cpuState", &WebMachine::cpu_state)
         .function("stepCpu", &WebMachine::step_cpu)
+        .function("addBreakpoint", &WebMachine::add_breakpoint)
+        .function("removeBreakpoint", &WebMachine::remove_breakpoint)
+        .function("clearBreakpoints", &WebMachine::clear_breakpoints)
+        .function("breakpointHit", &WebMachine::breakpoint_hit)
         .function("error", &WebMachine::error)
         .function("run", &WebMachine::run)
         .function("lastCycles", &WebMachine::last_cycles)

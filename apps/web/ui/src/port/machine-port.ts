@@ -447,6 +447,15 @@ export interface MachinePort {
    * one CPU, gets CONT's one instruction.
    */
   stepCpu(cpu: number): void;
+  /**
+   * The emulator's own fetch breakpoint (ooe-6502 issue 127, as the Mac app's): one at a 24-bit PBR:PC, asked before each
+   * instruction of either CPU; a match halts the Console card there as its own compare would (STATUS's hit, LADDR,
+   * LDATA, LSTAT). On the dual-816 card's north bridge with MONSEL 0 (after a reset, as on the real card) the CPU card's
+   * RAM and flash cycles never reach the backplane, so the card's compare can't see such a fetch. The OO-2's alone:
+   * nothing on the OO-1's. clearBreakpoints() disarms every one.
+   */
+  addBreakpoint(addr: number): void;
+  clearBreakpoints(): void;
   /** Stop the frame loop and let go of the backend. */
   close(): void;
 
