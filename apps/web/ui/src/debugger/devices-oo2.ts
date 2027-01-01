@@ -101,7 +101,7 @@ export function oo2DevicesView(port: MachinePort) {
     h("p", { class: "hint" }, "Module B at $F8B000: the keyboard, the mouse and four gamepads."),
     h("h4", {}, "Real-time clock ", clock.status),
     clock.rows,
-    h("p", { class: "hint" }, "The north bridge's DS3231, its timebase and its random source, at $F8D000 (ID $D5): RTCCTL +$07, SEC-YEAR +$10-$16, RTCREG and RTCDATA +$17-$18, RNGST, RNGCNT and RNGDATA +$19-$1B, MSS +$1C-$1D, TBCTL and MS0-MS3 +$28-$2C."),
+    h("p", { class: "hint" }, "The north bridge's DS3231, its timebase and its random source, at $F8D000 (ID $D7): RTCCTL +$07, SEC-YEAR +$10-$16, RTCREG and RTCDATA +$17-$18, RNGST, RNGCNT and RNGDATA +$19-$1B, MSS +$1C-$1D, TBCTL and MS0-MS3 +$28-$2C."),
   );
 
   const none = (s: { rows: HTMLElement; status: HTMLElement }, what: string) => {

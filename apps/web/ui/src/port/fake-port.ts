@@ -126,6 +126,12 @@ export class FakePort implements MachinePort {
   stepCpu(cpu: number): void {
     this.calls.push(["stepCpu", cpu]);
   }
+  addBreakpoint(addr: number): void {
+    this.calls.push(["addBreakpoint", addr]);
+  }
+  clearBreakpoints(): void {
+    this.calls.push(["clearBreakpoints"]);
+  }
   setSwitches(swr: number): void {
     this.calls.push(["setSwitches", swr]);
   }

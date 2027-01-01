@@ -69,3 +69,19 @@ test("a card that isn't the one pinned stays out: the row says why, and power-on
   await expect(said(page)).toContainText("SD: no card", { timeout: BOOT_BOUND });
   await expect(said(page)).toHaveText(/\*$/, { timeout: BOOT_BOUND });
 });
+
+// The CPU card section (ooe-6502 issue 114), on kit oo2/0.17's dual-816 card: it shows in Settings, and its CPU 1
+// switch, On, fits the second CPU at the next power on, where OODOS starts it and its boot says so.
+test("settings: the CPU card section shows, and its CPU 1 switch starts two CPUs", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("./");
+  await cardIn(page);
+  await openSettings(page);
+  await expect(page.getByTestId("settings-cpu")).toBeVisible();
+  const on = page.getByTestId("cpu1-row").getByRole("button", { name: "On", exact: true });
+  await on.click();
+  await expect(on).toHaveAttribute("aria-pressed", "true");
+  await powerOn(page);
+  await expect(said(page)).toContainText(PROMPT, { timeout: 60_000 });
+  await onScreen(page, /2 CPUs/);
+});

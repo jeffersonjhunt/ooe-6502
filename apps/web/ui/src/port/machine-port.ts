@@ -447,6 +447,15 @@ export interface MachinePort {
    * one CPU, gets CONT's one instruction.
    */
   stepCpu(cpu: number): void;
+  /**
+   * The emulator's own fetch breakpoint (ooe-6502 issue 127, as the Mac app's): one at a 24-bit PBR:PC, asked before each
+   * instruction of either CPU; a match halts the Console card there as its own compare would (STATUS's hit, LADDR,
+   * LDATA, LSTAT). On the dual-816 card's north bridge with MONSEL 0 (after a reset, as on the real card) the CPU card's
+   * RAM and flash cycles never reach the backplane, so the card's compare can't see such a fetch. The OO-2's alone:
+   * nothing on the OO-1's. clearBreakpoints() disarms every one.
+   */
+  addBreakpoint(addr: number): void;
+  clearBreakpoints(): void;
   /** Stop the frame loop and let go of the backend. */
   close(): void;
 
@@ -476,7 +485,7 @@ export interface MachinePort {
   stopTyping(): void;
   /**
    * The USB card's own Caps Lock: on from power-up on the OO-1's card and the OO-2's before firmware 1.2, off on
-   * firmware 1.2 (kit oo2/0.14), which keeps none; false without a card. The keyboard sends a letter with Shift when
+   * firmware 1.2 (kits oo2/0.14 to 0.17), which keeps none; false without a card. The keyboard sends a letter with Shift when
    * the host's character's case differs from it, so the host's character comes out.
    */
   usbCapsLock(): boolean;

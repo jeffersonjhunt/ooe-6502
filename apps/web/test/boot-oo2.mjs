@@ -145,8 +145,8 @@ const hex6 = (n) => n.toString(16).toUpperCase().padStart(6, "0");
 check("physicalLong: RAM", m.physicalLong(0x123456) === 0x123456, hex6(m.physicalLong(0x123456)));
 check("physicalLong: the ROM", m.physicalLong(0xff04b5) === 0xff04b5, hex6(m.physicalLong(0xff04b5)));
 check("physicalLong: I/O", m.physicalLong(0xf8b07f) === 0xf8b07f, hex6(m.physicalLong(0xf8b07f)));
-// resolveLong: a label of the ROM's (kit oo2/0.14's monitor_entry, $FF04B8), 24-bit hex in each form, and neither.
-check("resolveLong: a label", m.resolveLong("monitor_entry") === 0xff04b8, String(m.resolveLong("monitor_entry")));
+// resolveLong: a label of the ROM's (kit oo2/0.17's monitor_entry, $FF04F1), 24-bit hex in each form, and neither.
+check("resolveLong: a label", m.resolveLong("monitor_entry") === 0xff04f1, String(m.resolveLong("monitor_entry")));
 check("resolveLong: hex", m.resolveLong("$F8B07F") === 0xf8b07f && m.resolveLong("FF:4B5") === 0xff04b5);
 check("resolveLong: neither", m.resolveLong("NO_SUCH_LABEL") === -1 && m.resolveLong("1234567") === -1);
 
@@ -179,11 +179,14 @@ if (measuring) { // a measurement of the host as much as the core: asked for, ne
 }
 
 // A fetch breakpoint at a 24-bit ROM address (the Console card's revision 2): the monitor's loop's fetch, from the
-// trace, halts the CPU with PBR:PC on it, and the lamps show it (A0-A23 lit to match).
+// trace, halts the CPU with PBR:PC on it, and the lamps show it (A0-A23 lit to match). Armed as the page arms one: the
+// card's registers, and the emulator's own breakpoint (addBreakpoint, ooe-6502 issue 127), since on kit oo2/0.17's
+// north bridge with MONSEL 0 the ROM's fetches never reach the backplane for the card's compare to see.
 if (fetchAt >= 0) {
   const at = m.physicalLong(fetchAt);
   for (let i = 0; i < 3; ++i) m.cardWrite(0x08 + i, (at >> (8 * i)) & 0xff); // BPADDR
   m.cardWrite(0x0b, 0x03); // BPCTRL: ENABLE, FETCH
+  check("breakpoint: the emulator's armed", m.addBreakpoint(fetchAt));
   for (let i = 0; i < 60 && !m.halted(); ++i) m.run(FRAME);
   const h = m.regs816();
   check("breakpoint: it halts", m.halted());
@@ -198,17 +201,15 @@ if (fetchAt >= 0) {
 m.delete();
 
 // The dual-816 card's two CPUs (ooe-6502 issue 113, E1's measurement), with OOE_MEASURE=1 only: the embedded machine
-// made the card's (north bridge revision 6, DMA revision 5, CPU 1's line, started from RAM), each CPU running E1's
+// (kit oo2/0.17's: the card's north bridge, revision 7, DMA revision 5 and CPU 1's line) started from RAM, each CPU running E1's
 // loop on its own data (a load, an add and a store, indexed; a locked 16-bit INC; a JSR to a direct-page read and RTS;
 // two INY, a compare and branches), 60 one-frame budgets. CPU 1 four ways beside CPU 0's loop: the switch off (CPU 0
-// alone, run_core() on revision 6: the machine, not CPU 1, against the prompt's figure on the kit's revision 5); fitted
+// alone, run_core() on revision 7: the machine, not CPU 1); fitted
 // and never started; started and in WAI, where OODOS keeps an idle CPU 1; and busy with the loop of its own (R118-3).
 if (measuring) {
   const text = oo2.FS.readFile("/machines/oo-2.machine", { encoding: "utf8" })
     .replace("name=flash  bios.rom", "name=flash  /roms/bios.rom")
-    .replace("northbridge  oo2  rng_chip=locked", "northbridge  oo2  rev=6  bootsel  rng_chip=locked")
-    .replace("name=dma  irq  rev=4", "name=dma  irq  rev=5")
-    .replace("cpu          w65c816s\n", "cpu          w65c816s\ncpu          w65c816s  name=cpu1\n");
+    .replace("northbridge  oo2  rev=7  rng_chip=locked", "northbridge  oo2  rev=7  bootsel  rng_chip=locked");
   oo2.FS.writeFile("/machines/dual.machine", text);
   const lo = (v) => v & 0xff, hi = (v) => (v >> 8) & 0xff;
   // A CPU's loop at `at`, its data at `data`, its direct page `dp` and stack `stack`.

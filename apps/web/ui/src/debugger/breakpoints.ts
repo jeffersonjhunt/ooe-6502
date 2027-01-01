@@ -33,6 +33,12 @@
  * every breakpoint is typed as a CPU address or label ("monitor_entry", "FF04B5", "FF:4B5") and turned into what
  * A0-A23 carry for it (the port's physical(), the core's physicalLong), and none is refused: there is no bank 8
  * rule, and nothing above BPADDR's reach. Saved breakpoints are the page's own, by its storage prefix.
+ *
+ * On the OO-2 a fetch breakpoint is the emulator's own too (the port's addBreakpoint(), ooe-6502 issue 127, as the Mac
+ * app's): on the dual-816 card's north bridge (kit oo2/0.16 on) the card's compare never sees a fetch from the CPU
+ * card's RAM or flash while MONSEL is 0, as after a reset on the real card, so the emulator halts the card there as the
+ * compare would, the hit read as the card's. The card's compare stays for what the backplane carries (I/O, reads and
+ * writes). An NMI one is the card's alone: the emulator doesn't pull /NMI itself.
  */
 
 import { CARD, type MachinePort } from "../port/machine-port";
@@ -248,6 +254,7 @@ export class Breakpoints {
   /** Write the armed breakpoint (or none) to the card: after arming, and after a power cycle. */
   write(): void {
     const b = this.get(this.armed);
+    if (this.wide) this.port.clearBreakpoints();
     if (!b) {
       this.port.cardWrite(CARD.BPCTRL, 0);
       return;
@@ -255,6 +262,7 @@ export class Breakpoints {
     this.port.cardWrite(CARD.BPCTRL, 0); // never armed on a half-written address
     for (let i = 0; i < 3; ++i) this.port.cardWrite(CARD.BPADDR + i, (b.physical >> (8 * i)) & 0xff);
     this.port.cardWrite(CARD.BPCTRL, bpctrl(b));
+    if (this.wide && b.fetch && !b.nmi) this.port.addBreakpoint(b.cpu ?? b.physical); // the emulator's own: PBR:PC
   }
 
   /** STATUS says a breakpoint fired: the cycle it latched. null if not. */

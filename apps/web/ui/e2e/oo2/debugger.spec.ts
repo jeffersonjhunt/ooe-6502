@@ -20,7 +20,7 @@ async function atMonitor(page: Page): Promise<void> {
 
 const pc = (page: Page) => page.getByTestId("reg-pc").textContent();
 
-// The ROM's banks as the CPU sees them (oo-2's backplane/bios/bios.cfg and backplane.inc; kit oo2/0.14's labels):
+// The ROM's banks as the CPU sees them (oo-2's backplane/bios/bios.cfg and backplane.inc; kit oo2/0.17's labels):
 // page 0, the core, fixed at $FF; slot 0 ($FC) the monitor; slot 1 ($FD) the driver pages; slot 2 ($FE). At the `*`
 // the monitor isn't always in $FF: while the boot splash still plays, its key loop (key, $FC008A) polls keyhit ($FF)
 // and between keys far-calls the cards page's splash_poll ($FD0340) to ask whether the splash is over; only after it
@@ -53,18 +53,18 @@ test("CPU tab: PBR:PC in the ROM's bank, native mode; halted, Step goes one inst
 test("a fetch breakpoint at a 24-bit ROM address halts there; the hit, PC and the panel's lamps agree; Run goes on", async ({ page }) => {
   await atMonitor(page);
   await page.locator('[data-tab="bps"]').click();
-  await page.getByTestId("bp-input").fill("putc"); // the monitor's, at $FF0790 (kit oo2/0.14's labels)
+  await page.getByTestId("bp-input").fill("putc"); // the monitor's, at $FF07FC (kit oo2/0.17's labels)
   await page.getByTestId("bp-add").click();
   const row = page.getByTestId("bp-row");
-  await expect(row).toContainText("putc $FF0790");
+  await expect(row).toContainText("putc $FF07FC");
   await expect(row).toHaveAttribute("data-armed", "true");
   await onTerminal(page);
   await page.keyboard.type("A"); // the monitor echoes it through putc
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
-  await expect(page.getByTestId("bp-hit-text")).toHaveText(/^hit: FF0790 {2}data [0-9A-F]{2} {2}fetch$/);
-  await expect(page.getByTestId("readout-addr")).toHaveText("FF0790"); // A0-A23 lit as the card latched it
+  await expect(page.getByTestId("bp-hit-text")).toHaveText(/^hit: FF07FC {2}data [0-9A-F]{2} {2}fetch$/);
+  await expect(page.getByTestId("readout-addr")).toHaveText("FF07FC"); // A0-A23 lit as the card latched it
   await page.locator('[data-tab="cpu"]').click();
-  await expect(page.getByTestId("reg-pc")).toHaveText("FF:0790");
+  await expect(page.getByTestId("reg-pc")).toHaveText("FF:07FC");
   await page.screenshot({ path: `test-results/oo2-debugger-bp-${test.info().project.name}.png` });
   await page.locator('[data-tab="bps"]').click();
   await page.getByRole("radio", { name: "None armed" }).check(); // disarm, or it stops at the next character
@@ -77,7 +77,7 @@ test("a fetch breakpoint at a 24-bit ROM address halts there; the hit, PC and th
 // I/O only while the splash plays (its key loop asks the video card, by splash_poll, whether the splash is over);
 // after it, getc polls the key ring in RAM, which the interrupts fill, and a read finds no I/O cycle at all. So the
 // trace is read halted, at a write breakpoint on COM1's THR ($F86000, oo-2's backplane.inc): the echo of a typed key
-// stops in com1_putc ($FF0612) on its store to the serial card, those cycles the trace's newest, splash or not.
+// stops in com1_putc ($FF065C) on its store to the serial card, those cycles the trace's newest, splash or not.
 test("Bus trace: the monitor's fetches as FF:xxxx, and the serial card's block in bank $F8 as I/O", async ({ page }) => {
   await atMonitor(page);
   await page.locator('[data-tab="bps"]').click();

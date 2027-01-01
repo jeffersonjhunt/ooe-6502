@@ -23,6 +23,10 @@ async function setSwitches(page: Page, value: number) {
 
 test("HALT stops the CPU: the address latched is 24 bits; CONT steps through the ROM's code, A23 lit; HALT up runs again", async ({ page }) => {
   await atMonitor(page);
+  // MONSEL 1 first ($F8D04D, the north bridge's), as a program on the real card would: on the dual-816 card (kit
+  // oo2/0.17) CPU 0's RAM and flash cycles reach the backplane, where the panel sees them, only as MONSEL's copies.
+  await typeLine(page, "F8D04D: 01");
+  await expect(said(page)).toHaveText(/F8D04D: 01\nF8D04D: [0-9A-F]{2}\n\*$/, { timeout: 10_000 }); // the byte it held
   await ctl(page, "halt").click();
   await expect(page.getByTestId("status")).toHaveText(/HALTED/);
   await expect.poll(() => lamp(page, "HALT")).toBe(1);
