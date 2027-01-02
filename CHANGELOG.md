@@ -15,7 +15,9 @@ card's store without a size. The apps stay on `oo2/0.17` until OODOS 2.19's card
   arguments refused with nothing drawn. On firmware 1.0 and 1.1 SCOLS is `E_UNKNOWN`.
 - **The sound card's firmware 1.1** (`fw=1.1`): DP_FWVER 1.1, DP_FEATURES byte 3 bit 5 (LONG): a sample over 32 KB
   plays whole, a one-shot to its last byte and a looped one from its start and then its loop, its loop points
-  anywhere in it, on a ring of wave RAM of the voice's own refilled from the store as it plays.
+  anywhere in it, on a ring of wave RAM of the voice's own refilled from the store as it plays. A looped play of a
+  sample of 32 KB or less whose loop starts after its first byte goes on the ring too, so it plays its opening once,
+  then its loop, as a long one does (ooe-6502 issue 187); firmware 1.0 still plays its loop alone.
 - **32 MB of card memory** on either card (`mem=32`, DP_MEMSIZE 512); without `mem=`, 8 MB as the kits before.
 
 ## Mac app 1.8 (2026-12-31, with OODOS 2.18)

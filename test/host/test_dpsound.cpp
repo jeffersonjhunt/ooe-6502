@@ -873,6 +873,49 @@ TEST(a_long_sample_plays_whole)
     CHECK(hz > 950 && hz < 1050);
 }
 
+TEST(a_looped_sample_plays_its_start_then_its_loop)
+{
+    // Firmware 1.1: a looped sample well under 32 KB, its loop starting after its first byte, plays its opening once,
+    // then its loop and only its loop, as a long one does (oo-2's hw/design.md, "Long samples"; ooe-6502 issue 187).
+    // 8 KB at 16,000 Hz: its opening 4 KB a square of 64 bytes a period (250 Hz, 0.256 s), its loop from 4,096 to
+    // its end a square of 16 (1,000 Hz). A table of the loop alone starts in the loop and never plays the opening.
+    Card k(S::FW_1_1);
+    auto wave = square(4096, 64);
+    const auto loop = square(4096, 16);
+    wave.insert(wave.end(), loop.begin(), loop.end());
+    CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(20), le32(8192), {0, 0}, le16(16000), le32(4096), le32(8192)}), wave)
+                 .status,
+             0);
+    CHECK_EQ(k.status(F::DP_EFFECT_DEF, cat({{5, 1}, le16(20), le16(0), {1}, le16(0), le16(0), le16(0)})), 0);
+    CHECK_EQ(k.call(F::DP_PLAY, {5, 255, 128, 1, 0, 0, 2}, 0x33).status, 0);
+    auto t = k.tap(F::SRC_EFFECTS, 200); // its opening's first 200 ms
+    CHECK(peak(t, 0) > 500);
+    double hz = crossings_hz(t, 0);
+    CHECK(hz > 235 && hz < 265);
+    if (!(hz > 235 && hz < 265))
+        std::printf("  the opening: %.1f Hz\n", hz);
+    // From 0.3 s, past the opening, a second: nearly four times round the loop. The opening's half-periods are runs of
+    // 96 frames of one sign at 48 kHz, the loop's 24: no run longer than the loop's (a margin for the edges: 40) says
+    // the opening never came back, and the crossings say the loop is what plays.
+    run_ms(k.c, 100);
+    t = k.tap(F::SRC_EFFECTS, 1000);
+    CHECK(peak(t, 0) > 500);
+    size_t longest = 0, run = 0;
+    for (size_t i = 2; i < t.size(); i += 2) // the left channel's runs of one sign
+    {
+        run = (t[i] >= 0) == (t[i - 2] >= 0) ? run + 1 : 0;
+        longest = std::max(longest, run);
+    }
+    CHECK(longest < 40);
+    if (longest >= 40)
+        std::printf("  a run of %zu frames of one sign: the opening played again\n", longest);
+    hz = crossings_hz(t, 0);
+    CHECK(hz > 950 && hz < 1050);
+    if (!(hz > 950 && hz < 1050))
+        std::printf("  the loop: %.1f Hz\n", hz);
+    CHECK_EQ(k.count(F::EV_VOICE_DONE), 0u); // looped: it plays on
+}
+
 TEST(the_machine_line)
 {
     std::string error;

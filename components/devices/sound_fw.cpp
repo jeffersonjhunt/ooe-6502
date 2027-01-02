@@ -879,13 +879,13 @@ namespace ooe::emu
         }
     }
 
-    bool SoundFw::cache_sample(unsigned slot, int voice)
+    bool SoundFw::cache_sample(unsigned slot, bool looped, int voice)
     {
         // The sample into wave RAM, if it isn't there: a table of the next power of two (1 KB at least), at a
         // place of its size; the least recently used samples no voice plays are put out for room.
         Sample &s = sample_info_[slot];
         s.used = ++cache_clock_;
-        if (long_sample(slot)) // firmware 1.1: no table of it, but room for the voice's ring (doc_voice_start())
+        if (long_sample(slot, looped)) // firmware 1.1: no table of it, but room for the voice's ring (doc_voice_start())
             return (voice >= 0 && doc_rings_[static_cast<size_t>(voice)].page >= 0) || wave_room(RING_PAGES, -1) >= 0;
         if (s.page >= 0)
             return true;
@@ -920,7 +920,13 @@ namespace ooe::emu
 
     // --- long samples (firmware 1.1) ----------------------------------------------------------------------
 
-    bool SoundFw::long_sample(unsigned slot) const { return long_ && samples_[slot].len > LONG_FROM; }
+    bool SoundFw::long_sample(unsigned slot, bool looped) const
+    {
+        // A looped play of a sample whose loop starts after its first byte, whatever its length: from its start, then
+        // its loop (oo-2's hw/design.md, "Long samples"), which a table, looping only the whole of itself, can't.
+        const Sample &s = sample_info_[slot];
+        return long_ && (samples_[slot].len > LONG_FROM || (looped && s.loop_end && s.loop_start > 0));
+    }
 
     void SoundFw::ring_release(unsigned v)
     {
@@ -1027,7 +1033,7 @@ namespace ooe::emu
             port_.doc_write(0xE1, 31 << 1); // all 32 oscillators: the bank's rate
             doc_all_ = true;
         }
-        const bool ring = long_sample(slot);
+        const bool ring = long_sample(slot, voices_[v].looped);
         if (ring && doc_rings_[v].page < 0)
         {
             const int at = wave_room(RING_PAGES, -1); // cache_sample() said there is room
@@ -1089,7 +1095,7 @@ namespace ooe::emu
             if (boot_.active)
                 return E_BUSY; // the ES5503 is the boot sound's while it plays
         }
-        if (!sid && !cache_sample(static_cast<unsigned>(smp_slot)))
+        if (!sid && !cache_sample(static_cast<unsigned>(smp_slot), d.def[3] == 1))
             return E_BUSY; // wave RAM all in use by voices playing: refused before any voice is stolen
         uint8_t sh = 0, se = 0;
         const int v = give_voice(sid, prio, sh, se);
@@ -1555,7 +1561,8 @@ namespace ooe::emu
                 // The sample at the note's pitch: its rate x 2^((note - its root) / 12), as the Hz say.
                 const int sl = inst_sample(mv.inst);
                 const unsigned slot = sl < 0 ? 0u : static_cast<unsigned>(sl);
-                if (sl >= 0 && samples_[slot].used && sample_info_[slot].ready && cache_sample(slot, mv.phys))
+                if (sl >= 0 && samples_[slot].used && sample_info_[slot].ready &&
+                    cache_sample(slot, inst_loop(mv.inst) == 1, mv.phys))
                 {
                     const double root = 440.0 * 16.0 * std::pow(2.0, (static_cast<int>(inst_note(mv.inst)) - 69) / 12.0);
                     Voice &x = voices_[static_cast<size_t>(mv.phys)];
