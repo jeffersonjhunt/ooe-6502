@@ -3,7 +3,7 @@
  * @brief The OO-2's sound card on the device protocol (dp_sound.h): its identity, the protocol's common behaviour
  * on it (READY, handles, transfers, IDENTIFY, events), the typed handles' rules, the commands at their class
  * numbers, a .sid through the 6510, an ES5503 sample, a stream, music, MOD playback (sound_mod.h), BOOTSOUND, the
- * reset, and the machine's line.
+ * reset, firmware 1.1's long samples, and the machine's line.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * The card alone is driven as test_dp_base drives the base: host_command() and host_events() for the records,
@@ -75,7 +75,7 @@ namespace
     {
         S c;
         std::vector<Event> seen;
-        Card() { CHECK(up(c)); }
+        explicit Card(S::Firmware fw = S::FW_1_0) : c(fw) { CHECK(up(c)); }
         void take()
         {
             for (auto &e : c.host_events())
@@ -783,6 +783,95 @@ TEST(a_mod_that_ends_on_its_first_row_says_so)
 }
 
 // --- on the machine ----------------------------------------------------------------------------------------
+
+// --- long samples (firmware 1.1, oo-2's hw/design.md, "Long samples"; ooe-6502 issue 185) ----------------------
+
+TEST(a_long_sample_plays_whole)
+{
+    // Firmware 1.1's LONG: a sample over 32 KB, the ES5503's largest table, plays whole. 40 KB at 16,000 Hz is
+    // 2.56 s: its first 32 KB (2.048 s) a square of 64 bytes a period (250 Hz), its tail a square of 32 (500 Hz), which
+    // firmware 1.0 never plays (its first 32 KB only). Then a looped one, its loop from 36 KB to its end (a square of
+    // 16 bytes, 1,000 Hz), past 32 KB: its start plays first, then its loop and only its loop, on past its end.
+    Card k(S::FW_1_1);
+    CHECK_EQ(k.c.peek(dp::FEATURES + 3) & F::FEAT2_LONG, F::FEAT2_LONG);
+    auto head = square(32768, 64);
+    const auto tail = square(8192, 32);
+    auto once = head;
+    once.insert(once.end(), tail.begin(), tail.end());
+    CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(20), le32(40960), {0, 0}, le16(16000), le32(0), le32(0)}), once).status,
+             0);
+    CHECK_EQ(k.status(F::DP_EFFECT_DEF, cat({{5, 1}, le16(20), le16(0), {0}, le16(0), le16(0), le16(0)})), 0);
+    CHECK_EQ(k.call(F::DP_PLAY, {5, 255, 128, 1, 0, 0, 2}, 0x33).status, 0);
+    auto t = k.tap(F::SRC_EFFECTS, 200); // its start
+    CHECK(peak(t, 0) > 500);
+    double hz = crossings_hz(t, 0);
+    CHECK(hz > 235 && hz < 265);
+    run_ms(k.c, 1900); // to 2.1 s: into the tail
+    CHECK_EQ(k.count(F::EV_VOICE_DONE), 0u);
+    t = k.tap(F::SRC_EFFECTS, 300); // 2.1-2.4 s
+    CHECK(peak(t, 0) > 500);
+    hz = crossings_hz(t, 0);
+    CHECK(hz > 470 && hz < 530);
+    if (!(hz > 470 && hz < 530))
+        std::printf("  the tail: %.1f Hz\n", hz);
+    CHECK(k.until_event(F::EV_VOICE_DONE)); // at its end, 2.56 s
+    CHECK_EQ(k.first(F::EV_VOICE_DONE).tag, 0x33);
+    t = k.tap(F::SRC_EFFECTS, 50);
+    CHECK(peak(t, 0) < 50); // and silent after it
+
+    // Looped: 36 KB of 250 Hz, then the loop, 4 KB of 1,000 Hz, from 36,864 to 40,960.
+    auto looped = square(36864, 64);
+    const auto loop = square(4096, 16);
+    looped.insert(looped.end(), loop.begin(), loop.end());
+    CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(21), le32(40960), {0, 0}, le16(16000), le32(36864), le32(40960)}),
+                    looped)
+                 .status,
+             0);
+    CHECK_EQ(k.status(F::DP_EFFECT_DEF, cat({{6, 1}, le16(21), le16(0), {1}, le16(0), le16(0), le16(0)})), 0);
+    CHECK_EQ(k.call(F::DP_PLAY, {6, 255, 128, 1, 0, 0, 2}, 0x34).status, 0);
+    t = k.tap(F::SRC_EFFECTS, 200); // its start, not its loop
+    hz = crossings_hz(t, 0);
+    CHECK(hz > 235 && hz < 265);
+    run_ms(k.c, 2800); // to 3 s: past its end (2.56 s), three times round its loop (0.256 s)
+    t = k.tap(F::SRC_EFFECTS, 300);
+    CHECK(peak(t, 0) > 500);
+    hz = crossings_hz(t, 0);
+    CHECK(hz > 950 && hz < 1050); // the loop's alone: a loop from anywhere else would mix in the start's 250 Hz
+    if (!(hz > 950 && hz < 1050))
+        std::printf("  the loop: %.1f Hz\n", hz);
+    CHECK_EQ(k.count(F::EV_VOICE_DONE), 1u); // the first's alone: the looped one plays on
+
+    // A loop that ends before the sample does: 36 KB of 250 Hz, the loop 2 KB of 1,000 Hz (36,864 to 38,912, its end
+    // not played: the short samples' rule), then a 2 KB tail of 125 Hz (64 bytes high, 64 low) that is never played.
+    // Played after the loop's first pass it would come at 38,912 of the sample (2.432 s at 16,000 Hz), one 125 Hz
+    // half-period a run of 192 frames of one sign at 48 kHz; the loop's half-periods are 24. So from 2.35 s, past the
+    // start's last 250 Hz, to 2.95 s no run of one sign is longer than the loop's (a margin for the edges: 40).
+    Card k2(S::FW_1_1);
+    auto tailed = square(36864, 64);
+    const auto loop2 = square(2048, 16), never = square(2048, 128);
+    tailed.insert(tailed.end(), loop2.begin(), loop2.end());
+    tailed.insert(tailed.end(), never.begin(), never.end());
+    CHECK_EQ(k2.load(F::DP_SAMPLE_LOAD, cat({le16(22), le32(40960), {0, 0}, le16(16000), le32(36864), le32(38912)}),
+                     tailed)
+                 .status,
+             0);
+    CHECK_EQ(k2.status(F::DP_EFFECT_DEF, cat({{7, 1}, le16(22), le16(0), {1}, le16(0), le16(0), le16(0)})), 0);
+    CHECK_EQ(k2.call(F::DP_PLAY, {7, 255, 128, 1, 0, 0, 2}, 0x35).status, 0);
+    run_ms(k2.c, 2350);
+    t = k2.tap(F::SRC_EFFECTS, 600);
+    CHECK(peak(t, 0) > 500);
+    size_t longest = 0, run = 0;
+    for (size_t i = 2; i < t.size(); i += 2) // the left channel's runs of one sign
+    {
+        run = (t[i] >= 0) == (t[i - 2] >= 0) ? run + 1 : 0;
+        longest = std::max(longest, run);
+    }
+    CHECK(longest < 40);
+    if (longest >= 40)
+        std::printf("  a run of %zu frames of one sign: the tail played\n", longest);
+    hz = crossings_hz(t, 0);
+    CHECK(hz > 950 && hz < 1050);
+}
 
 TEST(the_machine_line)
 {

@@ -4,7 +4,7 @@
  * @file dp_sound.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's sound card (module $A, ID $A3) on the device protocol's base: revision 3's inside, MOD added.
- * @version 0.1.0
+ * @version 0.2.0
  * @date 2026-12-03
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -22,7 +22,13 @@
  * The class's own registers (+$000-$07E) are none: they read $FF; +$07F is the ID. DP_FEATURES: byte 0 FWUPDATE,
  * WIDE and SELFTEST (READ and APERTURE clear: data goes in, never out, and there is no aperture); byte 2 revision
  * 3's FEATURES; byte 3 TONE, SIDMODEL, FWUPDATE and MOD (SNES reserved, 0). The top 64 KB of card memory are the
- * card's own (EFFECT_LOAD's table, which has no handle), so MEM_INFO's total is 8 MB less 64 KB.
+ * card's own (EFFECT_LOAD's table, which has no handle), so MEM_INFO's total is the store less 64 KB.
+ *
+ * The store (the machine line's `mem=`): 8 MB, DP_MEMSIZE 128, the kits oo2/0.1-0.17's (no `mem=`), or 32 MB,
+ * DP_MEMSIZE 512 (`mem=32`; kit oo2/0.18 on, oo-2 issue 51). The firmware (`fw=`; oo-2's hw/design.md, "The card's
+ * firmware versions"): 1.0, the kits oo2/0.1-0.17's (no `fw=`), a sample's first 32 KB played; or 1.1, LONG
+ * (DP_FEATURES byte 3 bit 5, DP_FWVER 1.1; kit oo2/0.18 on, oo-2 issue 67), a sample of any length played whole,
+ * its loop anywhere in it (sound_fw.h's set_long_samples()).
  *
  * Time: the card is caught up at every IRQ check, as revision 3's was (it keeps no events of its own for the
  * scheduler); its sound runs on the codec's clock whatever the host's.
@@ -48,8 +54,15 @@ namespace ooe::emu
                                              SoundFw::FEAT2_MOD;
         /// SELFTEST's class bits: 0 the store, 1 wave RAM, 2 the SIDs, 3 the codec's loop.
         static constexpr uint32_t SELFTEST_BITS = 0x0F;
+        /// The firmware (the machine line's `fw=`): 1.0, or 1.1 with long samples (FEAT2_LONG).
+        enum Firmware : unsigned
+        {
+            FW_1_0,
+            FW_1_1,
+        };
 
-        DpSound();
+        /// `mem_mb` the store, 8 or 32 MB.
+        explicit DpSound(Firmware fw = FW_1_0, unsigned mem_mb = 8);
         ~DpSound() override;
 
         bool scheduled() const override { return false; } ///< caught up at every IRQ check (above)

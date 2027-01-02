@@ -18,22 +18,27 @@ namespace ooe::emu
         uint8_t lo(uint32_t v) { return static_cast<uint8_t>(v); }
         uint8_t hi(uint32_t v) { return static_cast<uint8_t>(v >> 8); }
 
-        DpCard::Identity video_identity(DpVideo::Firmware fw)
+        DpCard::Identity video_identity(DpVideo::Firmware fw, unsigned mem_mb)
         {
             DpCard::Identity i;
             i.id = DpVideo::ID;
             i.cls = dp::CLASS_VIDEO;
             i.device = DpVideo::DEVICE;
             i.hwrev = 1;
-            i.memsize = 128; // 8 MB
+            i.memsize = static_cast<uint16_t>(mem_mb * 16); // 64 KB units: 128 for 8 MB, 512 for 32 MB
             i.features[0] = dp::F_FWUPDATE | dp::F_READ | dp::F_WIDE | dp::F_APERTURE | dp::F_SELFTEST; // $1F
             i.features[2] = DpVideo::F_DRAW | DpVideo::F_APPLE | DpVideo::F_MODES | DpVideo::F_CURSOR |
                             DpVideo::F_POINTER; // SNES reserved
-            if (fw == DpVideo::FW_1_1) // bitmap 256's WIDE (oo-2 issue 36)
+            if (fw >= DpVideo::FW_1_1) // bitmap 256's WIDE (oo-2 issue 36)
             {
                 i.fw_minor = 1;
                 i.features[2] |= DpVideo::F_WIDE256 | DpVideo::F_BANK; // and BANK surfaces
                 i.bank = true;
+            }
+            if (fw >= DpVideo::FW_1_2) // SCOLS (oo-2 issue 42)
+            {
+                i.fw_minor = 2;
+                i.features[3] = DpVideo::F3_SCOLS;
             }
             i.name = "OO-2 video";
             i.run_base = 0;
@@ -114,8 +119,8 @@ namespace ooe::emu
         return b;
     }
 
-    DpVideo::DpVideo(Firmware fw)
-        : DpCard(video_identity(fw)), wide_fw_(fw == FW_1_1), front_(size_t{WIDTH} * HEIGHT, raster::BLACK), back_(size_t{WIDTH} * HEIGHT, raster::BLACK)
+    DpVideo::DpVideo(Firmware fw, unsigned mem_mb)
+        : DpCard(video_identity(fw, mem_mb)), wide_fw_(fw >= FW_1_1), scols_fw_(fw >= FW_1_2), front_(size_t{WIDTH} * HEIGHT, raster::BLACK), back_(size_t{WIDTH} * HEIGHT, raster::BLACK)
     {
         plan();
     }
@@ -895,6 +900,8 @@ namespace ooe::emu
             return 24;
         case DRAWTEXT:
             return static_cast<int>(dp::ARGS_MAX); // 15 and up to 237 codes
+        case SCOLS:
+            return scols_fw_ ? 26 : -1;
         case VSYNC:
             return 0;
         case APPLE_CHARS:
@@ -906,7 +913,7 @@ namespace ooe::emu
 
     unsigned DpVideo::class_results(uint8_t op) const
     {
-        return op == SURF_ALLOC ? 6 : op == SURF_INFO ? 15 : 0;
+        return op == SURF_ALLOC ? 6 : op == SURF_INFO ? 15 : op == SCOLS && scols_fw_ ? 4 : 0;
     }
 
     void DpVideo::class_names(const Command &c, std::vector<uint16_t> &out) const
@@ -922,6 +929,15 @@ namespace ooe::emu
         case DRAWTEXT: // the destination or font at +6
             out.push_back(c.u16(0));
             out.push_back(c.u16(6));
+            break;
+        case SCOLS: // the destination, the texture, the list, and the colormap with CMAP
+            out.push_back(c.u16(0));
+            if (!scols_fw_)
+                break;
+            out.push_back(c.u16(2));
+            out.push_back(c.u16(4));
+            if (c.args[22] & SC_CMAP)
+                out.push_back(c.u16(24));
             break;
         default:
             out.push_back(c.u16(0));
@@ -949,6 +965,13 @@ namespace ooe::emu
             return drawline(c, r);
         case DRAWTEXT:
             return drawtext(c, r);
+        case SCOLS:
+            if (!scols_fw_)
+            {
+                r.status = dp::E_UNKNOWN; // firmware 1.0 and 1.1
+                return Outcome::Done;
+            }
+            return scols(c, r);
         case VSYNC:
             return vsync(r);
         case APPLE_CHARS:
@@ -1265,6 +1288,82 @@ namespace ooe::emu
                 }
             }
         }
+        return Outcome::Done;
+    }
+
+    DpCard::Outcome DpVideo::scols(const Command &c, Reply &r)
+    {
+        // Refused, nothing drawn: the destination not an I8 surface; a handle that isn't one; the list too short or
+        // the colormap; N or a reserved flag (hw/design.md, "Scaled columns").
+        Handle *d = nullptr;
+        if ((r.status = surface(c.u16(0), d)))
+            return Outcome::Done;
+        if (d->format != FMT_I8)
+        {
+            r.status = E_FORMAT;
+            return Outcome::Done;
+        }
+        const uint8_t flags = c.args[22], key = c.args[23];
+        const Handle *tex = handle(c.u16(2)), *list = handle(c.u16(4));
+        const Handle *cmap = (flags & SC_CMAP) ? handle(c.u16(24)) : nullptr;
+        if (!tex || !list || ((flags & SC_CMAP) && !cmap))
+        {
+            r.status = dp::E_HANDLE;
+            return Outcome::Done;
+        }
+        const uint64_t first = c.u32(6), n = c.u16(10);
+        if (first + n * SC_SIZE > list->size || (cmap && cmap->size < 256))
+        {
+            r.status = dp::E_RANGE;
+            return Outcome::Done;
+        }
+        const uint32_t texels = c.u16(20);
+        if (texels < 1 || texels > 256 || (flags & ~(SC_KEY | SC_CMAP)))
+        {
+            r.status = dp::E_PARAM;
+            return Outcome::Done;
+        }
+        // The view, inside the destination: what is drawn is inside both.
+        const int64_t vx = c.u16(12), vy = c.u16(14), vw = c.u16(16), vh = c.u16(18);
+        const int64_t cx0 = vx, cy0 = vy, cx1 = std::min<int64_t>(vx + vw, d->width),
+                      cy1 = std::min<int64_t>(vy + vh, d->height);
+        uint8_t *m = memory();
+        unsigned drawn = 0, skipped = 0;
+        for (uint64_t k = 0; k < n; ++k)
+        {
+            const uint8_t *e = m + list->addr + first + k * SC_SIZE;
+            auto get16 = [e](unsigned at) { return static_cast<uint32_t>(e[at] | e[at + 1] << 8); };
+            const int64_t x = static_cast<int16_t>(get16(SC_X)), y = static_cast<int16_t>(get16(SC_Y));
+            const int64_t w = get16(SC_W), h = get16(SC_H);
+            const uint64_t at = get16(SC_TEX) | uint64_t{get16(SC_TEX + 2)} << 16;
+            const uint64_t t0 = get16(SC_T0), t1 = get16(SC_T1);
+            if (at + t1 > tex->size || t0 > t1 || t1 > texels)
+            {
+                ++skipped; // a bad entry: the rest drawn
+                continue;
+            }
+            ++drawn;
+            if (!w || !h || t0 == t1)
+                continue;
+            // The rows drawn: the run's, floor(T0 H / N) to floor(T1 H / N) - 1, then those inside the view and
+            // the surface; the columns X to X + W - 1, the same.
+            const int64_t r0 = std::max<int64_t>(static_cast<int64_t>(t0) * h / texels, cy0 - vy - y);
+            const int64_t r1 = std::min<int64_t>(static_cast<int64_t>(t1) * h / texels, cy1 - vy - y);
+            const int64_t px0 = std::max<int64_t>(vx + x, cx0), px1 = std::min<int64_t>(vx + x + w, cx1);
+            if (px0 >= px1)
+                continue;
+            for (int64_t row = r0; row < r1; ++row)
+            {
+                const uint8_t texel = m[tex->addr + at + static_cast<uint64_t>((texels * row + texels - 1) / h)];
+                if ((flags & SC_KEY) && texel == key)
+                    continue;
+                const uint8_t pixel = cmap ? m[cmap->addr + texel] : texel;
+                uint8_t *line = m + d->addr + static_cast<uint64_t>(vy + y + row) * d->pitch;
+                std::fill(line + px0, line + px1, pixel);
+            }
+        }
+        r.u16(drawn);
+        r.u16(skipped);
         return Outcome::Done;
     }
 

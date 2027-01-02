@@ -795,6 +795,7 @@ namespace ooe::emu
         if (x.use == V_FREE)
             return;
         silence_voice(v);
+        ring_release(v);
         const uint8_t handle = x.handle, effect = x.effect;
         const bool effect_voice = x.use == V_EFFECT;
         x = Voice{};
@@ -844,21 +845,8 @@ namespace ooe::emu
         port_.sid_write(chip, r + 4, static_cast<uint8_t>(s[2] & ~0x08u)); // its control (the test bit kept 0)
     }
 
-    bool SoundFw::cache_sample(unsigned slot)
+    int SoundFw::wave_room(unsigned pages, int keep)
     {
-        // The sample into wave RAM, if it isn't there: a table of the next power of two (1 KB at least), at a
-        // place of its size; the least recently used samples no voice plays are put out for room.
-        Sample &s = sample_info_[slot];
-        s.used = ++cache_clock_;
-        if (s.page >= 0)
-            return true;
-        const Object &o = samples_[slot];
-        // (A sample longer than the ES5503's largest table, 32 KB, plays its first 32 KB: the model's limit.)
-        const size_t region = std::min<size_t>(s.loop_end ? s.loop_end - s.loop_start : o.len, 32768);
-        uint8_t size = 2;
-        while ((256u << size) < region && size < 7)
-            ++size;
-        const unsigned pages = 1u << size;
         const unsigned lo = boot_.active ? 320 : 0; // the boot sound's samples, while it plays
         for (;;)
         {
@@ -867,30 +855,14 @@ namespace ooe::emu
                 bool free = true;
                 for (unsigned i = 0; i < pages && free; ++i)
                     free = !wave_pages_[at + i];
-                if (!free)
-                    continue;
-                for (unsigned i = 0; i < pages; ++i)
-                    wave_pages_[at + i] = true;
-                s.page = static_cast<int>(at);
-                s.size = size;
-                // The table: a one-shot's bytes then $00 (the chip stops there); a loop's region, repeated.
-                std::vector<uint8_t> table(256u << size, 0);
-                if (s.loop_end)
-                    for (size_t i = 0; i < table.size(); ++i)
-                        table[i] = wave_byte(s, o.at + s.loop_start + i % region);
-                else if (!host_)
-                    std::copy(store_ + o.at, store_ + o.at + std::min<size_t>(o.len, table.size()), table.begin());
-                else
-                    for (size_t i = 0; i < std::min<size_t>(o.len, table.size()); ++i)
-                        table[i] = wave_byte(s, o.at + i);
-                port_.doc_ram(at * 256u, table.data(), table.size());
-                return true;
+                if (free)
+                    return static_cast<int>(at);
             }
             // Put out the least recently used sample that no voice is playing.
             int lru = -1;
             for (unsigned k = 0; k < SAMPLE_SLOTS; ++k)
             {
-                if (k == slot || sample_info_[k].page < 0)
+                if (static_cast<int>(k) == keep || sample_info_[k].page < 0)
                     continue;
                 bool playing = false;
                 for (unsigned v = SID_VOICES; v < VOICES; ++v)
@@ -899,12 +871,134 @@ namespace ooe::emu
                     lru = static_cast<int>(k);
             }
             if (lru < 0)
-                return false;
+                return -1;
             Sample &out = sample_info_[static_cast<size_t>(lru)];
             for (unsigned i = 0; i < (1u << out.size); ++i)
                 wave_pages_[static_cast<size_t>(out.page) + i] = false;
             out.page = -1;
         }
+    }
+
+    bool SoundFw::cache_sample(unsigned slot, int voice)
+    {
+        // The sample into wave RAM, if it isn't there: a table of the next power of two (1 KB at least), at a
+        // place of its size; the least recently used samples no voice plays are put out for room.
+        Sample &s = sample_info_[slot];
+        s.used = ++cache_clock_;
+        if (long_sample(slot)) // firmware 1.1: no table of it, but room for the voice's ring (doc_voice_start())
+            return (voice >= 0 && doc_rings_[static_cast<size_t>(voice)].page >= 0) || wave_room(RING_PAGES, -1) >= 0;
+        if (s.page >= 0)
+            return true;
+        const Object &o = samples_[slot];
+        // (A sample longer than the ES5503's largest table, 32 KB, plays its first 32 KB: firmware 1.0's limit.)
+        const size_t region = std::min<size_t>(s.loop_end ? s.loop_end - s.loop_start : o.len, 32768);
+        uint8_t size = 2;
+        while ((256u << size) < region && size < 7)
+            ++size;
+        const unsigned pages = 1u << size;
+        const int found = wave_room(pages, static_cast<int>(slot));
+        if (found < 0)
+            return false;
+        const unsigned at = static_cast<unsigned>(found);
+        for (unsigned i = 0; i < pages; ++i)
+            wave_pages_[at + i] = true;
+        s.page = found;
+        s.size = size;
+        // The table: a one-shot's bytes then $00 (the chip stops there); a loop's region, repeated.
+        std::vector<uint8_t> table(256u << size, 0);
+        if (s.loop_end)
+            for (size_t i = 0; i < table.size(); ++i)
+                table[i] = wave_byte(s, o.at + s.loop_start + i % region);
+        else if (!host_)
+            std::copy(store_ + o.at, store_ + o.at + std::min<size_t>(o.len, table.size()), table.begin());
+        else
+            for (size_t i = 0; i < std::min<size_t>(o.len, table.size()); ++i)
+                table[i] = wave_byte(s, o.at + i);
+        port_.doc_ram(at * 256u, table.data(), table.size());
+        return true;
+    }
+
+    // --- long samples (firmware 1.1) ----------------------------------------------------------------------
+
+    bool SoundFw::long_sample(unsigned slot) const { return long_ && samples_[slot].len > LONG_FROM; }
+
+    void SoundFw::ring_release(unsigned v)
+    {
+        Ring &r = doc_rings_[v];
+        if (r.page >= 0)
+            for (unsigned i = 0; i < RING_PAGES; ++i)
+                wave_pages_[static_cast<size_t>(r.page) + i] = false;
+        r = Ring{};
+    }
+
+    void SoundFw::ring_drop_all()
+    {
+        for (unsigned v = SID_VOICES; v < VOICES; ++v)
+            if (doc_rings_[v].page >= 0)
+            {
+                silence_voice(v);
+                doc_rings_[v] = Ring{};
+            }
+    }
+
+    void SoundFw::ring_restart(unsigned v)
+    {
+        Ring &r = doc_rings_[v];
+        r.fed = r.wraps = 0;
+        r.last = 0;
+        ring_feed(v, true);
+    }
+
+    void SoundFw::ring_feed(unsigned v, bool from_top)
+    {
+        // Where the oscillators are in the sample: their passes through the ring, and their index in it (from the
+        // chip's accumulator, at resolution 7: index = accumulator >> (9 + 7 - size)).
+        Ring &r = doc_rings_[v];
+        const Voice &x = voices_[v];
+        if (r.page < 0 || x.sample < 0)
+            return;
+        const unsigned o = 2 * (v - SID_VOICES);
+        const uint32_t index =
+            from_top ? 0 : std::min<uint32_t>(port_.doc_accumulator(o) >> (16 - RING_SIZE), RING_PERIOD);
+        if (index < r.last)
+            ++r.wraps;
+        r.last = index;
+        const uint64_t at = r.wraps * RING_PERIOD + index;
+        // Fed up to a period ahead of them, less a margin: what is written is always what they have passed.
+        const uint64_t to = at + RING_PERIOD - 64;
+        const Sample &s = sample_info_[static_cast<size_t>(x.sample)];
+        const Object &ob = samples_[static_cast<size_t>(x.sample)];
+        // A looped sample goes back at its loop's end, not its own (the loop end is exclusive, as the short
+        // samples' table takes it): its bytes from the start to the loop's end, then the loop's again and again.
+        const uint64_t region = s.loop_end ? uint64_t{s.loop_end} - s.loop_start : 0;
+        const uint64_t end = region ? uint64_t{s.loop_end} : ob.len;
+        const uint32_t base = static_cast<uint32_t>(r.page) * 256u;
+        std::vector<uint8_t> run; // the ring's bytes written, a run at a time
+        uint32_t run_at = 0;
+        const auto flush = [&] {
+            if (!run.empty())
+                port_.doc_ram(base + run_at, run.data(), run.size());
+            run.clear();
+        };
+        for (; r.fed < to; ++r.fed)
+        {
+            const uint64_t q = r.fed;
+            uint8_t b = 0; // past a one-shot's end: $00, where the oscillators halt
+            if (q < end)
+                b = wave_byte(s, ob.at + static_cast<size_t>(q));
+            else if (region)
+                b = wave_byte(s, ob.at + s.loop_start + static_cast<size_t>((q - end) % region));
+            const uint32_t slot = static_cast<uint32_t>(q % RING_PERIOD);
+            if (run.empty() || slot != run_at + run.size())
+            {
+                flush();
+                run_at = slot;
+            }
+            run.push_back(b);
+            if (slot == 0) // the ring's first byte and its last are one place in it
+                port_.doc_ram(base + RING_PERIOD, &b, 1);
+        }
+        flush();
     }
 
     void SoundFw::doc_voice_volume(unsigned v, uint32_t level)
@@ -924,7 +1018,8 @@ namespace ooe::emu
 
     void SoundFw::doc_voice_start(unsigned v, unsigned slot, uint32_t rate)
     {
-        // Its two oscillators (even left, odd right) on the sample's table, at `rate` samples a second.
+        // Its two oscillators (even left, odd right) on the sample's table, at `rate` samples a second. A long
+        // sample (firmware 1.1): on the voice's own ring, running free, fed from the sample's start.
         const Sample &s = sample_info_[slot];
         const unsigned o = 2 * (v - SID_VOICES);
         if (!doc_all_)
@@ -932,10 +1027,25 @@ namespace ooe::emu
             port_.doc_write(0xE1, 31 << 1); // all 32 oscillators: the bank's rate
             doc_all_ = true;
         }
-        const uint64_t f = static_cast<uint64_t>(rate) * (1u << (16 - s.size)) / DOC_RATE_32;
+        const bool ring = long_sample(slot);
+        if (ring && doc_rings_[v].page < 0)
+        {
+            const int at = wave_room(RING_PAGES, -1); // cache_sample() said there is room
+            if (at >= 0)
+            {
+                for (unsigned i = 0; i < RING_PAGES; ++i)
+                    wave_pages_[static_cast<size_t>(at) + i] = true;
+                doc_rings_[v].page = at;
+            }
+        }
+        else if (!ring)
+            ring_release(v); // a short sample on a voice that had a ring
+        const int page = ring ? doc_rings_[v].page : s.page;
+        const uint8_t size = ring ? RING_SIZE : s.size;
+        const uint64_t f = static_cast<uint64_t>(rate) * (1u << (16 - size)) / DOC_RATE_32;
         const uint16_t freq = static_cast<uint16_t>(std::min<uint64_t>(f, 0xFFFF));
-        const uint8_t table = static_cast<uint8_t>((s.page >= 256 ? 0x40 : 0) | s.size << 3 | 7);
-        const uint8_t mode = voices_[v].looped ? 0 : DOC_ONESHOT;
+        const uint8_t table = static_cast<uint8_t>((page >= 256 ? 0x40 : 0) | size << 3 | 7);
+        const uint8_t mode = voices_[v].looped || ring ? 0 : DOC_ONESHOT;
         for (const unsigned q : {o, o + 1})
         {
             const uint8_t ch = doc_channel(v, q);
@@ -943,7 +1053,13 @@ namespace ooe::emu
             port_.doc_write(static_cast<uint8_t>(0x00 + q), static_cast<uint8_t>(freq));
             port_.doc_write(static_cast<uint8_t>(0x20 + q), static_cast<uint8_t>(freq >> 8));
             port_.doc_write(static_cast<uint8_t>(0xC0 + q), table);
-            port_.doc_write(static_cast<uint8_t>(0x80 + q), static_cast<uint8_t>(s.page & 0xFF));
+            port_.doc_write(static_cast<uint8_t>(0x80 + q), static_cast<uint8_t>(page & 0xFF));
+        }
+        if (ring)
+        {
+            if (doc_rings_[v].page < 0)
+                return; // no room after all: its oscillators stay halted, and the voice ends
+            ring_restart(v);
         }
         doc_voice_volume(v, voices_[v].attack ? 0 : 255);
         for (const unsigned q : {o, o + 1}) // from the top, together
@@ -1024,6 +1140,10 @@ namespace ooe::emu
 
     void SoundFw::voices_ms()
     {
+        for (unsigned v = SID_VOICES; v < VOICES; ++v) // the long samples' rings, behind their oscillators
+            if (doc_rings_[v].page >= 0 && voices_[v].use != V_FREE &&
+                !(port_.doc_read(static_cast<uint8_t>(0xA0 + 2 * (v - SID_VOICES))) & DOC_HALT))
+                ring_feed(v);
         for (unsigned v = 0; v < VOICES; ++v)
         {
             Voice &x = voices_[v];
@@ -1435,7 +1555,7 @@ namespace ooe::emu
                 // The sample at the note's pitch: its rate x 2^((note - its root) / 12), as the Hz say.
                 const int sl = inst_sample(mv.inst);
                 const unsigned slot = sl < 0 ? 0u : static_cast<unsigned>(sl);
-                if (sl >= 0 && samples_[slot].used && sample_info_[slot].ready && cache_sample(slot))
+                if (sl >= 0 && samples_[slot].used && sample_info_[slot].ready && cache_sample(slot, mv.phys))
                 {
                     const double root = 440.0 * 16.0 * std::pow(2.0, (static_cast<int>(inst_note(mv.inst)) - 69) / 12.0);
                     Voice &x = voices_[static_cast<size_t>(mv.phys)];
@@ -2297,7 +2417,10 @@ namespace ooe::emu
                 if (mv.doc_held) // a sample halted by the pause: its oscillators again (the ES5503 starts them from the top)
                 {
                     const unsigned v = static_cast<unsigned>(mv.phys), o = 2 * (v - SID_VOICES);
-                    const uint8_t mode = voices_[v].looped ? 0 : DOC_ONESHOT;
+                    const bool ring = doc_rings_[v].page >= 0; // a long sample: its ring from the top too
+                    if (ring)
+                        ring_restart(v);
+                    const uint8_t mode = voices_[v].looped || ring ? 0 : DOC_ONESHOT;
                     for (const unsigned q : {o, o + 1})
                         port_.doc_write(static_cast<uint8_t>(0xA0 + q), static_cast<uint8_t>(mode | doc_channel(v, q)));
                     mv.doc_held = false;
@@ -2413,6 +2536,7 @@ namespace ooe::emu
                 for (unsigned s = 0; s < SAMPLE_SLOTS; ++s)
                     free_object(samples_[s]);
                 std::fill(sample_info_.begin(), sample_info_.end(), Sample{});
+                ring_drop_all();
                 wave_pages_.fill(false);
             }
             reply(tag, OK);
@@ -2650,6 +2774,7 @@ namespace ooe::emu
             f.reset();
         std::fill(sample_info_.begin(), sample_info_.end(), Sample{});
         effects_def_.fill(EffectDef{});
+        ring_drop_all();
         wave_pages_.fill(false);
         for (auto &b : blocks_)
             b.reset();

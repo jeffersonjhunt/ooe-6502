@@ -3,6 +3,21 @@
 The Mac app's releases (One Off Emulator, tags `mac-<version>`), newest first. Each version's full notes are on its
 tag's Gitea release; how a release is made is [docs/mac-releasing.md](docs/mac-releasing.md).
 
+## Unreleased
+
+Kit `oo2/0.18` (ooe-6502 issue 185; oo-2's hw/design.md, pull requests 79 and 80): kit 0.17's machine with
+`dpvideo ... fw=1.2 mem=32` and `dpsound ... fw=1.1 mem=32`, and ROM BIOS 0.18, whose diagnostics name the sound
+card's store without a size. The apps stay on `oo2/0.17` until OODOS 2.19's card. Its suite is `test_oo2_kit_18`.
+
+- **The video card's firmware 1.2** (`fw=1.2`): DP_FWVER 1.2, DP_FEATURES byte 3 bit 0, and SCOLS (`$45`), a list of
+  scaled columns read from card memory and drawn into an I8 surface in one command, by the spec's pixel rule, with
+  T0-T1 runs, KEY and CMAP, clipped to its view and the surface; bad entries skipped and counted in the reply, bad
+  arguments refused with nothing drawn. On firmware 1.0 and 1.1 SCOLS is `E_UNKNOWN`.
+- **The sound card's firmware 1.1** (`fw=1.1`): DP_FWVER 1.1, DP_FEATURES byte 3 bit 5 (LONG): a sample over 32 KB
+  plays whole, a one-shot to its last byte and a looped one from its start and then its loop, its loop points
+  anywhere in it, on a ring of wave RAM of the voice's own refilled from the store as it plays.
+- **32 MB of card memory** on either card (`mem=32`, DP_MEMSIZE 512); without `mem=`, 8 MB as the kits before.
+
 ## Mac app 1.8 (2026-12-31, with OODOS 2.18)
 
 Kit `oo2/0.17` in place of `oo2/0.16`: the OO-2's north bridge revision 7 and its multiply and divide unit, ROM BIOS

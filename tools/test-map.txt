@@ -232,6 +232,10 @@ oo2/0.16/                                       test_oo2_kit_16 test_nb_muldiv
 # licence (ui/scripts/copy-core.mjs's licenses.txt), and the Mac app's Resources too, so its LICENSE too.
 oo2/0.17/LICENSE*                               web mac
 oo2/0.17/                                       test_oo2_kit_17 web mac
+# oo2/0.18 (BIOS 0.18: the video card's firmware 1.2, SCOLS, and the sound card's 1.1, long samples, both with 32 MB;
+# the diagnostics' store named without a size) is its own suite's; the apps stay on oo2/0.17 until their move.
+oo2/0.18/LICENSE*                               none
+oo2/0.18/                                       test_oo2_kit_18
 
 # --- ooap's release, vendored (ooap/ooap.pin; tools/check_kit.py holds it to its MANIFEST) ------------
 ooap/                                           ooap

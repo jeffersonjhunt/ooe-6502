@@ -4,7 +4,7 @@
  * @file dp_video.h
  * @author Jefferson J. Hunt (jefferson@oneoffendeavors.com)
  * @brief The OO-2's video card (module 9, ID $93) on the device protocol's base, and its 512 KB aperture.
- * @version 0.4.0
+ * @version 0.5.0
  * @date 2026-12-18
  *
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
@@ -94,6 +94,15 @@
  *   640 x 480; x 80-719, y 60-539 at 800 x 600); the surface at least 320 x 240, else SURFBAD. Scrolls, wrap,
  *   palette, transparency and sprites as bitmap 256's. Firmware 1.0 ignores the bit there, as every other type does
  *   (the tile layer's TILE16); DP_FWVER reads 1.1 and DP_FEATURES's byte 2 has F_WIDE256 only with 1.1.
+ * - **SCOLS** (firmware 1.2, `fw=1.2`; oo-2 issue 42; ooe-6502 issue 185; hw/design.md, "Scaled columns"): a list of
+ *   16-byte entries read from card memory, each a post of W columns, H rows at (X, Y) in a view of the destination
+ *   (an I8 surface), row r showing the texture's byte TEX + floor((N r + N - 1) / H), only the rows
+ *   floor(T0 H / N) to floor(T1 H / N) - 1, each pixel inside the view and the surface; KEY leaves a texel equal to
+ *   the key out, CMAP looks it up in a colormap. In list order. Refused with nothing drawn (E_FORMAT, E_HANDLE,
+ *   E_RANGE, E_PARAM); an entry past the texture's end, or with T0 over T1 or T1 over N, skipped; the reply the
+ *   entries drawn and skipped. Firmware 1.0 and 1.1: E_UNKNOWN. DP_FEATURES byte 3 bit 0 says so.
+ * - **Card memory** (`mem=`; oo-2 issue 39): 8 MB, DP_MEMSIZE 128, or 32 MB, 512. The aperture's run is its first
+ *   512 KB either way.
  * - **BANK surfaces** (firmware 1.1; oo-2 issue 36): MEM_ALLOC's and SURF_ALLOC's flags bit 2 (DpCard's MA_BANK,
  *   Identity::bank) makes the handle mappable and holds it only at a 64 KB boundary of the aperture's run: allocated
  *   there if a bank's start has room, moved to one by MEM_HOST, E_APERTURE if none has. F_BANK says so. Firmware
@@ -251,23 +260,31 @@ namespace ooe::emu
         /// The class's commands, flags, error and features.
         static constexpr uint8_t SURF_ALLOC = 0x20, SURF_INFO = 0x21, RECT_WRITE = 0x30, RECT_READ = 0x31,
                                  FILL = 0x40, COPY = 0x41, BLIT = 0x42, DRAWLINE = 0x43, DRAWTEXT = 0x44,
-                                 VSYNC = 0x50, APPLE_CHARS = 0x70;
+                                 SCOLS = 0x45, VSYNC = 0x50, APPLE_CHARS = 0x70;
+        static constexpr uint8_t SC_KEY = 0x01, SC_CMAP = 0x02; ///< SCOLS's flags
+        /// SCOLS's entry: its fields' offsets and its size (VIDEO_SC_).
+        static constexpr unsigned SC_X = 0, SC_W = 2, SC_H = 4, SC_Y = 6, SC_TEX = 8, SC_T0 = 12, SC_T1 = 14,
+                                  SC_SIZE = 16;
         static constexpr uint8_t BL_AND = 0x01, BL_OR = 0x02, BL_XOR = 0x03, BL_KEY = 0x04, BL_EXPAND = 0x08;
         static constexpr uint8_t TX_TRANSP = 0x01, TX_WIDTH = 0xF8; ///< DRAWTEXT's flags: bits 7-3 the width
         static constexpr uint8_t T_MEMORY = 0x01, T_LINES = 0x02, T_DRAW = 0x04;
         static constexpr uint8_t E_FORMAT = 0x40;
         static constexpr uint8_t F_DRAW = 0x01, F_APPLE = 0x02, F_SNES = 0x04, F_MODES = 0x08, F_CURSOR = 0x10,
                                  F_POINTER = 0x20, F_WIDE256 = 0x40, F_BANK = 0x80; ///< DP_FEATURES byte 2
+        static constexpr uint8_t F3_SCOLS = 0x01;                                   ///< DP_FEATURES byte 3
         /// The firmware (the machine line's `fw=`; hw/design.md, "The card's firmware versions"): 1.0, the kits
-        /// oo2/0.1-0.14's (no `fw=`), or 1.1, bitmap 256's WIDE and BANK surfaces, F_WIDE256 and F_BANK (kit oo2/0.15 on,
-        /// oo-2 issue 36).
+        /// oo2/0.1-0.14's (no `fw=`), or 1.1, bitmap 256's WIDE and BANK surfaces, F_WIDE256 and F_BANK (kits
+        /// oo2/0.15-0.17, oo-2 issue 36), or 1.2, 1.1's with SCOLS, F3_SCOLS (kit oo2/0.18 on, oo-2 issue 42).
         enum Firmware : unsigned
         {
             FW_1_0,
             FW_1_1,
+            FW_1_2,
         };
 
-        explicit DpVideo(Firmware fw = FW_1_0);
+        /// `mem_mb` card memory, 8 MB (DP_MEMSIZE 128, the kits oo2/0.1-0.17's) or 32 (512; `mem=32`, kit oo2/0.18 on,
+        /// oo-2 issue 39): memory and firmware are separate things.
+        explicit DpVideo(Firmware fw = FW_1_0, unsigned mem_mb = 8);
 
         /// The pitch of a surface `width` wide in `format` (0 for a format that isn't one).
         static uint32_t pitch_of(unsigned width, uint8_t format);
@@ -361,6 +378,7 @@ namespace ooe::emu
         Outcome copy(const Command &c, Reply &r);
         Outcome drawline(const Command &c, Reply &r);
         Outcome drawtext(const Command &c, Reply &r);
+        Outcome scols(const Command &c, Reply &r);
         Outcome vsync(Reply &r);
         uint32_t get(const Handle &h, uint32_t x, uint32_t y) const;
         void put(const Handle &h, uint32_t x, uint32_t y, uint32_t v);
@@ -439,7 +457,8 @@ namespace ooe::emu
         Latched splash_src_;
         // VSYNC: one waits at the ring's head; the vertical blank lets it go
         bool vsync_wait_{false}, vsync_go_{false};
-        const bool wide_fw_; ///< firmware 1.1: bitmap 256's WIDE (oo-2 issue 36)
+        const bool wide_fw_;  ///< firmware 1.1 on: bitmap 256's WIDE (oo-2 issue 36)
+        const bool scols_fw_; ///< firmware 1.2 on: SCOLS (oo-2 issue 42)
         // the beam
         Tick from_{0};
         uint64_t dots_{0};

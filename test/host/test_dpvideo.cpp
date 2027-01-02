@@ -4,7 +4,7 @@
  * formats, each class command, the latch at vertical blank and SURFBAD, the text layer's cells, the screen modes (800 x 600
  * and back, and the modes' limits), the text cursor and the mouse pointer, the splash, the interrupt, the aperture on
  * the machine (the CPU's and DMA's wait states), the machine file's lines, and the Session's frame and firmware;
- * firmware 1.1's bitmap 256 WIDE and BANK surfaces.
+ * firmware 1.1's bitmap 256 WIDE and BANK surfaces; firmware 1.2's SCOLS, the scaled-column list.
  * @copyright Copyright (c) 2026 Jefferson J. Hunt (MIT)
  *
  * The card alone is driven as test_dp_base drives the base: host_command() and host_events() for the records,
@@ -1360,6 +1360,253 @@ TEST(with_no_banks_start_free_mem_host_of_a_bank_surface_fails_e_aperture)
     CHECK_EQ(a2, 0xF00000u);
 }
 
+// --- SCOLS, the scaled-column list (firmware 1.2; oo-2's hw/design.md, "Scaled columns"; ooe-6502 issue 185) -----
+
+namespace
+{
+    constexpr uint8_t B = 0x11; ///< the destination's pixels before a case: what "left as they were" reads
+    /// An entry: its first column and its columns, its height and top row, the texture column and the run T0-T1.
+    struct Post
+    {
+        int x;
+        unsigned w, h;
+        int y;
+        uint32_t tex;
+        unsigned t0, t1;
+    };
+    std::vector<uint8_t> entries(std::initializer_list<Post> posts)
+    {
+        std::vector<uint8_t> out;
+        for (const Post &p : posts)
+        {
+            const auto e = cat({le16(uint32_t(p.x)), le16(p.w), le16(p.h), le16(uint32_t(p.y)), le32(p.tex),
+                                le16(p.t0), le16(p.t1)});
+            CHECK_EQ(e.size(), size_t{V::SC_SIZE});
+            out.insert(out.end(), e.begin(), e.end());
+        }
+        return out;
+    }
+    /// The view: its top left in the destination and its size.
+    struct View
+    {
+        unsigned x, y, w, h;
+    };
+    /// A firmware 1.2 card with an 8 x 8 I8 destination (10) of B, a texture (11) whose byte i is $20 + i, a list
+    /// (12), 16 entries' room, and a colormap (13) whose byte i is $FF - i.
+    struct Cols
+    {
+        Card k{V::FW_1_2};
+        static constexpr uint16_t DEST = 10, TEX = 11, LIST = 12, CMAP = 13;
+        Cols()
+        {
+            CHECK_EQ(surf(k.c, DEST, 8, 8, V::FMT_I8), 0);
+            std::vector<uint8_t> tex(256), cmap(256);
+            for (unsigned i = 0; i < 256; ++i)
+                tex[i] = uint8_t(0x20 + i), cmap[i] = uint8_t(0xFF - i);
+            for (const auto &[h, bytes] : {std::pair{TEX, tex}, std::pair{LIST, std::vector<uint8_t>(256, 0)},
+                                           std::pair{CMAP, cmap}})
+            {
+                CHECK_EQ(call(k.c, dp::MEM_ALLOC, cat({le16(h), le32(256), {0, 0}})).status, 0);
+                CHECK(k.c.handle_write(h, 0, bytes));
+            }
+            clear();
+        }
+        void clear() { CHECK_EQ(call(k.c, V::FILL, words({DEST, 0, 0, 8, 8, B})).status, 0); }
+        /// SCOLS's 26 bytes.
+        static std::vector<uint8_t> args(uint16_t dest, uint16_t tex, uint16_t list, uint32_t first, unsigned n,
+                                         View v, unsigned texels, uint8_t flags, uint8_t key, uint16_t cmap)
+        {
+            return cat({words({dest, tex, list}), le32(first), words({n, v.x, v.y, v.w, v.h, texels}), {flags, key},
+                        le16(cmap)});
+        }
+        /// The list written (its bytes at the list's start), then SCOLS of it all onto the destination, N texels a
+        /// column: the REPLY.
+        DpCard::Event draw(std::initializer_list<Post> posts, View v, unsigned texels = 4, uint8_t flags = 0,
+                           uint8_t key = 0)
+        {
+            const auto list = entries(posts);
+            CHECK(k.c.handle_write(LIST, 0, list));
+            return call(k.c, V::SCOLS,
+                        args(DEST, TEX, LIST, 0, unsigned(list.size() / V::SC_SIZE), v, texels, flags, key, CMAP));
+        }
+        /// The same, its reply checked: every entry drawn, none skipped.
+        void draws(std::initializer_list<Post> posts, View v, unsigned texels = 4, uint8_t flags = 0, uint8_t key = 0)
+        {
+            const auto r = draw(posts, v, texels, flags, key);
+            CHECK_EQ(r.status, 0);
+            REQUIRE(r.data.size() == 4u);
+            CHECK_EQ(u16(r.data, 0), uint32_t(posts.size()));
+            CHECK_EQ(u16(r.data, 2), 0u);
+        }
+        /// The destination's 64 pixels, row by row.
+        std::vector<uint8_t> pixels() const { return k.c.handle_read(DEST, 0, 64); }
+    };
+    constexpr View WHOLE{0, 0, 8, 8};
+} // namespace
+
+TEST(scols_draws_by_the_spec)
+{
+    // The pixel rule: row r of a post H high shows texel floor((N r + N - 1) / H), only rows floor(T0 H / N) to
+    // floor(T1 H / N) - 1 drawn, at the view's row Y + r, the same in each of its W columns; a pixel only inside the
+    // view and the surface. The expected pixels are worked by hand from that rule, with N 4 and the texture's byte i
+    // $20 + i unless a case says.
+    Cols s;
+    // A wall's whole column, 8 high from 4 texels: each texel two rows.
+    s.draws({{1, 1, 8, 0, 0, 0, 4}}, WHOLE);
+    CHECK(s.pixels() == std::vector<uint8_t>({
+                            B, 0x20, B, B, B, B, B, B, //
+                            B, 0x20, B, B, B, B, B, B, //
+                            B, 0x21, B, B, B, B, B, B, //
+                            B, 0x21, B, B, B, B, B, B, //
+                            B, 0x22, B, B, B, B, B, B, //
+                            B, 0x22, B, B, B, B, B, B, //
+                            B, 0x23, B, B, B, B, B, B, //
+                            B, 0x23, B, B, B, B, B, B, //
+                        }));
+    // A post 1 high shows texel floor(3 / 1) = 3; one 3 high texels 1, 2 and 3 (floor(3/3), floor(7/3), floor(11/3));
+    // a post 2 wide and 2 high from TEX 4, texels 1 and 3 ($25, $27), in both its columns.
+    s.clear();
+    s.draws({{3, 1, 1, 2, 0, 0, 4}, {4, 1, 3, 0, 0, 0, 4}, {6, 2, 2, 6, 4, 0, 4}}, WHOLE);
+    CHECK(s.pixels() == std::vector<uint8_t>({
+                            B, B, B, B, 0x21, B, B, B,       //
+                            B, B, B, B, 0x22, B, B, B,       //
+                            B, B, B, 0x23, 0x23, B, B, B,    //
+                            B, B, B, B, B, B, B, B,          //
+                            B, B, B, B, B, B, B, B,          //
+                            B, B, B, B, B, B, B, B,          //
+                            B, B, B, B, B, B, 0x25, 0x25,    //
+                            B, B, B, B, B, B, 0x27, 0x27,    //
+                        }));
+    // Taller than the surface, clipped by it (the view 640 x 480, far past it): a post 16 high at Y -4, columns -1
+    // and 0, shows its rows 4-11 (texels 1, 1, 1, 1, 2, 2, 2, 2) in column 0 alone; one 4 high at column 7, 3 wide,
+    // at Y 6, its rows 0 and 1 in column 7 alone.
+    s.clear();
+    s.draws({{-1, 2, 16, -4, 0, 0, 4}, {7, 3, 4, 6, 0, 0, 4}}, {0, 0, 640, 480});
+    CHECK(s.pixels() == std::vector<uint8_t>({
+                            0x21, B, B, B, B, B, B, B,    //
+                            0x21, B, B, B, B, B, B, B,    //
+                            0x21, B, B, B, B, B, B, B,    //
+                            0x21, B, B, B, B, B, B, B,    //
+                            0x22, B, B, B, B, B, B, B,    //
+                            0x22, B, B, B, B, B, B, B,    //
+                            0x22, B, B, B, B, B, B, 0x20, //
+                            0x22, B, B, B, B, B, B, 0x21, //
+                        }));
+    // Clipped at each edge of a view inside the surface, (2, 2) 4 x 4: a post cut at its left (view column -1 of -1
+    // and 0), its right (3 of 3-5), its top (Y -2: rows 2 and 3, TEX 8) and its bottom (Y 2: rows 0 and 1, TEX 12).
+    s.clear();
+    s.draws({{-1, 2, 4, 0, 0, 0, 4}, {3, 3, 4, 0, 4, 0, 4}, {1, 1, 4, -2, 8, 0, 4}, {2, 1, 4, 2, 12, 0, 4}},
+            {2, 2, 4, 4});
+    CHECK(s.pixels() == std::vector<uint8_t>({
+                            B, B, B, B, B, B, B, B,             //
+                            B, B, B, B, B, B, B, B,             //
+                            B, B, 0x20, 0x2A, B, 0x24, B, B,    //
+                            B, B, 0x21, 0x2B, B, 0x25, B, B,    //
+                            B, B, 0x22, B, 0x2C, 0x26, B, B,    //
+                            B, B, 0x23, B, 0x2D, 0x27, B, B,    //
+                            B, B, B, B, B, B, B, B,             //
+                            B, B, B, B, B, B, B, B,             //
+                        }));
+    // A part of the texture, T0-T1: 1-3 of a post 8 high is its rows 2-5 (texels 1, 1, 2, 2); 2-4 of one 2 high its
+    // row 1 alone (texel 3); 1-3 of one 4 high at Y 4 from TEX 16 its rows 1 and 2 ($31, $32). The rest as they were.
+    s.clear();
+    s.draws({{2, 1, 8, 0, 0, 1, 3}, {5, 1, 2, 0, 0, 2, 4}, {7, 1, 4, 4, 16, 1, 3}}, WHOLE);
+    CHECK(s.pixels() == std::vector<uint8_t>({
+                            B, B, B, B, B, B, B, B,       //
+                            B, B, B, B, B, 0x23, B, B,    //
+                            B, B, 0x21, B, B, B, B, B,    //
+                            B, B, 0x21, B, B, B, B, B,    //
+                            B, B, 0x22, B, B, B, B, B,    //
+                            B, B, 0x22, B, B, B, B, 0x31, //
+                            B, B, B, B, B, B, B, 0x32,    //
+                            B, B, B, B, B, B, B, B,       //
+                        }));
+    // KEY and CMAP, each on and off (the colormap's byte i is $FF - i): KEY $21 alone leaves texel $21 out, the
+    // colormap named but not used; CMAP alone maps every texel, the key $21 given but not used; both, the key $22
+    // taken before the colormap (so texel $22 is left out, and a mapped $DD isn't).
+    s.clear();
+    s.draws({{0, 1, 4, 0, 0, 0, 4}}, WHOLE, 4, V::SC_KEY, 0x21);
+    s.draws({{1, 1, 4, 0, 0, 0, 4}}, WHOLE, 4, V::SC_CMAP, 0x21);
+    s.draws({{2, 1, 4, 0, 0, 0, 4}}, WHOLE, 4, V::SC_KEY | V::SC_CMAP, 0x22);
+    CHECK(s.pixels() == std::vector<uint8_t>({
+                            0x20, 0xDF, 0xDF, B, B, B, B, B, //
+                            B, 0xDE, 0xDE, B, B, B, B, B,    //
+                            0x22, 0xDD, B, B, B, B, B, B,    //
+                            0x23, 0xDC, 0xDC, B, B, B, B, B, //
+                            B, B, B, B, B, B, B, B,          //
+                            B, B, B, B, B, B, B, B,          //
+                            B, B, B, B, B, B, B, B,          //
+                            B, B, B, B, B, B, B, B,          //
+                        }));
+}
+
+TEST(scols_skips_a_bad_entry_and_refuses_bad_arguments)
+{
+    Cols s;
+    auto mem = [&s] { return std::vector<uint8_t>(s.k.c.memory(), s.k.c.memory() + s.k.c.memory_size()); };
+    // Good and bad entries mixed: one past the texture's end (TEX 253 + T1 4 over its 256 bytes), T0 over T1, and T1
+    // over N are skipped, the rest drawn; W 0, wholly outside the view and T0 equal to T1 draw nothing and count as
+    // drawn; the last byte of the texture (TEX 252 + 4) is in it. Nothing else in card memory changes.
+    const std::initializer_list<Post> mixed = {{0, 1, 4, 0, 0, 0, 4},   {1, 1, 4, 0, 253, 0, 4}, {2, 1, 4, 0, 0, 3, 2},
+                                               {3, 1, 4, 0, 0, 0, 5},   {4, 1, 4, 0, 252, 0, 4}, {5, 0, 4, 0, 0, 0, 4},
+                                               {40, 1, 4, 0, 0, 0, 4}, {6, 1, 4, 0, 0, 2, 2}};
+    auto want = mem();
+    const uint32_t dest = s.k.c.handle(Cols::DEST)->addr;
+    for (unsigned r = 0; r < 4; ++r)
+    {
+        want[dest + r * 8 + 0] = uint8_t(0x20 + r);
+        want[dest + r * 8 + 4] = uint8_t(0x1C + r); // the texture's bytes 252-255
+    }
+    const auto list = entries(mixed);
+    CHECK(s.k.c.handle_write(Cols::LIST, 0, list));
+    std::copy(list.begin(), list.end(), want.begin() + s.k.c.handle(Cols::LIST)->addr);
+    const auto r = call(s.k.c, V::SCOLS, Cols::args(Cols::DEST, Cols::TEX, Cols::LIST, 0, 8, WHOLE, 4, 0, 0, 0));
+    CHECK_EQ(r.status, 0);
+    REQUIRE(r.data.size() == 4u);
+    CHECK_EQ(u16(r.data, 0), 5u); // drawn
+    CHECK_EQ(u16(r.data, 2), 3u); // skipped
+    CHECK(mem() == want);
+
+    // Each refusal in turn, the same list (whose good entries would draw): its error, and card memory unchanged.
+    CHECK_EQ(surf(s.k.c, 20, 8, 8, V::FMT_I4), 0);
+    s.clear();
+    const auto before = mem();
+    struct Refused
+    {
+        const char *what;
+        std::vector<uint8_t> args;
+        uint8_t status;
+    };
+    using C = Cols;
+    const std::vector<Refused> cases = {
+        {"an I4 destination", C::args(20, C::TEX, C::LIST, 0, 8, WHOLE, 4, 0, 0, 0), V::E_FORMAT},
+        {"a plain handle as the destination", C::args(C::TEX, C::TEX, C::LIST, 0, 8, WHOLE, 4, 0, 0, 0), V::E_FORMAT},
+        {"no destination", C::args(99, C::TEX, C::LIST, 0, 8, WHOLE, 4, 0, 0, 0), dp::E_HANDLE},
+        {"no texture", C::args(C::DEST, 99, C::LIST, 0, 8, WHOLE, 4, 0, 0, 0), dp::E_HANDLE},
+        {"no list", C::args(C::DEST, C::TEX, 99, 0, 8, WHOLE, 4, 0, 0, 0), dp::E_HANDLE},
+        {"no colormap, with CMAP", C::args(C::DEST, C::TEX, C::LIST, 0, 8, WHOLE, 4, V::SC_CMAP, 0, 99), dp::E_HANDLE},
+        {"17 entries in a list of 16", C::args(C::DEST, C::TEX, C::LIST, 0, 17, WHOLE, 4, 0, 0, 0), dp::E_RANGE},
+        {"16 entries from the second", C::args(C::DEST, C::TEX, C::LIST, 16, 16, WHOLE, 4, 0, 0, 0), dp::E_RANGE},
+        {"N 0", C::args(C::DEST, C::TEX, C::LIST, 0, 8, WHOLE, 0, 0, 0, 0), dp::E_PARAM},
+        {"N 257", C::args(C::DEST, C::TEX, C::LIST, 0, 8, WHOLE, 257, 0, 0, 0), dp::E_PARAM},
+        {"a reserved flag", C::args(C::DEST, C::TEX, C::LIST, 0, 8, WHOLE, 4, 0x04, 0, 0), dp::E_PARAM},
+    };
+    for (const Refused &c : cases)
+    {
+        const auto e = call(s.k.c, V::SCOLS, c.args);
+        CHECK_EQ(e.status, c.status);
+        CHECK(e.data.empty());
+        const bool same = mem() == before;
+        CHECK(same);
+        if (e.status != c.status || !same)
+            std::printf("  refused: %s\n", c.what);
+    }
+    // A card without the feature (firmware 1.1): SCOLS is a command it doesn't know.
+    Card old(V::FW_1_1);
+    CHECK_EQ(old.c.peek(dp::FEATURES + 3) & V::F3_SCOLS, 0);
+    CHECK_EQ(call(old.c, V::SCOLS, Cols::args(1, 2, 3, 0, 1, WHOLE, 4, 0, 0, 0)).status, dp::E_UNKNOWN);
+}
+
 // --- the text cursor and the mouse pointer (oo-2's hw/design.md, "The text cursor" and "The mouse pointer";
 // ooe-6502 issues 40 and 45) -----------------------------------------------------------------------------------
 
@@ -1780,15 +2027,15 @@ TEST(the_machine_lines)
     REQUIRE(named != nullptr);
     named->find<V>()->memory()[3] = 0x42;
     CHECK_EQ(named->bus().peek_physical(0xF00003), 0x42);
-    // fw=: 1.1 the firmware with bitmap 256's WIDE, 1.0 the one before; nothing else.
+    // fw=: 1.1 the firmware with bitmap 256's WIDE, 1.0 the one before, 1.2 SCOLS (kit oo2/0.18); nothing else.
     auto fw11 = Machine::build(oo2 + "dpvideo 9000-9FFF space=io fw=1.1\n", "v.machine", {}, error);
     REQUIRE(fw11 != nullptr);
     CHECK_EQ(fw11->find<V>()->peek(dp::FEATURES + 2) & V::F_WIDE256, V::F_WIDE256);
     auto fw10 = Machine::build(oo2 + "dpvideo 9000-9FFF space=io fw=1.0\n", "v.machine", {}, error);
     REQUIRE(fw10 != nullptr);
     CHECK_EQ(fw10->find<V>()->peek(dp::FWVER + 1), 0);
-    CHECK(Machine::build(oo2 + "dpvideo 9000-9FFF space=io fw=1.2\n", "v.machine", {}, error) == nullptr);
-    CHECK(error.find("dpvideo: fw= wants 1.0 or 1.1") != std::string::npos);
+    CHECK(Machine::build(oo2 + "dpvideo 9000-9FFF space=io fw=1.3\n", "v.machine", {}, error) == nullptr);
+    CHECK(error.find("dpvideo: fw= wants 1.0, 1.1 or 1.2") != std::string::npos);
     CHECK(Machine::build(oo2 + "dpvideo 9000-907F space=io\n", "v.machine", {}, error) == nullptr);
     CHECK(error.find("dpvideo: want a module's 4 KB block") != std::string::npos);
     CHECK(Machine::build(oo2 + "dpvideo 9000-9FFF space=io\ndpvideo A000-AFFF space=io\n", "v.machine", {}, error) ==

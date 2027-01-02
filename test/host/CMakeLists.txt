@@ -316,6 +316,11 @@ emu_add_test(test_oo2_kit_17)
 target_link_libraries(test_oo2_kit_17 PRIVATE emu_test_api)
 target_compile_definitions(test_oo2_kit_17 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.17")
 set_tests_properties(test_oo2_kit_17 PROPERTIES TIMEOUT 600)
+# The OO-2's kit oo2/0.18 (ooe-6502 issue 185): the video card's firmware 1.2 (SCOLS) and the sound card's 1.1 (long
+# samples), each with 32 MB: the cards' versions, features and sizes on the kit, and each path to memory past 8 MB.
+emu_add_test(test_oo2_kit_18)
+target_link_libraries(test_oo2_kit_18 PRIVATE emu_test_api)
+target_compile_definitions(test_oo2_kit_18 PRIVATE EMU_OO2_KIT="${PROJECT_SOURCE_DIR}/oo2/0.18")
 emu_add_test(test_pia)
 emu_add_test(test_via)
 emu_add_test(test_acia)
@@ -747,6 +752,7 @@ set(EMU_TEST_LABELS
     test_oo2_kit_15_carried     "oo2 cpu65816 machine serial flash dma sd dp video sound usb console"
     test_oo2_kit_16             "oo2 cpu65816 machine bridge flash dma dp video sound sd serial via console usb disk2"
     test_oo2_kit_17             "oo2 cpu65816 machine bridge flash dma dp video sound sd serial via console usb disk2"
+    test_oo2_kit_18             "oo2 machine dp video sound"
     test_pia                    "emu pia"
     test_via                    "emu via"
     test_acia                   "emu acia"

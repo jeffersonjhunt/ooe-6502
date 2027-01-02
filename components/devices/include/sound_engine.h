@@ -121,6 +121,7 @@ namespace ooe::emu
         uint8_t doc_read(uint8_t reg) override { return doc_.read(reg); }
         void doc_ram(uint32_t addr, const uint8_t *bytes, size_t n) override;
         void doc_frame(int16_t out[4]) override;
+        uint32_t doc_accumulator(unsigned osc) override { return doc_.accumulator(osc); }
 
         /// The 6510's bus: play calls (the stub's $DE00 writes) and their cost from the frame's interrupt.
         struct PlayWatch : CycleObserver

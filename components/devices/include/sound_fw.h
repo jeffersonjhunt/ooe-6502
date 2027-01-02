@@ -123,6 +123,16 @@ namespace ooe::emu
         /// The ES5503's output frame, by source: out[0] and out[1] the effects' and the boot sound's (left and right:
         /// every channel but 2 and 3, by its evenness), out[2] and out[3] music's (channels 2 and 3).
         virtual void doc_frame(int16_t out[4]) = 0;
+        /// Oscillator `osc`'s accumulator (24 bits), where its table is being read: the long samples' feed
+        /// (firmware 1.1's LONG) refills the table behind it. An emulator stand-in: the real ES5503 has no register
+        /// that reads an oscillator's position, but the card's firmware can work it out exactly from the frequency it
+        /// set and the time since the start (or by counting the table's wrap interrupts). A front end with no long
+        /// samples answers 0.
+        virtual uint32_t doc_accumulator(unsigned osc)
+        {
+            (void)osc;
+            return 0;
+        }
     };
 
     /// The OO-2's front end, the device protocol's base (dp_sound.h), as the firmware's dialect for it needs it: the
@@ -325,6 +335,13 @@ namespace ooe::emu
         static constexpr uint8_t MOD_LOOP = 0x01, MOD_NTSC = 0x02, MOD_SMOOTH = 0x04;
         /// DP_FEATURES byte 3 (revision 3's FEATURES2 and the OO-2's): MOD playback, the SNES core (reserved, 0).
         static constexpr uint8_t FEAT2_MOD = 0x08, FEAT2_SNES = 0x10;
+        /// DP_FEATURES byte 3's LONG (the OO-2's sound firmware 1.1; oo-2 issue 67): a sample of any length plays whole.
+        static constexpr uint8_t FEAT2_LONG = 0x20;
+        /// Firmware 1.1's long samples (the OO-2's, dp_sound.h's `fw=1.1`): a sample over 32 KB, the ES5503's
+        /// largest table, plays whole, a one-shot to its last byte and a looped one from its start and then its loop
+        /// (oo-2's hw/design.md, "Long samples"). Off, as firmware 1.0 and revision 3: its first 32 KB.
+        void set_long_samples(bool on) { long_ = on; }
+        bool long_samples() const { return long_; }
         /// The firmware's tables of typed objects on the OO-2 (each a handle the host chose): more than 8 MB of
         /// objects of a useful size would need, so a load is refused for want of memory, almost never of a table
         /// (E_MEMORY when one is full). The tunes' last slot is the session's (host_tune()), not a handle's.
@@ -778,7 +795,37 @@ namespace ooe::emu
         std::array<Voice, VOICES> voices_{};
         uint64_t voice_order_{0}, cache_clock_{0};
         uint8_t next_handle_{1};
-        std::array<bool, 512> wave_pages_{}; ///< wave RAM's 256-byte pages in use by the cache
+        std::array<bool, 512> wave_pages_{}; ///< wave RAM's 256-byte pages in use by the cache and the rings
+        // Long samples (firmware 1.1, long_): a voice playing a sample over LONG_FROM bytes has a ring of its own in
+        // wave RAM, a table of 256 << RING_SIZE bytes its oscillators run through free, refilled a millisecond at a
+        // time behind them from the store: the sample's bytes, then its loop's again and again (a looped one), or a $00
+        // after its last (a one-shot), which halts them. The chip loops a free-running table by taking its size less
+        // one off the index, so the ring's period is that, and its first and last bytes are the same place in it.
+        static constexpr size_t LONG_FROM = 32768;
+        static constexpr uint8_t RING_SIZE = 5;                      ///< 8 KB
+        static constexpr unsigned RING_PAGES = 1u << RING_SIZE;
+        static constexpr uint32_t RING_PERIOD = (256u << RING_SIZE) - 1; ///< bytes of the sample a pass
+        struct Ring
+        {
+            int page{-1};      ///< its wave RAM, or none
+            uint64_t fed{0};   ///< the sample's bytes put into it, from its start (the loop's repeats counted on)
+            uint64_t wraps{0}; ///< the oscillators' passes through it
+            uint32_t last{0};  ///< the index they were at, the last feed
+        };
+        std::array<Ring, VOICES> doc_rings_{};
+        bool long_{false};
+        bool long_sample(unsigned slot) const; ///< long_ and the sample over LONG_FROM
+        /// `pages` free pages of wave RAM at a place of their size, the least recently used samples no voice plays
+        /// put out for room (`keep` never): the first page, or -1.
+        int wave_room(unsigned pages, int keep);
+        void ring_release(unsigned v);
+        /// Voice `v`'s ring from its top: the sample from its start, fed as far as the ring holds.
+        void ring_restart(unsigned v);
+        /// Voice `v`'s ring fed up to a period ahead of its oscillators (a little less); `from_top`, halted, to start
+        /// from the ring's first byte.
+        void ring_feed(unsigned v, bool from_top = false);
+        /// Every ring given up, its voice's oscillators halted (wave RAM emptied under them).
+        void ring_drop_all();
         bool doc_all_{false};                ///< the ES5503 set for all 32 oscillators (the bank's)
         uint32_t sid_clock() const { return tune_.ntsc ? 1'022'727u : 985'248u; }
         bool sid_voice_free_for(unsigned v) const; ///< not a tune's chip, not music's
@@ -788,7 +835,8 @@ namespace ooe::emu
         void silence_voice(unsigned v);
         int32_t pitched(const Voice &x) const { return static_cast<int32_t>(x.freq * x.ratio); } ///< Hz x 16 played
         uint8_t play_effect(const uint8_t *p, uint8_t &handle);
-        bool cache_sample(unsigned slot);
+        /// The sample into wave RAM for a voice (`voice` if known): a table of it, or a long sample's room for a ring.
+        bool cache_sample(unsigned slot, int voice = -1);
         void sid_step(unsigned v);
         void voices_ms();
         void write_sid_freq(unsigned v, int32_t hz16);
