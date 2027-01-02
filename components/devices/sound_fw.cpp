@@ -879,14 +879,19 @@ namespace ooe::emu
         }
     }
 
-    bool SoundFw::cache_sample(unsigned slot, int voice)
+    bool SoundFw::cache_sample(unsigned slot, bool looped, int voice)
     {
         // The sample into wave RAM, if it isn't there: a table of the next power of two (1 KB at least), at a
         // place of its size; the least recently used samples no voice plays are put out for room.
         Sample &s = sample_info_[slot];
         s.used = ++cache_clock_;
-        if (long_sample(slot)) // firmware 1.1: no table of it, but room for the voice's ring (doc_voice_start())
-            return (voice >= 0 && doc_rings_[static_cast<size_t>(voice)].page >= 0) || wave_room(RING_PAGES, -1) >= 0;
+        if (long_sample(slot, looped)) // firmware 1.1: no table of it, but room for the voice's ring (doc_voice_start())
+        {
+            const uint8_t size = ring_size(slot);
+            const bool has = voice >= 0 && doc_rings_[static_cast<size_t>(voice)].page >= 0 &&
+                             doc_rings_[static_cast<size_t>(voice)].size == size;
+            return has || wave_room(1u << size, -1) >= 0;
+        }
         if (s.page >= 0)
             return true;
         const Object &o = samples_[slot];
@@ -920,13 +925,30 @@ namespace ooe::emu
 
     // --- long samples (firmware 1.1) ----------------------------------------------------------------------
 
-    bool SoundFw::long_sample(unsigned slot) const { return long_ && samples_[slot].len > LONG_FROM; }
+    bool SoundFw::long_sample(unsigned slot, bool looped) const
+    {
+        // A looped play of a sample whose loop starts after its first byte, whatever its length: from its start, then
+        // its loop (oo-2's hw/design.md, "Long samples"), which a table, looping only the whole of itself, can't.
+        const Sample &s = sample_info_[slot];
+        return long_ && (samples_[slot].len > LONG_FROM || (looped && s.loop_end && s.loop_start > 0));
+    }
+
+    uint8_t SoundFw::ring_size(unsigned slot) const
+    {
+        if (samples_[slot].len > LONG_FROM)
+            return RING_SIZE;
+        // As cache_sample() sizes a table, from the loop's end (the bytes the ring plays from): 1 KB at least.
+        uint8_t size = 2;
+        while ((256u << size) < sample_info_[slot].loop_end && size < RING_SIZE)
+            ++size;
+        return size;
+    }
 
     void SoundFw::ring_release(unsigned v)
     {
         Ring &r = doc_rings_[v];
         if (r.page >= 0)
-            for (unsigned i = 0; i < RING_PAGES; ++i)
+            for (unsigned i = 0; i < (1u << r.size); ++i)
                 wave_pages_[static_cast<size_t>(r.page) + i] = false;
         r = Ring{};
     }
@@ -958,19 +980,22 @@ namespace ooe::emu
         if (r.page < 0 || x.sample < 0)
             return;
         const unsigned o = 2 * (v - SID_VOICES);
-        const uint32_t index =
-            from_top ? 0 : std::min<uint32_t>(port_.doc_accumulator(o) >> (16 - RING_SIZE), RING_PERIOD);
+        const uint32_t period = r.period();
+        const uint32_t index = from_top ? 0 : std::min<uint32_t>(port_.doc_accumulator(o) >> (16 - r.size), period);
         if (index < r.last)
             ++r.wraps;
         r.last = index;
-        const uint64_t at = r.wraps * RING_PERIOD + index;
-        // Fed up to a period ahead of them, less a margin: what is written is always what they have passed.
-        const uint64_t to = at + RING_PERIOD - 64;
+        const uint64_t at = r.wraps * period + index;
+        // Fed up to a period ahead of them, less a margin: what is written is always what they have passed. (A
+        // millisecond between feeds: at the chip's fastest, 2^size bytes a step of 26,320 a second, a voice moves
+        // about 105 bytes of a 1 KB ring, well inside its 959.)
+        const uint64_t to = at + period - 64;
         const Sample &s = sample_info_[static_cast<size_t>(x.sample)];
         const Object &ob = samples_[static_cast<size_t>(x.sample)];
-        // A looped sample goes back at its loop's end, not its own (the loop end is exclusive, as the short
-        // samples' table takes it): its bytes from the start to the loop's end, then the loop's again and again.
-        const uint64_t region = s.loop_end ? uint64_t{s.loop_end} - s.loop_start : 0;
+        // A looped play goes back at its loop's end, not the sample's (the loop end is exclusive, as the short
+        // samples' table takes it): its bytes from the start to the loop's end, then the loop's again and again. A
+        // one-shot plays to its length and halts, loop points or not.
+        const uint64_t region = x.looped && s.loop_end ? uint64_t{s.loop_end} - s.loop_start : 0;
         const uint64_t end = region ? uint64_t{s.loop_end} : ob.len;
         const uint32_t base = static_cast<uint32_t>(r.page) * 256u;
         std::vector<uint8_t> run; // the ring's bytes written, a run at a time
@@ -988,7 +1013,7 @@ namespace ooe::emu
                 b = wave_byte(s, ob.at + static_cast<size_t>(q));
             else if (region)
                 b = wave_byte(s, ob.at + s.loop_start + static_cast<size_t>((q - end) % region));
-            const uint32_t slot = static_cast<uint32_t>(q % RING_PERIOD);
+            const uint32_t slot = static_cast<uint32_t>(q % period);
             if (run.empty() || slot != run_at + run.size())
             {
                 flush();
@@ -996,7 +1021,7 @@ namespace ooe::emu
             }
             run.push_back(b);
             if (slot == 0) // the ring's first byte and its last are one place in it
-                port_.doc_ram(base + RING_PERIOD, &b, 1);
+                port_.doc_ram(base + period, &b, 1);
         }
         flush();
     }
@@ -1027,21 +1052,25 @@ namespace ooe::emu
             port_.doc_write(0xE1, 31 << 1); // all 32 oscillators: the bank's rate
             doc_all_ = true;
         }
-        const bool ring = long_sample(slot);
+        const bool ring = long_sample(slot, voices_[v].looped);
+        const uint8_t ring_sz = ring ? ring_size(slot) : RING_SIZE;
+        if (ring && doc_rings_[v].page >= 0 && doc_rings_[v].size != ring_sz)
+            ring_release(v); // a ring of another size: this sample's instead
         if (ring && doc_rings_[v].page < 0)
         {
-            const int at = wave_room(RING_PAGES, -1); // cache_sample() said there is room
+            const int at = wave_room(1u << ring_sz, -1); // cache_sample() said there is room
             if (at >= 0)
             {
-                for (unsigned i = 0; i < RING_PAGES; ++i)
+                for (unsigned i = 0; i < (1u << ring_sz); ++i)
                     wave_pages_[static_cast<size_t>(at) + i] = true;
                 doc_rings_[v].page = at;
+                doc_rings_[v].size = ring_sz;
             }
         }
         else if (!ring)
             ring_release(v); // a short sample on a voice that had a ring
         const int page = ring ? doc_rings_[v].page : s.page;
-        const uint8_t size = ring ? RING_SIZE : s.size;
+        const uint8_t size = ring ? doc_rings_[v].size : s.size;
         const uint64_t f = static_cast<uint64_t>(rate) * (1u << (16 - size)) / DOC_RATE_32;
         const uint16_t freq = static_cast<uint16_t>(std::min<uint64_t>(f, 0xFFFF));
         const uint8_t table = static_cast<uint8_t>((page >= 256 ? 0x40 : 0) | size << 3 | 7);
@@ -1089,7 +1118,7 @@ namespace ooe::emu
             if (boot_.active)
                 return E_BUSY; // the ES5503 is the boot sound's while it plays
         }
-        if (!sid && !cache_sample(static_cast<unsigned>(smp_slot)))
+        if (!sid && !cache_sample(static_cast<unsigned>(smp_slot), d.def[3] == 1))
             return E_BUSY; // wave RAM all in use by voices playing: refused before any voice is stolen
         uint8_t sh = 0, se = 0;
         const int v = give_voice(sid, prio, sh, se);
@@ -1555,7 +1584,8 @@ namespace ooe::emu
                 // The sample at the note's pitch: its rate x 2^((note - its root) / 12), as the Hz say.
                 const int sl = inst_sample(mv.inst);
                 const unsigned slot = sl < 0 ? 0u : static_cast<unsigned>(sl);
-                if (sl >= 0 && samples_[slot].used && sample_info_[slot].ready && cache_sample(slot, mv.phys))
+                if (sl >= 0 && samples_[slot].used && sample_info_[slot].ready &&
+                    cache_sample(slot, inst_loop(mv.inst) == 1, mv.phys))
                 {
                     const double root = 440.0 * 16.0 * std::pow(2.0, (static_cast<int>(inst_note(mv.inst)) - 69) / 12.0);
                     Voice &x = voices_[static_cast<size_t>(mv.phys)];

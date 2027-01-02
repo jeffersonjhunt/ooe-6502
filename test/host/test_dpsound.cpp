@@ -873,6 +873,130 @@ TEST(a_long_sample_plays_whole)
     CHECK(hz > 950 && hz < 1050);
 }
 
+TEST(a_looped_sample_plays_its_start_then_its_loop)
+{
+    // Firmware 1.1: a looped sample well under 32 KB, its loop starting after its first byte, plays its opening once,
+    // then its loop and only its loop, as a long one does (oo-2's hw/design.md, "Long samples"; ooe-6502 issue 187).
+    // 8 KB at 16,000 Hz: its opening 4 KB a square of 64 bytes a period (250 Hz, 0.256 s), its loop from 4,096 to
+    // its end a square of 16 (1,000 Hz). A table of the loop alone starts in the loop and never plays the opening.
+    Card k(S::FW_1_1);
+    auto wave = square(4096, 64);
+    const auto loop = square(4096, 16);
+    wave.insert(wave.end(), loop.begin(), loop.end());
+    CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(20), le32(8192), {0, 0}, le16(16000), le32(4096), le32(8192)}), wave)
+                 .status,
+             0);
+    CHECK_EQ(k.status(F::DP_EFFECT_DEF, cat({{5, 1}, le16(20), le16(0), {1}, le16(0), le16(0), le16(0)})), 0);
+    CHECK_EQ(k.call(F::DP_PLAY, {5, 255, 128, 1, 0, 0, 2}, 0x33).status, 0);
+    auto t = k.tap(F::SRC_EFFECTS, 200); // its opening's first 200 ms
+    CHECK(peak(t, 0) > 500);
+    double hz = crossings_hz(t, 0);
+    CHECK(hz > 235 && hz < 265);
+    if (!(hz > 235 && hz < 265))
+        std::printf("  the opening: %.1f Hz\n", hz);
+    // From 0.3 s, past the opening, a second: nearly four times round the loop. The opening's half-periods are runs of
+    // 96 frames of one sign at 48 kHz, the loop's 24: no run longer than the loop's (a margin for the edges: 40) says
+    // the opening never came back, and the crossings say the loop is what plays.
+    run_ms(k.c, 100);
+    t = k.tap(F::SRC_EFFECTS, 1000);
+    CHECK(peak(t, 0) > 500);
+    size_t longest = 0, run = 0;
+    for (size_t i = 2; i < t.size(); i += 2) // the left channel's runs of one sign
+    {
+        run = (t[i] >= 0) == (t[i - 2] >= 0) ? run + 1 : 0;
+        longest = std::max(longest, run);
+    }
+    CHECK(longest < 40);
+    if (longest >= 40)
+        std::printf("  a run of %zu frames of one sign: the opening played again\n", longest);
+    hz = crossings_hz(t, 0);
+    CHECK(hz > 950 && hz < 1050);
+    if (!(hz > 950 && hz < 1050))
+        std::printf("  the loop: %.1f Hz\n", hz);
+    CHECK_EQ(k.count(F::EV_VOICE_DONE), 0u); // looped: it plays on
+}
+
+namespace
+{
+    /// What a run of PLAYs came to: each one's status, in order, and the voices taken over for them.
+    struct Plays
+    {
+        std::vector<uint8_t> status;
+        size_t stolen{0};
+    };
+    /// On firmware `fw`: three one-shots of three 30 KB samples playing (a 32 KB table each), then eight looped
+    /// plays of a 1 KB sample whose loop starts after its first byte (512 to 1,024); then, with the card's 16 sample
+    /// voices all playing that one looped, 20 more of it, each taking a voice over.
+    Plays looped_short_plays(S::Firmware fw)
+    {
+        Card k(fw);
+        Plays out;
+        for (uint16_t n = 0; n < 3; ++n)
+        {
+            CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(30 + n), le32(30720), {0, 0}, le16(8000), le32(0), le32(0)}),
+                            square(30720, 64))
+                         .status,
+                     0);
+            CHECK_EQ(k.status(F::DP_EFFECT_DEF, cat({{uint8_t(1 + n), 1}, le16(30 + n), le16(0), {0}, le16(0), le16(0),
+                                                     le16(0)})),
+                     0);
+            CHECK_EQ(k.status(F::DP_PLAY, {uint8_t(1 + n), 255, 128, 1, 0, 0, 2}), 0); // 3.84 s each at 8,000 Hz
+        }
+        CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(40), le32(1024), {0, 0}, le16(8000), le32(512), le32(1024)}),
+                        square(1024, 32))
+                     .status,
+                 0);
+        CHECK_EQ(k.status(F::DP_EFFECT_DEF, cat({{9, 1}, le16(40), le16(0), {1}, le16(0), le16(0), le16(0)})), 0);
+        for (int i = 0; i < 8; ++i)
+            out.status.push_back(k.status(F::DP_PLAY, {9, 255, 128, 1, 0, 0, 2}));
+        CHECK_EQ(k.status(F::DP_VOICE_STOP, {0}), 0); // every voice
+        run_ms(k.c, 20);
+        k.take();
+        k.drop(F::EV_VOICE_STOLEN);
+        for (int i = 0; i < 16 + 20; ++i)
+            out.status.push_back(k.status(F::DP_PLAY, {9, 255, 128, 1, 0, 0, 2}));
+        out.stolen = k.count(F::EV_VOICE_STOLEN);
+        return out;
+    }
+} // namespace
+
+TEST(looped_short_samples_fit_as_before)
+{
+    // Firmware 1.1 plays a looped short sample whose loop starts after its first byte on a ring of the voice's own
+    // (issue 187), so it must fit where firmware 1.0's one table of it does: the plays that succeed, and the voices
+    // taken over for them, are 1.0's.
+    const Plays one = looped_short_plays(S::FW_1_0), two = looped_short_plays(S::FW_1_1);
+    CHECK_EQ(one.status.size(), two.status.size());
+    for (size_t i = 0; i < std::min(one.status.size(), two.status.size()); ++i)
+        if (one.status[i] != two.status[i])
+        {
+            std::printf("  play %zu: firmware 1.0 says %u, 1.1 %u\n", i, unsigned{one.status[i]}, unsigned{two.status[i]});
+            CHECK(false);
+            break;
+        }
+    CHECK(one.stolen > 0); // the case takes voices over at all
+    CHECK_EQ(one.stolen, two.stolen);
+}
+
+TEST(a_one_shot_long_sample_ends_at_its_end)
+{
+    // Firmware 1.1: a one-shot play of a long sample that has loop points plays to its last byte and ends there, with
+    // VOICE_DONE; its loop is for looped plays. 40 KB at 16,000 Hz: 2.56 s, its loop 36,864 to 40,960.
+    Card k(S::FW_1_1);
+    CHECK_EQ(k.load(F::DP_SAMPLE_LOAD, cat({le16(20), le32(40960), {0, 0}, le16(16000), le32(36864), le32(40960)}),
+                    square(40960, 64))
+                 .status,
+             0);
+    CHECK_EQ(k.status(F::DP_EFFECT_DEF, cat({{5, 1}, le16(20), le16(0), {0}, le16(0), le16(0), le16(0)})), 0);
+    CHECK_EQ(k.call(F::DP_PLAY, {5, 255, 128, 1, 0, 0, 2}, 0x33).status, 0);
+    auto t = k.tap(F::SRC_EFFECTS, 200);
+    CHECK(peak(t, 0) > 500);
+    CHECK(k.until_event(F::EV_VOICE_DONE)); // at its end, 2.56 s
+    CHECK_EQ(k.first(F::EV_VOICE_DONE).tag, 0x33);
+    t = k.tap(F::SRC_EFFECTS, 200);
+    CHECK(peak(t, 0) < 50); // and silent after it
+}
+
 TEST(the_machine_line)
 {
     std::string error;
