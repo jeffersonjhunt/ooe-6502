@@ -10,24 +10,33 @@ namespace ooe::emu
 {
     namespace
     {
-        DpCard::Identity sound_identity()
+        DpCard::Identity sound_identity(DpSound::Firmware fw, unsigned mem_mb)
         {
             DpCard::Identity i;
             i.id = DpSound::ID;
             i.cls = dp::CLASS_SOUND;
             i.device = DpSound::DEVICE;
             i.hwrev = 1;
-            i.memsize = 128; // 8 MB
+            i.memsize = static_cast<uint16_t>(mem_mb * 16); // 64 KB units: 128 for 8 MB, 512 for 32 MB
             i.features[0] = dp::F_FWUPDATE | dp::F_WIDE | dp::F_SELFTEST; // $15: READ and APERTURE clear
             i.features[2] = DpSound::FEATURES;
             i.features[3] = DpSound::FEATURES2;
+            if (fw == DpSound::FW_1_1) // long samples (oo-2 issue 67)
+            {
+                i.fw_minor = 1;
+                i.features[3] |= SoundFw::FEAT2_LONG;
+            }
             i.name = "OO-2 sound";
             i.reserved = SoundFw::DP_EFFECT_TABLE; // EFFECT_LOAD's table: the card's own
             return i;
         }
     } // namespace
 
-    DpSound::DpSound() : DpCard(sound_identity()), engine_(memory(), memory_size(), *this) {}
+    DpSound::DpSound(Firmware fw, unsigned mem_mb)
+        : DpCard(sound_identity(fw, mem_mb)), engine_(memory(), memory_size(), *this)
+    {
+        engine_.firmware().set_long_samples(fw == FW_1_1);
+    }
 
     DpSound::~DpSound() = default;
 

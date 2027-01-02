@@ -341,7 +341,29 @@ namespace ooe::emu
 
         /// What a line that takes no `fw=` is told.
         const char *const FW_WHY = "unknown option 'fw' (only a usb line, rev=2, takes a firmware: 1.0, 1.1 or 1.2; "
-                                   "a dpvideo line, 1.0 or 1.1)";
+                                   "a dpvideo line, 1.0, 1.1 or 1.2; a dpsound line, 1.0 or 1.1)";
+        /// What a line that takes no `mem=` is told.
+        const char *const MEM_WHY = "unknown option 'mem' (only a dpvideo or dpsound line takes its card memory: 8 or 32)";
+
+        /// A protocol card's `mem=`: its memory in MB, 8 (without it, the kits before oo2/0.18) or 32. @return false,
+        /// with `error`, for another
+        bool card_mem(const DeviceLine &line, unsigned &mb, std::string &error)
+        {
+            mb = 8;
+            for (const auto &[key, value] : line.options)
+            {
+                if (key != "mem")
+                    continue;
+                if (value == "8" || value == "32")
+                    mb = value == "8" ? 8 : 32;
+                else
+                {
+                    error = line.type + ": mem= wants 8 or 32 (the card's memory in MB)";
+                    return false;
+                }
+            }
+            return true;
+        }
 
         /// The peripheral's options all taken: refuse what is left, else note it on its VIA.
         Built peripheral(BuildContext &ctx, DeviceLine &line, const std::string &via_name, std::unique_ptr<Peripheral> p,
@@ -562,12 +584,14 @@ namespace ooe::emu
         }
 
         // The OO-2's video card on the device protocol (dp_video.h): a module's whole 4 KB block, ID $93. `fw=1.1`
-        // the firmware with bitmap 256's WIDE (kit oo2/0.15 on, oo-2 issue 36); `fw=1.0` or none, 1.0 (the kits before).
+        // the firmware with bitmap 256's WIDE (kit oo2/0.15 on, oo-2 issue 36), `fw=1.2` with SCOLS as well (kit
+        // oo2/0.18 on, oo-2 issue 42); `fw=1.0` or none, 1.0 (the kits before). `mem=32` 32 MB of card memory (kit
+        // oo2/0.18 on, oo-2 issue 39); `mem=8` or none, 8 MB.
         {
             DeviceType t;
             t.keyword = "dpvideo";
             t.unique = true;
-            t.options = {{"fw", FW_WHY}};
+            t.options = {{"fw", FW_WHY}, {"mem", MEM_WHY}};
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 if (!ctx.machine.find<Oo2Bridge>() || line.space != Space::Io || size_of(line) != dp::BLOCK ||
                     line.map.first % dp::BLOCK)
@@ -584,13 +608,18 @@ namespace ooe::emu
                         fw = DpVideo::FW_1_0;
                     else if (value == "1.1")
                         fw = DpVideo::FW_1_1;
+                    else if (value == "1.2")
+                        fw = DpVideo::FW_1_2;
                     else
                     {
-                        error = "dpvideo: fw= wants 1.0 or 1.1";
+                        error = "dpvideo: fw= wants 1.0, 1.1 or 1.2";
                         return {};
                     }
                 }
-                return device(std::make_unique<DpVideo>(fw));
+                unsigned mb = 8;
+                if (!card_mem(line, mb, error))
+                    return {};
+                return device(std::make_unique<DpVideo>(fw, mb));
             };
             // Apple IIe mode's display: banks $00 and $01 as the RAM card holds them, and the bridge's switches.
             t.wire = [](BuildContext &ctx, DeviceInstance &inst) -> std::string {
@@ -602,11 +631,14 @@ namespace ooe::emu
             registry.add(std::move(t));
         }
 
-        // The OO-2's sound card on the device protocol (dp_sound.h): a module's whole 4 KB block, ID $A3, 8 MB.
+        // The OO-2's sound card on the device protocol (dp_sound.h): a module's whole 4 KB block, ID $A3. `fw=1.1`
+        // the firmware with long samples (kit oo2/0.18 on, oo-2 issue 67); `fw=1.0` or none, 1.0. `mem=32` a 32 MB
+        // store (kit oo2/0.18 on, oo-2 issue 51); `mem=8` or none, 8 MB.
         {
             DeviceType t;
             t.keyword = "dpsound";
             t.unique = true;
+            t.options = {{"fw", FW_WHY}, {"mem", MEM_WHY}};
             t.make = [](BuildContext &ctx, DeviceLine &line, std::string &error) -> Built {
                 if (!ctx.machine.find<Oo2Bridge>() || line.space != Space::Io || size_of(line) != dp::BLOCK ||
                     line.map.first % dp::BLOCK)
@@ -614,7 +646,25 @@ namespace ooe::emu
                     error = "dpsound: want a module's 4 KB block under northbridge oo2 (space=io n000-nFFF)";
                     return {};
                 }
-                return device(std::make_unique<DpSound>());
+                DpSound::Firmware fw = DpSound::FW_1_0;
+                for (const auto &[key, value] : line.options)
+                {
+                    if (key != "fw")
+                        continue;
+                    if (value == "1.0")
+                        fw = DpSound::FW_1_0;
+                    else if (value == "1.1")
+                        fw = DpSound::FW_1_1;
+                    else
+                    {
+                        error = "dpsound: fw= wants 1.0 or 1.1";
+                        return {};
+                    }
+                }
+                unsigned mb = 8;
+                if (!card_mem(line, mb, error))
+                    return {};
+                return device(std::make_unique<DpSound>(fw, mb));
             };
             registry.add(std::move(t));
         }
