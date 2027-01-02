@@ -798,18 +798,21 @@ namespace ooe::emu
         std::array<bool, 512> wave_pages_{}; ///< wave RAM's 256-byte pages in use by the cache and the rings
         // Long samples (firmware 1.1, long_): a voice playing a sample over LONG_FROM bytes, or a looped play of one
         // whose loop starts after its first byte (its opening plays once, which a table of the loop can't), has a ring
-        // of its own in wave RAM, a table of 256 << RING_SIZE bytes its oscillators run through free, refilled a
+        // of its own in wave RAM, a table (Ring::size) its oscillators run through free, refilled a
         // millisecond at a time behind them from the store: the sample's bytes, then its loop's again and again (a
         // looped one), or a $00 after its last (a one-shot), which halts them. The chip loops a free-running table by
         // taking its size less one off the index, so the ring's period is that, and its first and last bytes are the
         // same place in it.
         static constexpr size_t LONG_FROM = 32768;
-        static constexpr uint8_t RING_SIZE = 5;                      ///< 8 KB
-        static constexpr unsigned RING_PAGES = 1u << RING_SIZE;
-        static constexpr uint32_t RING_PERIOD = (256u << RING_SIZE) - 1; ///< bytes of the sample a pass
+        // A long sample's ring is 8 KB (RING_SIZE); a short one's is sized as cache_sample() sizes a table, from the
+        // bytes it plays, its loop end (the next power of two, 1 KB at least, 8 KB at most: ring_size()), so a short
+        // looped sample's voices fit in wave RAM, and are taken over, as firmware 1.0's do.
+        static constexpr uint8_t RING_SIZE = 5; ///< 8 KB
         struct Ring
         {
-            int page{-1};      ///< its wave RAM, or none
+            int page{-1};              ///< its wave RAM, or none
+            uint8_t size{RING_SIZE};   ///< the chip's table size: 256 << size bytes, 1 << size pages
+            uint32_t period() const { return (256u << size) - 1; } ///< bytes of the sample a pass
             uint64_t fed{0};   ///< the sample's bytes put into it, from its start (the loop's repeats counted on)
             uint64_t wraps{0}; ///< the oscillators' passes through it
             uint32_t last{0};  ///< the index they were at, the last feed
@@ -818,6 +821,7 @@ namespace ooe::emu
         bool long_{false};
         /// long_, and the sample over LONG_FROM or, played looped, its loop starting after its first byte: on a ring.
         bool long_sample(unsigned slot, bool looped) const;
+        uint8_t ring_size(unsigned slot) const; ///< the table size of a voice's ring for the sample
         /// `pages` free pages of wave RAM at a place of their size, the least recently used samples no voice plays
         /// put out for room (`keep` never): the first page, or -1.
         int wave_room(unsigned pages, int keep);
