@@ -840,6 +840,37 @@ TEST(a_long_sample_plays_whole)
     if (!(hz > 950 && hz < 1050))
         std::printf("  the loop: %.1f Hz\n", hz);
     CHECK_EQ(k.count(F::EV_VOICE_DONE), 1u); // the first's alone: the looped one plays on
+
+    // A loop that ends before the sample does: 36 KB of 250 Hz, the loop 2 KB of 1,000 Hz (36,864 to 38,912, its end
+    // not played: the short samples' rule), then a 2 KB tail of 125 Hz (64 bytes high, 64 low) that is never played.
+    // Played after the loop's first pass it would come at 38,912 of the sample (2.432 s at 16,000 Hz), one 125 Hz
+    // half-period a run of 192 frames of one sign at 48 kHz; the loop's half-periods are 24. So from 2.35 s, past the
+    // start's last 250 Hz, to 2.95 s no run of one sign is longer than the loop's (a margin for the edges: 40).
+    Card k2(S::FW_1_1);
+    auto tailed = square(36864, 64);
+    const auto loop2 = square(2048, 16), never = square(2048, 128);
+    tailed.insert(tailed.end(), loop2.begin(), loop2.end());
+    tailed.insert(tailed.end(), never.begin(), never.end());
+    CHECK_EQ(k2.load(F::DP_SAMPLE_LOAD, cat({le16(22), le32(40960), {0, 0}, le16(16000), le32(36864), le32(38912)}),
+                     tailed)
+                 .status,
+             0);
+    CHECK_EQ(k2.status(F::DP_EFFECT_DEF, cat({{7, 1}, le16(22), le16(0), {1}, le16(0), le16(0), le16(0)})), 0);
+    CHECK_EQ(k2.call(F::DP_PLAY, {7, 255, 128, 1, 0, 0, 2}, 0x35).status, 0);
+    run_ms(k2.c, 2350);
+    t = k2.tap(F::SRC_EFFECTS, 600);
+    CHECK(peak(t, 0) > 500);
+    size_t longest = 0, run = 0;
+    for (size_t i = 2; i < t.size(); i += 2) // the left channel's runs of one sign
+    {
+        run = (t[i] >= 0) == (t[i - 2] >= 0) ? run + 1 : 0;
+        longest = std::max(longest, run);
+    }
+    CHECK(longest < 40);
+    if (longest >= 40)
+        std::printf("  a run of %zu frames of one sign: the tail played\n", longest);
+    hz = crossings_hz(t, 0);
+    CHECK(hz > 950 && hz < 1050);
 }
 
 TEST(the_machine_line)

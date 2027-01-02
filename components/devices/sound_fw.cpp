@@ -968,7 +968,10 @@ namespace ooe::emu
         const uint64_t to = at + RING_PERIOD - 64;
         const Sample &s = sample_info_[static_cast<size_t>(x.sample)];
         const Object &ob = samples_[static_cast<size_t>(x.sample)];
+        // A looped sample goes back at its loop's end, not its own (the loop end is exclusive, as the short
+        // samples' table takes it): its bytes from the start to the loop's end, then the loop's again and again.
         const uint64_t region = s.loop_end ? uint64_t{s.loop_end} - s.loop_start : 0;
+        const uint64_t end = region ? uint64_t{s.loop_end} : ob.len;
         const uint32_t base = static_cast<uint32_t>(r.page) * 256u;
         std::vector<uint8_t> run; // the ring's bytes written, a run at a time
         uint32_t run_at = 0;
@@ -981,10 +984,10 @@ namespace ooe::emu
         {
             const uint64_t q = r.fed;
             uint8_t b = 0; // past a one-shot's end: $00, where the oscillators halt
-            if (q < ob.len)
+            if (q < end)
                 b = wave_byte(s, ob.at + static_cast<size_t>(q));
             else if (region)
-                b = wave_byte(s, ob.at + s.loop_start + static_cast<size_t>((q - ob.len) % region));
+                b = wave_byte(s, ob.at + s.loop_start + static_cast<size_t>((q - end) % region));
             const uint32_t slot = static_cast<uint32_t>(q % RING_PERIOD);
             if (run.empty() || slot != run_at + run.size())
             {

@@ -124,8 +124,10 @@ namespace ooe::emu
         /// every channel but 2 and 3, by its evenness), out[2] and out[3] music's (channels 2 and 3).
         virtual void doc_frame(int16_t out[4]) = 0;
         /// Oscillator `osc`'s accumulator (24 bits), where its table is being read: the long samples' feed
-        /// (firmware 1.1's LONG) refills the table behind it. The emulator's way to what the card's firmware would
-        /// know by the chip's timing; a front end with no long samples answers 0.
+        /// (firmware 1.1's LONG) refills the table behind it. An emulator stand-in: the real ES5503 has no register
+        /// that reads an oscillator's position, but the card's firmware can work it out exactly from the frequency it
+        /// set and the time since the start (or by counting the table's wrap interrupts). A front end with no long
+        /// samples answers 0.
         virtual uint32_t doc_accumulator(unsigned osc)
         {
             (void)osc;
